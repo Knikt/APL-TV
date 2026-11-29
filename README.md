@@ -81,7 +81,7 @@ The same app on every TV: same look, same features, same updates.
 - **Classic Movies and the platforms.** Classic Movies (every movie of your playlist from 1975 or before), The 70s, 80s and 90s, Classic Series, and rows for Netflix, Apple TV, Prime Video, Disney+, HBO Max, Paramount+ and Canal+, as each service has them in your country. Settings › Display › Sports Tab hides Sports.
 - **Send a Report and crash reports.** Settings › About › Send a Report, and a report offered after an unexpected stop: the last lines of APL TV's log, the TV's model and the app's version, never a password or a provider's address.
 - **Automatic updates.** APL TV checks this repository every 6 hours and updates itself (code, look, texts), then restarts when nothing is playing. Your playlists and settings stay. Each TV only takes the updates that are ready for it; when its installed part changes, it asks once for a new install. Settings › Updates.
-- English, French, Spanish, Polish and Italian (it follows the TV's language).
+- English, French, Spanish, Polish, Italian and German (it follows the TV's language).
 
 ## Screenshots
 

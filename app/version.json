@@ -19,6 +19,7 @@
   "js/lang-es.js",
   "js/lang-pl.js",
   "js/lang-it.js",
+  "js/lang-de.js",
   "js/i18n.js",
   "js/keys.local.js",
   "js/dev.local.js",
