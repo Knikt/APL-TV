@@ -33,13 +33,13 @@ for s in scripts:
 # ---- translations ----
 keys = []
 for s in scripts:
-    if s.endswith(("lang-fr.js", "lang-es.js", "lang-pl.js", "qr.js")) or "service" in s or "alexa-skill" in s:
+    if s.endswith(("lang-fr.js", "lang-es.js", "lang-pl.js", "lang-de.js", "qr.js")) or "service" in s or "alexa-skill" in s:
         continue
     for m in re.finditer(r'\bT\(\s*"((?:[^"\\]|\\.)*)"', read(s)):
         if m.group(1) not in keys:
             keys.append(m.group(1))
-# every text in French, Spanish and Polish (the interface's languages besides English)
-for _lang, _file in (("French", "lang-fr.js"), ("Spanish", "lang-es.js"), ("Polish", "lang-pl.js")):
+# every text in French, Spanish, Polish and German (the interface's languages besides English)
+for _lang, _file in (("French", "lang-fr.js"), ("Spanish", "lang-es.js"), ("Polish", "lang-pl.js"), ("German", "lang-de.js")):
     _have = set(re.findall(r'^\s*"((?:[^"\\]|\\.)*)"\s*:', read(os.path.join(APP, "js", _file)), re.M))
     missing = [k for k in keys if k not in _have]
     if missing:

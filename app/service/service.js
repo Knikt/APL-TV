@@ -770,7 +770,7 @@ var PHONE_DE = {
     "TMDB key (optional)": "TMDB-Schlüssel (optional)",
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Für Poster, Zusammenfassungen und Bewertungen: dein kostenloser Schlüssel von themoviedb.org (Einstellungen › API). Du kannst ihn auch allein senden.",
     "Look at your screen: APL TV is checking your TMDB key.": "Schau auf deinen Bildschirm: APL TV prüft deinen TMDB-Schlüssel.",
-    "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Das Portal (MAG, Ministra) und die MAC-Adresse, die dein Anbieter registriert hat. Seriennummer und Geräte-IDs nur, wenn er danach fragt.",
+    "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Das Portal (MAG, Ministra) und die MAC-Adresse, die dein Anbieter registriert hat. Seriennummer und Geräte-IDs nur, wenn er sie verlangt.",
     "Serial number (optional)": "Seriennummer (optional)",
     "Device ID 1 (optional)": "Geräte-ID 1 (optional)",
     "Device ID 2 (optional)": "Geräte-ID 2 (optional)"
