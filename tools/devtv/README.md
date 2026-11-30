@@ -50,3 +50,7 @@ node tools/devtv/smoke.js basics my-feature
 ```
 
 Keep `feature/devtv` out of branches you offer upstream: it is for you.
+
+## Automatic: GitHub Actions
+
+`.github/workflows/devtv.yml` runs on every push and pull request of a branch that contains `tools/devtv`: it starts the test TV on the runner (ffmpeg, the runner's Google Chrome) and runs `basics`, plus the scenario named after the branch (`feature/guide-from-fullscreen` runs `scenarios/guide-from-fullscreen.js`). Screenshots and the server log are kept as an artifact (7 days). From the Actions tab, "Run workflow" lets you choose the scenarios. A branch without `tools/devtv` does nothing.

@@ -33,7 +33,8 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
 const K = { OK: 13, BACK: 10009, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, GUIDE: 458, INFO: 457, CH_LIST: 10073, CH_UP: 427, CH_DOWN: 428, PREV_CH: 10190, PLAYPAUSE: 10252 };
 
 (async function () {
-    const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+    // DEVTV_BROWSER=chrome: the installed Google Chrome (CI), which plays H.264; otherwise Playwright's own Chromium
+    const browser = await chromium.launch(Object.assign({ args: ["--autoplay-policy=no-user-gesture-required"] }, process.env.DEVTV_BROWSER ? { channel: process.env.DEVTV_BROWSER } : {}));
     let failed = 0;
     for (const name of run) {
         console.log("\n== " + name);

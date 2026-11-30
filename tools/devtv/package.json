@@ -1,0 +1,7 @@
+{
+  "name": "apltv-devtv",
+  "private": true,
+  "description": "APL TV on the PC (tools/devtv): the test runner's one dependency",
+  "scripts": { "start": "node server.js", "test": "node smoke.js" },
+  "devDependencies": { "playwright": "^1.50.0" }
+}

@@ -1,0 +1,74 @@
+name: PC test (devtv)
+
+# Runs APL TV in the PC test environment (tools/devtv: a Tizen-like world, the real helper service, a test playlist with
+# live channels and a TV guide) and clicks through it with a script, as a person at the remote would.
+# - the "basics" scenario always;
+# - a scenario named after the branch, when there is one: feature/guide-from-fullscreen runs scenarios/guide-from-fullscreen.js.
+# It needs tools/devtv in the branch (merge feature/devtv into a feature branch to test it). Screenshots are kept when it fails.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Scenarios to run, space separated (default: basics and the one named after the branch)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  devtv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there a test environment in this branch?
+        id: has
+        run: |
+          if [ -f tools/devtv/server.js ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; echo "No tools/devtv in this branch: nothing to run."; fi
+      - uses: actions/setup-node@v4
+        if: steps.has.outputs.yes == 'true'
+        with:
+          node-version: 20
+      - name: Tools (ffmpeg makes the live test channels)
+        if: steps.has.outputs.yes == 'true'
+        run: |
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          ffmpeg -hide_banner -filters | grep -c drawtext || true
+          npm install --no-audit --no-fund --prefix tools/devtv
+      - name: Which scenarios
+        if: steps.has.outputs.yes == 'true'
+        id: which
+        run: |
+          want="${{ github.event.inputs.scenarios }}"
+          if [ -z "$want" ]; then
+            want="basics"
+            branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+            name="${branch##*/}"
+            if [ "$name" != "basics" ] && [ -f "tools/devtv/scenarios/$name.js" ]; then want="$want $name"; fi
+          fi
+          echo "scenarios=$want" >> "$GITHUB_OUTPUT"
+          echo "Running: $want"
+      - name: Start the test TV
+        if: steps.has.outputs.yes == 'true'
+        run: |
+          nohup node tools/devtv/server.js --port 8080 > devtv-server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8080/test/playlist.m3u > /dev/null && break; sleep 1; done
+          curl -sf http://localhost:8765/ping
+          cat devtv-server.log
+      - name: Run the scenarios
+        if: steps.has.outputs.yes == 'true'
+        env:
+          DEVTV_BROWSER: chrome        # the runner's Google Chrome (it plays H.264, as the test channels need)
+        run: node tools/devtv/smoke.js ${{ steps.which.outputs.scenarios }}
+      - name: Screenshots and logs
+        if: always() && steps.has.outputs.yes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: devtv-screenshots
+          path: |
+            tools/devtv/shots/
+            devtv-server.log
+          if-no-files-found: ignore
+          retention-days: 7
