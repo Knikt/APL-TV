@@ -24,3 +24,8 @@ android/app/src/main/res/drawable/banner.png
 *.apk
 *.jks
 *.keystore
+
+# PC test environment (tools/devtv): the movies it makes, the screenshots of its runs
+tools/devtv/media/
+tools/devtv/shots/
+__pycache__/

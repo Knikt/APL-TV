@@ -25,7 +25,8 @@ def read(path):
 # ---- scripts ----
 scripts = sorted(glob.glob(os.path.join(APP, "js", "*.js"))) + [os.path.join(APP, "service", "service.js"), os.path.join(ROOT, "alexa-skill", "lambda", "index.js")]
 scripts = [s for s in scripts if not s.endswith(".local.js")]
-for s in scripts:
+dev_scripts = sorted(glob.glob(os.path.join(ROOT, "tools", "devtv", "*.js")) + glob.glob(os.path.join(ROOT, "tools", "devtv", "scenarios", "*.js")))   # the PC test environment
+for s in scripts + dev_scripts:
     r = subprocess.run(["node", "--check", s], capture_output=True, text=True)
     if r.returncode != 0:
         errors.append("syntax: %s\n%s" % (os.path.relpath(s, ROOT), r.stderr.strip()))
