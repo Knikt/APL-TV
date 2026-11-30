@@ -150,7 +150,7 @@ jobs:
             const { owner, repo } = context.repo, issue_number = context.issue.number, pr = context.payload.pull_request;
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
             const mine = comments.find(c => c.body && c.body.startsWith(marker));
-            const line = "> 🔀 **Merged** into `" + pr.base.ref + "` by @" + pr.merged_by.login + " (`" + pr.merge_commit_sha.slice(0, 7) + "`). This is the final test report of the merge.";
+            const line = "> 🔀 **Merged** into `" + pr.base.ref + "` by `" + pr.merged_by.login + "` (`" + pr.merge_commit_sha.slice(0, 7) + "`). This is the final test report of the merge.";
             if (!mine) {
               await github.rest.issues.createComment({ owner, repo, issue_number, body: marker + "\n" + line + "\n\nNo PC test report was made for this pull request (no `tools/devtv` in it)." });
               return;
