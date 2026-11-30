@@ -13,7 +13,7 @@
     var PX_MIN = 10, ROW_H = 92, GRID_W = 1520, SPAN_MIN = Math.floor(GRID_W / PX_MIN);
     var root, top, gridBody, rowsEl, ruler, nowLine, catBtn;
     var chans = [], row = 0, focusTime = 0, t0 = 0, scrollY = 0, cells = {}, visible = false, zone = "grid", previewTimer = null, playingId = null;
-    var catId = null;
+    var catId = null, overlay = null;     // overlay: the guide was opened from the full-screen player (GUIDE key, ▶ in its list): Back returns there
 
     function build() {
         root = TV.$("v-guide");
@@ -149,8 +149,12 @@
         chans = D.channelsIn(catId);
         if (!chans.length && catId !== "all") { catId = "all"; chans = D.channelsIn("all"); }
         row = 0;
-        var last = TV.pref("lastChannel");
+        var last = overlay ? overlay.ch.id : TV.pref("lastChannel");
         for (var i = 0; i < chans.length; i++) if (chans[i].id === last) { row = i; break; }
+        if (overlay && chans[row] && chans[row].id !== last && catId !== "all") {      // the channel is not in the chosen category: the whole list
+            catId = "all"; chans = D.channelsIn("all"); row = 0;
+            for (var j = 0; j < chans.length; j++) if (chans[j].id === last) { row = j; break; }
+        }
         t0 = startOfWindow(Date.now());
         focusTime = Date.now();
         scrollY = 0;
@@ -169,13 +173,13 @@
             visible = true;
             document.body.classList.add("in-guide");
             load();
-            if (TV.pref("guideKeep")) {
+            if (!overlay && TV.pref("guideKeep")) {      // from the player, the channel already plays: nothing restarts
                 var last = D.channel(TV.pref("lastChannel"));
                 if (last && playingId !== last.id) { playingId = last.id; TV.live.playChannel(last, RECT); }
             }
         },
         hide: function () {
-            visible = false; clearTimeout(previewTimer);
+            visible = false; clearTimeout(previewTimer); overlay = null;
             document.body.classList.remove("in-guide");
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playingId = null; }
         },
@@ -219,10 +223,26 @@
             if (zone === "cat") { pickCategory(); return; }
             var ch = chans[row], c = focusedCell(), p = c && c._p;
             if (!ch) return;
+            overlay = null;
             if (!p || (p[0] <= Date.now() && p[1] > Date.now()) || p[4]) { playingId = ch.id; TV.live.play(ch, chans); return; }
             // over, and the provider keeps it: its replay (issue #10)
             if (p[1] <= Date.now() && TV.catchup && TV.catchup.can(ch, p[0])) { TV.catchup.play(ch, p); return; }
             TV.toast(p[1] <= Date.now() ? T("This programme is over") : T("Starts at {t}", { t: TV.hhmm(p[0]) }));
+        },
+        /* From the full-screen player: the guide opens on that channel, which goes on playing behind it */
+        openFrom: function (ch, ctx) {
+            var tab = TV.shell.current();
+            overlay = { ch: ch, ctx: ctx, tab: tab === "guide" ? "" : tab };
+            playingId = ch.id;
+            if (tab === "guide") { load(); zone = "grid"; markFocus(); } else TV.shell.go("guide", true);
+        },
+        /* Back: full screen again on the same channel, over the tab you came from */
+        backHandled: function () {
+            if (!overlay) return false;
+            var o = overlay; overlay = null;
+            TV.live.play(o.ch, o.ctx);
+            if (o.tab) TV.shell.go(o.tab, true);
+            return true;
         },
         canHold: function () { return zone === "grid" && !!chans[row]; },
         longOk: function () {
