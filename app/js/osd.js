@@ -806,12 +806,20 @@
     function indexIn(arr, c) { for (var i = 0; i < arr.length; i++) if (arr[i].id === c.id || (arr[i].variants && arr[i].variants.some(function (v) { return v.id === c.id; }))) return i; return -1; }
     function openList() {
         var cat = D.catOf(ctx[0] || ch);
-        list.firstChild.innerHTML = "<span>" + esc(ctx === D.favChannels() ? T("Favorites") : (cat.name || T("Channels"))) + "</span><small>" + ctx.length + "</small>";
+        list.firstChild.innerHTML = "<span>" + esc(ctx === D.favChannels() ? T("Favorites") : (cat.name || T("Channels"))) + "</span>" + (guideOn() ? "<em>▶ " + esc(T("TV Guide")) + "</em>" : "") + "<small>" + ctx.length + "</small>";
         root.classList.add("has-list");
         vlist.set(ctx, Math.max(0, indexIn(ctx, ch)));
         vlist.setActive(true);
         show(0);
         TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10));
+    }
+    /* The TV guide over the same picture: the channel goes on playing behind it, Back comes back here */
+    function guideOn() { return !(TV.SMALL && TV.pref("tvGuide") === false); }
+    function openGuide() {
+        if (!ch || !guideOn() || !TV.views.guide.openFrom) return;
+        TV.views.guide.openFrom(ch, ctx);     // first: the OSD is still open, so Live TV does not stop the picture as it goes
+        onClose = null;
+        finish();
     }
     function closeList() { root.classList.remove("has-list"); show(); }
 
@@ -1287,7 +1295,9 @@
     function liveKey(code) {
         var d = TV.digit(code), shown = root.classList.contains("is-shown");
         if (d >= 0) { number(d, function (n) { var c = TV.live.findNumber(n); if (c) zapTo(c); else TV.toast(T("No channel {n}", { n: n })); }); return; }
+        if (code === K.GUIDE) { openGuide(); return; }
         if (root.classList.contains("has-list")) {
+            if (code === K.RIGHT) { openGuide(); return; }
             if (code === K.UP) { vlist.move(-1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
             if (code === K.DOWN) { vlist.move(1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
             if (code === K.LEFT || TV.isBack(code)) { closeList(); return; }

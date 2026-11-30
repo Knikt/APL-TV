@@ -414,6 +414,7 @@ body.is-preview { cursor: default; }
     transition: opacity 220ms ease, transform 300ms var(--ease); pointer-events: none; }
 .osd.has-list .osd__list { opacity: 1; transform: none; }
 .osd__listhead { height: 56px; padding: 0 18px; font-size: 26px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+.osd__listhead em { font-size: 19px; font-style: normal; font-weight: 500; color: var(--faint); margin: 0 auto 0 18px; }
 .osd__listhead small { font-size: 21px; font-weight: 500; color: var(--faint); }
 .osd__listclip { position: absolute; left: 22px; right: 22px; top: 92px; bottom: 26px; overflow: hidden; }
 .osd.has-list .osd__bar { opacity: 0; }

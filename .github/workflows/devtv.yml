@@ -1,0 +1,159 @@
+name: PC test (devtv)
+
+# Runs APL TV in the PC test environment (tools/devtv: a Tizen-like world, the real helper service, a test playlist with
+# live channels and a TV guide), clicks through it with a script as a person at the remote would, and reports:
+#   - a comment on the pull request (one comment, updated at every push) with the checks and screenshots,
+#   - the same in the job's summary (Actions tab),
+#   - when the pull request is merged, that comment says so: it is the final report of the merge.
+# Screenshots are kept on the branch "devtv-reports" (pr-<number>/<commit>/), so they show in the comment: the repository must be public.
+#
+# Scenarios: "basics" always, plus the one named after the branch (feature/guide-from-fullscreen runs
+# tools/devtv/scenarios/guide-from-fullscreen.js).
+# It runs where tools/devtv is: in "develop" and in pull requests into it. A branch without tools/devtv does nothing.
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Scenarios to run, space separated (default: basics and the one named after the branch)"
+        required: false
+
+permissions:
+  contents: write          # the screenshots go to the branch devtv-reports
+  pull-requests: write     # the report is a comment on the pull request
+
+jobs:
+  devtv:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      SAME_REPO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there a test environment in this branch?
+        id: has
+        run: |
+          if [ -f tools/devtv/server.js ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; echo "No tools/devtv in this branch: nothing to run."; fi
+      - uses: actions/setup-node@v4
+        if: steps.has.outputs.yes == 'true'
+        with:
+          node-version: 20
+      - name: Tools (ffmpeg makes the live test channels)
+        if: steps.has.outputs.yes == 'true'
+        run: |
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          npm install --no-audit --no-fund --prefix tools/devtv
+      - name: Which scenarios
+        if: steps.has.outputs.yes == 'true'
+        id: which
+        run: |
+          want="${{ github.event.inputs.scenarios }}"
+          if [ -z "$want" ]; then
+            want="basics"
+            branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+            name="${branch##*/}"
+            if [ "$name" != "basics" ] && [ -f "tools/devtv/scenarios/$name.js" ]; then want="$want $name"; fi
+          fi
+          echo "scenarios=$want" >> "$GITHUB_OUTPUT"
+          echo "Running: $want"
+      - name: Start the test TV
+        if: steps.has.outputs.yes == 'true'
+        run: |
+          nohup node tools/devtv/server.js --port 8080 > devtv-server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8080/test/playlist.m3u > /dev/null && break; sleep 1; done
+          curl -sf http://localhost:8765/ping
+          cat devtv-server.log
+      - name: Run the scenarios
+        id: smoke
+        if: steps.has.outputs.yes == 'true'
+        continue-on-error: true            # the report is made and posted first; the job fails after it
+        env:
+          DEVTV_BROWSER: chrome            # the runner's Google Chrome (it plays H.264, as the test channels need)
+        run: node tools/devtv/smoke.js ${{ steps.which.outputs.scenarios }}
+      - name: Screenshots to the branch devtv-reports
+        id: shots
+        if: always() && steps.has.outputs.yes == 'true' && env.SAME_REPO == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          where="pr-${PR:-run-$GITHUB_RUN_ID}/${GITHUB_SHA:0:7}"
+          repo="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          dir="$(mktemp -d)"
+          if git ls-remote --exit-code --heads "$repo" devtv-reports > /dev/null 2>&1; then
+            git clone -q --depth 1 --branch devtv-reports "$repo" "$dir"
+          else
+            git -C "$dir" init -q && git -C "$dir" checkout -q --orphan devtv-reports && git -C "$dir" remote add origin "$repo"
+            echo "Screenshots of the PC test runs (tools/devtv), one folder per pull request and commit." > "$dir/README.md"
+          fi
+          mkdir -p "$dir/$where"
+          cp tools/devtv/shots/*.png "$dir/$where/" 2>/dev/null || true
+          git -C "$dir" add -A
+          git -C "$dir" -c user.name="devtv" -c user.email="devtv@users.noreply.github.com" commit -q -m "PC test screenshots: $where" || true
+          for i in 1 2 3; do git -C "$dir" push -q origin devtv-reports && break; git -C "$dir" pull -q --rebase origin devtv-reports || true; done
+          echo "images=https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/devtv-reports/${where}" >> "$GITHUB_OUTPUT"
+      - name: Report
+        id: report
+        if: always() && steps.has.outputs.yes == 'true'
+        run: |
+          branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          images="${{ steps.shots.outputs.images }}"
+          args=(--footer "Branch \`$branch\` · commit \`${GITHUB_SHA:0:7}\` · [run #${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})")
+          [ -n "$images" ] && args+=(--images "$images")
+          node tools/devtv/report.js "${args[@]}" > devtv-report.md
+          cat devtv-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the pull request
+        if: always() && steps.has.outputs.yes == 'true' && github.event_name == 'pull_request' && env.SAME_REPO == 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- devtv-report -->";
+            const body = marker + "\n" + fs.readFileSync("devtv-report.md", "utf8");
+            const { owner, repo } = context.repo, issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const mine = comments.find(c => c.body && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+      - name: Screenshots and logs
+        if: always() && steps.has.outputs.yes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: devtv-screenshots
+          path: |
+            tools/devtv/shots/
+            devtv-server.log
+            devtv-report.md
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Fail the job when a check failed
+        if: steps.smoke.outcome == 'failure'
+        run: |
+          echo "Some checks failed: see the report above." >&2
+          exit 1
+
+  merged:
+    # The pull request is merged: its report comment says so, and stays as the final report of that merge
+    if: github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = "<!-- devtv-report -->";
+            const { owner, repo } = context.repo, issue_number = context.issue.number, pr = context.payload.pull_request;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const mine = comments.find(c => c.body && c.body.startsWith(marker));
+            const line = "> 🔀 **Merged** into `" + pr.base.ref + "` by `" + pr.merged_by.login + "` (`" + pr.merge_commit_sha.slice(0, 7) + "`). This is the final test report of the merge.";
+            if (!mine) {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body: marker + "\n" + line + "\n\nNo PC test report was made for this pull request (no `tools/devtv` in it)." });
+              return;
+            }
+            const body = mine.body.replace(/^> 🔀 \*\*Merged\*\*.*\n\n?/m, "");
+            await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body: marker + "\n" + line + "\n\n" + body.slice(marker.length).replace(/^\n/, "") });
