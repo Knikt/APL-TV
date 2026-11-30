@@ -449,6 +449,10 @@
         // as Polish broadcasters write them (CANAL+ SPORT, Polsat Sport, TVP Sport); "koln" as the Bundesliga writes it
         "levski sofia": "lewski sofia|lewski", "slavia prague": "slavia praga", "sparta prague": "sparta praga", "dinamo zagreb": "dinamo zagrzeb",
         "shakhtar donetsk": "szachtar donieck|szachtar", "aek athens": "aek ateny", "fc cologne": "koln|fc koln|fc kolonia|kolonia", "werder bremen": "werder brema",
+        // as German broadcasters write them (Sky, DAZN, RTL, Sportschau)
+        "hamburg sv": "hamburger sv|hsv", "hamburger sv": "hsv", "borussia monchengladbach": "gladbach|monchengladbach|borussia m gladbach", "1 fc nuremberg": "nurnberg|fc nurnberg",
+        "nuremberg": "nurnberg|fc nurnberg", "fc st pauli": "st pauli|sankt pauli", "hertha berlin": "hertha bsc|hertha", "schalke 04": "schalke", "preussen munster": "munster|preussen munster",
+        "red bull salzburg": "salzburg|rb salzburg", "rapid vienna": "rapid wien", "austria vienna": "austria wien",
         "lech poznan": "lech"
     };
     // Rugby's national teams by their names
@@ -554,7 +558,7 @@
         return f;
     }
     // Not the match itself
-    var NOT_LIVE = / (resume|resumen|highlights|replay|rediffusion|rediff|differe|temps forts|best of|extended|debrief|apres match|post match|repeticion|sintesi|zusammenfassung|classic|classico del passato|skroty?|retransmisja|powtorka) /;
+    var NOT_LIVE = / (resume|resumen|highlights|replay|rediffusion|rediff|differe|temps forts|best of|extended|debrief|apres match|post match|repeticion|sintesi|zusammenfassung|classic|classico del passato|skroty?|retransmisja|powtorka|wiederholung) /;
     var SPORTY = / (foot|football|soccer|futbol|futebol|calcio|fussball|rugby|basket|basketball|nba|nfl|nhl|hockey|ligue|liga|league|premier|serie|bundesliga|champions|coupe|cup|copa|coppa|pokal|match|live|direct|en vivo|ao vivo|diretta|top 14|six nations|test match) /;
 
     /* Every alias, by its first word: a text only needs its own words looked up */
@@ -744,7 +748,10 @@
              ["BBC", "BBC ONE|BBC TWO|BBC THREE", "eng.fa rugby/180659"], ["Premier Sports", "PREMIER SPORTS*", "esp.1"]],
         ES: [["Movistar Plus+", "M+*|MOVISTAR*", TV_UCL + " esp.1 esp.copa_del_rey ger.1"], ["DAZN", "DAZN*", "esp.1 eng.1 ita.1"]],
         IT: [["Sky Sport", "SKY SPORT*", TV_UCL + " eng.1 ger.1 ita.1"], ["DAZN", "DAZN*", "ita.1 esp.1"]],
-        DE: [["DAZN", "DAZN*", TV_UCL + " esp.1 ita.1 fra.1"], ["Sky Sport", "SKY SPORT*", "ger.1 ger.2 eng.1"]],
+        // Germany: the rights for 2026-27 (kicker.de, fussballdaten.de, tv-angebote.de, November 2026). Sky has the Bundesliga's Friday
+        // and Saturday, DAZN its Sunday and the Konferenz (the guide says which); the Champions League is DAZN's (Amazon: Tuesday's top game)
+        DE: [["DAZN", "DAZN*", "uefa.champions uefa.super_cup esp.1 ita.1 fra.1"], ["Sky Sport", "SKY SPORT*", "ger.1 ger.2 ger.dfb_pokal eng.1"],
+             ["RTL", "RTL|RTL+|NITRO", "uefa.europa uefa.europa.conf"], ["Sat.1", "SAT.1", "ger.super_cup"]],
         US: [["NBC / Peacock", "NBC*|USA NETWORK|PEACOCK*", "eng.1"], ["CBS / Paramount+", "CBS*|PARAMOUNT*", TV_UCL + " ita.1"], ["ESPN", "ESPN*", "esp.1 ger.1"]],
         // Canada: the NHL's national networks (each game's own come from the NHL, see nhlWeek)
         CA: [["Sportsnet / TVA Sports", "SPORTSNET*|TVA SPORTS*", "hockey/nhl"]],
@@ -753,7 +760,8 @@
              ["Polsat Sport", "POLSAT SPORT*", "uefa.europa uefa.europa.conf ned.1 sco.1 ita.coppa_italia ksa.1 conmebol.libertadores conmebol.sudamericana volleyball/s365:5772 volleyball/s365:8093"],
              ["TVP", "TVP SPORT|TVP 1|TVP 2", "eng.fa eng.league_cup eng.2 eng.3 por.taca.portugal s365:157"]]
     };
-    var TV_NATIONAL = { FR: [["TF1", "TF1|M6", "france"], ["L'Équipe / beIN SPORTS", "L'EQUIPE|BEIN SPORTS*", ""]], PL: [["TVP", "TVP 1|TVP SPORT|TVP 2", "poland"]] };
+    var TV_NATIONAL = { FR: [["TF1", "TF1|M6", "france"], ["L'Équipe / beIN SPORTS", "L'EQUIPE|BEIN SPORTS*", ""]], PL: [["TVP", "TVP 1|TVP SPORT|TVP 2", "poland"]],
+                         DE: [["ARD / ZDF / RTL", "DAS ERSTE|ARD|ZDF|RTL", "germany"]] };
     var NATIONAL_LEAGUES = " uefa.nations fifa.worldq.uefa uefa.euroq fifa.friendly fifa.world uefa.euro ";
     function tvRights(m) {
         var cc = rights().cc, slug = m.lkey.indexOf("soccer/") === 0 ? m.lkey.slice(7) : m.lkey, list = TV_RIGHTS[cc === "MC" ? "FR" : cc] || [], i, r;
@@ -1808,8 +1816,11 @@
         ES: [["Movistar Plus+|Movistar Liga de Campeones|El Día Después por Movistar Plus", UCL + " ger.1 fra.1 esp.copa_del_rey"], ["LALIGA EA SPORTS|DAZN España", "esp.1 esp.2"],
              ["DAZN España", "eng.1 ita.1"], ["RTVE Deportes|Teledeporte|RTVE", NATIONAL + " esp.copa_del_rey"]],
         IT: [["Sky Sport|Prime Video Sport Italia|Sport Mediaset", UCL + " eng.1 ger.1"], ["DAZN Italia|Lega Serie A", "ita.1 ita.2 esp.1"], ["Rai Sport", NATIONAL + " ita.coppa_italia"]],
-        DE: [["DAZN Deutschland|Prime Video Sport Deutschland", UCL + " esp.1 ita.1 fra.1"], ["Sky Sport|Sky Sport Bundesliga|sportstudio|Sportschau|ZDFsport", "ger.1 ger.2 ger.dfb_pokal eng.1"],
-             ["Sportschau|sportstudio|RTL Sport", NATIONAL]],
+        // Germany: as the German results show them (November 2026): DAZN and Amazon the Champions League, Sky the Bundesliga's Friday and
+        // Saturday, DAZN its Sunday, RTL the Europa and Conference League, ARD and ZDF the highlights and the national team
+        DE: [["DAZN Deutschland|Prime Video Sport Deutschland", "uefa.champions uefa.super_cup esp.1 ita.1 fra.1 ger.1"],
+             ["Sky Sport|Sky Sport Bundesliga", "ger.1 ger.2 ger.dfb_pokal eng.1"], ["RTL|RTL Sport|NITRO", "uefa.europa uefa.europa.conf ger.dfb_pokal ger.1 " + NATIONAL],
+             ["Sportschau|sportstudio|ZDFsport|ARD|ZDF", "ger.1 ger.2 ger.dfb_pokal " + NATIONAL], ["Sat.1", "ger.super_cup"]],
         GB: [["Sky Sports Premier League|Sky Sports Football|Sky Sports", "eng.1 eng.2 eng.3 eng.league_cup sco.1 ger.1"], ["TNT Sports", UCL + " ita.1 rugby/267979"],
              ["BBC Sport|ITV Sport|Channel 4 Sport", "eng.fa " + NATIONAL + " rugby/180659"], ["Premier Sports", "esp.1"], ["EFL", "eng.2 eng.3"]],
         US: [["NBC Sports", "eng.1"], ["CBS Sports Golazo", UCL + " ita.1"], ["ESPN FC|ESPN", "esp.1 ger.1 eng.fa"], ["beIN SPORTS USA", "fra.1"], ["FOX Soccer|FOX Sports", NATIONAL],
@@ -1831,8 +1842,8 @@
                   "LNB", "Betclic ELITE", "EHF Champions League", "EHF", "Liqui Moly Starligue", "LNH", "CEV", "Champions Hockey League", "KHL", "IIHF"];
     /* Never a talk show (reactions, a debrief, the players' marks) nor the match live or in full; a word that says
        "summary" helps a little, YouTube's own order decides */
-    var SUMMARY = / (resume|resumen|resumo|highlights?|sintesi|melhores momentos|samenvatting|ozet|zusammenfassung|extended|temps forts|moments forts|skroty?) /;
-    var NOT_SUMMARY = / (live|en direct|direct|en vivo|ao vivo|predictions?|pronostics?|previews?|avant match|conferences?|interviews?|reactions?|reagit|reagissent|watchalong|debats?|debrief|debriefe|analyses?|analysis|replay|integrale|full match|match complet|notes|podcast|compo|composition|shorts|na zywo|kulisy|od kuchni|studio|konferencja|wywiady?|reakcje|zapowiedz) /;
+    var SUMMARY = / (resume|resumen|resumo|highlights?|sintesi|melhores momentos|samenvatting|ozet|zusammenfassung|alle tore|spielbericht|extended|temps forts|moments forts|skroty?) /;
+    var NOT_SUMMARY = / (live|en direct|direct|en vivo|ao vivo|predictions?|pronostics?|previews?|avant match|conferences?|interviews?|reactions?|reagit|reagissent|watchalong|debats?|debrief|debriefe|analyses?|analysis|replay|integrale|full match|match complet|notes|podcast|compo|composition|shorts|na zywo|kulisy|od kuchni|studio|konferencja|wywiady?|reakcje|zapowiedz|livestream|pressekonferenz|stimmen|vorschau|ganzes spiel|vollstandiges spiel|konferenz|talk|reaktion|reaktionen|aufstellung|spielanalyse|doppelpass) /;
     // The names you would type ("Inter Côme", not "Internazionale Côme")
     var QUERY_NAME = { "internazionale": "Inter", "paris saint germain": "PSG", "borussia monchengladbach": "Gladbach", "wolverhampton wanderers": "Wolves" };
     function minutes(len) { var p = String(len || "").split(":").map(Number); return p.length === 3 ? p[0] * 60 + p[1] : p.length === 2 ? p[0] + p[1] / 60 : 0; }
@@ -2521,7 +2532,7 @@
     var SUGGEST = ["uefa.champions", "uefa.europa", "uefa.europa.conf", "fifa.world", "uefa.euro", "uefa.nations", "fifa.worldq.uefa", "uefa.euroq", "fifa.friendly",
                    "eng.1", "esp.1", "ita.1", "ger.1", "nba", "nfl", "nhl", "180659", "164205", "17567", "289234"];
     var SUGGEST_LANG = { fr: ["fra.1", "fra.2", "fra.coupe_de_france", "270559", "271937", "fra.w.1", "s365:569", "s365:38", "s365:6182", "s365:542", "s365:5712"], en: ["eng.fa", "eng.league_cup", "267979", "sco.1", "eng.w.1"],
-        es: ["esp.copa_del_rey", "esp.w.1"], pt: ["por.1"], it: ["ita.coppa_italia"], de: ["ger.dfb_pokal"], nl: ["ned.1"], tr: ["tur.1"], ar: ["ksa.1", "caf.nations"], pl: ["s365:153", "s365:157", "s365:5772", "s365:392"] };
+        es: ["esp.copa_del_rey", "esp.w.1"], pt: ["por.1"], it: ["ita.coppa_italia"], de: ["ger.dfb_pokal", "ger.2"], nl: ["ned.1"], tr: ["tur.1"], ar: ["ksa.1", "caf.nations"], pl: ["s365:153", "s365:157", "s365:5772", "s365:392"] };
     function draftOf() {
         var f = chosen();
         if (f) return JSON.parse(JSON.stringify(f));

@@ -1081,7 +1081,7 @@ window.TV_LANG_DE = {
     "Turn the Screen Off": "Bildschirm ausschalten",
     "User Agent": "User-Agent",
     "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Der Name, mit dem sich APL TV beim Server deines Anbieters meldet, für Listen und Streams. Leer: automatisch (APL TV probiert gängige Player-Namen, wenn der Server den Namen ablehnt).",
-    "Hockey": "Hockey",
+    "Hockey": "Eishockey",
     "FA Cup": "FA Cup",
     "Carabao Cup": "Carabao Cup",
     "Community Shield": "Community Shield",
