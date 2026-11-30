@@ -36,7 +36,10 @@ const K = { OK: 13, BACK: 10009, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, GUIDE: 4
     // DEVTV_BROWSER=chrome: the installed Google Chrome (CI), which plays H.264; otherwise Playwright's own Chromium
     const browser = await chromium.launch(Object.assign({ args: ["--autoplay-policy=no-user-gesture-required"] }, process.env.DEVTV_BROWSER ? { channel: process.env.DEVTV_BROWSER } : {}));
     let failed = 0;
+    const report = { at: new Date().toISOString(), scenarios: [] };
     for (const name of run) {
+        const rec = { name: name, checks: [], shots: [], errors: [] };
+        report.scenarios.push(rec);
         console.log("\n== " + name);
         const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
         const errors = [];
@@ -44,9 +47,9 @@ const K = { OK: 13, BACK: 10009, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, GUIDE: 4
         page.on("console", function (m) { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
         const t = {
             page: page, K: K, sleep: sleep,
-            ok: function (cond, what) { console.log((cond ? "  ok   " : "  FAIL ") + what); if (!cond) failed++; },
+            ok: function (cond, what) { console.log((cond ? "  ok   " : "  FAIL ") + what); rec.checks.push({ ok: !!cond, text: what }); if (!cond) failed++; },
             key: async function (code, wait) { await page.evaluate(function (c) { DEVTV.press(c); }, code); await sleep(wait || 350); },
-            shot: function (n) { return page.screenshot({ path: path.join(SHOTS, name + "-" + n + ".png") }); },
+            shot: function (n) { rec.shots.push(name + "-" + n + ".png"); return page.screenshot({ path: path.join(SHOTS, name + "-" + n + ".png") }); },
             state: function () { return page.evaluate(function () { const v = document.getElementById("devtv-av"); return {
                 platform: TV.PLATFORM, tizen: TV.TIZEN, tab: TV.shell.current(), osd: TV.osd.isOpen(), list: !!document.querySelector("#osd.has-list"),
                 guide: document.body.classList.contains("in-guide"), av: webapis.avplay.getState(), channels: TV.data.channelsIn("all").length, playing: !!(v && !v.paused && v.currentTime > 0) }; }); },
@@ -66,6 +69,8 @@ const K = { OK: 13, BACK: 10009, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, GUIDE: 4
         await page.close();
     }
     await browser.close();
+    report.failed = failed;
+    fs.writeFileSync(path.join(SHOTS, "report.json"), JSON.stringify(report, null, 2));      // for tools/devtv/report.js (the report on GitHub)
     console.log(failed ? "\n" + failed + " check(s) failed. Screenshots: " + SHOTS : "\nall good. Screenshots: " + SHOTS);
     process.exit(failed ? 1 : 0);
 })().catch(function (e) { console.error(e); process.exit(2); });

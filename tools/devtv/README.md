@@ -51,6 +51,16 @@ node tools/devtv/smoke.js basics my-feature
 
 Keep `feature/devtv` out of branches you offer upstream: it is for you.
 
-## Automatic: GitHub Actions
+## Automatic: GitHub Actions, with a report in the pull request
 
-`.github/workflows/devtv.yml` runs on every push and pull request of a branch that contains `tools/devtv`: it starts the test TV on the runner (ffmpeg, the runner's Google Chrome) and runs `basics`, plus the scenario named after the branch (`feature/guide-from-fullscreen` runs `scenarios/guide-from-fullscreen.js`). Screenshots and the server log are kept as an artifact (7 days). From the Actions tab, "Run workflow" lets you choose the scenarios. A branch without `tools/devtv` does nothing.
+Branches: **`develop`** holds the test environment (this folder and `.github/workflows/devtv.yml`); the feature branches do not, so they stay clean and can go upstream as they are. Open the pull request of a feature branch **into `develop`** in your own fork.
+
+For every push to such a pull request the workflow starts the test TV on the runner (ffmpeg, the runner's Google Chrome) and runs `basics` plus the scenario named after the branch (`feature/guide-from-fullscreen` runs `scenarios/guide-from-fullscreen.js`). Then:
+
+- **one comment on the pull request** (updated at every push): every check with ✅/❌ and the screenshots;
+- the same report in the run's summary (Actions tab);
+- the screenshots are kept on the branch `devtv-reports` (`pr-<number>/<commit>/`): they show in the comment because the repository is public;
+- **when the pull request is merged**, the comment gets a line "Merged into develop by …": it stays as the final report of the merge;
+- a failed check fails the run (and the pull request's check), after the report is posted.
+
+"Run workflow" in the Actions tab lets you choose scenarios by hand. A branch without `tools/devtv` does nothing. To try the report without GitHub: `node tools/devtv/report.js` after a `smoke.js` run.
