@@ -271,6 +271,15 @@
         if (k) { names[k] = 1; (byName[k] = byName[k] || []).push(c); }
         if (c.epg) { var ik = "#id:" + String(c.epg).toLowerCase(); names[ik] = 1; (byName[ik] = byName[ik] || []).push(c); }
     }
+    /* A guide's channel logos (<icon src>, from the helper's /epg/match): given to the channels that have none of their own
+       (the provider's logo always wins). A helper from before answers no icons. */
+    function giveLogos(j, byName) {
+        var n = 0, icons = (j && j.icons) || {};
+        Object.keys(icons).forEach(function (k) {
+            (byName[k] || []).forEach(function (c) { if (!c.logo && icons[k]) { c.logo = icons[k]; c.glogo = 1; n++; } });
+        });
+        return n;
+    }
     var extraBusy = false;
     /* While a video plays, 10 s between two public guides: each one is a big list to read for the TV, and back to back
        on top of the video they were in most of the Samsung crash reports */
@@ -312,6 +321,8 @@
                         if (g !== gen) return;
                         Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { extra[c.id] = l; n++; }); });
                         found += n;
+                        var lg = giveLogos(j, byName);
+                        if (lg) TV.log("extra guide " + code.toUpperCase() + ": " + lg + " logos");
                         TV.log("extra guide " + code.toUpperCase() + " (" + url.split("/")[2] + "): " + n + " of " + still.length + " channels");
                         if (n) fire();
                     }, function (e) { TV.log("extra guide " + code + " " + url.split("/")[2] + ": " + e.message); });
@@ -330,15 +341,16 @@
         return urls.reduce(function (p, url) {
             return p.then(function () {
                 if (g !== gen) return;
-                var still = cat.live.chans.filter(function (c) { return !next[c.id] && (first || !has(c)) && !TV.data.catOf(c).adult; });
+                var still = cat.live.chans.filter(function (c) { return (!next[c.id] || !c.logo) && (first || !has(c) || !c.logo) && !TV.data.catOf(c).adult; });   // a channel without a logo is asked too, for its logo
                 if (!still.length) return;
                 var names = {}, byName = {};
                 still.forEach(function (c) { asked(c, names, byName); });
                 return TV.helper.epgMatch(url, Object.keys(names), from, to).then(function (j) {
                     if (g !== gen) return;
                     var n = 0;
-                    Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { next[c.id] = l; n++; }); });
-                    TV.log("your guide " + url.split("/")[2] + ": " + n + " of " + still.length + " channels");
+                    Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { if (!next[c.id]) { next[c.id] = l; n++; } }); });
+                    var lg = giveLogos(j, byName);
+                    TV.log("your guide " + url.split("/")[2] + ": " + n + " of " + still.length + " channels" + (lg ? ", " + lg + " logos" : ""));
                 }, function (e) { TV.log("your guide " + url.split("/")[2] + ": " + e.message); });
             });
         }, Promise.resolve()).then(function () { if (g === gen) { mine = next; fire(); } });

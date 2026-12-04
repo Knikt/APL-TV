@@ -602,7 +602,7 @@ function compact(s) {
 }
 /* A public guide read as it arrives: only the channels whose names the app asked for are kept */
 function matchXmltv(target, names, from, to, cb) {
-    var want = {}, idTo = {}, out = {}, count = 0;
+    var want = {}, idTo = {}, out = {}, icons = {}, count = 0;
     names.forEach(function (n) { want[n] = 1; });
     log("epg match: " + redact(target) + " for " + names.length + " names");
     getGuide(target, 180000, function (err, res) {
@@ -620,11 +620,14 @@ function matchXmltv(target, names, from, to, cb) {
                     if (!id) continue;
                     // a channel asked by its guide id ("#id:" + its tvg-id, js/epg.js): U.and.GOLD.HD.uk found as it is (#32)
                     var byId = "#id:" + id.toLowerCase();
-                    if (want[byId]) { (idTo[id] = idTo[id] || []).push(byId); delete want[byId]; }
+                    // the channel's logo (<icon src>), kept for each name it answers to: the app shows it for a channel with none of its own
+                    var ic = decodeXml((m[3].match(/<icon[^>]*\ssrc="([^"]*)"/) || [])[1]);
+                    if (!/^https?:\/\//i.test(ic)) ic = "";
+                    if (want[byId]) { (idTo[id] = idTo[id] || []).push(byId); if (ic) icons[byId] = ic; delete want[byId]; }
                     var dn, dre = /<display-name[^>]*>([\s\S]*?)<\/display-name>/g;
                     while ((dn = dre.exec(m[3]))) {
                         var c = compact(decodeXml(dn[1]));
-                        if (c && want[c]) { (idTo[id] = idTo[id] || []).push(c); delete want[c]; }
+                        if (c && want[c]) { (idTo[id] = idTo[id] || []).push(c); if (ic) icons[c] = ic; delete want[c]; }
                     }
                     continue;
                 }
@@ -642,8 +645,8 @@ function matchXmltv(target, names, from, to, cb) {
         res.body.on("end", function () {
             if (done) return; done = true;
             Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return a[0] - b[0]; }); });
-            log("epg match: " + Object.keys(out).length + " channels, " + count + " programmes");
-            cb(null, out);
+            log("epg match: " + Object.keys(out).length + " channels, " + count + " programmes, " + Object.keys(icons).length + " logos");
+            cb(null, out, icons);
         });
         res.body.on("error", function (e) { if (!done) { done = true; cb(e); } });
     });
@@ -1472,9 +1475,9 @@ function handler(req, res) {
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(b.url || "") || !b.names) { send(res, 400, { error: "bad request" }); return; }
             learnUa(b);
-            matchXmltv(b.url, b.names, b.from || Date.now() - 4 * 3600 * 1000, b.to || Date.now() + 26 * 3600 * 1000, function (err, out) {
+            matchXmltv(b.url, b.names, b.from || Date.now() - 4 * 3600 * 1000, b.to || Date.now() + 26 * 3600 * 1000, function (err, out, icons) {
                 if (err) { send(res, 502, { error: err.message }); return; }
-                send(res, 200, { chans: out });
+                send(res, 200, { chans: out, icons: icons || {} });
             });
         });
         return;
