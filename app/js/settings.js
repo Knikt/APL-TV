@@ -264,8 +264,18 @@
         return { title: T("Hidden Themes"), icon: "eyeOff", desc: T("Themes you hide disappear from APL TV."), rows: rows, rebuild: themesPage };
     }
     /* Your own XMLTV guides (#26): an address typed with the remote; OK on one removes it */
+    /* An address as typed: "https://" typed twice or not at all (the field showed nothing while typing) */
+    function guideUrl(t) {
+        t = String(t || "").replace(/\s+/g, "");
+        t = t.replace(/^(?:https?:\/*)+(https?:\/\/)/i, "$1");
+        if (t && !/^https?:\/\//i.test(t)) t = "https://" + t.replace(/^\/+/, "");
+        return t;
+    }
     function guidesPage() {
         var list = TV.pref("myGuides") || [];
+        // guides added before the fix with "https://https://..." are put right
+        var fixed = list.map(guideUrl).filter(function (u, i, a) { return u && a.indexOf(u) === i; });
+        if (fixed.join("\n") !== list.join("\n")) { list = fixed; TV.setPref("myGuides", list); TV.epg.loadAll(true); }
         var rows = list.map(function (u) {
             return { label: u.split("/")[2] || u, desc: u, run: function () {
                 TV.alert({ title: T("Remove this guide?"), message: u, buttons: [{ label: T("Cancel") }, { label: T("Remove"), run: function () {
@@ -276,8 +286,9 @@
             } };
         });
         rows.push({ label: T("Add a Guide"), acc: "chevron", icon: "plus", desc: T("The address of an XMLTV guide, .xml or .xml.gz, for example from epgshare01.online."), run: function () {
-            TV.editText({ value: "https://", url: true, onDone: function (t) {
-                t = String(t || "").trim();
+            // shown in a box while typing (the hidden field alone showed nothing), empty: "https://" is added if missing
+            TV.prompt({ title: T("Add a Guide"), placeholder: "https://…", url: true, onDone: function (t) {
+                t = guideUrl(t);
                 if (!/^https?:\/\/\S+\.\S+/i.test(t)) { TV.toast(T("The address must start with http:// or https://")); return; }
                 var l = (TV.pref("myGuides") || []).slice();
                 if (l.indexOf(t) < 0) l.push(t);
