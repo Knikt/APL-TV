@@ -500,6 +500,8 @@
         // MULTI is French and English on the French sites: a weak hint for French only
         es: { strong: /\b(castellano|espa[nñ]ol|spanish|esp)\b|🇪🇸/i, weak: /\blatino\b|🇲🇽/i },
         pl: { strong: /\b(polish|polski|lektor|dubbing ?pl|pl)\b|🇵🇱/i, weak: /napisy/i },
+        // DL = dual language: German and the original sound, on the German release sites
+        de: { strong: /\b(german|deutsch|ger)\b|🇩🇪/i, weak: /\b(dl|dual|multi)\b/i },
         en: { strong: /\b(english|eng)\b|🇬🇧|🇺🇸/i, weak: /\bmulti\b/i }
     };
     function textOf(x) { var s = x.s; return [s.name, s.title, s.description, (s.behaviorHints || {}).filename].filter(Boolean).join(" \n "); }
@@ -518,7 +520,7 @@
     function languagesOf(t) {
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
-         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
+         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i], ["DE", /\b(german|deutsch)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
         flags(t).forEach(function (c) { if (out.indexOf(c) < 0 && !(fr && c === "FR")) out.push(c); });
