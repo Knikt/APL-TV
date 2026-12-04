@@ -1310,7 +1310,7 @@
         var ph = photoNow(m);
         var pill = "<span class='sh__pill" + (isLive(m) ? " is-live" : "") + "'>" + esc(isLive(m) || st.done ? st.text : TV.hhmm(m.start)) + "</span>";
         var line = function (t) {
-            return "<div class='sh__team'><i style='background-image:" + esc(crestBg(crest(t, m.sport), 120)) + "'></i><span>" + esc(shown(t, false)) + "</span>" +
+            return "<div class='sh__team'><i style='background-image:" + esc(crestBg(crest(t, m.sport), 120)) + "'></i><span>" + esc(shown(t, true)) + "</span>" +
                    (score ? "<b class='" + result(t, m, st) + "'>" + esc(t.score || "0") + "</b>" : "") + "</div>";
         };
         // "Today at 21:00 · Mohamed V Stadium", "In 3 days · Saturday 21 November · San Siro"
