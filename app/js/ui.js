@@ -739,7 +739,7 @@
         box.appendChild(el("p", "alert__msg", esc(T("Type it with the keyboard, then OK."))));
         root.appendChild(box);
         root.classList.add("is-open");
-        TV.editText({ value: o.value || "", onInput: show,
+        TV.editText({ value: o.value || "", url: o.url, onInput: show,
             onDone: function (v) { root.classList.remove("is-open"); v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); },
             onCancel: function () { root.classList.remove("is-open"); } });
     };
