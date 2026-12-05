@@ -59,7 +59,7 @@
         if (i < 0) return;
         tabIndex = i;
         if (current !== id) {
-            if (current && viewOf(current)) viewOf(current).hide();
+            if (current && viewOf(current)) viewOf(current).hide(id);     // the next tab: Live TV and the Guide hand their channel over
             document.querySelectorAll(".view").forEach(function (v) { v.classList.remove("is-on"); });
             TV.$("v-" + id).classList.add("is-on");
             current = id;
