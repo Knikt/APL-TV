@@ -15,7 +15,7 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var FULL = [0, 0, 1920, 1080];
     var root, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
-    var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
+    var zone = "cards", playing = null, playOpts = null, visible = false, built = false, previewTimer = null, chipTimer = null;
 
     function build() {
         root = TV.$("v-live");
@@ -231,7 +231,7 @@
             if (later) setTimeout(go, 0); else go();
             return true;
         }
-        TV.player.play(addr, {
+        TV.player.play(addr, playOpts = {
             live: true, rect: rect || FULL, uhd: ch.q === "4K",
             onBuffering: function (b) { if (TV.osd.isOpen()) TV.osd.buffering(b); else wait.classList.toggle("is-hidden", !b); },
             onPlaying: function () { wait.classList.add("is-hidden"); if (TV.osd.isOpen()) TV.osd.buffering(false); },
@@ -427,10 +427,12 @@
             loadCategory(TV.pref("lastChannel"));
             this.blur();
         },
-        hide: function () {
+        hide: function (next) {
             visible = false;
             clearTimeout(previewTimer);
             document.body.classList.remove("in-live");
+            // To the TV Guide: the channel goes on behind it, without stopping (js/guide.js takes it over)
+            if (next === "guide" && current()) return;
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playing = null; }
         },
         enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current()); },
@@ -633,5 +635,7 @@
         TV.toast(T("Picture frozen: switching to {quality}", { quality: next.q || T("Standard") }));
         playChannel(next, rect);
     };
-    TV.live = { play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
+    /* The channel the player is on right now, opened here (not a replay, a movie or another stream since) */
+    function current() { var c = TV.player.current(); return playing && c && c.opts === playOpts ? playing : null; }
+    TV.live = { current: current, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
 })(window);

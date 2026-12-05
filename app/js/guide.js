@@ -170,15 +170,21 @@
             if (!root) build();
             visible = true;
             document.body.classList.add("in-guide");
+            // From Live TV: the channel playing there goes on behind the grid, without starting again
+            var on = TV.live.current();
+            playingId = on ? on.id : null;
             load();
-            if (TV.pref("guideKeep")) {
+            if (on) TV.player.setRect(RECT);
+            else if (TV.pref("guideKeep")) {
                 var last = D.channel(TV.pref("lastChannel"));
-                if (last && playingId !== last.id) { playingId = last.id; TV.live.playChannel(last, RECT); }
+                if (last) { playingId = last.id; TV.live.playChannel(last, RECT); }
             }
         },
-        hide: function () {
+        hide: function (next) {
             visible = false; clearTimeout(previewTimer);
             document.body.classList.remove("in-guide");
+            // To Live TV: the channel goes on there (js/live.js finds it playing and keeps it)
+            if (next === "live" && TV.live.current()) return;
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playingId = null; }
         },
         enter: function () { zone = "grid"; markFocus(); schedulePreview(); },
