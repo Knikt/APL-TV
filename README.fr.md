@@ -81,7 +81,7 @@ La même app sur chaque TV : même look, mêmes fonctions, mêmes mises à jour.
 - **Films classiques et plateformes.** Films classiques (tous les films de ta playlist jusqu'à 1975), Les années 70, 80 et 90, Séries classiques, et des rangées Netflix, Apple TV, Prime Video, Disney+, HBO Max, Paramount+ et Canal+, selon ce que chaque service a dans ton pays. Réglages › Affichage › Onglet Sports masque Sports.
 - **Envoyer un rapport et rapports de plantage.** Réglages › À propos › Envoyer un rapport, et un rapport proposé après un arrêt inattendu : les dernières lignes du journal d'APL TV, le modèle de la TV et la version de l'app, jamais de mot de passe ni d'adresse de fournisseur.
 - **Mises à jour automatiques.** APL TV regarde ce dépôt toutes les 6 heures et se met à jour tout seul (code, style, textes), puis redémarre quand rien n'est en lecture. Tes playlists et tes réglages restent. Chaque TV ne prend que les mises à jour prêtes pour elle ; quand sa partie installée change, elle demande une fois une nouvelle installation. Réglages › Mises à jour.
-- En français, en anglais, en espagnol, en polonais et en italien (suit la langue de la TV).
+- En français, en anglais, en espagnol, en polonais, en italien et en allemand (suit la langue de la TV).
 
 ## Captures d'écran
 
