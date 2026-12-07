@@ -21,6 +21,7 @@ Created by **Knikt** (Gero Corp.), the maker of [APL Launcher](https://github.co
 
 ## What's new
 
+- **Search from every tab.** A magnifier left of the filters in Movies, Series, Live TV and the Guide, and the remote's search key, open the quick search of that tab: a one-row keyboard (a to z), its results only. The system keyboard no longer pops up; hold OK on the field for it. Optional Search Suggestions (Settings): the cursor jumps to the letter most titles continue with. Big catalogs search faster and refresh without being read again when the provider changed nothing.
 - **Stalker portals, big ones too.** The portal's address and a MAC address: the channels and the newest titles of every category in seconds, the rest in the background, kept even if you close APL TV. Series a portal files among its movies show in Series with all their seasons and episodes. Movies from servers that only let a MAG box in play through APL TV's helper, on Samsung and LG.
 - **Stremio in the Versions.** Link your Stremio account with a code: the streams of your addons show in each movie's and episode's Versions, next to your playlist's. On Samsung, torrents play through the Stremio app's own engine.
 - **Public domain movies.** 2,700 movies, shorts and cartoons free of rights, from the Internet Archive and Wikimedia Commons, in Movies.
@@ -196,6 +197,39 @@ Layout: `app/` is the app itself, the same on every TV (ES5 web app); `app/js/co
 ## Add your playlist
 
 APL TV › Settings › Playlists › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi as the TV), type or paste your M3U link, your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. For Plex, choose **Your Media Server** › Plex: a code appears on the TV, type it on plex.tv/link. Several playlists can be added. An M3U link that is really an Xtream one (`get.php?username=…`) is read as Xtream, with covers, plots and the TV guide.
+
+## Quick search and remote keys
+
+One key does the right search where you are: the **search key** (the yellow key of the remote, on Android also its search key) and the magnifier left of the filters (Movies, Series, Live TV, Guide).
+
+| Where you are | The search key opens |
+| --- | --- |
+| Movies, Series, Live TV, Guide | the quick search of that tab: the same one-row keyboard, its row only (Movies, Series or Channels) |
+| Home, Sports, Settings, any other tab | the main search, in its own tab (channels, movies, series) |
+| the Search tab | the TV's own keyboard (what OK held on the field does) |
+
+Back returns to where you were.
+
+| | |
+|---|---|
+| ![The magnifier](docs/images/search-lens-movies.jpg) **The magnifier**, first in the row of filters. | ![Quick search in Movies](docs/images/search-quick-movies.jpg) **The quick search of Movies:** one row of letters, Movies only. |
+| ![The main search](docs/images/search-key-home.jpg) **From Home** the search key opens the main search. | ![Live TV](docs/images/search-lens-live.jpg) **Live TV** and the **Guide** (below) have the magnifier too. |
+
+![The Guide](docs/images/search-lens-guide.jpg)
+
+Every such function has a name, so any key can run any of them:
+
+- Opened from outside, as the app control data (Samsung), launch parameter (LG) or Intent extra (Android) `action=<name>`, like `search=`, `tab=` or `channel=`.
+- In the page: `TV.action("<name>")`, the names in `TV.actions()`, and `TV.mapKey(<key code>, "<name>")` for a key of your own (`""` gives a key back, `null` the default again; OK, Back and the arrows cannot be remapped).
+
+| Name | Does |
+| --- | --- |
+| `search` | the search of the table above |
+| `last-channel` | plays the last channel |
+| `home` | the Home tab |
+| `tab:<id>` | a tab: `tab:live`, `tab:guide`, `tab:sports`, `tab:movies`, `tab:series`, `tab:search`, `tab:settings` |
+
+**Vetro** (Samsung): its Remapper turns a button into a key APL TV understands (a rule's actions are: open an app, press a key, screen off, nothing, MQTT), so make the button you want press a colour key, and `TV.mapKey` gives that key the function. A Remapper rule cannot start an app with data (it runs `app_launcher -s <app>` only), so `action=` is for tools that can: Vetro's `POST /exec` with `{"cmd": "..."}` runs a command on the TV, which could carry the data with `app_launcher`'s `__APP_SVC_OP_TYPE__ <operation> <key> <value>` arguments (not tried here).
 
 ## From the maker of APL Launcher
 
