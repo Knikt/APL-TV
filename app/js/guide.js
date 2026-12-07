@@ -11,7 +11,7 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var RECT = [0, 0, 1920, 1080];            // the channel plays full screen behind the grid
     var PX_MIN = 10, ROW_H = 92, GRID_W = 1520, SPAN_MIN = Math.floor(GRID_W / PX_MIN);
-    var root, top, gridBody, rowsEl, ruler, nowLine, catBtn;
+    var root, top, gridBody, rowsEl, ruler, nowLine, catBtn, lensEl, lens = false;
     var chans = [], row = 0, focusTime = 0, t0 = 0, scrollY = 0, cells = {}, visible = false, zone = "grid", previewTimer = null, playingId = null;
     var catId = null;
 
@@ -112,7 +112,8 @@
     }
     function markFocus() {
         Object.keys(cells).forEach(function (k) { cells[k].forEach(function (c) { c.classList.remove("is-focused"); }); });
-        if (catBtn) catBtn.classList.toggle("is-focused", zone === "cat" && TV.shell.focusOn() === "view");
+        if (catBtn) catBtn.classList.toggle("is-focused", zone === "cat" && !lens && TV.shell.focusOn() === "view");
+        if (lensEl) lensEl.classList.toggle("is-focused", zone === "cat" && lens && TV.shell.focusOn() === "view");
         var c = focusedCell();
         if (c && zone === "grid" && TV.shell.focusOn() === "view") c.classList.add("is-focused");
         describe(c ? c._p : null, chans[row]);
@@ -121,7 +122,10 @@
         var cat = catId === "fav" ? { name: T("Favorites") } : catId === "all" ? { name: T("All Channels") } : String(catId).indexOf("grp:") === 0 ? (D.chanGroupOf(catId) || {}) : D.catOf({ cat: catId });
         top.innerHTML = "";
         var cr = el("div", "guide__cat");
-        catBtn = el("div", "chip" + (zone === "cat" && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("list", 24) + "&nbsp;&nbsp;" + esc(cat.name || T("Channels")));
+        // the magnifier, left of the category: opens the quick search (the one of the Search tab) from here
+        lensEl = el("div", "chip chip--lens" + (zone === "cat" && lens && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("search", 24));
+        cr.appendChild(lensEl);
+        catBtn = el("div", "chip" + (zone === "cat" && !lens && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("list", 24) + "&nbsp;&nbsp;" + esc(cat.name || T("Channels")));
         cr.appendChild(catBtn);
         top.appendChild(cr);
         if (!ch) return;
@@ -181,18 +185,22 @@
             document.body.classList.remove("in-guide");
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playingId = null; }
         },
-        enter: function () { zone = "grid"; markFocus(); schedulePreview(); },
+        enter: function () { zone = "grid"; lens = false; markFocus(); schedulePreview(); },
         blur: function () { markFocus(); },
         key: function (code) {
             var K = TV.KEY;
             if (zone === "cat") {
-                if (code === K.DOWN) { zone = "grid"; TV.sound.tick(); markFocus(); return true; }
+                if (code === K.LEFT || code === K.RIGHT) {
+                    if ((code === K.LEFT) === lens) { TV.sound.edge(); return true; }          // left of the magnifier, right of the category: nothing
+                    lens = code === K.LEFT; TV.sound.tick(); markFocus(); return true;
+                }
+                if (code === K.DOWN) { zone = "grid"; lens = false; TV.sound.tick(); markFocus(); return true; }
                 if (code === K.UP) return false;
                 TV.sound.edge(); return true;
             }
             switch (code) {
                 case K.UP:
-                    if (row === 0) { zone = "cat"; TV.sound.tick(); markFocus(); return true; }
+                    if (row === 0) { zone = "cat"; lens = false; TV.sound.tick(); markFocus(); return true; }
                     row--; TV.sound.tick(); drawRows(); schedulePreview(); return true;
                 case K.DOWN: case K.CH_DOWN:
                     if (row >= chans.length - 1) { TV.sound.edge(); return true; }
@@ -220,7 +228,7 @@
             return false;
         },
         ok: function () {
-            if (zone === "cat") { pickCategory(); return; }
+            if (zone === "cat") { if (lens) TV.action("search"); else pickCategory(); return; }
             var ch = chans[row], c = focusedCell(), p = c && c._p;
             if (!ch) return;
             if (!p || (p[0] <= Date.now() && p[1] > Date.now()) || p[4]) { playingId = ch.id; TV.live.play(ch, chans); return; }

@@ -54,9 +54,11 @@
     }
     function viewOf(id) { return TV.views[id]; }
 
+    var searchFrom = null;          // the tab the quick search was opened from (the magnifier, the remote's key): Back goes there
     function go(id, enter) {
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
         if (i < 0) return;
+        if (id !== "search") searchFrom = null;
         tabIndex = i;
         if (current !== id) {
             if (current && viewOf(current)) viewOf(current).hide();
@@ -104,6 +106,7 @@
             var v = viewOf(current);
             if (TV.isBack(code)) {
                 if (v.backHandled && v.backHandled()) return;
+                if (current === "search" && searchFrom && TABS.some(function (t) { return t.id === searchFrom; })) { var back = searchFrom; go(back, true); return; }
                 toTabs();
                 return;
             }
@@ -137,6 +140,55 @@
         tabIndex = Math.max(0, ids.indexOf(was));
         paintTabs();
     }
+
+    /* The quick search from any tab (the magnifier left of the filters, the yellow key of the remote): the Search tab with
+       its one-row keyboard ready; Back returns to where you were. Only from a tab's own screen, never over a menu or a video. */
+    var AREA = { movies: "movies", series: "series", live: "live", guide: "live" };      // the tabs whose quick search is theirs alone
+    TV.openSearch = function () {
+        if (TV.topNav() !== screen || !current || current === "search" || !TABS.some(function (t) { return t.id === "search"; })) return false;
+        var from = current;
+        if (TV.search && TV.search.scoped) TV.search.scoped(AREA[from] || "");
+        TV.sound.select();
+        go("search", true);
+        searchFrom = from;
+        return true;
+    };
+    /* Functions by name, for the remote's keys and for anything outside APL TV (Vetro, APL Launcher, a script): the name
+       comes as the app control / launch parameter action=<name> (see readRequest), or TV.action("<name>") in the page.
+       Keys: the table below, with your own on top (TV.mapKey, kept): any key of the remote can run any function. */
+    var ACTIONS = {
+        // the search key: in Movies, Series, Live TV or the Guide the quick search of that tab; on any other tab the main search
+        // (its own tab); inside the Search tab the TV's own keyboard
+        "search": function () { return current === "search" ? !!(TV.search && TV.search.keyboard()) : TV.openSearch(); },
+        "last-channel": function () { var ch = D.channel(TV.pref("lastChannel")); if (!ch) return false; TV.live.play(ch); return true; },
+        "home": function () { go("home", true); return true; }
+    };
+    var KEYS_DEFAULT = { 405: "search", 170: "search" };                                    // the yellow key, the search key
+    var KEYS_FIXED = { 13: 1, 27: 1, 8: 1, 37: 1, 38: 1, 39: 1, 40: 1, 10009: 1, 461: 1 };  // OK, Back, the arrows: never remapped
+    TV.actions = function () { return Object.keys(ACTIONS).concat(TABS.map(function (t) { return "tab:" + t.id; })); };
+    TV.action = function (name) {
+        name = String(name || "").toLowerCase().replace(/^\s+|\s+$/g, "");
+        var m = /^tab:(.+)$/.exec(name);
+        if (m) { if (!TABS.some(function (t) { return t.id === m[1]; })) return false; go(m[1], true); return true; }
+        var fn = ACTIONS[name];
+        if (!fn) { TV.log("action: unknown " + name); return false; }
+        TV.log("action: " + name);
+        return !!fn();
+    };
+    /* Your own key: TV.mapKey(405, "tab:movies"); "" gives the key back (the default is off too), null the default again */
+    TV.mapKey = function (code, name) {
+        code = parseInt(code, 10);
+        if (!code || KEYS_FIXED[code]) return false;
+        var map = TV.pref("keymap") || {};
+        if (name === null || name === undefined) delete map[code]; else map[code] = String(name);
+        TV.setPref("keymap", map);
+        return true;
+    };
+    TV.keyMap = function () { var o = {}, k, mine = TV.pref("keymap") || {}; for (k in KEYS_DEFAULT) o[k] = KEYS_DEFAULT[k]; for (k in mine) o[k] = mine[k]; return o; };
+    TV.addHotkey(function (code) {
+        var name = TV.keyMap()[code];
+        return !!name && !KEYS_FIXED[code] && TV.topNav() === screen && TV.action(name);          // not over a menu or a video
+    });
 
     TV.shell = {
         screen: screen, go: go, toTabs: toTabs, toView: toView,
@@ -189,6 +241,8 @@
                 return true;
             }
             if (m.tab && TV.views[m.tab]) { go(m.tab, true); return true; }
+            // a function by name (see TV.actions): action=search, action=tab:movies… (Vetro, a script: any key of the remote can run it)
+            if (m.action && TV.action(m.action)) return true;
             // a page of Settings to add a source (APL Launcher, a test): settings=phone|media|plex|jellyfin|stremio
             if (m.settings && TV.setup && /^(phone|media|plex|jellyfin|stremio)$/.test(m.settings)) { TV.setup.media(m.settings); return true; }
             // A search asked from outside (voice, APL Launcher): search=<words>

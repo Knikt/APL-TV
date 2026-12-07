@@ -224,6 +224,7 @@ window.TV_LANG_PL = {
 
     /* Loading playlists */
     "My playlist": "Moja playlista",
+    "{host} cannot be reached. Check the address and your network.": "Nie można połączyć się z {host}. Sprawdź adres i sieć.",
     "The server refused this username or password.": "Serwer odrzucił tę nazwę użytkownika lub hasło.",
     "This subscription is {status} (end: {date}).": "Stan subskrypcji: {status} (koniec: {date}).",
     "This subscription is {status}.": "Stan subskrypcji: {status}.",
@@ -584,6 +585,8 @@ window.TV_LANG_PL = {
     "Interface Sounds": "Dźwięki interfejsu",
     "The sounds of APL Launcher when you move and press OK.": "Dźwięki APL Launcher podczas poruszania się i naciskania OK.",
     "Animations": "Animacje",
+    "Search Suggestions": "Podpowiedzi wyszukiwania",
+    "In Search, after each letter the cursor moves to the letter most titles continue with (any language). Off: it stays on the letter you typed.": "W wyszukiwaniu po każdej literze kursor przechodzi na literę, którą kontynuuje najwięcej tytułów (w dowolnym języku). Wyłączone: zostaje na wpisanej literze.",
     "Off: everything appears at once.": "Wyłączone: wszystko pojawia się od razu.",
     "Time Format": "Format godziny",
     "Language": "Język",

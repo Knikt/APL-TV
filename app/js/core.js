@@ -122,7 +122,7 @@
     };
     TV.drop = function (key) { delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
 
-    var DEFAULTS = { guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
+    var DEFAULTS = { guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, resumePrompt: true, autoUpdate: true, screenSaver: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto" };
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
@@ -398,7 +398,11 @@
             if (r.status >= 200 && r.status < 300 && r.text !== null) return r.text;
             if (r.status === 0 && proxy) {
                 TV.log("direct fetch refused, through the helper: " + url.split("?")[0]);
-                return viaHelper(url, opts);
+                return viaHelper(url, opts).catch(function (e) {
+                    // nothing answered, the helper neither: the server is the one that cannot be reached (not a word about a service the user never heard of)
+                    if (/^helper unavailable/.test(e.message)) { var er = new Error(T("{host} cannot be reached. Check the address and your network.", { host: url.split("/")[2] || url })); er.unreachable = true; throw er; }
+                    throw e;
+                });
             }
             if (refused(r.status, opts) && proxy) {
                 TV.log("refused by the server (" + r.status + "): asked again through the helper");

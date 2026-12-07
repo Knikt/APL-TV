@@ -76,7 +76,7 @@
             var ok = function () { TV.log("helper " + id + " launched, waiting for its answer"); resolve(); };
             try { T.application.launchAppControl(new T.ApplicationControl("http://tizen.org/appcontrol/operation/service"), id, ok, plain); }
             catch (e) { plain(e); }
-        }).then(function () { return waitUp(Date.now() + 12000); });
+        }).then(function () { return waitUp(Date.now() + (TV.WEBOS || TV.ANDROID || (global.tizen && global.tizen.application) ? 12000 : 1500)); });      // no service to wait for on a PC
         starting.then(function () { starting = null; deadUntil = 0; }, function (e) { starting = null; deadUntil = Date.now() + 60000; deadWhy = e; });
         return starting;
     }

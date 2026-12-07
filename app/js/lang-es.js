@@ -358,6 +358,7 @@ window.TV_LANG_ES = {
 
     /* Loading playlists */
     "My playlist": "Mi lista IPTV",
+    "{host} cannot be reached. Check the address and your network.": "No se puede acceder a {host}. Compruebe la dirección y su red.",
     "The server refused this username or password.": "El servidor rechaza este usuario o esta contraseña.",
     "This subscription is {status} (end: {date}).": "Esta suscripción está {status} (fin: {date}).",
     "This subscription is {status}.": "Esta suscripción está {status}.",
@@ -600,6 +601,8 @@ window.TV_LANG_ES = {
     "Interface Sounds": "Sonidos de la interfaz",
     "The sounds of APL Launcher when you move and press OK.": "Los sonidos de APL Launcher al moverte y pulsar OK.",
     "Animations": "Animaciones",
+    "Search Suggestions": "Sugerencias de búsqueda",
+    "In Search, after each letter the cursor moves to the letter most titles continue with (any language). Off: it stays on the letter you typed.": "En la búsqueda, tras cada letra el cursor pasa a la letra con la que continúan más títulos (cualquier idioma). Desactivado: se queda en la letra escrita.",
     "Off: everything appears at once.": "Desactivadas: todo aparece de golpe.",
     "Time Format": "Formato de la hora",
     "Language": "Idioma",
