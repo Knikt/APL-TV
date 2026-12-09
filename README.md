@@ -12,7 +12,7 @@ Live TV with a real guide, movies and series with their artwork, a whole tab for
 **Phone and tablet:** iPhone · iPad · Android<br>
 **Computer:** Windows · Mac · Linux · Steam Deck
 
-Free. Created by **Knikt** (Gero Corp.), the maker of [APL Launcher](https://github.com/Knikt/APL-Launcher). [aplsuite.com](https://aplsuite.com)
+Free. Created by **Knikt** (Gero Corp.), the maker of [APL Launcher](https://github.com/Knikt/APL-Launcher). [aplsuite.com](https://aplsuite.com) [r/APLSuite](https://www.reddit.com/r/APLSuite).
 
 [![Latest version](https://img.shields.io/github/v/release/Knikt/APL-TV?label=version)](https://github.com/Knikt/APL-TV/releases/latest) [![r/APLSuite](https://img.shields.io/badge/reddit-r%2FAPLSuite-ff4500?logo=reddit&logoColor=white)](https://www.reddit.com/r/APLSuite/) [![License: PolyForm Strict 1.0.0](https://img.shields.io/badge/license-PolyForm%20Strict%201.0.0-555)](LICENSE)
 
