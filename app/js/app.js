@@ -11,20 +11,20 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "1.4.17";
+    TV.VERSION = "2.0.0";
     TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
     var BASE = [
-        { id: "home", label: T("Home") },
-        { id: "live", label: T("Live TV") },
-        { id: "guide", label: T("Guide") },
-        { id: "sports", label: T("Sports") },
-        { id: "movies", label: T("Movies") },
-        { id: "series", label: T("Series") },
+        { id: "home", sym: "home", label: T("Home") },
+        { id: "live", sym: "tv", label: T("Live TV"), short: T("Live") },        // short: under its icon on a phone
+        { id: "guide", sym: "calendar", label: T("Guide") },
+        { id: "sports", sym: "sports", label: T("Sports") },
+        { id: "movies", sym: "film", label: T("Movies") },
+        { id: "series", sym: "series", label: T("Series") },
         { id: "search", icon: "search", label: T("Search") },
         { id: "settings", icon: "gear", label: T("Settings") }
     ];
     var TABS = BASE.slice(), mediaIds = "";
-    var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null;
+    var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null, prevTab = null, pipTab = null;
 
     /* The tabs, with one per media server (Plex, Jellyfin, Emby: js/library.js) after Series */
     function buildTabs() {
@@ -41,16 +41,130 @@
         var nav = TV.$("tabs");
         nav.innerHTML = "";
         tabEls = TABS.map(function (t) {
-            var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : esc(t.label));
+            // (2.0) Settings > Display > Appearance > Top Bar (js/look.js): words, icons (the name shows on the tab you are on), or both
+            var bar = TV.pref("topBar") || "words";
+            // (2.0, iPhone 08/12) a phone held upright: the tabs at the bottom, as phone apps have them, each its icon over its name
+            if (TV.PORTRAIT) { nav.appendChild(el("div", "tab", TV.icon(t.icon || t.sym || "grid", 30) + "<span class='tab__name'>" + esc(t.short || t.label) + "</span>")); return nav.lastChild; }
+            var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : bar === "words" ? esc(t.label) : TV.icon(t.sym || "grid", 30) + "<span class='tab__name'>" + esc(t.label) + "</span>");
             nav.appendChild(e);
             return e;
         });
+        /* (iPhone 08/12) a phone: the bar in Liquid Glass (css/tv2.css), a lens of lighter glass gliding to the page you are
+           on; past 8 tabs (a media server's), the icons alone */
+        lens = null; lensAt = ""; barFit = ""; nav.style.paddingLeft = nav.style.paddingRight = "";
+        if (TV.PORTRAIT) { lens = el("i", "tabs__lens"); nav.insertBefore(lens, nav.firstChild); }
+        nav.classList.toggle("is-many", TV.PORTRAIT && TABS.length > 8);
+        pipTab = null; pipPill();
+    }
+    var lens = null, lensAt = "", lensHeld = null, barFit = "", lensGap = 0, lensH = 0;
+    /* (iPhone 08/12) The bar's geometry, as iOS 26's: the lens the same gap from the bar's edge all around, so at either
+       end its round end sits inside the bar's own (concentric). Narrow tabs (8 on a phone): the end tabs are moved in
+       until their middle is the middle of the bar's round end, and the lens is a circle on each tab; wide tabs (sideways,
+       or fewer tabs): the lens is the tab's own width, a capsule. Before, the end tabs sat off the lens's middle and
+       their name ran past its edge */
+    function fitBar() {
+        var nav = lens.parentNode, H = nav.offsetHeight, W = nav.offsetWidth;
+        var n = tabEls.filter(function (e) { return e.offsetWidth || e.style.display !== "none"; }).length;
+        var key = W + "," + H + "," + n;
+        if (!H || !W || !n || key === barFit) return;
+        barFit = key;
+        lensGap = Math.round(H * 0.085); lensH = H - 2 * lensGap;
+        var p = lensGap;
+        if ((W - 2 * lensGap) / n < lensH && n > 1) p = Math.max(lensGap, H / 2 - (W - H) / (n - 1) / 2);
+        nav.style.paddingLeft = nav.style.paddingRight = p + "px";
+        lens.style.top = lens.style.bottom = lensGap + "px"; lens.style.borderRadius = lensH / 2 + "px";
+    }
+    /* Where the lens goes for a point of the bar (its middle there): a circle on a narrow tab, the tab's width on a wide
+       one; never past the bar's inner edge */
+    function lensBox(mid) {
+        var nav = lens.parentNode;
+        var w = Math.max(lensH, lensWidthFor(mid));
+        return { w: w, x: TV.clamp(mid - w / 2, lensGap, Math.max(lensGap, nav.clientWidth - lensGap - w)) };
+    }
+    function lensWidthFor(mid) { var e = tabAtX(mid); return e ? e.offsetWidth : 0; }
+    function tabAtX(x) {
+        for (var i = 0; i < tabEls.length; i++) { var e = tabEls[i]; if (e.offsetWidth && x >= e.offsetLeft && x < e.offsetLeft + e.offsetWidth) return e; }
+        var vis = tabEls.filter(function (e) { return e.offsetWidth; });
+        return !vis.length ? null : x < vis[0].offsetLeft ? vis[0] : vis[vis.length - 1];
+    }
+    function lensPlace(b, lifted) { lens.style.width = b.w + "px"; lens.style.transform = "translateX(" + b.x + "px)" + (lifted ? " scale(1.08)" : ""); lens.style.opacity = "1"; }
+    function paintLens() {
+        if (!lens || lensHeld) return;
+        fitBar();
+        var e = tabEls[TABS.map(function (t) { return t.id; }).indexOf(current)];
+        if (!e || !e.offsetWidth) { lens.style.opacity = "0"; return; }
+        var at = e.offsetLeft + "," + e.offsetWidth;
+        if (at === lensAt) return;
+        // the first time (and after the screen turned) it is there at once; then it glides
+        if (!lensAt) lens.style.transition = "none";
+        lensPlace(lensBox(e.offsetLeft + e.offsetWidth / 2));
+        if (!lensAt) { void lens.offsetWidth; lens.style.transition = ""; }
+        lensAt = at;
+    }
+    /* (iPhone 08/12) The lens under the finger, as iOS 26's: touched anywhere on the bar it comes to the finger, a
+       little bigger, and follows it the whole length of the bar; the tab it is on when the finger lets go opens
+       (js/touch.js). x: the finger's clientX */
+    function lensX(x) { var nav = lens.parentNode, r = nav.getBoundingClientRect(); return (x - r.left) * (nav.offsetWidth / (r.width || 1)); }
+    var lensOver = null;
+    function lensUnder(mid) {
+        var e = tabAtX(mid);
+        tabEls.forEach(function (t) { t.classList.toggle("is-under", t === e); });
+        // each tab the lens comes onto: the phone's light tap, as iOS's own tab bars give (no sound: the user's choice)
+        if (e !== lensOver) { if (lensOver) TV.haptic("select"); lensOver = e; }
+        return e;
+    }
+    function lensGrab(x) {
+        if (!lens || !lens.offsetHeight) return false;
+        fitBar();
+        var mid = lensX(x);
+        lensHeld = { mid: mid }; lensOver = null;
+        TV.haptic("light");
+        lens.parentNode.classList.add("is-held");
+        lens.style.transition = "transform 160ms cubic-bezier(0.25, 1.3, 0.4, 1), width 160ms ease, opacity 200ms ease";
+        lensPlace(lensBox(mid), true);
+        lensUnder(mid);
+        return true;
+    }
+    function lensMove(x) {
+        if (!lensHeld) return;
+        var mid = lensX(x);
+        lensHeld.mid = mid;
+        lens.style.transition = "transform 60ms linear, width 160ms ease, opacity 200ms ease";
+        lensPlace(lensBox(mid), true);
+        lensUnder(mid);
+    }
+    /* go: open the tab under the lens (the finger moved along the bar); else the lens only goes back, for the tap */
+    function lensDrop(go) {
+        if (!lensHeld) return;
+        var e = tabAtX(lensHeld.mid);
+        lensHeld = null;
+        lens.parentNode.classList.remove("is-held");
+        tabEls.forEach(function (t) { t.classList.remove("is-under"); });
+        lens.style.transition = "";
+        lensAt = "held";                                   // not "" (that would place it at once): it glides back
+        if (go && e && !e.classList.contains("is-current") && TV.shell.tapTab(e)) return;
+        paintLens();
+    }
+    if (TV.turned) TV.turned(function () { lensAt = ""; barFit = ""; setTimeout(paintLens, 120); });
+    /* (2.0) A video in the corner (picture in picture, js/osd.js): its pill ends the tabs, OK brings it back full screen */
+    function pipOn() { return !!(TV.osd && TV.osd.pip && TV.osd.pip.on()); }
+    function pipPill() {
+        var on = pipOn(), nav = TV.$("tabs");
+        if (on && !pipTab) { pipTab = el("div", "tab tab--pip"); nav.appendChild(pipTab); }
+        if (pipTab) {
+            pipTab.style.display = on ? "" : "none";
+            if (on) pipTab.innerHTML = TV.icon("pip", 28) + "<span>" + esc(TV.osd.pip.title()) + "</span>";
+        }
+        if (!on && tabIndex >= TABS.length) tabIndex = Math.max(0, TABS.map(function (t) { return t.id; }).indexOf(current));
+        paintTabs();
     }
     function paintTabs() {
         tabEls.forEach(function (e, i) {
             e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex);
             e.classList.toggle("is-current", TABS[i].id === current);
         });
+        if (pipTab) pipTab.classList.toggle("is-focused", focusOn === "tabs" && tabIndex === TABS.length);
+        paintLens();
     }
     function viewOf(id) { return TV.views[id]; }
 
@@ -59,7 +173,8 @@
         if (i < 0) return;
         tabIndex = i;
         if (current !== id) {
-            if (current && viewOf(current)) viewOf(current).hide();
+            prevTab = current;
+            if (current && viewOf(current)) viewOf(current).hide(id);     // the next tab: Live TV and the Guide hand their channel over
             document.querySelectorAll(".view").forEach(function (v) { v.classList.remove("is-on"); });
             TV.$("v-" + id).classList.add("is-on");
             current = id;
@@ -68,12 +183,29 @@
             if (TV.DEV) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.log("page " + id + " shown in " + (Date.now() - t0) + " ms"); }); });
             if (id !== "live" && id !== "guide") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
         }
+        // (2.0) Settings shut (a kids profile, or locked by a code): its page is not drawn behind the tab either
+        // (resting on the tab showed a kid the account's e-mail and the playlists)
+        TV.$("v-settings").classList.toggle("is-shut", id === "settings" && settingsShut());
         if (enter) toView(); else { focusOn = "tabs"; viewOf(id).blur(); }
         paintTabs();
         TV.$("top").classList.remove("is-hidden");
     }
+    function settingsShut() { return TV.profiles.isKid() || !!(TV.pref("settingsPin") && !(TV.settingsOpenUntil > Date.now())); }
     function toView() {
+        // (2.0) a kids profile: Settings is where you change profile (a grown-up's asks its code)
+        // Who's Watching closed without a choice: back to the tab before (Settings stayed drawn behind it, a kid's
+        // screen showing the account's e-mail and playlists)
+        if (current === "settings" && TV.profiles.isKid()) { var was = prevTab; toTabs(); askWho(true, function () { if (current === "settings") go(was && was !== "settings" ? was : "home"); }); return; }
+        // (2.0) Settings locked by a code (Settings > Privacy): asked once, then open for 10 minutes
+        if (current === "settings" && TV.pref("settingsPin") && !(TV.settingsOpenUntil > Date.now())) {
+            toTabs();                                  // the page stays shut behind the code (keys stay on the tabs)
+            TV.askPin({ title: T("Settings Are Locked"), message: T("Type the code to open them."),
+                check: function (p) { return TV.pinHash(p) === TV.pref("settingsPin"); },
+                onDone: function () { TV.settingsOpenUntil = Date.now() + 10 * 60000; toView(); } });
+            return;
+        }
         focusOn = "view";
+        if (current === "settings") TV.$("v-settings").classList.remove("is-shut");
         paintTabs();
         viewOf(current).enter();
     }
@@ -88,6 +220,13 @@
         key: function (code) {
             var K = TV.KEY;
             if (focusOn === "tabs") {
+                if (tabIndex >= TABS.length) {                // the corner's pill
+                    if (code === K.LEFT) { tabIndex = TABS.length - 1; TV.sound.tick(); paintTabs(); clearTimeout(switchTimer); switchTimer = setTimeout(function () { go(TABS[tabIndex].id); }, 110); return; }
+                    if (TV.isBack(code)) { go(current || "home"); return; }
+                    TV.sound.edge();
+                    return;
+                }
+                if (code === K.RIGHT && tabIndex === TABS.length - 1 && pipOn()) { clearTimeout(switchTimer); tabIndex = TABS.length; TV.sound.tick(); paintTabs(); return; }
                 if (code === K.LEFT || code === K.RIGHT) {
                     var n = tabIndex + (code === K.LEFT ? -1 : 1);
                     if (n < 0 || n >= TABS.length) { TV.sound.edge(); return; }
@@ -97,7 +236,7 @@
                     return;
                 }
                 if (code === K.DOWN) { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
-                if (TV.isBack(code)) { if (current !== "home") go("home"); else askQuit(); return; }
+                if (TV.isBack(code)) { if (current !== "home") go("home"); else if (pipOn()) TV.osd.pip.full(); else askQuit(); return; }
                 if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf("live").key(code); return; }
                 return;
             }
@@ -111,6 +250,7 @@
             if (!handled && code === K.UP) { TV.sound.tick(); toTabs(); }
         },
         ok: function () {
+            if (focusOn === "tabs" && tabIndex >= TABS.length) { if (pipOn()) TV.osd.pip.full(); return; }
             if (focusOn === "tabs") { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
             viewOf(current).ok();
         },
@@ -128,6 +268,7 @@
         if (now === mediaIds) return;
         retab();
     });
+    if (TV.turned) TV.turned(function () { if (tabEls.length) retab(); });       // a phone turned: the tabs at the bottom or the top
     /* The tabs drawn again (a media server, the Sports tab switched on or off); the one you were on stays focused */
     function retab() {
         var was = TABS[tabIndex] && TABS[tabIndex].id;
@@ -138,11 +279,56 @@
         paintTabs();
     }
 
+    /* (2.0) the gamepad's LB/RB (and a computer's Page keys are left alone): the tab before or after, the page staying
+       where the focus was; Search and Settings are reached by the arrows */
+    // noWrap (a swipe on a touch screen, js/touch.js): no tab after the last one, nor from Search or Settings
+    function step(d, noWrap) {
+        if (TV.topNav() !== screen) return false;
+        var ids = TABS.map(function (t) { return t.id; }).filter(function (id) { return id !== "search" && id !== "settings"; });
+        var i = ids.indexOf(current), n = ((i < 0 ? 0 : i) + d + ids.length) % ids.length;
+        if (noWrap && (i < 0 || i + d < 0 || i + d >= ids.length)) { TV.sound.edge(); return false; }
+        TV.sound.tick();
+        var inView = focusOn === "view";
+        go(ids[n]);
+        paintTabs();
+        if (inView) toView();
+        return true;
+    }
+    TV.addHotkey(function (code) {
+        if (code !== 1201 && code !== 1202 && code !== 1203) return false;
+        if (code === 1203) {
+            // the keyboard key: the search page (its keyboard), unless a text is being typed (desktop/keyboard.js has it)
+            if (TV.keyboardOpen && TV.keyboardOpen()) return false;
+            if (TV.topNav() === screen) { go("search"); paintTabs(); toView(); }
+            return true;
+        }
+        // in the player: the channel down / up (the keys the TV's remote gives)
+        if (TV.osd && TV.osd.isOpen()) { var k = new KeyboardEvent("keydown", { bubbles: true }); var c = code === 1201 ? TV.KEY.CH_DOWN : TV.KEY.CH_UP;
+            Object.defineProperty(k, "keyCode", { get: function () { return c; } }); global.dispatchEvent(k); return true; }
+        return step(code === 1201 ? -1 : 1) || true;
+    });
+
     TV.shell = {
-        screen: screen, go: go, toTabs: toTabs, toView: toView,
+        screen: screen, go: go, toTabs: toTabs, toView: toView, step: step,
         focusOn: function () { return focusOn; },
         current: function () { return current; },
+        // (2.0) in a tab's page, Back goes somewhere (a page of Settings, the guide over a channel): js/touch.js's Back button
+        canBack: function () { var v = current && viewOf(current); return focusOn === "view" && !!(v && v.canBack && v.canBack()); },
         retab: function () { if (tabEls.length) retab(); },
+        // (2.0) the pointer on an item a page focuses by itself (the guide's programmes): js/touch.js
+        pointAt: function (el, click) { var v = current && viewOf(current); return TV.topNav() === screen && !!(v && v.pointAt && v.pointAt(el, click)); },
+        // (2.0) a tab touched or clicked (js/touch.js): straight there, into its page (arrows across the tabs opened each one)
+        lensGrab: lensGrab, lensMove: lensMove, lensDrop: lensDrop,
+        tapTab: function (e) {
+            if (e === pipTab && pipOn()) { TV.osd.pip.full(); return true; }
+            var i = tabEls.indexOf(e);
+            if (i < 0 || TV.topNav() !== screen) return false;
+            TV.sound.tick(); TV.haptic("select");
+            if (TABS[i].id !== current) go(TABS[i].id); else { tabIndex = i; paintTabs(); var v = viewOf(current); if (v && v.toTop) v.toTop(); }
+            toView();
+            return true;
+        },
+        pipChanged: pipPill,
         refreshView: function () { if (current && TV.topNav() === screen) { var v = viewOf(current); if (v.show) v.show(); if (focusOn === "view") v.enter(); else v.blur(); paintTabs(); } }
     };
 
@@ -164,21 +350,63 @@
             if (s.off || !exp || exp - now > 7 * 86400000 || now - exp > 30 * 86400000 || said[s.id] === today) return;
             said[s.id] = today; changed = true;
             TV.log("subscription of " + s.name + " ends " + new Date(exp).toISOString().slice(0, 10));
-            TV.toast("“" + s.name + "” · " + T("Subscription ends {d}", { d: new Date(exp).toLocaleDateString(TV.locale) }), true);
+            // (an ended one says so: "until 06/12" read on the 7th, its channels refused, looked like APL TV's fault)
+            var d = { d: new Date(exp).toLocaleDateString(TV.locale) };
+            TV.toast("“" + s.name + "” · " + (exp < now ? T("Subscription ended {d}", d) : T("Subscription ends {d}", d)), true);
         });
         if (changed) TV.save("expSaid", said);
     }
-    function readRequest(params) {
+    /* What APL TV was opened with (a channel, a title, APL Launcher's profile…). Android's is read once: the start
+       keeps it for readRequest. */
+    var earlyReq = null;
+    function requestNow(params) {
+        var m = {};
         try {
-            var m = {};
             if (TV.WEBOS) m = webosParams(params);
             // Android: the Intent's extras, kept by MainActivity.java until read (once)
             else if (TV.ANDROID) { var a = global.APLAndroid; m = (a && a.request && JSON.parse(a.request() || "{}")) || {}; }
-            else {
+            else if (TV.TIZEN) {
                 var req = global.tizen.application.getCurrentApplication().getRequestedAppControl();
                 var data = (req && req.appControl && req.appControl.data) || [];
                 data.forEach(function (d) { m[d.key] = d.value && d.value[0]; });
             }
+        } catch (e) {}
+        return m || {};
+    }
+    /* (2.0) APL Launcher says whose profile is on (profile: its id, profileName, profileColor): the APL TV profile that
+       goes with it, made the first time; true when it was found or made */
+    function launcherProfile(m) {
+        if (!m || !m.profile) return null;
+        var l = TV.profiles.list(), name = String(m.profileName || "").trim().slice(0, 40), p = null;
+        l.forEach(function (x) { if (!p && x.launcher === String(m.profile)) p = x; });
+        if (!p && name) l.forEach(function (x) { if (!p && !x.launcher && String(x.name || "").toLowerCase() === name.toLowerCase()) p = x; });
+        // APL Launcher's first profile (always "p1": the screen's owner) is APL TV's first one, never linked yet: its
+        // history stays theirs
+        if (!p && String(m.profile) === "p1" && !l[0].launcher) p = l[0];
+        if (!p && TV.profiles.canAdd()) p = TV.profiles.add({ name: name, color: /^#[0-9a-f]{6}$/i.test(m.profileColor || "") ? m.profileColor : undefined, launcher: String(m.profile) });
+        // (2.0) a profile kept hidden while Supporter is off (the fourth and more): the screen's own profile instead
+        if (!p || TV.profiles.hidden(p.id)) return null;
+        var fix = {};
+        if (p.launcher !== String(m.profile)) fix.launcher = String(m.profile);
+        if (name && !p.name) fix.name = name;
+        if (/^#[0-9a-f]{6}$/i.test(m.profileColor || "") && p.color !== m.profileColor) fix.color = m.profileColor;
+        // (2.0) its Kids Profile (APL Launcher, OK held on a profile): "0", or the age 7, 12 or 15; the launcher decides
+        // for the person it opened APL TV for (an older launcher sends nothing: APL TV's own setting stays)
+        if (m.profileKid !== undefined && m.profileKid !== null && m.profileKid !== "") {
+            var age = +m.profileKid || 0;
+            if ([0, 7, 12, 15].indexOf(age) >= 0 && (+p.kid || 0) !== age) { fix.kid = age || false; p._kidChanged = true; TV.log("profile " + (p.name || p.id) + ": kids " + (age || "off") + " (APL Launcher)"); }
+        }
+        if (Object.keys(fix).length) TV.profiles.update(p.id, fix);
+        return p;
+    }
+    function readRequest(params, launched) {
+        try {
+            var m = earlyReq || requestNow(params);
+            earlyReq = null;
+            // another profile of APL Launcher while APL TV was open (opened again by the launcher, not just back in
+            // front: Samsung gives the same app control again then): it starts again on its own
+            var lp = launched ? launcherProfile(m) : null;
+            if (lp && (lp.id !== TV.profiles.current().id || lp._kidChanged) && D.catalog()) { TV.profiles.switchTo(lp.id); return true; }
             if (m.channel) { var ch = D.channel(m.channel); if (ch) { TV.live.play(ch); return true; } }
             // From APL Launcher's Top Shelf: a title's page, or straight back into it
             var cat = D.catalog(), byId = function (id) { return cat && (cat.movies.byId[id] || cat.series.byId[id]); };
@@ -198,12 +426,12 @@
         return false;
     }
     // Opened again while already in front (APL Launcher's Top Shelf): Tizen says so with "appcontrol"
-    global.addEventListener("appcontrol", function () { setTimeout(readRequest, 100); });
+    global.addEventListener("appcontrol", function () { setTimeout(function () { readRequest(undefined, true); }, 100); });
     // LG: opened again while running (its icon, a voice request): the new parameters, then to the front
     document.addEventListener("webOSRelaunch", function (e) {
         var S = global.webOSSystem || global.PalmSystem;
         try { if (S && S.activate) S.activate(); } catch (x) {}
-        setTimeout(function () { readRequest(e && e.detail); }, 100);
+        setTimeout(function () { readRequest(e && e.detail, true); }, 100);
     });
     document.addEventListener("visibilitychange", function () {
         if (!document.hidden) { if (!TV.WEBOS) setTimeout(readRequest, 200); TV.registerKeys(); }
@@ -255,8 +483,20 @@
 
     /* ---------- "Pick up where you left off": the movie or episode at its minute, or the last channel ---------- */
     var asked = false;
+    function busy() { return TV.osd.isOpen() || TV.detail.isOpen() || TV.player.state() !== "NONE"; }
+    /* (2.0) A player that starts meanwhile (a title opened from the launcher's Top Shelf, a channel) closes the question:
+       it stayed over the picture, and the remote no longer reached it */
+    function dropIfBusy(close) {
+        var root = TV.$("alert"), box = root.firstChild, slow = Date.now() + 30000;
+        // for as long as it is open (a channel started 36 s later stayed under it on a Samsung M8), slower after 30 s
+        (function check() {
+            if (!root.classList.contains("is-open") || root.firstChild !== box) return;
+            if (busy()) { close(); return; }
+            setTimeout(check, Date.now() > slow ? 2000 : 400);
+        })();
+    }
     function offerResume() {
-        if (asked || !TV.pref("resumePrompt") || TV.osd.isOpen() || TV.detail.isOpen()) return;
+        if (asked || !TV.pref("resumePrompt") || busy()) return;
         asked = true;
         var w = TV.load("lastWatch", null);
         if (!w || Date.now() - (w.at || 0) > 7 * 86400000) return;
@@ -265,43 +505,87 @@
         if (w.kind === "vod") {
             var it = cat && (cat.movies.byId[w.item] || cat.series.byId[w.item]), r = it && D.resumeOf(w.key);
             if (!it || !r || r.done || r.pos < 60) return;
-            var label = (it.title || it.name) + (r.epLabel ? " · " + r.epLabel : "");
-            TV.alert({ title: T("Pick up where you left off?"), message: label + "\n" + T("Stopped at {t}", { t: TV.runtime(Math.max(1, Math.floor(r.pos / 60))) }) + (r.dur ? " · " + T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""),
+            var label = (it.title || it.name) + (r.epLabel && it.kind !== "movie" ? " · " + r.epLabel : "");     // a movie's label is only its year
+            dropIfBusy(TV.alert({ title: T("Pick up where you left off?"), message: label + "\n" + T("Stopped at {t}", { t: TV.runtime(Math.max(1, Math.floor(r.pos / 60))) }) + (r.dur ? " · " + T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""),
                 buttons: [
                     { label: T("Resume"), run: function () { if (it.kind === "movie") TV.detail.play(it, r.pos); else TV.detail.open(it, { resume: true }); } },
                     { label: T("Not Now") }
-                ] });
+                ] }));
         } else if (w.kind === "live") {
             var c = D.channel(w.id);
             if (!c) return;
-            TV.alert({ title: T("Back to {name}?", { name: c.name }), message: T("The channel you were watching."),
-                buttons: [{ label: T("Watch"), run: function () { TV.live.play(c); } }, { label: T("Not Now") }] });
+            dropIfBusy(TV.alert({ title: T("Back to {name}?", { name: c.name }), message: T("The channel you were watching."),
+                buttons: [{ label: T("Watch"), run: function () { TV.live.play(c); } }, { label: T("Not Now") }] }));
         }
     }
 
+    /* ---------- (2.0) profiles ---------- */
+    function askWho(cancel, onCancel) {
+        TV.whoIsWatching({ canCancel: cancel, onCancel: onCancel, onPick: function (p) {
+            if (p.id === TV.profiles.current().id) return;
+            TV.profiles.switchTo(p.id);
+        } });
+    }
+    TV.askWho = askWho;
     /* ---------- start-up ---------- */
+    // Pick Up Where You Left Off is not offered over the channel APL TV opened on (Settings > Playback)
+    function maybeResume() { if (!TV.startedOnChannel) offerResume(); }
+    /* the profile's initial beside the clock */
+    function paintProfile() {
+        var st = TV.$("status"), b = TV.$("profileDot"), me = TV.$("homeMe");
+        // (iPhone 08/12) a phone's Home shows the profile at its top right, one profile or several (js/home.js)
+        if (me) me.innerHTML = TV.profileBadge(TV.profiles.current(), 84);
+        if (TV.profiles.visible().length < 2) { if (b) b.parentNode.removeChild(b); return; }
+        if (!b) { b = el("span", "status__profile"); b.id = "profileDot"; st.insertBefore(b, st.firstChild); }
+        b.innerHTML = TV.profileBadge(TV.profiles.current(), 38);
+    }
+    TV.paintProfile = paintProfile;
     function boot() {
         TV.registerKeys();
         buildTabs();
-        var bootMsg = TV.$("bootMsg");
         TV.pushNav(screen);
+        // (2.0) whose profile: APL Launcher's, or Who's Watching when several and you want it asked, then the playlists
+        earlyReq = requestNow();
+        // a profile already chosen during this run (Who's Watching, or a restart for another profile): it stays
+        var lp = TV.profiles.wasPicked() ? null : launcherProfile(earlyReq);
+        // (2.0) the profile of the last time, hidden since (Supporter off): the first one
+        if (!lp && TV.profiles.hidden(TV.profiles.current().id)) { TV.profiles.use("main"); TV.log("profile hidden without Supporter: back to the first one"); }
+        if (lp) { TV.profiles.use(lp.id); TV.profiles.picked(); TV.log("profile from APL Launcher: " + lp.id); }
+        if (!lp && TV.profiles.visible().length > 1 && TV.pref("whoAtStart") !== false && !TV.profiles.wasPicked()) {
+            TV.$("boot").classList.add("is-hidden");
+            /* (2.0) the version on screen works: a downloaded update is not set aside while you choose (boot.js gives it
+               20 s to show something; Who's Watching left 20 s on screen put a good update aside, Android TV 07/12) */
+            global.TV_BOOT_OK = true;
+            TV.whoIsWatching({ onPick: function (p) { TV.profiles.use(p.id); TV.profiles.picked(); TV.$("boot").classList.remove("is-hidden"); startData(); } });
+            return;
+        }
+        startData();
+    }
+    function startData() {
+        var bootMsg = TV.$("bootMsg");
+        TV.log("profile " + TV.profiles.current().id + (TV.profiles.isKid() ? " (kids, up to " + TV.profiles.kidAge() + ")" : ""));
+        paintProfile();
         TV.log("APL TV " + TV.VERSION + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update, installed " + global.TV_UPDATE.installed + ")" : "") + " starting, " + (TV.PREVIEW ? "preview" : "screen") + ", avplay " + (TV.player.native ? "yes" : "no"));
         TV.heap("start");
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}
         D.start(function (m) { bootMsg.textContent = m; }).then(function () {
+            D.loadKidTitles();
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
             var tab = TV.pref("startTab") || "home";
             if (tab === "settings" || tab === "search" || !TV.views[tab] || !TABS.some(function (t) { return t.id === tab; })) tab = "home";
             go(hasData ? tab : "home", true);
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
-                if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(function () { if (hasData) setTimeout(offerResume, 800); }); }, 700);
-                else if (hasData) setTimeout(offerResume, 1200);
+                if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(function () { if (hasData) setTimeout(maybeResume, 800); }); }, 700);
+                else if (hasData) setTimeout(maybeResume, 1200);
             }
             // a stop without warning last time (js/crash.js): its box comes first
             if (TV.crash) TV.crash.check(offers); else offers();
             setTimeout(function () { TV.$("boot").classList.add("is-hidden"); document.body.classList.remove("is-booting"); global.TV_BOOT_OK = true; }, 150);
-            readRequest();
+            var asked = readRequest();
+            // (2.0) a channel when APL TV opens (Settings > Playback): the last one or one you chose
+            var sp = TV.pref("startPlay"), startCh = !asked && hasData && sp ? D.channel(sp === "last" ? TV.pref("lastChannel") : sp) : null;
+            if (startCh) { TV.startedOnChannel = true; setTimeout(function () { TV.log("start on " + startCh.name); TV.live.play(startCh); }, 300); }
             if (TV.voice) TV.voice.start();
             TV.heap("catalog loaded");
             setTimeout(function () { TV.epg.loadAll(); }, 1500);
@@ -314,7 +598,8 @@
         });
     }
     // Dev builds: start the helper early so the PC can read the log
-    if (TV.DEV && !TV.PREVIEW) setTimeout(function () { TV.helper.start().catch(function () {}); }, 2000);
+    document.body.classList.toggle("reduce", !!TV.pref("reduceMotion"));       // (2.0) Reduce Motion
+    if (TV.DEV && !TV.PREVIEW) setTimeout(function () { TV.helper.ready().catch(function () {}); }, 2000);
     /* Dev builds: smoothness meter. Every 10 s while keys are pressed: frames drawn, frames over 34 ms (a
        visible hitch at 60 Hz), the worst one, how long presses took to show, and the JavaScript memory. */
     if (TV.DEV) (function () {
@@ -332,12 +617,20 @@
                     if (slowList.length < 30) slowList.push(Math.round(d) + why);
                 }
             }
-            last = t; requestAnimationFrame(frame);
+            last = t;
+            // (2.0) a phone: only while a test measures (a frame asked at every refresh kept the page drawing all the time,
+            // even under a glide the screen plays by itself)
+            if (TV.PHONE && !win) { running = false; last = 0; return; }
+            requestAnimationFrame(frame);
         }
+        var running = true;
         requestAnimationFrame(frame);
         TV.perf = { key: function (ms) { keys.push(ms); active = Date.now(); } };
         // a test's own measure: frames drawn between begin and end, the slow ones (over 34 ms) and the worst
-        TV.perf.begin = function (label) { win = { label: label, t: performance.now(), frames: 0, slow: 0, worst: 0, list: [] }; };
+        TV.perf.begin = function (label) {
+            win = { label: label, t: performance.now(), frames: 0, slow: 0, worst: 0, list: [] };
+            if (!running) { running = true; requestAnimationFrame(frame); }
+        };
         TV.perf.end = function () {
             if (!win) return "";
             var dur = performance.now() - win.t, s = "perfwin " + win.label + ": " + Math.round(win.frames * 1000 / Math.max(1, dur)) + " fps (" + win.frames + " frames, " + Math.round(dur) + " ms), " +

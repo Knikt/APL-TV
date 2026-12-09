@@ -73,6 +73,24 @@ public class MainActivity extends Activity {
         for (int i = 0; i <= 9; i++) KEYS.put(KeyEvent.KEYCODE_0 + i, 48 + i);
     }
 
+    /* (2.0) a phone or a tablet: a touch screen, not a TV */
+    boolean isTouchDevice() {
+        android.app.UiModeManager um = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+        boolean tv = um != null && um.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
+        return !tv && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+    }
+    /* On a phone or a tablet the status and navigation bars hide (a swipe from the edge brings them back a moment) */
+    @SuppressWarnings("deprecation")
+    void immersive() {
+        if (!isTouchDevice()) return;
+        getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+            | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        if (android.os.Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+    }
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) immersive(); }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle state) {
@@ -80,8 +98,11 @@ public class MainActivity extends Activity {
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
         takeRequest(getIntent());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        immersive();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
+        this.root = root;
+        touch = isTouchDevice();
         // The page and the video are 16:9 (1920 x 1080): they go on a stage of that shape, as large as the
         // screen allows and centred. A screen of another shape (a phone, a tablet, MEmu's window) gets
         // black bars instead of a page cut on one side.
@@ -91,6 +112,7 @@ public class MainActivity extends Activity {
             int w = r - l, h = b - t;
             if (w <= 0 || h <= 0) return;
             int sw = Math.min(w, Math.round(h * 16f / 9f)), sh = Math.min(h, Math.round(sw * 9f / 16f));
+            if (touch && h > w) { sw = w; sh = h; }      // (2.0) a phone held upright: the page fills it (js/core.js TV.PORTRAIT)
             FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) stage.getLayoutParams();
             if (p.width == sw && p.height == sh) return;
             p.width = sw; p.height = sh; p.gravity = Gravity.CENTER;
@@ -99,11 +121,13 @@ public class MainActivity extends Activity {
 
         this.stage = stage;
         player = new Player(this, stage);
+        tiles = new Tiles(this, stage);
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
         player.attach(web);
+        tiles.page(web);
 
         helper = new Helper(this);
         helper.start();
@@ -115,6 +139,10 @@ public class MainActivity extends Activity {
 
     private static final String PAGE = "file:///android_asset/app/index.html";
     private FrameLayout stage;
+    private Tiles tiles;
+    private FrameLayout root;
+    private boolean touch;
+    private volatile boolean videoLand;          // a video has the screen, sideways (Bridge.landscape)
     /* The page: the WebView and its settings (made again when Android stopped the old one, pageGone) */
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private WebView makePage() {
@@ -182,6 +210,7 @@ public class MainActivity extends Activity {
         editing = false;
         endTyping(false, false);
         if (player != null) { player.page(null); player.close(); }
+        if (tiles != null) { tiles.page(null); tiles.releaseNow(); }
         dead.destroy();
         if (helper != null) helper.pageGone(why);
         if (visible) Crash.pageStopped(crashed);           // the new page offers to send a report (js/crash.js)
@@ -197,6 +226,7 @@ public class MainActivity extends Activity {
         web = makePage();
         stage.addView(web, Math.min(1, stage.getChildCount()), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));   // over the video
         player.page(web);
+        tiles.page(web);
         web.loadUrl(PAGE);
         web.requestFocus();
     }
@@ -205,7 +235,8 @@ public class MainActivity extends Activity {
        Samsung's app control data and LG's launch parameters are Intent extras here: APL Launcher's Top Shelf
        opens APL TV with resume=<title> or channel=<channel> (js/app.js readRequest). Opened again while
        running: the page hears "appcontrol", as on Samsung. */
-    private static final String[] REQUEST_KEYS = { "resume", "title", "channel", "tab", "search", "play" };
+    // (2.0) profile, profileName, profileColor: APL Launcher's profile in use (js/app.js launcherProfile)
+    private static final String[] REQUEST_KEYS = { "resume", "title", "channel", "tab", "search", "play", "profile", "profileName", "profileColor", "profileKid" };
     private boolean takeRequest(Intent i) {
         if (i == null || i.getExtras() == null) return false;
         JSONObject o = new JSONObject();
@@ -312,16 +343,35 @@ public class MainActivity extends Activity {
         field.setSelection(field.getText().length());
         quiet = false;
         typing = true;
+        field.setVisibility(View.VISIBLE);
         field.setFocusable(true);
         field.setFocusableInTouchMode(true);
         field.requestFocus();
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null) {
+            // (an explicit ask (0) kept the keyboard on the page after the typing, on a phone: implicit everywhere)
+            final int how = InputMethodManager.SHOW_IMPLICIT;
             im.restartInput(field);
-            im.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
-            // a keyboard asked before the field had the window's focus doesn't open: asked again once it has
-            field.postDelayed(() -> { if (typing && field.hasFocus()) im.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT); }, 250);
+            im.showSoftInput(field, how);
+            // a keyboard asked before the field had the window's focus doesn't open: asked again once it has. (2.0) A
+            // touch screen: the finger's tap gives the focus back to the page just after, so the field takes it again
+            Runnable again = () -> {
+                if (!typing) return;
+                if (!field.hasFocus()) { field.requestFocus(); im.restartInput(field); }
+                if (field.hasFocus()) im.showSoftInput(field, how);
+            };
+            field.postDelayed(again, 250);
+            if (isTouchDevice()) field.postDelayed(again, 600);
         }
+    }
+    /* (2.0) A phone or a tablet: the keyboard asked for plainly stays when the focus goes back to the page (a WebView
+       always says it takes text). Android 11 and later: the window closes it whoever has the focus. */
+    private void hideImeWindow() {
+        if (!isTouchDevice() || android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) c.hide(android.view.WindowInsets.Type.ime());
+        } catch (Exception e) { }
     }
     // tell: the page hears that the typing ended (it ended here: Done, Back, an arrow), with the text
     private void endTyping(boolean keep, boolean tell) {
@@ -330,7 +380,11 @@ public class MainActivity extends Activity {
         String text = field == null ? "" : field.getText().toString();
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null && field != null) im.hideSoftInputFromWindow(field.getWindowToken(), 0);
+        hideImeWindow();
         if (field != null) { field.clearFocus(); field.setFocusable(false); }   // nothing gives it the focus back by itself
+        /* (2.0) and it takes no touch: invisible (it is only see-through), its 600 x 60 at the top left took every tap
+           there after a first typing (on a phone: the tabs Home, Live TV and Guide did nothing) */
+        if (field != null) field.setVisibility(View.INVISIBLE);
         if (web != null) {
             web.requestFocus();
             /* The keyboard follows the focus to the page (a WebView always says it takes text): closed there too, and
@@ -338,15 +392,22 @@ public class MainActivity extends Activity {
             if (im != null) {
                 final WebView w = web;
                 im.hideSoftInputFromWindow(w.getWindowToken(), 0);
-                w.postDelayed(() -> { if (!typing && !editing) im.hideSoftInputFromWindow(w.getWindowToken(), 0); }, 200);
+                w.postDelayed(() -> { if (!typing && !editing) { im.hideSoftInputFromWindow(w.getWindowToken(), 0); hideImeWindow(); } }, 200);
             }
             if (tell) web.evaluateJavascript("window.__aplTypeEnd&&__aplTypeEnd(" + keep + "," + JSONObject.quote(text) + ")", null);
         }
     }
 
     /* ---------- the page's link to Android ---------- */
+    /* (2.0) an event for the page (js/android.js __aplEvent), from any thread */
+    void pageEvent(String name, String json) {
+        final String js = "window.__aplEvent&&__aplEvent('" + name + "'," + json + ")";
+        runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
+    }
     public class Bridge {
         @JavascriptInterface public String platform() { return "android"; }
+        /* (2.0) a phone or a tablet: a touch screen and not a TV (js/touch.js) */
+        @JavascriptInterface public boolean touchScreen() { return isTouchDevice(); }
         /* "Sony BRAVIA XR A80L": for js/saver.js, which recognises OLED TV sets by their name */
         @JavascriptInterface public String model() { return android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL; }
         /* Whether 4K versions of a channel go first (js/player.js) */
@@ -362,6 +423,20 @@ public class MainActivity extends Activity {
             if (url == null || !url.startsWith("https://www.youtube.com/watch?v=")) return false;
             try {
                 Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        /* (2.0) A phone or a tablet: an addon's settings page (js/settings.js), opened in the browser. Web pages only;
+           false when no browser takes it (a TV box: its QR code stays) */
+        @JavascriptInterface public boolean openPage(String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
                 return true;
@@ -404,6 +479,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void select(String type, int index) { player.select(type, index); }
         @JavascriptInterface public void subtitles(boolean on) { player.subtitles(on); }
         @JavascriptInterface public void property(String key, String value) { player.property(key, value); }
+        @JavascriptInterface public void snapshot(int id) { player.snapshot(id); }
+        /* (2.0) "play" or "amazon" when this package came from that store (make-android.py --store), else "": the store
+           updates the package, so the calls below do nothing there (stores forbid an app installing its own .apk) */
+        @JavascriptInterface public String store() { return getString(R.string.apl_store); }
+        /* (2.0) its own updates (Updater.java): the page hands update.json and its signature, then says when to install */
+        @JavascriptInterface public void apkFetch(String manifest, String sig) { if (store().isEmpty()) Updater.fetch(MainActivity.this, manifest, sig, json -> pageEvent("update", json)); }
+        @JavascriptInterface public void apkInstall() { if (store().isEmpty()) Updater.install(MainActivity.this, json -> pageEvent("update", json), true); }
+        /* (2.0) installed because you left APL TV: it is not opened again over the app you went to */
+        @JavascriptInterface public void apkInstallOnLeave() { if (store().isEmpty()) Updater.install(MainActivity.this, json -> pageEvent("update", json), false); }
+        @JavascriptInterface public void apkAllow() { if (store().isEmpty()) runOnUiThread(() -> Updater.allow(MainActivity.this)); }
+        @JavascriptInterface public boolean apkCanInstall() { return Updater.canInstall(MainActivity.this); }
+        @JavascriptInterface public boolean apkSilent() { return Updater.silent(MainActivity.this); }
         /* 1.0.11: Stream Info and the Quality button */
         @JavascriptInterface public String stats() { return player.stats(); }
         @JavascriptInterface public String videoTracks() { return player.videoJson(); }
@@ -425,18 +512,51 @@ public class MainActivity extends Activity {
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
         @JavascriptInterface public void restore() { player.restore(); }
+        /* (2.0) A phone held upright: whether it is, the screen's size ("1440x2560"), the page's width now (1080 upright,
+           1920 sideways: where the video goes), and sideways only while a video plays full screen */
+        @JavascriptInterface public boolean portrait() {
+            return touch && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        }
+        @JavascriptInterface public String screenSize() { FrameLayout r = root; return r == null ? "" : r.getWidth() + "x" + r.getHeight(); }
+        @JavascriptInterface public void pageWidth(int w) { Player.pageW = w > 0 ? w : 1920; player.replace(); tiles.replace(); }
+        /* (2.0) The main video's sound (js/player.js setMuted) and the multiview's other tiles (Tiles.java, js/multiview.js) */
+        @JavascriptInterface public void volume(double v) { player.volume((float) Math.max(0, Math.min(1, v))); }
+        @JavascriptInterface public void mvPlay(int i, String url, double x, double y, double w, double h) { tiles.play(i, url, x, y, w, h); }
+        @JavascriptInterface public void mvVolume(int i, boolean on) { tiles.volume(i, on); }
+        @JavascriptInterface public void mvStop(int i) { tiles.stop(i); }
+        @JavascriptInterface public void landscape(boolean on) {
+            if (!touch) return;
+            videoLand = on;
+            runOnUiThread(() -> setRequestedOrientation(on ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                                           : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER));
+        }
+        /* (2.0, 08/12) A phone held sideways gets the phone's own layout, as an iPhone does (js/core.js fitPhone): the
+           page asks whether a video has the screen (it is laid out for the TV's 1920 then), and the screen's density, to
+           know the screen's size in dp (a phone's short side is under 600 dp, a tablet's is not). Before, sideways was
+           always the TV's layout, its words 2 mm high. */
+        @JavascriptInterface public boolean videoStage() { return videoLand; }
+        @JavascriptInterface public float density() { return getResources().getDisplayMetrics().density; }
+        /* Development builds only: our MP2 decoder before the device's, to try it on a device that has one (#33);
+           the player is made again at the next video */
+        @JavascriptInterface public void mp2First(boolean on) {
+            if (!BuildConfigDebug.on(MainActivity.this)) return;
+            Player.mp2First = on;
+            runOnUiThread(() -> player.release());
+        }
     }
 
     @Override protected void onPause() {
         super.onPause();
         if (web == null) return;
+        // the page told it leaves the screen before its timers stop: a stop in the background is then no "Oops" (js/core.js)
+        web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(true)", null);
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
         web.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
-    @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); }
-    @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); }
+    @Override protected void onResume() { super.onResume(); if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
+    @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }
+    @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); if (tiles != null) tiles.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
@@ -447,6 +567,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (helper != null) helper.stop();
         if (player != null) player.release();
+        if (tiles != null) tiles.releaseNow();
         if (web != null) { web.removeJavascriptInterface("APLAndroid"); web.destroy(); }
         super.onDestroy();
     }

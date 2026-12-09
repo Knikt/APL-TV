@@ -1,8 +1,8 @@
 /* ============================================================
    i18n.js: interface language (same system as APL Launcher).
    The app is written in English; js/lang-fr.js holds the French,
-   js/lang-es.js the Spanish, js/lang-pl.js the Polish and js/lang-it.js the
-   Italian, keyed by the English text.
+   js/lang-es.js the Spanish, js/lang-pl.js the Polish, js/lang-it.js the
+   Italian and js/lang-de.js the German, keyed by the English text.
    TV.t("Live TV") -> "TV en direct" in French, "TV na żywo" in Polish.
    "context|Text" tells apart two meanings of one English word.
    The language follows the screen's, unless Settings picks one.
@@ -11,22 +11,61 @@
     "use strict";
 
     var TV = global.TV = global.TV || {};
-    var TABLES = { fr: global.TV_LANG_FR || {}, es: global.TV_LANG_ES || {}, pl: global.TV_LANG_PL || {}, it: global.TV_LANG_IT || {} };
+    var TABLES = { fr: global.TV_LANG_FR || {}, es: global.TV_LANG_ES || {}, pl: global.TV_LANG_PL || {}, it: global.TV_LANG_IT || {}, pt: global.TV_LANG_PT || {}, de: global.TV_LANG_DE || {} };
 
     function saved() {
         try { return (JSON.parse(global.localStorage.getItem("apltv.prefs") || "null") || {}).language; } catch (e) { return null; }
     }
     function screenLanguage() {
         var l = String((global.navigator && (global.navigator.language || global.navigator.userLanguage)) || "en").toLowerCase();
-        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : "en";
+        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : "en";
     }
 
     var choice = saved();
     var lang = choice === "en" || TABLES[choice] ? choice : screenLanguage();
     var table = TABLES[lang] || {};
+    /* French: the space before : ? ! ; » and after « never breaks (a Samsung M8 began a line with ": personne…") */
+    if (lang === "fr") Object.keys(table).forEach(function (k) { table[k] = String(table[k]).replace(/ ([:?!;»])/g, " $1").replace(/« /g, "« "); });
+
+    /* (2.0) "Hold OK" means nothing with a mouse or a finger: on a computer it reads "right-click" (js/touch.js opens the
+       same menu), on a phone or a tablet "touch and hold" (a Steam Deck keeps "OK": its buttons). Done here, in every
+       language, so no text has to be written three times. */
+    var HOLD = {
+        en: { mouse: [[/(^|· )OK(?=: )/g, "$1Click"], [/Hold OK on /g, "Right-click "], [/hold OK on /g, "right-click "], [/Hold OK/g, "Right-click"], [/hold OK/g, "right-click"], [/with OK held/g, "with a right-click"], [/OK held on it/g, "right-click on it"], [/(^|· )OK held on/g, "$1A right-click on"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Tap"], [/Hold OK on /g, "Touch and hold "], [/hold OK on /g, "touch and hold "], [/Hold OK/g, "Touch and hold"], [/hold OK/g, "touch and hold"], [/with OK held/g, "with a long touch"], [/OK held on it/g, "touch and hold it"], [/(^|· )OK held on/g, "$1A long touch on"]] },
+        fr: { mouse: [[/(^|· )OK(?=[   ]:)/g, "$1Clic"], [/(^|· )OK maintenu/g, "$1Clic droit"], [/avec OK maintenu/g, "avec un clic droit"], [/OK maintenu/g, "clic droit"], [/Maintiens OK/g, "Fais un clic droit"], [/maintiens OK/g, "fais un clic droit"]],
+              touch: [[/(^|· )OK(?=[   ]:)/g, "$1Toucher"], [/(^|· )OK maintenu/g, "$1Appui long"], [/avec OK maintenu/g, "avec un appui long"], [/OK maintenu/g, "appui long"], [/Maintiens OK/g, "Appuie longuement"], [/maintiens OK/g, "appuie longuement"]] },
+        es: { mouse: [[/(^|· )OK(?=: )/g, "$1Clic"], [/(^|· )Mantén OK/g, "$1Clic derecho"], [/Mantén OK/g, "Haz clic derecho"], [/mantén OK/g, "haz clic derecho"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Toca"], [/Mantén OK/g, "Mantén pulsado"], [/mantén OK/g, "mantén pulsado"]] },
+        it: { mouse: [[/(^|· )OK(?=: )/g, "$1Clic"], [/(^|· )Tieni premuto OK/g, "$1Clic destro"], [/Tieni premuto OK/g, "Fai clic destro"], [/tieni premuto OK/g, "fai clic destro"], [/tenendo premuto OK/g, "con un clic destro"], [/Tenere premuto OK/g, "Il clic destro"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Tocca"], [/([Tt])ieni premuto OK/g, "$1ieni premuto"], [/([Tt])en(ere|endo) premuto OK/g, "$1en$2 premuto"]] },
+        pt: { mouse: [[/(^|· )OK(?=: )/g, "$1Clique"], [/(^|· )Segure OK(?=:)/g, "$1Botão direito"], [/Segure OK/g, "Clique com o botão direito"], [/segure OK/g, "clique com o botão direito"], [/mantém OK/g, "clica com o botão direito"], [/segurando OK/g, "com o botão direito"], [/Segurar OK/g, "O botão direito"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Toque"], [/Segure OK/g, "Toque e segure"], [/segure OK/g, "toque e segure"], [/mantém OK/g, "toca e mantém"], [/segurando OK/g, "tocando e segurando"], [/Segurar OK/g, "Tocar e segurar"]] },
+        pl: { mouse: [[/(^|· )OK(?=: )/g, "$1Klik"], [/(^|· )Przytrzymaj OK(?=:)/g, "$1Prawy przycisk"], [/Przytrzymaj na nim OK/g, "Kliknij go prawym przyciskiem"], [/przytrzymaj na nim OK/g, "kliknij go prawym przyciskiem"], [/przytrzymując OK/g, "klikając prawym przyciskiem"], [/Przytrzymanie OK/g, "Kliknięcie prawym przyciskiem"], [/Przytrzymaj OK/g, "Kliknij prawym przyciskiem"], [/przytrzymaj OK/g, "kliknij prawym przyciskiem"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Dotknij"], [/([Pp])rzytrzymaj na nim OK/g, "$1rzytrzymaj go"], [/przytrzymując OK/g, "przytrzymując"], [/Przytrzymanie OK/g, "Przytrzymanie"], [/([Pp])rzytrzymaj OK/g, "$1rzytrzymaj"]] },
+        de: { mouse: [[/(^|· )OK(?=: )/g, "$1Klick"], [/(^|· )OK halten(?=:)/g, "$1Rechtsklick"], [/\(OK halten\)/g, "(Rechtsklick)"], [/[Hh]alte OK auf (.+?) gedrückt/g, "Rechtsklick auf $1"], [/halte OK gedrückt/g, "mach einen Rechtsklick"], [/([Mm])it gehaltener OK-Taste/g, "$1it einem Rechtsklick"], [/OK auf einem gedrückt halten/g, "Rechtsklick auf einen"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Tippen"], [/(^|· )OK halten(?=:)/g, "$1Lange tippen"], [/\(OK halten\)/g, "(lange tippen)"], [/[Hh]alte OK auf (.+?) gedrückt/g, function (m, w) { return "Tippe lange auf " + w.replace(/\beinem\b/g, "einen").replace(/\beiner\b/g, "eine"); }], [/halte OK gedrückt/g, "tippe lange"], [/([Mm])it gehaltener OK-Taste/g, "$1it langem Tippen"], [/OK auf einem gedrückt halten/g, "lange auf einen tippen"]] }
+    };
+    var holdWay;
+    function holdMode() {
+        if (holdWay === undefined && TV.PLATFORM) {
+            var deck = global.APLDesktop && (global.APLDesktop.deck || global.APLDesktop.steamDeck);
+            holdWay = TV.DESKTOP ? (deck ? null : "mouse") : TV.TOUCH ? "touch" : null;
+        }
+        return holdWay;
+    }
+    function forHands(s, english) {
+        var m = holdMode(), rules = m && HOLD[english ? "en" : lang] && HOLD[english ? "en" : lang][m];
+        if (!rules || s.indexOf("OK") < 0) return s;
+        for (var i = 0; i < rules.length; i++) s = s.replace(rules[i][0], rules[i][1]);
+        return s;
+    }
+    TV.forHands = forHands;
 
     function t(text, vars) {
-        var s = Object.prototype.hasOwnProperty.call(table, text) ? table[text] : String(text).replace(/^[a-z]+\|/, "");
+        var known = Object.prototype.hasOwnProperty.call(table, text);
+        var s = known ? table[text] : String(text).replace(/^[a-z]+\|/, "");
+        if (typeof s === "string" && s.indexOf("OK") >= 0) s = forHands(s, !known);         // (a text not translated yet: its English)
         if (vars) {
             s = String(s).replace(/\{(\w+)\}/g, function (m, k) {
                 return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m;
@@ -37,6 +76,6 @@
 
     TV.t = t;
     TV.lang = lang;
-    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : "en-US";
+    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : "en-US";
     try { document.documentElement.lang = lang; } catch (e) {}
 })(window);

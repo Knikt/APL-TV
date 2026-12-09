@@ -21,9 +21,16 @@
 
     var TV = global.TV, T = TV.t, U = global.TV_UPDATE;
     if (!U) return;
+    /* (2.0) The App Store's iPhone and iPad version: no update of its own, the App Store brings them (Apple's rule
+       2.5.2: no code downloaded that changes what the app does). The .ipa installed by hand keeps them. */
+    if (TV.IOS && global.APLiOS && global.APLiOS.store) return;
 
     var busy = false;
-    function raw() { return global.TV_UPDATE_RAW || U.RAW; }      // a test build may point elsewhere (dev.local.js)
+    /* (2.0) Settings > Update Channel: "stable" (version.json of the "main" branch) or "beta" (the "beta" branch, the
+       new versions a few days early). Back to Stable, a beta running from a download is set aside (leaving). */
+    var leaving = false, left = false;
+    function beta() { return TV.pref("updateChannel") === "beta"; }
+    function raw() { return global.TV_UPDATE_RAW || (beta() ? U.BETA : U.RAW); }      // a test build may point elsewhere (dev.local.js)
 
     function getText(url) {
         return global.fetch(url + (url.indexOf("?") > -1 ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" })
@@ -40,12 +47,15 @@
     /* manual: asked from Settings (messages shown) */
     function check(manual) {
         if (busy) return Promise.resolve();
-        if (TV.PREVIEW) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
+        if (TV.PREVIEW && !TV.DESKTOP) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
         busy = true;
         if (manual) TV.toast(T("Checking for an update…"));
         return getText(raw() + "version.json").then(function (txt) {
             var v = JSON.parse(txt);
-            if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
+            // back from Beta: the stable version comes back, even when it is older than the beta that runs
+            var now = leaving ? U.installed : U.running;
+            if (!v || !v.version || U.cmp(v.version, now) <= 0) {
+                if (leaving) { leaving = false; TV.toast(T("Back to the stable version {v}", { v: U.installed })); restartWhenIdle(); return; }
                 if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
                 return;
             }
@@ -65,18 +75,18 @@
             try { prev = JSON.parse(global.localStorage.getItem(U.KEY) || "null"); } catch (e) {}
             if (prev && prev.bad && prev.version === v.version && !manual) return;
             if (loader > U.LOADER || (reinstall && U.cmp(reinstall, U.installed) > 0)) {
-                if (manual || TV.pref("updateNotified") !== v.version) {
-                    TV.setPref("updateNotified", v.version);
-                    TV.toast(TV.WEBOS ? T("APL TV {v} is out: install its new .ipk once", { v: v.version })
-                           : TV.ANDROID ? T("APL TV {v} is out: install its new .apk once", { v: v.version })
-                                      : T("APL TV {v} is out: install it once with APL Launcher Setup on the PC", { v: v.version }));
-                }
+                if (TV.ANDROID && apkOk()) { apkUpdate(manual); return; }          // (2.0) Android installs its new .apk itself
+                if (TV.IOS) { TV.log("update " + v.version + " needs a new install of the iOS app"); return; }      // (2.0) its store updates it
+                // (2.0) LG with the Homebrew Channel: the new .ipk installs itself when APL TV is left; without it, the message
+                if (TV.WEBOS) return ipkUpdate(manual).then(function (ok) { if (!ok) reinstallNotice(v, manual); });
+                reinstallNotice(v, manual);
                 return;
             }
             var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
             var files = {};
             return Promise.all(paths.map(function (p) { return getText(raw() + p).then(function (t) { files[p] = t; }); })).then(function () {
-                save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
+                save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now(), channel: beta() ? "beta" : "stable" });
+                leaving = false;
                 TV.log("update " + v.version + " downloaded");
                 TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
                 restartWhenIdle();
@@ -87,12 +97,64 @@
         }).then(function () { busy = false; });
     }
 
+    /* An update that needs this TV's own part installed again: said once per version (and each time it is asked for) */
+    function reinstallNotice(v, manual) {
+        if (!manual && TV.pref("updateNotified") === v.version) return;
+        TV.setPref("updateNotified", v.version);
+        TV.toast(TV.WEBOS ? T("APL TV {v} is out: install its new .ipk once", { v: v.version })
+               : TV.ANDROID && store() ? T("APL TV {v} is out: update it in {store}", { v: v.version, store: store() === "amazon" ? "Amazon Appstore" : "Google Play" })
+               : TV.ANDROID ? T("APL TV {v} is out: install its new .apk once", { v: v.version })
+               // (2.0) a computer (Windows, macOS, Linux, the Steam Deck's Flatpak): its own new file, from the Releases page
+               : TV.DESKTOP ? T("APL TV {v} is out: download its new version once from github.com/Knikt/APL-TV/releases", { v: v.version })
+                          : T("APL TV {v} is out: install it once with APL Launcher Setup on the PC", { v: v.version }));
+    }
+
+    /* (2.0) LG: the new .ipk, named by update.json signed with APL TV's key (the helper checks the signature, /svc/ipk),
+       is downloaded, checked (SHA-256) and installed by the Homebrew Channel, as its own list does, when APL TV is left
+       or quit: never in front of you (LG closes the app while it installs). Your playlists and settings stay. Without
+       the Homebrew Channel (Developer Mode only): the message to install it. */
+    var HBC = "luna://org.webosbrew.hbchannel.service/", ipkReady = null, ipkGoing = false;
+    function hbcThere() {
+        return new Promise(function (ok) {
+            var done = false, t = setTimeout(function () { if (!done) { done = true; ok(false); } }, 5000);
+            // checkRoot answers on every TV that has it (returnValue: whether it runs as root); a missing service says so
+            TV.luna(HBC + "checkRoot", {}, function (m) { if (done) return; done = true; clearTimeout(t); ok(!!m && !m.errorText && m.errorCode === undefined); });
+        });
+    }
+    function ipkUpdate(manual) {
+        if (!TV.WEBOS || !TV.helper || !TV.helper.ipkInfo) return Promise.resolve(false);
+        if (ipkReady) { if (manual) TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: ipkReady.version })); return Promise.resolve(true); }
+        return hbcThere().then(function (yes) {
+            if (!yes) { TV.log("ipk update: no Homebrew Channel"); return false; }
+            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || (beta() ? U.BETA : "")); }).then(function (r) {
+                if (r && r.state === "error") TV.log("ipk update: " + r.error);
+                if (!r || r.state !== "ready" || U.cmp(r.version, U.installed) <= 0) return false;
+                ipkReady = r;
+                TV.log("ipk update " + r.version + " checked: the Homebrew Channel installs it when APL TV is left");
+                TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: r.version }));
+                return true;
+            });
+        }).catch(function (e) { TV.log("ipk update: " + (e && e.message)); return false; });
+    }
+    function ipkInstall() {
+        if (!ipkReady || ipkGoing) return false;
+        ipkGoing = true;
+        var r = ipkReady;
+        TV.log("ipk update " + r.version + ": the Homebrew Channel installs it");
+        TV.luna(HBC + "install", { ipkUrl: r.url, ipkHash: r.sha256, subscribe: true }, function (m) {
+            if (m && m.returnValue === false) { TV.log("ipk update: " + (m.errorText || "refused")); ipkGoing = false; return; }
+            if (m && m.statusText) TV.log("ipk update: " + m.statusText + (typeof m.progress === "number" ? " " + Math.round(m.progress) + " %" : ""));
+        });
+        return true;
+    }
+    document.addEventListener("visibilitychange", function () { if (document.hidden && TV.WEBOS && ipkReady) ipkInstall(); });
+
     /* Restarts on the Home page with nothing open, or while APL TV is in the background */
     function restartWhenIdle() {
         setTimeout(function wait() {
             var hidden = document.hidden;
             var idle = TV.shell && TV.shell.current() === "home" && TV.topNav && TV.topNav() === TV.shell.screen &&
-                       !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
+                       !TV.osd.playing() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
             if (!hidden && !idle) { setTimeout(wait, 20000); return; }
             global.location.reload();
         }, 4000);
@@ -105,10 +167,104 @@
         setTimeout(function () { global.location.reload(); }, 1200);
     }
 
-    function auto() { if (TV.pref("autoUpdate")) check(false); }
+    /* (2.0) Samsung: the helper service (torrents, guides, subtitles…) updates itself too, signed with APL TV's key
+       (service.js svcUpdate): no APL Launcher Setup again. Its new copy takes over when nothing is playing. */
+    var svcAsked = 0;
+    function serviceUpdate(manual) {
+        if (!TV.TIZEN || !TV.helper || !TV.helper.svcUpdate || (!manual && Date.now() - svcAsked < 3 * 3600000)) return Promise.resolve();
+        svcAsked = Date.now();
+        return TV.helper.ready().then(function () { return TV.helper.svcUpdate(global.TV_UPDATE_RAW || (beta() ? U.BETA : "")); }).then(function (r) {
+            if (r.state === "error") TV.log("helper update: " + r.error);
+            if (r.state === "bad") TV.log("helper update " + r.version + " set aside: " + r.bad);
+            if (r.state !== "ready") return;
+            TV.log("helper update " + r.version + " ready");
+            (function wait() {
+                var busyNow = TV.osd.isOpen() || TV.player.state() !== "NONE" || (TV.multiview && TV.multiview.isOpen());
+                if (busyNow) { setTimeout(wait, 30000); return; }
+                TV.helper.svcRestart().then(function (x) {
+                    if (x.ok) { TV.log("helper " + r.version + " running"); return; }
+                    TV.log("helper update waits: " + (x.why || "?"));
+                    if (/torrent/.test(x.why || "")) setTimeout(wait, 60000);
+                });
+            })();
+        });
+    }
+    /* (2.0) Android: the new .apk, signed with APL TV's key, downloaded and installed by the app (Updater.java). Android
+       asks once to let APL TV install its updates; then it installs when nothing is playing, by itself on Android 12 and
+       later, else with Android's own "Install" screen (one click: Google's and Amazon's rule for apps outside their store). */
+    function apkOk() { var A = global.APLAndroid; return !!(A && typeof A.apkFetch === "function") && !store(); }
+    /* "play" or "amazon": the package came from that store, which updates it (stores forbid installing its own .apk) */
+    function store() { var A = global.APLAndroid; try { return (A && typeof A.store === "function" && A.store()) || ""; } catch (e) { return ""; } }
+    var apkAsked = 0, apkWaiting = false, apkPending = null, apkOnLeave = null;
+    // back from Android's screen where APL TV was allowed: the update waiting goes on
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden && apkOnLeave && apkOk()) {
+            TV.log("apk update " + apkOnLeave.version + " installing (APL TV left)");
+            apkOnLeave = null;
+            // you left APL TV: it is not opened again over what you went to (an older Android package: as before)
+            if (typeof global.APLAndroid.apkInstallOnLeave === "function") global.APLAndroid.apkInstallOnLeave(); else global.APLAndroid.apkInstall();
+            return;
+        }
+        if (!document.hidden && apkPending && apkOk() && global.APLAndroid.apkCanInstall()) { var a = apkPending; apkPending = null; setTimeout(function () { onApk(a); }, 1500); }
+    });
+    function apkUpdate(manual) {
+        // a manual check asks once (check() and TV.updater.check both come here: the .apk was downloaded twice at once)
+        if (!TV.ANDROID || !apkOk() || Date.now() - apkAsked < (manual ? 15000 : 3 * 3600000)) return;
+        apkAsked = Date.now();
+        Promise.all([getText(raw() + "update.json"), getText(raw() + "update.sig")]).then(function (r) {
+            global.APLAndroid.apkFetch(r[0], r[1].trim());
+        }).catch(function (e) { TV.log("apk update: " + e.message); });
+    }
+    function idleNow() {
+        return TV.shell && TV.shell.current() === "home" && TV.topNav && TV.topNav() === TV.shell.screen &&
+               !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen()) && TV.player.state() === "NONE";
+    }
+    function onApk(a) {
+        a = a || {};
+        if (a.state === "error" || a.state === "failed") { TV.log("apk update: " + (a.error || a.state)); apkWaiting = false; return; }
+        if (a.state === "installing" || a.state === "asking") { TV.log("apk update: " + a.state); return; }
+        if (a.state === "permission") { askAllow(); return; }
+        if (a.state !== "ready" || apkWaiting) return;
+        TV.log("apk update " + a.version + " downloaded and checked");
+        // without a click (Android 12+, its own last update): installed when you leave APL TV, never in front of you
+        if (typeof global.APLAndroid.apkSilent === "function" && global.APLAndroid.apkSilent()) { apkOnLeave = a; TV.log("apk update " + a.version + ": installed when APL TV is left"); return; }
+        apkWaiting = true;
+        (function wait() {
+            if (!idleNow()) { setTimeout(wait, 20000); return; }
+            if (!global.APLAndroid.apkCanInstall()) { apkWaiting = false; apkPending = a; askAllow(a.version); return; }
+            apkPending = null;
+            /* Android 14 and later refuse to open an app from the background: after its update APL TV can't open again by
+               itself (Updater.Replaced), so you are told before it closes */
+            var noReopen = (parseInt((/Android (\d+)/.exec(navigator.userAgent) || [])[1], 10) || 0) >= 14;
+            TV.toast(noReopen ? T("APL TV {v} is installing: open it again in a moment", { v: a.version }) : T("APL TV {v} is installing…", { v: a.version }));
+            setTimeout(function () { global.APLAndroid.apkInstall(); }, noReopen ? 4000 : 1500);
+        })();
+    }
+    function askAllow(v) {
+        if (TV.pref("apkAllowAsked") === (v || "1") ) return;
+        TV.setPref("apkAllowAsked", v || "1");
+        TV.alert({ title: T("Let APL TV update itself"), message: T("Android asks once: allow APL TV to install its own updates. They are signed by APL TV, and then come by themselves, without going to GitHub."),
+                   buttons: [{ label: T("Allow"), run: function () { global.APLAndroid.apkAllow(); } }, { label: T("Later") }] });
+    }
+    /* (2.0) Settings > Update Channel: looks at once in the other channel */
+    function setChannel(ch) {
+        ch = ch === "beta" ? "beta" : "stable";
+        if (ch === (beta() ? "beta" : "stable")) return;
+        TV.setPref("updateChannel", ch);
+        if (ch === "stable" && U.fromBundle && U.channel === "beta") {
+            try { global.localStorage.removeItem(U.KEY); } catch (e) {}
+            leaving = left = true;
+        }
+        if (TV.PREVIEW && !TV.DESKTOP) return;
+        check(true); serviceUpdate(true); apkUpdate(true);
+    }
+    function auto() { if (TV.pref("autoUpdate")) { check(false); serviceUpdate(false); apkUpdate(false); } }
     setTimeout(auto, 30000);
     setInterval(auto, 6 * 3600 * 1000);
 
-    TV.updater = { check: check, reset: reset, running: function () { return U.running; },
-                   installed: function () { return U.installed; }, fromBundle: function () { return U.fromBundle; } };
+    TV.updater = { check: function (manual) { var p = check(manual); serviceUpdate(!!manual); apkUpdate(!!manual); return p; }, reset: reset, service: serviceUpdate, onApk: onApk, apk: apkUpdate, running: function () { return U.running; },
+                   // (2.0) LG: quitting APL TV with a new .ipk ready starts its install (true: give it a moment before closing)
+                   beforeExit: function () { return TV.WEBOS && ipkReady ? ipkInstall() : false; },
+                   installed: function () { return U.installed; }, fromBundle: function () { return U.fromBundle; },
+                   channel: function () { return beta() ? "beta" : "stable"; }, runsBeta: function () { return U.channel === "beta" && !left; }, setChannel: setChannel };
 })(window);

@@ -14,7 +14,212 @@
                        { kind: "movies", id: 878 }, { kind: "series", id: "x:kdrama" }, { kind: "movies", id: 16 }, { kind: "series", id: 35 }, { kind: "movies", id: 27 },
                        { kind: "series", id: "x:netflix" }, { kind: "movies", id: "x:anime" }, { kind: "movies", id: "x:classic" }];
     var genreNames = {}, genresAsked = false;
-    var root, page, heroEl, rowsEl, heroNav, strips = [], zone = -1, featured = [], heroIndex = 0, heroTimer = null, visible = false, dirty = true;
+    /* (2.0) Home looks new every day: the genre rows come in another order each day */
+    function genresOfToday() { var n = HOME_GENRES.length, d = Math.floor(Date.now() / 86400000) % n; return HOME_GENRES.slice(d).concat(HOME_GENRES.slice(0, d)); }
+    // one card per title, none of the hidden ones (a kids profile's limits, the titles and themes you hid)
+    function oneEach(list) { var seen = {}, out = []; list.forEach(function (x) { var k = (x._ref && x._ref.id) || D.versionKey(x); if (!seen[k] && !D.isHidden(x)) { seen[k] = 1; out.push(x); } }); return out; }
+    /* (2.0) "Because You Watched X": TMDB's recommendations for the last title you watched, the ones your catalog has
+       and you haven't watched; asked once per title, Home drawn again when they come */
+    // (2.0) one title per saga, well rated ones only (meta.js goodOnes)
+    function saga(t) { return TV.meta.sagaWord(t); }
+    function goodOnes(list, not) { return TV.meta.goodOnes(list, 8, not); }
+    var becauseBy = {};
+    function becauseRow(slot, last) {
+        if (!last || TV.SMALL || !TV.meta.enabled()) return null;
+        var because = becauseBy[slot] || { id: null };
+        if (because.id === last.id) return because.items ? because : null;
+        because = becauseBy[slot] = { id: last.id };
+        var mine = because, kind = last.kind === "series" ? "series" : "movies";
+        TV.meta.lookup(last).then(function (m) {
+            if (!m) return [];
+            mine.title = m.title || last.title || last.name;
+            return TV.meta.similar(kind === "series" ? "tv" : "movie", m).then(function (list) { list = goodOnes(list, m.title); return list.length ? D.findTitles(kind, list.slice(0, 60)) : []; });
+        }).then(function (found) {
+            if (becauseBy[slot] !== mine) return;
+            mine.items = oneEach(found || []).filter(function (x) { return x !== last && !D.watched(x) && !(TV.likes.of(x.id) < 0); }).slice(0, 30);
+            if (mine.items.length) view.invalidate();
+        }, function () {});
+        return null;
+    }
+    /* (2.0) "Top Picks for You": what you liked (I Love It counts double), what you watched, and what you didn't
+       like, crossed. TMDB's recommendations for each of them, a title met from several of them first; the genres
+       and the language you like lift a title, the genres you didn't like lower it; only well rated ones (enough
+       votes, 5.8 at least); never what you watched, are watching, or rated down. Worked out again when your
+       ratings or your last title change: each title's recommendations are kept a week, so it is quick. */
+    var picks = { sig: null };
+    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0]; return Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : ""); }
+    function pool(list, n, fn) {
+        var i = 0;
+        function next() { if (i >= list.length) return Promise.resolve(); var x = list[i++]; return Promise.resolve().then(function () { return fn(x); }).catch(function () {}).then(next); }
+        var all = [];
+        for (var k = 0; k < n; k++) all.push(next());
+        return Promise.all(all);
+    }
+    function smartPicks() {
+        var cat = D.catalog(), l = TV.likes.all();
+        if (!cat) return Promise.resolve([]);
+        function itemOf(id) { return cat.movies.byId[id] || cat.series.byId[id]; }
+        var seeds = [], pos = 0, neg = 0, mine = {};
+        Object.keys(l).sort(function (a, b) { return l[b].at - l[a].at; }).forEach(function (id) {
+            var it = itemOf(id), v = l[id].v;
+            if (!it) return;
+            if (v > 0 ? pos >= 10 : neg >= 6) return;
+            if (v > 0) pos++; else neg++;
+            seeds.push({ it: it, w: v > 1 ? 2 : v > 0 ? 1 : -1.3 });
+            mine[it.id] = 1;
+        });
+        // watched lately: a smaller yes (a movie seen to the end more than a series begun)
+        var watching = {};
+        D.recentlyWatched().slice(0, 30).forEach(function (it, i) {
+            watching[it.id] = 1;
+            if (mine[it.id] || i >= 10) return;
+            var w = it.kind === "movie" ? (D.watched(it) ? 0.7 : 0.3) : 0.5;
+            seeds.push({ it: it, w: w }); mine[it.id] = 1; pos++;
+        });
+        if (!pos) return Promise.resolve([]);
+        var score = {}, brief = {}, hits = {}, genre = {}, lang = {}, own = {}, share = { movie: 0, tv: 0 }, from = {}, best = {};
+        return pool(seeds, 2, function (s) {
+            return TV.meta.lookup(s.it).then(function (m) {
+                if (!m || !m.tmdbId) return;
+                var kind = s.it.kind === "series" ? "tv" : "movie";
+                own[kind + ":" + m.tmdbId] = 1;
+                (m.genreIds || []).forEach(function (g) { genre[g] = (genre[g] || 0) + s.w; });
+                if (s.w > 0) { share[kind] += s.w; if (m.lang) lang[m.lang] = (lang[m.lang] || 0) + s.w; }
+                return TV.meta.similar(kind, m).then(function (list) {
+                    list.slice(0, 40).forEach(function (b, i) {
+                        var k = kind + ":" + b.id;
+                        brief[k] = b;
+                        var add = s.w * 20 / (8 + i);
+                        score[k] = (score[k] || 0) + add;
+                        if (s.w > 0) hits[k] = (hits[k] || 0) + 1;
+                        if (add > (best[k] || 0)) { best[k] = add; from[k] = s.it.id; }
+                    });
+                });
+            });
+        }).then(function () {
+            var gMax = 1;
+            Object.keys(genre).forEach(function (g) { gMax = Math.max(gMax, Math.abs(genre[g])); });
+            var out = [];
+            Object.keys(score).forEach(function (k) {
+                var b = brief[k], s = score[k], g = 0;
+                if (s <= 0 || own[k]) return;
+                (b.g || []).forEach(function (x) { g += (genre[x] || 0) / gMax; });
+                s *= 1 + 0.25 * Math.max(-2, Math.min(3, g));
+                if (hits[k] >= 2) s *= 1 + 0.35 * (hits[k] - 1);
+                if (b.l && lang[b.l]) s *= 1.1;
+                // good ones: well rated by many, a little lift for the best
+                if (b.n >= 300) { if (b.v < 6.5) return; s *= 1 + (b.v - 6.8) * 0.22; }
+                else if (b.n >= 60) { if (b.v < 6.3) return; s *= 1 + (b.v - 6.8) * 0.12; }
+                else s *= 0.55;
+                if (s > 0) out.push({ k: k, s: s });
+            });
+            /* Varied: one title per saga (Twilight once, not its five), and fewer and fewer from the same title you
+               liked, so each of them brings some */
+            function of(kind) {
+                var left = out.filter(function (x) { return x.k.indexOf(kind + ":") === 0; }).sort(function (a, b) { return b.s - a.s; }).slice(0, 160);
+                var res = [], sagas = {}, taken = {};
+                while (left.length && res.length < 70) {
+                    var bi = -1, bs = 0;
+                    for (var i = 0; i < left.length; i++) {
+                        var x = left[i], adj = x.s / (1 + 0.45 * (taken[from[x.k]] || 0));
+                        if (adj > bs) { bs = adj; bi = i; }
+                    }
+                    if (bi < 0) break;
+                    var pick = left.splice(bi, 1)[0], b = brief[pick.k], sg = saga(b.t || b.o);
+                    if (sagas[sg]) continue;
+                    sagas[sg] = 1;
+                    taken[from[pick.k]] = (taken[from[pick.k]] || 0) + 1;
+                    res.push(b);
+                }
+                return res;
+            }
+            var mv = of("movie"), tv = of("tv");
+            return Promise.all([mv.length ? D.findTitles("movies", mv) : [], tv.length ? D.findTitles("series", tv) : []]).then(function (f) {
+                function ok(x) { return !mine[x.id] && !watching[x.id] && !D.watched(x) && !(TV.likes.of(x.id) < 0); }
+                var a = oneEach(f[0]).filter(ok), b = oneEach(f[1]).filter(ok), res = [], ia = 0, ib = 0;
+                // movies and series mixed as much as each counts in what you liked
+                var ra = share.movie / ((share.movie + share.tv) || 1);
+                while (res.length < 30 && (ia < a.length || ib < b.length)) {
+                    var wantA = ia < a.length && (ib >= b.length || ia / (res.length + 1) <= ra);
+                    res.push(wantA ? a[ia++] : b[ib++]);
+                }
+                TV.log("top picks: " + seeds.length + " titles crossed, " + out.length + " found, " + res.length + " in your catalog");
+                return res;
+            });
+        });
+    }
+    /* (2.0) "New Episodes": the series you watch or keep in My List whose new episode came out these last 10 days
+       (newest first), or comes in the next 14 days (soonest first); TMDB's dates, asked every 12 hours per series */
+    var airRow = { at: 0 }, airInfo = {};
+    function newEpisodesRow() {
+        if (TV.SMALL || !TV.meta.enabled()) return null;
+        var ready = airRow.items && airRow.items.length ? airRow : null;
+        // asked again when the series you follow change (My List, a series watched), else every 30 minutes
+        var series = oneEach(D.recentlyWatched("series").slice(0, 25).concat(D.itemsIn("series", "mylist").slice(0, 25))), found = [];
+        var sig = series.map(function (x) { return x.id; }).join(",");
+        if ((airRow.sig === sig && Date.now() - airRow.at < 30 * 60000) || airRow.asking === sig) return ready;
+        airRow.asking = sig;
+        pool(series, 2, function (it) {
+            return TV.meta.lookup(it).then(function (m) {
+                if (!m || !m.tmdbId) return;
+                return TV.meta.airing(m.tmdbId).then(function (a) {
+                    if (!a) return;
+                    var now = Date.now(), day = 86400000;
+                    var lt = a.last && a.last.date ? Date.parse(a.last.date + "T12:00:00") : 0, nt = a.next && a.next.date ? Date.parse(a.next.date + "T12:00:00") : 0;
+                    if (nt && nt - now <= 14 * day && nt >= now - day) found.push({ it: it, when: nt, ep: a.next, isNew: false });
+                    if (lt && now - lt <= 10 * day && now >= lt - day) found.push({ it: it, when: lt, ep: a.last, isNew: true });
+                });
+            });
+        }).then(function () {
+            var seen = {}, info = {};
+            found.sort(function (a, b) { return a.isNew !== b.isNew ? (a.isNew ? -1 : 1) : (a.isNew ? b.when - a.when : a.when - b.when); });
+            found = found.filter(function (f) { if (seen[f.it.id]) return false; seen[f.it.id] = 1; info[f.it.id] = f; return true; });
+            airInfo = info;
+            airRow = { at: Date.now(), sig: sig, items: found.map(function (f) { return f.it; }) };
+            if (found.length) view.invalidate();
+        }, function () { airRow.asking = null; });
+        return ready;
+    }
+    // (2.0, n°79) a series' new episode, for its covers anywhere (js/ui.js TV.card.tags)
+    TV.airing = function (id) { return airInfo[id] || null; };
+    function airLabel(f) {
+        var ep = T("S{s} E{e}", { s: f.ep.s, e: f.ep.e });
+        if (f.isNew) return T("New · {ep}", { ep: ep });
+        var d = new Date(f.when), now = new Date(), a = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), days = Math.floor((f.when - a) / 86400000);
+        var when = days <= 0 ? T("Today") : days === 1 ? T("Tomorrow") : days < 7 ? d.toLocaleDateString(TV.locale, { weekday: "long" }) : d.toLocaleDateString(TV.locale, { day: "numeric", month: "short" });
+        return when + " · " + ep;
+    }
+    function picksRow() {
+        if (TV.SMALL || !TV.meta.enabled()) return null;
+        var sig = picksSig(), ready = picks.items && picks.items.length >= 4 ? picks : null;
+        if (picks.sig === sig || picks.asking) return ready;
+        picks.asking = sig;
+        smartPicks().then(function (items) {
+            var shown = picks.items && picks.items.length >= 4;
+            picks = { sig: sig, items: items };
+            if (items.length >= 4 || shown) view.invalidate();      // (a row that goes, too: another account's picks)
+        }, function () { picks.asking = null; });
+        return ready;
+    }
+    /* (2.0) "Top 10 Today": TMDB's trending of the day, movies and series together, the first ten your catalog has,
+       with their big rank number */
+    var top10 = { at: 0 };
+    function top10Row() {
+        if (TV.SMALL || !TV.meta.enabled()) return null;
+        if (top10.items && Date.now() - top10.at < 3 * 3600 * 1000) return top10;
+        if (top10.asking) return top10.items ? top10 : null;
+        top10.asking = true;
+        Promise.all([TV.meta.trendingToday("movie"), TV.meta.trendingToday("tv")]).then(function (r) {
+            return Promise.all([r[0].length ? D.findTitles("movies", r[0].slice(0, 30)) : [], r[1].length ? D.findTitles("series", r[1].slice(0, 30)) : []]).then(function (f) {
+                var a = oneEach(f[0]), b = oneEach(f[1]), out = [];
+                for (var i = 0; out.length < 10 && (i < a.length || i < b.length); i++) { if (a[i]) out.push(a[i]); if (b[i] && out.length < 10) out.push(b[i]); }
+                top10 = { at: Date.now(), items: out };
+                if (out.length >= 3) view.invalidate();
+            });
+        }).catch(function () { top10.asking = false; });
+        return top10.items ? top10 : null;
+    }
+    var root, page, picsEl, headEl, heroEl, rowsEl, heroNav, strips = [], zone = -1, featured = [], heroIndex = 0, heroTimer = null, visible = false, dirty = true;
 
     function build() {
         root = TV.$("v-home");
@@ -22,23 +227,33 @@
         page = el("div", "home");
         heroEl = el("div", "hero");
         rowsEl = el("div", "rows");
-        page.appendChild(heroEl); page.appendChild(rowsEl);
+        /* (iPhone 08/12) a phone: the page's name, the trailer's sound and your profile above the banner, as the Apple TV
+           app has them (the corner with the clock and the profile is hidden on a phone: Home began with a row, like any
+           IPTV app). Touching the profile: Who's Watching; the sound: on or off (js/touch.js). On phones only (css/tv2.css) */
+        headEl = el("div", "home__head", "<span class='home__title'>" + esc(T("Home")) + "</span><span class='home__right'><span class='home__sound'></span><span id='homeMe' class='home__me'></span></span>");
+        picsEl = el("div", "home__pics", "<i class='home__pic'></i><i class='home__pic'></i><div class='home__vidbox'></div>");
+        page.appendChild(picsEl); page.appendChild(headEl); page.appendChild(heroEl); page.appendChild(rowsEl);
         root.appendChild(page);
+        if (TV.paintProfile) TV.paintProfile();
     }
 
     function empty() {
         page.innerHTML = "";
         var e = el("div", "empty");
         e.style.top = "300px";
+        /* (2.0) a phone or a computer types the playlist itself: no QR code to scan, no remote */
+        var here = TV.PHONE || TV.DESKTOP;
         e.innerHTML = "<div class='empty__title'>" + esc(T("Welcome to APL TV")) + "</div><div class='empty__text'>" +
-            esc(T("Add your M3U playlist or your Xtream account: scan a QR code with your phone, or type it with the remote. Or your own media server: Jellyfin, Emby, Plex.")) + "</div>";
-        var b1 = el("div", "btn btn--primary", TV.icon("phone", 30) + esc(T("Add from Your Phone")));
-        var b2 = el("div", "btn", TV.icon("keyboard", 30) + esc(T("Use the Remote")));
-        var b3 = el("div", "btn", TV.icon("film", 30) + esc(T("Your Media Server")));
-        e.appendChild(b1); e.appendChild(b2); e.appendChild(b3);
+            esc(here ? T("Add your M3U playlist or your Xtream account, or your own media server: Jellyfin, Emby, Plex.") :
+                T("Add your M3U playlist or your Xtream account: scan a QR code with your phone, or type it with the remote. Or your own media server: Jellyfin, Emby, Plex.")) + "</div>";
+        var acts = here ? [["plus", T("Add a Playlist"), TV.setup.remote]] : [["phone", T("Add from Your Phone"), TV.setup.phone], ["keyboard", T("Use the Remote"), TV.setup.remote]];
+        acts.push(["film", T("Your Media Server"), function () { TV.setup.media(); }]);
+        // (2.0, n°128) a new TV: everything of the old one, with a code
+        if (TV.account && TV.account.moveIn) acts.push(["download", T("From Another Screen"), TV.setup.move]);
+        var tiles = acts.map(function (a, i) { var b = el("div", i ? "btn" : "btn btn--primary", TV.icon(a[0], 30) + esc(a[1])); e.appendChild(b); return b; });
         page.appendChild(e);
-        heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0) TV.setup.phone(); else if (i === 1) TV.setup.remote(); else TV.setup.media(); } });
-        heroNav.setTiles([b1, b2, b3]);
+        heroNav = new TV.Nav({ onSelect: function (i) { acts[i][2](); } });
+        heroNav.setTiles(tiles);
         heroNav.blur();
         strips = [];
         TV.bg("");
@@ -61,6 +276,10 @@
         // little memory (core.js TV.SMALL): the new releases only (the trending titles need the whole catalog indexed)
         var out = TV.SMALL ? [] : interleave(D.itemsIn("movies", "trend").slice(0, 12), D.itemsIn("series", "trend").slice(0, 8), "trend");
         if (out.length < 6) out = out.concat(interleave(D.itemsIn("movies", "new").slice(0, 12), D.itemsIn("series", "new").slice(0, 8), "new").filter(function (x) { return out.indexOf(x) < 0; }));
+        // (iPhone 08/12) nothing new nor trending (an M3U without dates, a catalog of old films): the best rated titles, else
+        // the last ones added, called Featured. The banner was hidden and Home began with a row
+        if (!out.length && !TV.SMALL) out = interleave(D.itemsIn("movies", "top").slice(0, 12), D.itemsIn("series", "top").slice(0, 8), "pick");
+        if (!out.length) out = interleave(D.itemsIn("movies", "recent").slice(0, 12), D.itemsIn("series", "recent").slice(0, 8), "pick");
         // titles already known to have an adult rating stay out of the banner (see TV.meta.bannerSafe)
         // and not what you already watched or put in My List (#57): the banner is for what you haven't seen
         var fresh = out.filter(function (x) { return !D.inMyList(x.id) && !(x.kind === "movie" && D.watched(x)); });
@@ -69,11 +288,149 @@
     }
     /* The backdrop of a banner title, only once its rating is known to be fine; an adult-rated one leaves */
     function heroBg(item, url) {
-        if (!TV.meta.bannerSafe) { if (url) TV.bg(url); return; }
+        if (!TV.meta.bannerSafe) { if (upright()) tallPic(item, url); else if (url) TV.bg(url); return; }
         TV.meta.bannerSafe(item).then(function (ok) {
             if (!ok) { dropFeatured(item); return; }
+            if (upright()) { if (featured[heroIndex] === item) tallPic(item, url); return; }
             if (url && visible && zone === -1 && featured[heroIndex] === item) TV.bg(url);
         });
+    }
+    /* (iPhone 08/12) A phone held upright, as the Apple TV app: the featured title's picture is the top of Home itself,
+       tall, under the status bar and going up with the page (css/tv2.css .home__pics), its words centred over its foot.
+       Its poster without words when TMDB has one (js/meta.js tallArt), else its backdrop's middle. The page's own
+       backdrop stays plain. A TV, a computer, a phone on its side: the backdrop behind the page (TV.bg), as before. */
+    function upright() { return !!(TV.PORTRAIT && !TV.WIDE); }
+    var picFlip = false, picUrl = "";
+    function tallPic(item, url) {
+        if (visible) TV.bg("");
+        var art = TV.meta.tallArt ? TV.meta.tallArt(item) : Promise.resolve("");
+        art.then(function (p) {
+            if (featured[heroIndex] !== item || !upright()) return;
+            if (p || url) showPic(p || TV.sized(url, "w1280"));
+        });
+    }
+    function showPic(url) {
+        if (!picsEl || url === picUrl) return;
+        picUrl = url;
+        var a = picsEl.children[picFlip ? 0 : 1], o = picsEl.children[picFlip ? 1 : 0];
+        if (!url) { a.classList.remove("is-on"); o.classList.remove("is-on"); return; }
+        var im = new Image();
+        im.onload = function () {
+            if (picUrl !== url) return;
+            a.style.backgroundImage = TV.cssUrl(url);
+            a.classList.add("is-on"); o.classList.remove("is-on");
+            picFlip = !picFlip;
+        };
+        im.src = url;
+    }
+    // turned upright or on its side: the picture moves to the page or back behind it
+    if (TV.turned) TV.turned(function () {
+        if (!upright()) showPic("");
+        // the trailer starts again in the new layout (upright: across the picture; sideways: the whole screen)
+        trStop();
+        if (visible) { heroPicture(); if (featured[heroIndex]) trailerSoon(featured[heroIndex]); }
+    });
+
+    /* (iPhone 08/12) The featured title's trailer over its picture, as the Apple TV app: a phone held upright, Home on screen
+       with nothing over it and its top in sight, 3 s after the title comes. Without sound until the button at the top
+       gives it (given, it stays for the next ones). YouTube's player on the helper's page (service/service.js /yt): asked
+       with mute=1 it starts muted and says so, and only then is it told to play (an older helper never says it: no
+       trailer, never a sound). Shown once it plays; when it ends, the next title. Settings > Playback > Trailers on Home.
+       Its size (08/12): it fills the picture as the poster does, upright (the tall picture) and sideways (the whole
+       screen), cut to that shape, and 20 % bigger so that YouTube's title (top left) and logo (bottom right) are off
+       the screen (trFit; css/tv2.css .home__vidbox). */
+    var tr = null, trSound = false, trTimer = null, trWatch = null;
+    function trOk() { return !!TV.PORTRAIT && visible && !document.hidden && TV.pref("homeTrailers") !== false && !!(TV.helper && TV.helper.PORT) && TV.topNav() === TV.shell.screen && heroInSight(); }
+    function heroInSight() { var r = heroEl && heroEl.getBoundingClientRect(); return !!r && r.bottom > (global.innerHeight || 800) * 0.4; }
+    function trailerSoon(item) {
+        clearTimeout(trTimer); trStop();
+        if (!TV.PORTRAIT) return;
+        trTimer = setTimeout(function () { trStart(item); }, 3000);
+    }
+    function trStart(item) {
+        if (!trOk() || featured[heroIndex] !== item) return;
+        TV.meta.lookup(item).then(function (m) {
+            if (!m || !m.trailer || tr || featured[heroIndex] !== item || !trOk()) return;
+            var f = document.createElement("iframe");
+            f.className = "home__vid"; f.tabIndex = -1; f.setAttribute("allow", "autoplay; encrypted-media");
+            f.src = "http://127.0.0.1:" + TV.helper.PORT + "/yt?v=" + encodeURIComponent(m.trailer) + "&cue=1&mute=1";
+            tr = { item: item, f: f, at: Date.now(), playing: false, told: false };
+            // sideways the box is the screen: from the top of the screen, whatever the page's own offset
+            if (TV.WIDE) { var vr = page.parentNode.getBoundingClientRect(); picsEl.style.top = -(vr.top + page.offsetTop) + "px"; }
+            else picsEl.style.top = "";
+            picsEl.querySelector(".home__vidbox").appendChild(f);
+            trFit();
+            clearInterval(trWatch);
+            trWatch = setInterval(function () {
+                if (!tr) return;
+                // the page left, covered, scrolled away, the app in the background; or no picture after 12 s
+                if (!trOk() || (!tr.playing && Date.now() - tr.at > 12000)) { trStop(); rotate(); }
+            }, 1000);
+            TV.log("home: trailer of " + (item.title || item.name) + " getting ready");
+        });
+    }
+    /* the trailer over its box as a picture with "cover": 16:9, as big as the box needs in both ways, then 20 % more */
+    function trFit() {
+        var box = picsEl && picsEl.querySelector(".home__vidbox");
+        if (!tr || !box || !box.offsetWidth || !box.offsetHeight) return;
+        var k = Math.max(box.offsetWidth / 16, box.offsetHeight / 9) * 1.2;
+        tr.f.style.width = Math.round(16 * k) + "px"; tr.f.style.height = Math.round(9 * k) + "px";
+    }
+    function trCmd(c) { try { if (tr && tr.f.contentWindow) tr.f.contentWindow.postMessage(JSON.stringify({ apltvCmd: c }), "*"); } catch (e) {} }
+    function trStop() {
+        clearInterval(trWatch); trWatch = null;
+        if (!tr) return;
+        var f = tr.f; tr = null;
+        f.classList.remove("is-on"); picsEl.classList.remove("is-video"); soundBtn(false);
+        setTimeout(function () { try { f.src = "about:blank"; } catch (e) {} if (f.parentNode) f.parentNode.removeChild(f); }, 700);
+    }
+    global.addEventListener("message", function (ev) {
+        if (!tr || ev.source !== tr.f.contentWindow) return;
+        var m; try { m = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data; } catch (e) { return; }
+        if (!m || !m.apltvYt) return;
+        if (m.error !== undefined) { TV.log("home: trailer error " + m.error); trStop(); rotate(); return; }
+        // muted, it may play (an older helper never says so before playing: it is never told to)
+        if (m.muted === 1 && !tr.told) { tr.told = true; trCmd("play"); return; }
+        if (m.state === 1 && tr.told && !tr.playing) {
+            tr.playing = true;
+            if (trSound) trCmd("unmute");
+            // YouTube's own words over its first seconds (its title, its channel) are left out
+            setTimeout(function () { if (tr && tr.playing && !tr.ending) { trFit(); tr.f.classList.add("is-on"); picsEl.classList.add("is-video"); soundBtn(true); } }, 2000);
+            return;
+        }
+        // (08/12) gone before its last second: YouTube draws its own end over the last picture (a pause sign over the
+        // words, seen on an iPhone held sideways); the title's picture comes back while it ends
+        if (tr.playing && !tr.ending && m.d > 0 && m.t > 0 && m.d - m.t < 1.6) {
+            tr.ending = true;
+            tr.f.classList.remove("is-on"); picsEl.classList.remove("is-video"); soundBtn(false);
+        }
+        if (m.state === 0 && tr.playing) {
+            trStop();
+            if (visible && featured.length > 1) { heroIndex = (heroIndex + 1) % featured.length; drawHero(featured[heroIndex]); if (zone === -1 && heroNav) heroNav.refocus(); rotate(); }
+        }
+    });
+    /* the button at the top: the sound on or off, kept for the next trailers */
+    function soundBtn(on) {
+        var b = headEl && headEl.querySelector(".home__sound");
+        if (!b) return;
+        b.classList.toggle("is-on", !!on);
+        b.innerHTML = TV.icon(trSound ? "speaker" : "speakerOff", 40);
+    }
+    TV.homeSound = function () {
+        if (!tr || !tr.playing) return;
+        trSound = !trSound;
+        trCmd(trSound ? "unmute" : "mute");
+        soundBtn(true);
+        TV.sound.tick();
+    };
+    /* (iPhone 08/12) The featured title's picture again (Home shown again, the focus back on the featured title): the
+       playlist's own picture at once, else TMDB's. Before, a title whose playlist gives no picture (most M3U films) left
+       the page black behind it when you came back to Home. */
+    function heroPicture() {
+        var fi = featured[heroIndex];
+        if (!visible || !fi) return;
+        if (fi.backdrop) heroBg(fi, fi.backdrop);
+        TV.meta.lookup(fi).then(function (m) { var u = (m && m.backdrop) || fi.backdrop; if (u && visible && featured[heroIndex] === fi) heroBg(fi, u); });
     }
     function dropFeatured(item) {
         var i = featured.indexOf(item);
@@ -86,6 +443,7 @@
     function kickerOf(item) {
         var s = item.kind === "series";
         if (why[item.id] === "trend") return s ? T("Trending Show") : T("Trending Movie");
+        if (why[item.id] === "pick") return T("Featured");
         return s ? T("New Series") : T("New Movie");
     }
     function drawHero(item) {
@@ -110,6 +468,7 @@
         heroNav.setTiles([play, more], heroNav && zone === -1 ? 0 : 0);
         if (zone !== -1) heroNav.blur();
         heroBg(item, item.backdrop);
+        trailerSoon(item);
         TV.meta.lookup(item).then(function (m) {
             if (!m || featured[heroIndex] !== item) return;
             if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
@@ -120,9 +479,10 @@
             if (m.runtime && item.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
             if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
             meta.innerHTML = bits.join("<span class='dot'></span>");
+            TV.trimDots(meta);
             TV.meta.certs(item.kind === "series" ? "tv" : "movie", m.tmdbId).then(function (c) {
                 var age = TV.meta.certBadge(c);
-                if (age && featured[heroIndex] === item) meta.innerHTML = [age].concat(bits).join("<span class='dot'></span>");
+                if (age && featured[heroIndex] === item) { meta.innerHTML = [age].concat(bits).join("<span class='dot'></span>"); TV.trimDots(meta); }
             });
             if (m.overview) desc.textContent = m.overview;
             if (m.backdrop) heroBg(item, m.backdrop);
@@ -138,16 +498,174 @@
     function rotate() {
         clearInterval(heroTimer);
         heroTimer = setInterval(function () {
-            if (!visible || zone !== -1 || !featured.length || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
+            // (iPhone 08/12) a phone held upright: by itself while the top is in sight (a finger has no focus), never over a trailer
+            if (upright() ? (!visible || tr || !featured.length || TV.topNav() !== TV.shell.screen || !heroInSight())
+                          : (!visible || zone !== -1 || !featured.length || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view")) return;
             heroIndex = (heroIndex + 1) % featured.length;
             drawHero(featured[heroIndex]);
-            heroNav.refocus();
+            if (zone === -1) heroNav.refocus();
         }, 10000);
+    }
+
+    /* ---------- (2.0, #76) the streaming services: a big tile each, opening its page (js/person.js openPlatform) ----------
+       The genres of the same name (meta.js: a series' network, a movie's service in your country) fill the page.
+       OK held on a tile: move it, or hide it (Settings > Streaming Services brings them back). */
+    var PLATFORMS = [
+        { id: "netflix", name: "Netflix", bg: "#000", fg: "#e50914" },
+        { id: "prime", name: "Prime Video", bg: "#0f171e", fg: "#1399ff" },
+        { id: "disneyplus", name: "Disney+", bg: "linear-gradient(135deg,#091447,#1a3fb8)", fg: "#fff" },
+        { id: "hbo", name: "HBO Max", bg: "linear-gradient(135deg,#130a4a,#4b1fc8)", fg: "#fff" },
+        { id: "appletv", name: "Apple TV", bg: "linear-gradient(135deg,#1c1c1e,#3a3a3c)", fg: "#fff" },
+        { id: "paramount", name: "Paramount+", bg: "linear-gradient(135deg,#002a8a,#0064ff)", fg: "#fff" },
+        { id: "canal", name: "Canal+", bg: "#000", fg: "#fff" }
+    ];
+    function platformsAll() {
+        var order = TV.pref("platformOrder"), list = PLATFORMS.slice();
+        if (Array.isArray(order)) list.sort(function (a, b) { var ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+        return list;
+    }
+    function platformsShown() { var off = TV.pref("platformOff") || {}; return platformsAll().filter(function (p) { return !off[p.id]; }); }
+    function platformCard(p) {
+        var c = el("div", "card card--wide card--platform"), art = el("div", "card__art");
+        art.style.background = p.bg;
+        var name = el("div", "card__pname", esc(p.name));
+        name.style.color = p.fg;
+        art.appendChild(name);
+        c.appendChild(art);
+        c._item = p;
+        c._art = function () {};
+        return c;
+    }
+    function platformMenu(p) {
+        var all = platformsAll(), i = all.indexOf(p);
+        function order(l) { TV.setPref("platformOrder", l.map(function (x) { return x.id; })); view.invalidate(); }
+        TV.menu(p.name, [
+            i > 0 ? { label: T("Move Left"), run: function () { var l = platformsAll(); l.splice(i - 1, 0, l.splice(i, 1)[0]); order(l); } } : null,
+            i < all.length - 1 ? { label: T("Move Right"), run: function () { var l = platformsAll(); l.splice(i + 1, 0, l.splice(i, 1)[0]); order(l); } } : null,
+            { label: T("Hide This Service"), icon: "eyeOff", run: function () { var off = TV.pref("platformOff") || {}, o = {}, k; for (k in off) o[k] = off[k]; o[p.id] = 1; TV.setPref("platformOff", o); view.invalidate(); } }
+        ].filter(Boolean));
     }
 
     /* ---------- rows ---------- */
     var rowQueue = [], rowTimer = null;
+    /* (2.0, #65) Home as you arrange it (Settings > Home): each row has an id; hidden ones are not made, renamed ones
+       take your name, and buildRows() makes them in your order (the rows that come later, genres and collections
+       found in the background, go after the others) */
+    function homePrefs() { var p = TV.pref("homeRows"); return p && typeof p === "object" ? p : {}; }
+    function rowHidden(rid) { var h = homePrefs().hidden || {}; return !!rid && (!!h[rid] || (/^(movies|series)/.test(rid) && !!h.genres) || (/^live:/.test(rid) && !!h.live)); }
+    function rowName(rid, title) { var n = homePrefs().names || {}; return rid && n[rid] ? n[rid] : title; }
+    function collections() { var l = TV.pref("collections"); return Array.isArray(l) ? l.filter(function (c) { return c && c.id && c.kind; }) : []; }
+    /* (2.0, n°5) A collection's titles: the ones you added yourself first (a title's menu, Add to a Collection), then the
+       ones its choices find (a collection of yours only: none) */
+    function collectionItems(c, all) {
+        var seen = {}, out = [];
+        (c.picks || []).forEach(function (p) { var it = D.fromRef(p); if (it && !seen[it.id] && !D.isHidden(it)) { seen[it.id] = 1; out.push(it); } });
+        if (!c.manual && c.kind !== "mixed" && TV.meta.enabled()) {
+            var items = D.itemsIn(c.kind, "g:u:" + c.id);
+            if (c.sort === "added") items = items.slice().sort(function (a, b) { return (b.added || 0) - (a.added || 0); });
+            items.forEach(function (it) { if (!seen[it.id]) { seen[it.id] = 1; out.push(it); } });
+        }
+        return all ? out : out.slice(0, 30);
+    }
+    /* Its cover: the title you chose (its TMDB backdrop), else the first four covers side by side */
+    function collectionCard(c) {
+        var card = el("div", "card card--wide card--coll"), art = el("div", "card__art"), items = collectionItems(c, true);
+        var mosaic = el("div", "coll__mosaic");
+        items.slice(0, 4).forEach(function () { mosaic.appendChild(el("i")); });
+        art.appendChild(mosaic);
+        art.appendChild(el("div", "coll__shade"));
+        art.appendChild(el("div", "coll__name", "<b>" + esc(c.name) + "</b><span>" + esc(items.length === 1 ? T("1 title") : T("{n} titles", { n: items.length })) + "</span>"));
+        card.appendChild(art);
+        card._item = c;
+        card._art = function () {
+            var tiles = mosaic.children;
+            // the provider's cover, else TMDB's (a missing or broken one, like the cards)
+            items.slice(0, 4).forEach(function (it, i) {
+                function show(u) { tiles[i].style.backgroundImage = "url('" + u + "')"; }
+                function tmdb() { if (TV.meta.enabled()) TV.meta.want(it, function (m) { if (m && m.poster) show(TV.sized(m.poster, "w342")); }); }
+                var u = TV.sized(it.poster, "w342");
+                if (!u) { tmdb(); return; }
+                var im = new Image();
+                im.onload = function () { if (im.naturalWidth < 60 || im.naturalHeight < 60) tmdb(); else show(u); };
+                im.onerror = tmdb;
+                im.src = u;
+            });
+            var cov = c.cover && D.fromRef(c.cover);
+            if (cov && TV.meta.enabled()) TV.meta.lookup(cov).then(function (m) {
+                if (!m || !m.backdrop) return;
+                var im = new Image();
+                im.onload = function () { mosaic.style.backgroundImage = "url('" + TV.sized(m.backdrop, "w780") + "')"; mosaic.classList.add("is-cover"); };
+                im.src = TV.sized(m.backdrop, "w780");
+            });
+        };
+        return card;
+    }
+    function collectionMenu(c) {
+        var all = collections(), i = -1;
+        all.forEach(function (x, j) { if (x.id === c.id) i = j; });
+        function order(l) { TV.setPref("collections", l); view.invalidate(); }
+        TV.menu(c.name, [
+            { label: T("Open"), icon: "grid", run: function () { TV.person.openCollection(c); } },
+            { label: T("Choose the Cover"), icon: "film", run: function () { coverMenu(c); } },
+            i > 0 ? { label: T("Move Left"), run: function () { var l = collections(); l.splice(i - 1, 0, l.splice(i, 1)[0]); order(l); } } : null,
+            i < all.length - 1 ? { label: T("Move Right"), run: function () { var l = collections(); l.splice(i + 1, 0, l.splice(i, 1)[0]); order(l); } } : null,
+            { label: T("Delete the Collection"), icon: "trash", danger: true, run: function () { removeCollection(c); } }
+        ].filter(Boolean));
+    }
+    function saveCollection(c) {
+        var l = TV.pref("collections"), out = [], found = false;
+        (Array.isArray(l) ? l : []).forEach(function (x) { if (x && x.id === c.id) { out.push(c); found = true; } else if (x) out.push(x); });
+        if (!found) out.push(c);
+        TV.setPref("collections", out);
+        view.invalidate();
+    }
+    function removeCollection(c) {
+        TV.alert({ title: T("Delete “{name}”?", { name: c.name }), message: T("Only the row goes: your playlists don't change."), buttons: [{ label: T("Cancel") },
+            { label: T("Delete"), danger: true, run: function () {
+                var l = TV.pref("collections");
+                TV.setPref("collections", (Array.isArray(l) ? l : []).filter(function (x) { return x && x.id !== c.id; }));
+                view.invalidate();
+                TV.toast(T("“{name}” deleted", { name: c.name }));
+            } }] });
+    }
+    function coverMenu(c, after) {
+        var items = collectionItems(c, true).slice(0, 20), cur = c.cover && D.fromRef(c.cover);
+        TV.menu(T("Choose the Cover"), [{ label: T("The First Four Covers"), check: !cur, focus: !cur, run: function () { c = Object.assign({}, c, { cover: null }); saveCollection(c); if (after) after(c); } }].concat(items.map(function (it) {
+            return { label: (it.title || it.name) + (it.year ? "  ·  " + it.year : ""), check: cur === it, focus: cur === it, run: function () { c = Object.assign({}, c, { cover: D.titleRef(it) }); saveCollection(c); if (after) after(c); } };
+        })));
+    }
+    /* A title's menu (js/ui.js TV.titleMenu): in or out of a collection, or a new one made with it */
+    function addMenu(it, done) {
+        var ref = D.titleRef(it), kind = ref.kind, name = it.title || it.name;
+        function has(c) { return (c.picks || []).some(function (p) { var x = D.fromRef(p); return x && x.id === it.id; }); }
+        var list = collections().filter(function (c) { return c.manual || c.kind === "mixed" || c.kind === kind; });
+        TV.menu(T("Add to a Collection"), list.map(function (c) {
+            var on = has(c);
+            return { label: c.name, check: on, run: function () {
+                var picks = (c.picks || []).filter(function (p) { var x = D.fromRef(p); return !(x && x.id === it.id); });
+                if (!on) picks.unshift(ref);
+                saveCollection(Object.assign({}, c, { picks: picks }));
+                TV.toast(on ? T("“{name}” removed from “{list}”", { name: name, list: c.name }) : T("“{name}” added to “{list}”", { name: name, list: c.name }));
+                if (done) done();
+            } };
+        }).concat([{ label: T("New Collection"), icon: "plus", run: function () {
+            TV.prompt({ title: T("Name of the Collection"), value: "", placeholder: T("Movie Night"), onDone: function (v) {
+                var n = String(v || "").trim().slice(0, 60);
+                if (!n) return;
+                saveCollection({ id: Date.now().toString(36), name: n, kind: "mixed", manual: true, picks: [ref], cover: null });
+                TV.toast(T("“{name}” is on Home", { name: n }));
+                if (done) done();
+            } });
+        } }]));
+    }
+    var plan = null;                              // the rows of buildRows(), made at its end in your order
     function addRow(title, items, kind, opts) {
+        var rid = opts && opts.rid || opts && opts.genreKey;
+        if (rowHidden(rid)) return;
+        title = rowName(rid, title);
+        if (plan) { plan.push([title, items, kind, opts]); return; }
+        // (2.0) a kids profile: whatever a row was made from, nothing it may not see
+        if (TV.profiles.isKid() && kind !== "channel") items = items.filter(function (x) { return !D.isHidden(x.item || x); });
         if (!items.length) return;
         if (strips.length >= 3 && !(opts && opts.now)) {             // below the fold: a moment later
             rowQueue.push([title, items, kind, opts]);
@@ -165,9 +683,12 @@
     }
     function makeRow(title, items, kind, opts) {
         opts = opts || {};
+        // (2.0) js/look.js: the rows of movies and series in wide pictures (the rows that draw their own covers keep them)
+        var land = kind === "poster" && !opts.make && TV.card.land();
         var s = new TV.Strip({
-            title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" ? 440 : kind === "channel" ? 290 : 300,
-            make: opts.make || function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.poster(it); },
+            // (08/12) the streaming services' tiles have no caption under them: no room kept for one
+            title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : 300,
+            make: opts.make || function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.title(it); },
             onFocus: function (i, it) { focusItem(it, kind); }
         });
         s.kindOf = kind; s.opts = opts;
@@ -175,49 +696,122 @@
         rowsEl.appendChild(s.root);
     }
     var bgSoon = TV.debounce(function (it) {
-        if (!visible || !it) return;
+        if (!visible || !it || upright()) return;              // (iPhone) upright, the page's backdrop stays plain
         if (it.kind === "movie" || it.kind === "series") {
             if (it.backdrop) TV.bg(it.backdrop);
             TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
         }
     }, 800);
-    function focusItem(it, kind) { if (kind === "channel") return; bgSoon(it.item || it); }
+    function focusItem(it, kind) {
+        if (kind === "channel" || kind === "platform") return;
+        if (kind === "collection") { var c0 = it.cover && D.fromRef(it.cover) || collectionItems(it)[0]; if (c0) bgSoon(c0); return; }
+        bgSoon(it.item || it);
+    }
 
     function buildRows() {
         rowsEl.innerHTML = "";
         strips = []; rowQueue = []; clearTimeout(rowTimer); rowTimer = null;
-        var cw = D.continueWatching();
-        addRow(T("Continue Watching"), cw, "wide", {
-            make: function (x) {
-                var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
-                return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
-            }
+        plan = [];
+        try { buildPlan(); } finally {
+            var made = plan, order = homePrefs().order || [];
+            plan = null;
+            made.forEach(function (r, i) { r[4] = i; });
+            made.sort(function (a, b) {
+                var ia = order.indexOf(a[3] && (a[3].rid || a[3].genreKey)), ib = order.indexOf(b[3] && (b[3].rid || b[3].genreKey));
+                return (ia < 0 ? 1000 + a[4] : ia) - (ib < 0 ? 1000 + b[4] : ib);
+            });
+            made.forEach(function (r) { addRow(r[0], r[1], r[2], r[3]); });
+        }
+    }
+    /* (2.0) One series under two names in a playlist ("JoJo's Bizarre Adventure" and "STEEL BALL RUN JoJo's…"): only TMDB
+       says they are one (data.js firstOfTitle), and at start-up it is not known yet. Once it is, for every card of the row,
+       Home is drawn again if a card goes (M8, 06/12: the same episode twice in Continue Watching). */
+    var cwChecked = "";
+    function cwCheck(cw) {
+        var ids = cw.map(function (x) { return x.item.id; }).join(",");
+        if (ids === cwChecked || !TV.meta.enabled()) return;
+        cwChecked = ids;
+        Promise.all(cw.slice(0, 30).map(function (x) { return TV.meta.lookup(x.item).catch(function () {}); })).then(function () {
+            var now = D.continueWatching().map(function (x) { return x.item.id; }).join(",");
+            if (now !== ids && ids === cwChecked) view.invalidate();
         });
+    }
+    function buildPlan() {
+        var cw = D.continueWatching();
+        addRow(T("Continue Watching"), cw, "wide", { rid: "continue",
+            make: TV.card.resume
+        });
+        cwCheck(cw);
         var favs = D.favChannels();
-        if (favs.length) addRow(T("Favorite Channels"), favs.slice(0, 40), "channel", { sub: T("Live now") });
+        if (favs.length) addRow(T("Favorite Channels"), favs.slice(0, 40), "channel", { sub: T("Live now"), rid: "channels" });
         else {
             var rec = D.recentChannels();
-            if (rec.length) addRow(T("Recently Watched Channels"), rec.slice(0, 20), "channel");
+            if (rec.length) addRow(T("Recently Watched Channels"), rec.slice(0, 20), "channel", { rid: "channels", make: function (it) { return TV.card.channel(it, { shot: true }); } });
 
         }
         var ml = D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist"));
-        addRow(T("My List"), ml, "poster");
-        addRow(T("Recently Watched"), D.recentlyWatched().slice(0, 30), "poster");
+        addRow(T("My List"), ml, "poster", { rid: "mylist" });
+        addRow(T("Recently Watched"), D.recentlyWatched().slice(0, 30), "poster", { rid: "watched" });
+        // (2.0, #80) your recordings, the newest first (on the drive plugged into this screen)
+        if (TV.rec) addRow(T("Recordings"), TV.rec.shown().slice(0, 30), "recording", { rid: "recordings", make: function (r) {
+            return TV.card.wide({ id: "rec:" + r.id, title: r.title, name: r.title, kind: "recording" }, { title: r.title, sub: TV.rec.label(r) });
+        } });
+        // (2.0) a kids profile: TMDB's films and series for its age that your playlists have
+        if (TV.profiles.isKid()) {
+            var kg = "g:x:kids" + TV.profiles.kidAge();
+            // (2.0, #82) the titles a grown-up chose for the kids profiles first
+            if (D.kidsChosen) addRow(T("Chosen for You"), D.kidsChosen().slice(0, 40), "poster", { rid: "kidschosen" });
+            addRow(T("For Kids"), D.itemsIn("movies", kg).slice(0, 30).concat(D.itemsIn("series", kg).slice(0, 20)), "poster", { rid: "kids" });
+        }
+        var ne = newEpisodesRow();
+        if (ne) addRow(T("New Episodes in Your Series"), ne.items, "poster", { rid: "episodes", make: function (it) {
+            var c = TV.card.poster(it), f = airInfo[it.id], art = c.querySelector(".card__art");
+            if (f && art) { var old = art.querySelector(".card__seen"); if (old) art.removeChild(old); art.appendChild(el("div", "card__air" + (f.isNew ? " is-new" : ""), esc(airLabel(f)))); }
+            return c;
+        } });
+        var lastSeen = D.recentlyWatched()[0];
+        var bw = becauseRow("watched", lastSeen);
+        if (bw) addRow(T("Because You Watched {title}", { title: bw.title }), bw.items, "poster", { rid: "because" });
+        // (2.0) the title you liked last (a title's page, Rate), when it is not the one you watched last
+        var lid = TV.likes.last(), cat = D.catalog(), liked = lid && cat && (cat.movies.byId[lid] || cat.series.byId[lid]);
+        var bl = liked && liked !== lastSeen ? becauseRow("liked", liked) : null;
+        if (bl) addRow(T("Because You Liked {title}", { title: bl.title }), bl.items, "poster", { rid: "liked" });
+        var pk = picksRow();
+        if (pk) addRow(T("Top Picks for You"), pk.items, "poster", { sub: T("From what you liked and watched"), rid: "picks" });
+        var t10 = top10Row();
+        // the big rank beside the cover, partly behind it (Netflix's Top 10): nothing written over the picture
+        if (t10 && t10.items.length >= 3) addRow(T("Top 10 Today"), t10.items, "poster", { rid: "top10", make: function (it, i) {
+            // the rank and the title on one line under the cover (they move together when the cover grows)
+            var c = TV.card.poster(it), cap = c.querySelector(".card__cap"), sub = c.querySelector(".card__sub");
+            c.classList.add("card--top");
+            var line = el("div", "card__line"), txt = el("div", "card__linetxt");
+            line.appendChild(el("b", "card__rank" + (i >= 9 ? " is-two" : ""), String(i + 1)));
+            if (cap) txt.appendChild(cap);
+            if (sub) txt.appendChild(sub);
+            line.appendChild(txt);
+            c.appendChild(line);
+            return c;
+        } });
         /* A device with little memory (core.js TV.SMALL): 2 catalogs, New Movies and New Shows, 20 covers each; no
            trending, top rated nor genre rows (each one is TMDB's list matched against the whole catalog, and its covers) */
         var small = TV.SMALL, N = small ? 20 : 30;
-        if (!small) addRow(T("Trending Movies"), D.itemsIn("movies", "trend").slice(0, 30), "poster", { sub: T("This week") });
-        if (!small) addRow(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 30), "poster", { sub: T("This week") });
-        addRow(T("New Movies"), D.itemsIn("movies", "new").slice(0, N), "poster");
-        addRow(T("New Shows"), D.itemsIn("series", "new").slice(0, N), "poster");
+        if (!small) addRow(T("Trending Movies"), D.itemsIn("movies", "trend").slice(0, 30), "poster", { sub: T("This week"), rid: "trendmovies" });
+        if (!small) addRow(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 30), "poster", { sub: T("This week"), rid: "trendseries" });
+        if (!small && TV.meta.enabled() && TV.pref("platformRow") !== false) addRow(T("Streaming Services"), platformsShown(), "platform", { make: platformCard, rid: "platforms" });
+        // (2.0, #65) your collections: their titles found in the background, then Home drawn again (addGenreRows)
+        var cols = collections().filter(function (c) { return collectionItems(c).length || !c.manual; });
+        if (cols.length) addRow(T("Your Collections"), cols, "collection", { make: collectionCard, rid: "collections" });
+        collections().forEach(function (c) { if (!c.manual && c.kind !== "mixed" && !TV.meta.enabled()) return; var it = collectionItems(c); if (it.length) addRow(c.name, it, "poster", { genreKey: "u:" + c.id }); });
+        addRow(T("New Movies"), D.itemsIn("movies", "new").slice(0, N), "poster", { rid: "newmovies" });
+        addRow(T("New Shows"), D.itemsIn("series", "new").slice(0, N), "poster", { rid: "newshows" });
         if (!small) addRow(T("Top Rated Movies"), D.itemsIn("movies", "top").slice(0, 30), "poster", { genreKey: "topmovies" });
         if (!small) addRow(T("Top Rated Series"), D.itemsIn("series", "top").slice(0, 30), "poster", { genreKey: "topseries" });
         var cat2 = D.catalog();
         if (cat2) {
             var liveCats = cat2.live.cats.filter(function (c) { return !c.adult && !c.off && c.count >= 3; }).slice(0, small ? 1 : favs.length ? 2 : 4);
-            liveCats.forEach(function (c) { addRow(c.name, D.channelsIn(c.id).slice(0, 24), "channel", { sub: T("Live now") }); });
+            liveCats.forEach(function (c) { addRow(c.name, D.channelsIn(c.id).slice(0, 24), "channel", { sub: T("Live now"), rid: "live:" + c.id }); });
             // Genre rows (TMDB genres found in your catalog): loaded once, then Home is drawn again
-            if (!small) HOME_GENRES.forEach(function (g) {
+            if (!small) genresOfToday().forEach(function (g) {
                 var items = D.itemsIn(g.kind, "g:" + g.id).slice(0, 30);
                 if (items.length && genreNames[g.kind + g.id]) addRow(genreNames[g.kind + g.id], items, "poster", { sub: g.kind === "series" ? T("Series") : "", genreKey: g.kind + g.id });
             });
@@ -236,6 +830,8 @@
         if (!rowsEl || !D.catalog()) return;
         var have = {};
         strips.forEach(function (s) { if (s.opts && s.opts.genreKey) have[s.opts.genreKey] = 1; });
+        // the rows still waiting to be made (below the fold, a moment later) count too: they came twice
+        rowQueue.forEach(function (r) { if (r[3] && r[3].genreKey) have[r[3].genreKey] = 1; });
         [["movies", T("Top Rated Movies")], ["series", T("Top Rated Series")]].forEach(function (t) {
             if (have["top" + t[0]]) return;
             var items = D.itemsIn(t[0], "top").slice(0, 30);
@@ -247,21 +843,29 @@
             var items = D.itemsIn(g.kind, "g:" + g.id).slice(0, 30);
             if (items.length) addRow(genreNames[k], items, "poster", { sub: g.kind === "series" ? T("Series") : "", genreKey: k });
         });
+        if (TV.meta.enabled()) collections().forEach(function (c) {
+            if (have["u:" + c.id] || c.manual || c.kind === "mixed") return;
+            var items = collectionItems(c);
+            if (items.length) addRow(c.name, items, "poster", { genreKey: "u:" + c.id });
+        });
         if (visible) paint();
     }
     function render() {
         dirty = false;
         var cat = D.catalog();
         if (!D.sources().length || !cat) { empty(); return; }
-        page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
+        page.innerHTML = ""; page.appendChild(picsEl); page.appendChild(headEl); page.appendChild(heroEl); page.appendChild(rowsEl);
         var had = featured.length;
         featured = pickFeatured();
         if (featured.length && !had) zone = -1;
         heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
         if (featured.length) { heroEl.style.display = ""; rowsEl.style.paddingTop = "0"; drawHero(featured[heroIndex]); }
-        else { heroEl.style.display = "none"; rowsEl.style.paddingTop = "170px"; heroNav = null; }
+        else { heroEl.style.display = "none"; rowsEl.style.paddingTop = "170px"; heroNav = null; showPic(""); }
         buildRows();
         if (!featured.length && zone === -1) zone = 0;
+        // (2.0) drawn again with the focus on the tabs (a playlist just added, a catalog refreshed): Home shows its top,
+        // not the row you were on before (the featured card stayed hidden, the top of the screen empty)
+        if (!(visible && TV.shell && TV.shell.focusOn() === "view")) zone = featured.length ? -1 : 0;
         rotate();
         paint();
     }
@@ -275,7 +879,7 @@
         document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view" && (featured.length > 0 || zone > 0));
         if (!inRows) { page.style.transform = "translateY(0)"; return; }
         var top = strips[zone].root.offsetTop;
-        page.style.transform = "translateY(" + Math.min(0, -(top - (featured.length ? 360 : 170))) + "px)";
+        page.style.transform = "translateY(" + Math.min(0, -(top - (TV.PORTRAIT ? 120 : featured.length ? 360 : 170))) + "px)";   // (iPhone) under the status bar
     }
     function paint(active) {
         if (active === undefined) active = TV.shell && TV.shell.focusOn() === "view" && visible;
@@ -288,6 +892,9 @@
     function activate(it, kind) {
         if (!it) return;
         if (kind === "channel") { TV.live.play(it, strips[zone].items); return; }
+        if (kind === "platform") { TV.person.openPlatform(it); return; }
+        if (kind === "collection") { TV.person.openCollection(it); return; }
+        if (kind === "recording") { TV.rec.play(it); return; }
         if (it.item) {                                // continue watching
             if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos);
             else TV.detail.open(it.item, { resume: true });
@@ -301,13 +908,19 @@
             if (!root) build();
             visible = true;
             if (dirty || !strips.length) render(); else { strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); paint(); }
-            if (featured[heroIndex] && featured[heroIndex].backdrop) { TV.bg(""); heroBg(featured[heroIndex], featured[heroIndex].backdrop); } else TV.bg("");
+            TV.bg("");
+            heroPicture();
             // what you watched on your Jellyfin or Emby server from another device: the rows are drawn again when it comes
             if (TV.media && TV.media.fresh) TV.media.fresh();
         },
-        hide: function () { visible = false; clearInterval(heroTimer); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
+        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
-        blur: function () { if (featured.length) zone = -1; paint(false); },
+        /* (iPhone 08/12) back on the featured title: its picture too (Home left from a row by a tab, then come back to by
+           a tab: show() asked for it while a row still had the focus, and the page stayed black behind the title) */
+        blur: function () {
+            zone = featured.length ? -1 : 0; paint(false);
+            heroPicture();
+        },
         key: function (code) {
             var K = TV.KEY;
             if (!D.sources().length || !D.catalog()) { if (code === K.UP) return false; return heroNav ? (heroNav.key(code), true) : false; }
@@ -321,7 +934,9 @@
             }
             if (code === K.LEFT || code === K.RIGHT) {
                 var d = code === K.LEFT ? -1 : 1;
-                if (zone === -1) { heroNav.move(d < 0 ? "left" : "right"); return true; }
+                if (zone === -1) { if (heroNav) heroNav.move(d < 0 ? "left" : "right"); return true; }
+                // a row that went while it was chosen (the rows changed after a refresh): back to one that is there
+                if (!strips[zone]) { zone = strips.length ? Math.min(zone, strips.length - 1) : -1; paint(true); return true; }
                 if (!strips[zone].move(d)) TV.sound.edge();
                 return true;
             }
@@ -331,23 +946,27 @@
             if (!D.sources().length || !D.catalog()) { if (heroNav) heroNav.ok(); return; }
             if (zone === -1) { if (heroNav) heroNav.ok(); return; }
             var s = strips[zone];
+            if (!s) { zone = strips.length ? Math.min(zone, strips.length - 1) : -1; paint(true); return; }
             activate(s.current(), s.kindOf);
         },
-        canHold: function () { return zone >= 0 && strips[zone] && (strips[zone].kindOf === "channel" || strips[zone].kindOf === "poster" || strips[zone].kindOf === "wide"); },
+        canHold: function () { return zone >= 0 && strips[zone] && (strips[zone].kindOf === "channel" || strips[zone].kindOf === "poster" || strips[zone].kindOf === "wide" || strips[zone].kindOf === "platform" || strips[zone].kindOf === "recording" || strips[zone].kindOf === "collection"); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();
             if (!it) return;
+            if (s.kindOf === "platform") { platformMenu(it); return; }
+            if (s.kindOf === "collection") { collectionMenu(it); return; }
+            if (s.kindOf === "recording") { TV.rec.menu(it, function () { view.invalidate(); }); return; }
             if (s.kindOf === "channel") {
                 var fav = D.isFav(it.id);
                 TV.menu(it.name, [
-                    { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } },
-                    { label: T("Watch in Multiview"), icon: "grid", run: function () { TV.multiview.open([it]); } },
-                    TV.channelHideItem(it)
-                ]);
+                    { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } }
+                ].concat(TV.multiview.items(it)).concat([TV.channelHideItem(it)]));
             } else {
-                TV.titleMenu(it.item || it, function () { view.invalidate(); }, { continueRow: !!it.item });
+                TV.titleMenu(it.item || it, function () { view.invalidate(); }, { continueRow: !!it.item, resume: it.resume });
             }
         },
+        // (2.0) made again the next time Home shows, never under the person's eyes (a recording's list changed meanwhile)
+        later: function () { dirty = true; },
         invalidate: function () {
             dirty = true;
             if (!visible) return;
@@ -369,4 +988,25 @@
     TV.epg.onUpdate(function () { if (visible && !TV.osd.isOpen()) strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); });
     TV.views = TV.views || {};
     TV.views.home = view;
+    TV.platforms = { all: platformsAll };          // Settings > Streaming Services
+    TV.collections = { list: collections, items: collectionItems, addMenu: addMenu, coverMenu: coverMenu, save: saveCollection };   // (2.0, n°5)
+    // Settings > Home: the rows Home can show, in your order (id, name), and a change to see at once
+    TV.homeRows = {
+        list: function () {
+            var base = [["continue", T("Continue Watching")], ["channels", T("Favorite Channels")], ["mylist", T("My List")], ["watched", T("Recently Watched")], ["recordings", T("Recordings")],
+                        ["episodes", T("New Episodes in Your Series")], ["because", T("Because You Watched…")], ["liked", T("Because You Liked…")],
+                        ["picks", T("Top Picks for You")], ["top10", T("Top 10 Today")], ["trendmovies", T("Trending Movies")], ["trendseries", T("Trending Series")],
+                        ["platforms", T("Streaming Services")], ["collections", T("Your Collections")], ["newmovies", T("New Movies")], ["newshows", T("New Shows")], ["topmovies", T("Top Rated Movies")],
+                        ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
+            collections().forEach(function (c) { base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
+            // each genre row on its own too (Anime, Action…), after the switch for all of them
+            HOME_GENRES.forEach(function (g) { var k = g.kind + g.id; if (genreNames[k]) base.push([k, genreNames[k] + (g.kind === "series" ? " · " + T("Series") : "")]); });
+            var order = homePrefs().order || [];
+            return base.map(function (r, i) { return { id: r[0], name: r[1], i: i }; })
+                .sort(function (a, b) { var ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 1000 + a.i : ia) - (ib < 0 ? 1000 + b.i : ib); });
+        },
+        changed: function () { view.invalidate(); }
+    };
+    // (iPhone 08/12) a phone turned: the rows laid out again for the page's new width (js/ui.js Strip)
+    if (TV.turned) TV.turned(function () { if (root) view.invalidate(); });
 })(window);

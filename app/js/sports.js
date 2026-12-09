@@ -132,7 +132,35 @@
             pump();
         });
     }
-    function pump() { while (slots < 6 && waiting.length) waiting.shift()(); }
+    // twelve at a time: ESPN answers each in a fraction of a second, and six at a time made 173 requests take 23 s on an LG
+    function pump() { while (slots < 12 && waiting.length) waiting.shift()(); }
+    /* (2.0) The scoreboards through APL TV's data server (core.js TV.cloud): up to 16 in one request, each cut there to
+       what is read here, in ESPN's own shape. A day of Sports asked ESPN about 170 times, 8 to 20 times more to download
+       and read. A board the server has not (or the server down): ESPN itself, as before. */
+    var batch = null;
+    function espnBoard(key, direct) {
+        if (!TV.cloud || !TV.cloud.ok()) return limited(direct);
+        return new Promise(function (resolve, reject) {
+            if (!batch) { batch = []; setTimeout(sendBatch, 40); }
+            batch.push({ key: key, direct: direct, resolve: resolve, reject: reject });
+        });
+    }
+    function sendBatch() {
+        var all = batch || [];
+        batch = null;
+        for (var i = 0; i < all.length; i += 16) (function (items) {
+            function direct(it) { limited(it.direct).then(it.resolve, it.reject); }
+            limited(function () {
+                return TV.cloud.get("/v1/espn?q=" + items.map(function (it) { return encodeURIComponent(it.key).replace(/%2F/g, "/"); }).join(","), { timeout: 20000, noProxy: true });
+            }).then(function (j) {
+                var r = (j && j.r) || {};
+                items.forEach(function (it) { if (r[it.key] && r[it.key].events) it.resolve(r[it.key]); else direct(it); });
+            }, function (e) {
+                TV.cloud.down(e);
+                items.forEach(direct);
+            });
+        })(all.slice(i, i + 16));
+    }
 
     function team(x) {
         var t = x.team || {};
@@ -230,7 +258,7 @@
         var path = lg ? lg[0] : "all", k = sp.id + "/" + path + "/" + day, c = cache[k];
         if (c && Date.now() - c.at < (!c.list.length ? 30 * 60000 : hot(c.list) ? 25000 : 10 * 60000)) return Promise.resolve(c.list);
         if (pending[k]) return pending[k];
-        pending[k] = limited(function () {
+        pending[k] = espnBoard(k, function () {
             return TV.fetchJSON(API + sp.id + "/" + path + "/scoreboard?dates=" + day, { timeout: 15000 });
         }).then(function (j) {
             var list = ((j && j.events) || []).map(function (e) { return readEvent(e, sp, lg); }).filter(Boolean);
@@ -255,7 +283,7 @@
         var k = sp.id + "/" + lg[0] + "/m" + ym, c = cache[k];
         if (c && Date.now() - c.at < (hot(c.list) ? 25000 : 10 * 60000)) return Promise.resolve(c.list);
         if (pending[k]) return pending[k];
-        pending[k] = limited(function () {
+        pending[k] = espnBoard(sp.id + "/" + lg[0] + "/" + ym, function () {
             return TV.fetchJSON(API + sp.id + "/" + lg[0] + "/scoreboard?dates=" + ym + "&limit=500", { timeout: 20000 });
         }).then(function (j) {
             var list = ((j && j.events) || []).map(function (e) { return readEvent(e, sp, lg); }).filter(Boolean);
@@ -449,6 +477,10 @@
         // as Polish broadcasters write them (CANAL+ SPORT, Polsat Sport, TVP Sport); "koln" as the Bundesliga writes it
         "levski sofia": "lewski sofia|lewski", "slavia prague": "slavia praga", "sparta prague": "sparta praga", "dinamo zagreb": "dinamo zagrzeb",
         "shakhtar donetsk": "szachtar donieck|szachtar", "aek athens": "aek ateny", "fc cologne": "koln|fc koln|fc kolonia|kolonia", "werder bremen": "werder brema",
+        // as German broadcasters write them (Sky, DAZN, RTL, Sportschau)
+        "hamburg sv": "hamburger sv|hsv", "hamburger sv": "hsv", "borussia monchengladbach": "gladbach|monchengladbach|borussia m gladbach", "1 fc nuremberg": "nurnberg|fc nurnberg",
+        "nuremberg": "nurnberg|fc nurnberg", "fc st pauli": "st pauli|sankt pauli", "hertha berlin": "hertha bsc|hertha", "schalke 04": "schalke", "preussen munster": "munster|preussen munster",
+        "red bull salzburg": "salzburg|rb salzburg", "rapid vienna": "rapid wien", "austria vienna": "austria wien",
         "lech poznan": "lech"
     };
     // Rugby's national teams by their names
@@ -545,16 +577,19 @@
     }
 
     var foldMemo = {}, foldCount = 0;
+    /* A channel's name folded once (kept on the channel, never saved): with 20 000 channels and the guide's titles, the
+       shared memo below filled up and was emptied at every search, and every name was folded again */
+    function chanFold(ch) { return ch._sf || (ch._sf = " " + S.fold(ch.raw || ch.name) + " "); }
     function folded(s) {
         var f = foldMemo[s];
         if (f === undefined) {
-            if (++foldCount > 30000) { foldMemo = {}; foldCount = 0; }
+            if (++foldCount > 120000) { foldMemo = {}; foldCount = 0; }
             f = foldMemo[s] = " " + S.fold(s) + " ";
         }
         return f;
     }
     // Not the match itself
-    var NOT_LIVE = / (resume|resumen|highlights|replay|rediffusion|rediff|differe|temps forts|best of|extended|debrief|apres match|post match|repeticion|sintesi|zusammenfassung|classic|classico del passato|skroty?|retransmisja|powtorka) /;
+    var NOT_LIVE = / (resume|resumen|highlights|replay|rediffusion|rediff|differe|temps forts|best of|extended|debrief|apres match|post match|repeticion|sintesi|zusammenfassung|classic|classico del passato|skroty?|retransmisja|powtorka|wiederholung) /;
     var SPORTY = / (foot|football|soccer|futbol|futebol|calcio|fussball|rugby|basket|basketball|nba|nfl|nhl|hockey|ligue|liga|league|premier|serie|bundesliga|champions|coupe|cup|copa|coppa|pokal|match|live|direct|en vivo|ao vivo|diretta|top 14|six nations|test match) /;
 
     /* Every alias, by its first word: a text only needs its own words looked up */
@@ -744,7 +779,10 @@
              ["BBC", "BBC ONE|BBC TWO|BBC THREE", "eng.fa rugby/180659"], ["Premier Sports", "PREMIER SPORTS*", "esp.1"]],
         ES: [["Movistar Plus+", "M+*|MOVISTAR*", TV_UCL + " esp.1 esp.copa_del_rey ger.1"], ["DAZN", "DAZN*", "esp.1 eng.1 ita.1"]],
         IT: [["Sky Sport", "SKY SPORT*", TV_UCL + " eng.1 ger.1 ita.1"], ["DAZN", "DAZN*", "ita.1 esp.1"]],
-        DE: [["DAZN", "DAZN*", TV_UCL + " esp.1 ita.1 fra.1"], ["Sky Sport", "SKY SPORT*", "ger.1 ger.2 eng.1"]],
+        // Germany: the rights for 2026-27 (kicker.de, fussballdaten.de, tv-angebote.de, November 2026). Sky has the Bundesliga's Friday
+        // and Saturday, DAZN its Sunday and the Konferenz (the guide says which); the Champions League is DAZN's (Amazon: Tuesday's top game)
+        DE: [["DAZN", "DAZN*", "uefa.champions uefa.super_cup esp.1 ita.1 fra.1"], ["Sky Sport", "SKY SPORT*", "ger.1 ger.2 ger.dfb_pokal eng.1"],
+             ["RTL", "RTL|RTL+|NITRO", "uefa.europa uefa.europa.conf"], ["Sat.1", "SAT.1", "ger.super_cup"]],
         US: [["NBC / Peacock", "NBC*|USA NETWORK|PEACOCK*", "eng.1"], ["CBS / Paramount+", "CBS*|PARAMOUNT*", TV_UCL + " ita.1"], ["ESPN", "ESPN*", "esp.1 ger.1"]],
         // Canada: the NHL's national networks (each game's own come from the NHL, see nhlWeek)
         CA: [["Sportsnet / TVA Sports", "SPORTSNET*|TVA SPORTS*", "hockey/nhl"]],
@@ -753,7 +791,8 @@
              ["Polsat Sport", "POLSAT SPORT*", "uefa.europa uefa.europa.conf ned.1 sco.1 ita.coppa_italia ksa.1 conmebol.libertadores conmebol.sudamericana volleyball/s365:5772 volleyball/s365:8093"],
              ["TVP", "TVP SPORT|TVP 1|TVP 2", "eng.fa eng.league_cup eng.2 eng.3 por.taca.portugal s365:157"]]
     };
-    var TV_NATIONAL = { FR: [["TF1", "TF1|M6", "france"], ["L'Équipe / beIN SPORTS", "L'EQUIPE|BEIN SPORTS*", ""]], PL: [["TVP", "TVP 1|TVP SPORT|TVP 2", "poland"]] };
+    var TV_NATIONAL = { FR: [["TF1", "TF1|M6", "france"], ["L'Équipe / beIN SPORTS", "L'EQUIPE|BEIN SPORTS*", ""]], PL: [["TVP", "TVP 1|TVP SPORT|TVP 2", "poland"]],
+                         DE: [["ARD / ZDF / RTL", "DAS ERSTE|ARD|ZDF|RTL", "germany"]] };
     var NATIONAL_LEAGUES = " uefa.nations fifa.worldq.uefa uefa.euroq fifa.friendly fifa.world uefa.euro ";
     function tvRights(m) {
         var cc = rights().cc, slug = m.lkey.indexOf("soccer/") === 0 ? m.lkey.slice(7) : m.lkey, list = TV_RIGHTS[cc === "MC" ? "FR" : cc] || [], i, r;
@@ -782,7 +821,7 @@
         });
         if (!cat || !ms.length) { ms.forEach(function (m) { where[m.id] = { langs: {}, order: [], n: 0 }; }); refreshShown(); return; }
         finding = true;
-        var idx = {}, found = {}, chans = cat.live.chans.filter(visibleChan), now = Date.now();
+        var idx = {}, found = {}, chans = cat.live.chans.filter(visibleChan), now = Date.now(), tFind = now;
         ms.forEach(function (m) { found[m.id] = []; });
         var from = Infinity, to = 0;
         ms.forEach(function (m) { if (m.start < guideEnd()) { from = Math.min(from, m.start - 50 * 60000); to = Math.max(to, m.start + 3 * 3600000); } });
@@ -822,9 +861,10 @@
         var i = 0;
         function byName() {
             if (tok !== findTok) return;
+            if (i === 0) publish(false);                        // the official broadcasters, shown at once
             var t0 = Date.now();
             for (; i < chans.length && Date.now() - t0 < 12; i++) {
-                var ch = chans[i], h = hits(folded(ch.raw || ch.name), idx);
+                var ch = chans[i], h = hits(chanFold(ch), idx);
                 if (!h) continue;
                 for (var id in h) if (h[id].side === 3 && Math.abs(h[id].m.start - now) < 18 * 3600000) found[id].push({ ch: ch, how: "name" });
             }
@@ -833,6 +873,7 @@
         }
         // 2. the TV guide: a programme naming both teams, on the air at the match's start
         function guide() {
+            publish(false);                                     // the channels named after the match, shown before the guide is read
             var test = function (s, e) { return e > from && s < to && e - s < 8 * 3600000; }, groups = [], g = 0;
             // the guide read in slices (all of it at once: up to 2 s on the M8 with a big playlist)
             if (TV.epg.scanSlices) TV.epg.scanSlices(chans, test, function (gs) { if (tok !== findTok) return; groups = gs; step(); });
@@ -862,16 +903,22 @@
             }
         }
         function full(h) { for (var id in h) if (h[id].side === 3) return true; return false; }
-        function finish() {
-            finding = false; findDone = true;
+        function publish(last) {
+            if (tok !== findTok) return;
             ms.forEach(function (m) {
                 var l = found[m.id], sure = l.some(function (x) { return x.how === "guide" || x.how === "tv"; });
+                // a step that found nothing yet for a match keeps what an earlier search had found for it
+                if (!last && !l.length && where[m.id] && where[m.id].n) return;
                 where[m.id] = arrange(sure ? l.filter(function (x) { return x.how !== "rights"; }) : l);
                 where[m.id].net = nets[m.id] || "";
                 where[m.id].guess = !sure && l.some(function (x) { return x.how === "rights"; });
             });
-            TV.log("sports: channels found for " + ms.filter(function (m) { return where[m.id].n; }).length + " of " + ms.length + " matches");
             refreshShown();
+        }
+        function finish() {
+            finding = false; findDone = true;
+            publish(true);
+            TV.log("sports: channels found for " + ms.filter(function (m) { return where[m.id].n; }).length + " of " + ms.length + " matches in " + (Date.now() - tFind) + " ms");
         }
         sliced(ms, index, function () { sliced(ms, broadcaster, byName); });
     }
@@ -895,12 +942,25 @@
             });
         });
         order.sort(function (a, b) { return (b === TV.lang) - (a === TV.lang) || (b === "en") - (a === "en") || langs[b].length - langs[a].length; });
+        // (2.0, #69) your channels (Settings > Sports Channels) before every language, in your order, the best quality first:
+        // the first one that has the match is the one OK plays
+        var first = [];
+        yourChannels().forEach(function (c) {
+            var hit = [];
+            order.forEach(function (l) { langs[l] = langs[l].filter(function (x) { if (tvKey(x.ch.cname || x.ch.name) === c.k) { hit.push(x); return false; } return true; }); });
+            hit.sort(function (a, b) { return S.qualityRank(b.ch.q) - S.qualityRank(a.ch.q); });
+            first = first.concat(hit);
+        });
+        if (first.length) { order = order.filter(function (l) { return langs[l].length; }); langs.yours = first; order.unshift("yours"); }
         return { langs: langs, order: order, n: n };
     }
+    function yourChannels() { var p = TV.pref("sportsChannels"); return Array.isArray(p) ? p.filter(function (c) { return c && c.k; }) : []; }
     var LANGS = { fr: "French", en: "English", es: "Spanish", pt: "Portuguese", it: "Italian", de: "German", nl: "Dutch", sq: "Albanian", ar: "Arabic", tr: "Turkish",
                   pl: "Polish", ro: "Romanian", el: "Greek", ru: "Russian", sr: "Serbo-Croatian", hi: "Hindi", ur: "Urdu", fa: "Persian", sv: "Swedish", no: "Norwegian",
                   da: "Danish", fi: "Finnish", zh: "Chinese", ja: "Japanese", ko: "Korean", ku: "Kurdish", af: "Africa", multi: "Multi-Language" };
-    function langName(l) { return LANGS[l] ? T(LANGS[l]) : l ? l.toUpperCase() : T("Other"); }
+    function langName(l) { return l === "yours" ? T("Your Channels") : LANGS[l] ? T(LANGS[l]) : l ? l.toUpperCase() : T("Other"); }
+    // your channels changed: every match's channels arranged again
+    TV.onPref(function (k) { if (k === "sportsChannels") findSoon(200); });
 
     /* ---------- pictures and colours ---------- */
     function logo(u, w) {
@@ -1302,7 +1362,7 @@
         var ph = photoNow(m);
         var pill = "<span class='sh__pill" + (isLive(m) ? " is-live" : "") + "'>" + esc(isLive(m) || st.done ? st.text : TV.hhmm(m.start)) + "</span>";
         var line = function (t) {
-            return "<div class='sh__team'><i style='background-image:" + esc(crestBg(crest(t, m.sport), 120)) + "'></i><span>" + esc(shown(t, false)) + "</span>" +
+            return "<div class='sh__team'><i style='background-image:" + esc(crestBg(crest(t, m.sport), 120)) + "'></i><span>" + esc(shown(t, true)) + "</span>" +
                    (score ? "<b class='" + result(t, m, st) + "'>" + esc(t.score || "0") + "</b>" : "") + "</div>";
         };
         // "Today at 21:00 · Mohamed V Stadium", "In 3 days · Saturday 21 November · San Siro"
@@ -1502,6 +1562,10 @@
             if (done) findVideo(m);
         }, 450);
     }
+    /* (2.0) Hide Scores (Settings): scores, results and scorers blurred everywhere in Sports (body.no-spoil, tv2.css), a
+       match's own shown on its page with Show the Score */
+    var revealed = {};
+    document.body.classList.toggle("no-spoil", !!TV.pref("spoilerFree"));
     function refreshShown() {
         if (visible) strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); });
         if (sheet.open) sheet.draw();
@@ -1549,11 +1613,33 @@
         var tok = ++loadTok, sp0 = span(), from = sp0[0], to = sp0[1], days = espnDaysIn(from, to), jobs = [], ahead = dayOff === "next" || dayOff === "past" || isCalDay(), t0 = Date.now();
         loading = true;
         if (fresh) { failed = false; mine = []; drawRows(); }
+        /* Drawn as the competitions answer: the first matches in a second or two, not after the last of 170 requests
+           (the Sports tab looked empty for 20 s on a slow network). Once the remote rests, never in the middle of a move. */
+        var doneLists = [], partialTimer = null, partialShown = 0;
+        function partial(l) {
+            if (!l || !fresh || tok !== loadTok) return;
+            doneLists.push(l);
+            if (partialTimer) return;
+            partialTimer = setTimeout(function () {
+                partialTimer = null;
+                if (tok !== loadTok || !loading || (!visible && !sheet.open)) return;
+                var seen = {}, out = [];
+                doneLists.forEach(function (x) { x.forEach(function (m) {
+                    if (seen[m.id] || m.start < from || m.start >= to || !(activeKey(m) || isFavMatch(m)) || stale(m)) return;
+                    seen[m.id] = 1; out.push(keep(m));
+                }); });
+                if (out.length <= partialShown) return;
+                partialShown = out.length;
+                matches = out.sort(byTime);
+                TV.calm(function () { if (tok === loadTok && loading && visible) { drawBar(); drawRows(); } }, 250);
+            }, partialShown ? 900 : 300);
+        }
+        function track(p) { jobs.push(p); p.then(partial); }
         function ask(sp, lg) {
-            if (is365(lg)) { jobs.push(range365(sp, lg, from, to).then(null, function () { return null; })); return; }
-            if (!ahead || !lg) { days.forEach(function (d) { jobs.push(league(sp, lg, d).then(null, function () { return null; })); }); return; }
+            if (is365(lg)) { track(range365(sp, lg, from, to).then(null, function () { return null; })); return; }
+            if (!ahead || !lg) { days.forEach(function (d) { track(league(sp, lg, d).then(null, function () { return null; })); }); return; }
             // what comes next, the results, a calendar's day: the month (or the two months) at once
-            monthsIn(days).forEach(function (ym) { jobs.push(month(sp, lg, ym).then(null, function () { return null; })); });
+            monthsIn(days).forEach(function (ym) { track(month(sp, lg, ym).then(null, function () { return null; })); });
         }
         var asked0 = {};
         SPORTS.forEach(function (sp) {
@@ -1808,8 +1894,11 @@
         ES: [["Movistar Plus+|Movistar Liga de Campeones|El Día Después por Movistar Plus", UCL + " ger.1 fra.1 esp.copa_del_rey"], ["LALIGA EA SPORTS|DAZN España", "esp.1 esp.2"],
              ["DAZN España", "eng.1 ita.1"], ["RTVE Deportes|Teledeporte|RTVE", NATIONAL + " esp.copa_del_rey"]],
         IT: [["Sky Sport|Prime Video Sport Italia|Sport Mediaset", UCL + " eng.1 ger.1"], ["DAZN Italia|Lega Serie A", "ita.1 ita.2 esp.1"], ["Rai Sport", NATIONAL + " ita.coppa_italia"]],
-        DE: [["DAZN Deutschland|Prime Video Sport Deutschland", UCL + " esp.1 ita.1 fra.1"], ["Sky Sport|Sky Sport Bundesliga|sportstudio|Sportschau|ZDFsport", "ger.1 ger.2 ger.dfb_pokal eng.1"],
-             ["Sportschau|sportstudio|RTL Sport", NATIONAL]],
+        // Germany: as the German results show them (November 2026): DAZN and Amazon the Champions League, Sky the Bundesliga's Friday and
+        // Saturday, DAZN its Sunday, RTL the Europa and Conference League, ARD and ZDF the highlights and the national team
+        DE: [["DAZN Deutschland|Prime Video Sport Deutschland", "uefa.champions uefa.super_cup esp.1 ita.1 fra.1 ger.1"],
+             ["Sky Sport|Sky Sport Bundesliga", "ger.1 ger.2 ger.dfb_pokal eng.1"], ["RTL|RTL Sport|NITRO", "uefa.europa uefa.europa.conf ger.dfb_pokal ger.1 " + NATIONAL],
+             ["Sportschau|sportstudio|ZDFsport|ARD|ZDF", "ger.1 ger.2 ger.dfb_pokal " + NATIONAL], ["Sat.1", "ger.super_cup"]],
         GB: [["Sky Sports Premier League|Sky Sports Football|Sky Sports", "eng.1 eng.2 eng.3 eng.league_cup sco.1 ger.1"], ["TNT Sports", UCL + " ita.1 rugby/267979"],
              ["BBC Sport|ITV Sport|Channel 4 Sport", "eng.fa " + NATIONAL + " rugby/180659"], ["Premier Sports", "esp.1"], ["EFL", "eng.2 eng.3"]],
         US: [["NBC Sports", "eng.1"], ["CBS Sports Golazo", UCL + " ita.1"], ["ESPN FC|ESPN", "esp.1 ger.1 eng.fa"], ["beIN SPORTS USA", "fra.1"], ["FOX Soccer|FOX Sports", NATIONAL],
@@ -1831,8 +1920,8 @@
                   "LNB", "Betclic ELITE", "EHF Champions League", "EHF", "Liqui Moly Starligue", "LNH", "CEV", "Champions Hockey League", "KHL", "IIHF"];
     /* Never a talk show (reactions, a debrief, the players' marks) nor the match live or in full; a word that says
        "summary" helps a little, YouTube's own order decides */
-    var SUMMARY = / (resume|resumen|resumo|highlights?|sintesi|melhores momentos|samenvatting|ozet|zusammenfassung|extended|temps forts|moments forts|skroty?) /;
-    var NOT_SUMMARY = / (live|en direct|direct|en vivo|ao vivo|predictions?|pronostics?|previews?|avant match|conferences?|interviews?|reactions?|reagit|reagissent|watchalong|debats?|debrief|debriefe|analyses?|analysis|replay|integrale|full match|match complet|notes|podcast|compo|composition|shorts|na zywo|kulisy|od kuchni|studio|konferencja|wywiady?|reakcje|zapowiedz) /;
+    var SUMMARY = / (resume|resumen|resumo|highlights?|sintesi|melhores momentos|samenvatting|ozet|zusammenfassung|alle tore|spielbericht|extended|temps forts|moments forts|skroty?) /;
+    var NOT_SUMMARY = / (live|en direct|direct|en vivo|ao vivo|predictions?|pronostics?|previews?|avant match|conferences?|interviews?|reactions?|reagit|reagissent|watchalong|debats?|debrief|debriefe|analyses?|analysis|replay|integrale|full match|match complet|notes|podcast|compo|composition|shorts|na zywo|kulisy|od kuchni|studio|konferencja|wywiady?|reakcje|zapowiedz|livestream|pressekonferenz|stimmen|vorschau|ganzes spiel|vollstandiges spiel|konferenz|talk|reaktion|reaktionen|aufstellung|spielanalyse|doppelpass) /;
     // The names you would type ("Inter Côme", not "Internazionale Côme")
     var QUERY_NAME = { "internazionale": "Inter", "paris saint germain": "PSG", "borussia monchengladbach": "Gladbach", "wolverhampton wanderers": "Wolves" };
     function minutes(len) { var p = String(len || "").split(":").map(Number); return p.length === 3 ? p[0] * 60 + p[1] : p.length === 2 ? p[0] + p[1] / 60 : 0; }
@@ -1955,7 +2044,14 @@
        1.1 from the automatic updates: the YouTube app straight away, not 9 s of waiting first */
     function ytHere() { var U = global.TV_UPDATE; return !U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0; }
     function openVideo(v) {
-        if (TV.helper && TV.helper.PORT && ytHere() && !ytFailed[v.id]) ytPlay(v); else openVideoApp(v);
+        if (!(TV.helper && TV.helper.PORT && ytHere() && !ytFailed[v.id])) { openVideoApp(v); return; }
+        if ((yt.pre && yt.pre.id === v.id) || !TV.helper.ready) { ytPlay(v); return; }
+        /* The helper's page must answer first (#64: a TV where the helper never starts showed the browser's
+           "connection refused" page in the frame until the 9 s timer gave up): the YouTube app straight away otherwise */
+        TV.helper.ready().then(function () { ytPlay(v); }, function (e) {
+            TV.log("sports: the helper does not answer (" + e.message + "), the video in the YouTube app");
+            openVideoApp(v);
+        });
     }
     function ytShell(v, cue) {
         if (!yt.el) {
@@ -1973,7 +2069,7 @@
     function ytPrepareSoon(v) {
         clearTimeout(prepTimerYt);
         prepTimerYt = setTimeout(function () {
-            if (!v || yt.open || ytFailed[v.id] || !TV.helper || !TV.helper.PORT || !ytHere() || (yt.pre && yt.pre.id === v.id)) return;
+            if (!v || yt.open || ytFailed[v.id] || !TV.helper || !TV.helper.PORT || !ytHere() || (TV.helper.down && TV.helper.down()) || (yt.pre && yt.pre.id === v.id)) return;
             if (!sheet.open || sheet.zone !== "btns" || sheet.nav.index !== sheet.videoAt) return;
             ytShell(v, true);
             yt.el.className = "ytp is-pre";
@@ -1994,6 +2090,7 @@
         if (!ready) { yt.pre = null; ytShell(v, false); }
         yt.v = v; yt.st = -1; yt.t = 0; yt.d = 0; yt.muted = false; yt.ok = !!(ready && yt.pre.ready); yt.open = true;
         yt.el.className = "ytp is-open is-bar";
+        ytTurn(true);
         if (ready) { yt.pre = null; ytCmd("play"); }
         var fr = yt.el.querySelector(".ytp__f");
         if (fr) fr.onload = function () { TV.log("sports: summary page loaded in its frame"); };
@@ -2013,6 +2110,9 @@
         var m;
         try { m = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data; } catch (e) { return; }
         if (!m || !m.apltvYt) return;
+        // (08/12) only its own frame's (Home's trailer speaks the same way: js/home.js)
+        var own = yt.el && yt.el.querySelector(".ytp__f");
+        if (own && ev.source && ev.source !== own.contentWindow) return;
         if (!yt.open) {                                                     // made ready ahead: only its readiness
             if (yt.pre && m.ready) { yt.pre.ready = true; yt.d = m.d || 0; }
             if (yt.pre && m.error !== undefined) { ytFailed[yt.pre.id] = 1; ytDrop(); }
@@ -2054,9 +2154,13 @@
         closeYt();
         openVideoApp(v);
     }
+    /* (2.0) a phone: the video sideways, as the movie player does (js/osd.js); held upright, the TV's 1920 frame ran
+       off the 760 of the screen (a trailer on an iPhone, 08/12) */
+    function ytTurn(on) { try { if (TV.PHONE && TV.videoTurn) TV.videoTurn(on); } catch (e) {} }
     function closeYt() {
         if (!yt.open) return;
         yt.open = false;
+        ytTurn(false);
         TV.ytPlaying = false;
         clearTimeout(yt.timer); clearTimeout(yt.barTimer);
         ytCmd("stop");
@@ -2188,6 +2292,7 @@
             esc(crestBg(crest(two[1], m.sport), 100)) + "'></i>"));
         // the broadcasters where you live
         var bc = tvOf(m);
+        if (sheet.el) sheet.el.classList.toggle("is-revealed", !!revealed[m.id]);
         var info = [m.venue].concat(bc.length ? [T("On TV: {list}", { list: bc.join(", ") })] : []).filter(Boolean);
         if (info.length) inn.appendChild(el("div", "match__info", esc(info.join(" · "))));
 
@@ -2197,11 +2302,14 @@
         if (list.length) {
             btn(TV.icon("play", 28) + esc(T("Watch on {name}", { name: list[0].ch.name })), function () { play(0); }, true);
             btn(TV.icon("speaker", 28) + esc(T("Versions") + " · " + langName(sheet.lang)), versions);
+            if (isLive(m) && liveWithTv().some(function (x) { return x.id !== m.id; })) { var mi = mvItem(m); btn(TV.icon("grid", 28) + esc(mi.label), mi.run); }
         }
         var video = videoFound[m.id];
         if (video && !sheet.told.video) { sheet.told.video = 1; TV.log("sports: summary button " + (Date.now() - sheet.t0) + " ms after opening"); }
         sheet.videoAt = -1;
         if (video) { sheet.videoAt = tiles.length; btn(TV.icon("play", 28) + esc(T("Video Summary") + " · " + video.channel), function () { openVideo(video); }, !list.length); }
+        // (2.0) Hide Scores: the score of this match only, when you ask
+        if (TV.pref("spoilerFree") && m.state !== "pre" && !revealed[m.id]) btn(TV.icon("eye", 28) + esc(T("Show the Score")), function () { revealed[m.id] = 1; sheet.el && sheet.el.classList.add("is-revealed"); TV.sound.select(); sheet.draw(); });
         if (!list.length && !st.done) bc.slice(0, 2).forEach(function (b) { btn(TV.icon("search", 28) + esc(T("Search “{name}”", { name: b })), function () { closeMatch(); TV.shell.go("search", true); TV.search.ask(b); }); });
         if (tiles.length) inn.appendChild(btns);
 
@@ -2354,7 +2462,8 @@
         if (sheet.strip) sheet.strip.setActive(z === "body");
         sheet.body.classList.toggle("is-on", z === "body");
         // reading a tab: the page slides up to its tabs, the board fades into one line at the top
-        var reading = z === "body", inn = sheet.el.querySelector(".match__in"), shift = reading && sheet.tabRow ? Math.max(0, sheet.tabRow.offsetTop - 104) : 0;
+        // (2.0) a phone: the tabs under the clock and the Back button (at 104 they ran under both)
+        var reading = z === "body", inn = sheet.el.querySelector(".match__in"), shift = reading && sheet.tabRow ? Math.max(0, sheet.tabRow.offsetTop - (TV.PORTRAIT ? 112 + TV.safe.top : 104)) : 0;
         sheet.el.classList.toggle("is-reading", reading);
         if (inn) inn.style.transform = shift ? "translateY(" + (-shift) + "px)" : "";
     };
@@ -2370,6 +2479,43 @@
         sheet.y = 0;
         drawTab(sheet.body, m, dc && dc.d, w, list, statusOf(m), 0);
     }
+    /* (2.0, n°9) Multiview from Live Now: a live match first (with its sound), then the others being played now, in the
+       row's order, each on the first channel of its first language; never the same channel twice; four at most */
+    function chansOf(m) { var w = where[m.id]; return w && w.n && w.order.length ? (w.langs[w.order[0]] || []).map(function (x) { return x.ch; }) : []; }
+    function liveWithTv() {
+        var row = null;
+        strips.forEach(function (s) { if (s.key === "live") row = s; });
+        return (row ? row.items : matches.filter(isLive)).filter(function (m) { return isLive(m) && chansOf(m).length; });
+    }
+    function mvLabel(m) { var two = sides(m); return two[0] && two[1] ? names2(m) : (m.name || ""); }      // as on its card
+    function liveMultiview(first) {
+        var seen = {}, out = [];
+        [first].concat(liveWithTv()).forEach(function (m) {
+            if (!m || out.length >= 4 || !isLive(m) || seen["m" + m.id]) return;
+            seen["m" + m.id] = 1;
+            var ch = chansOf(m).filter(function (c) { return !seen[c.id]; })[0];
+            if (!ch) return;
+            seen[ch.id] = 1;
+            out.push({ ch: ch, label: [mvLabel(m), ch.name].filter(Boolean).join(" · ") });
+        });
+        if (!out.length) return;
+        TV.log("sports: multiview of " + out.length + " live matches");
+        TV.multiview.open(out);
+    }
+    function mvItem(m) {
+        var n = liveWithTv().filter(function (x) { return x.id !== m.id; }).length;
+        return { label: n ? T("Live Matches in Multiview") : T("Watch in Multiview"), icon: "grid", run: function () { closeMatch(); liveMultiview(m); } };
+    }
+    // OK held on a match card: its page, where to watch it, the multiview of the live matches
+    function matchMenu(m) {
+        var chans = chansOf(m), items = [{ label: T("Match Details"), icon: "info", run: function () { openMatch(m); } }];
+        if (chans.length) items.push({ label: T("Watch on {name}", { name: chans[0].name }), icon: "play", run: function () { TV.live.play(chans[0], chans); } });
+        if (isLive(m) && chans.length) items.push(mvItem(m));
+        // (2.0, n°10) recorded to the drive, on its first channel
+        var rec = TV.rec && chans.length && m.state !== "post" ? TV.rec.matchItem(chans[0], mvLabel(m), m.start) : null;
+        if (rec) items.push(rec);
+        TV.menu(mvLabel(m) || T("Sports"), items);
+    }
     function play(i) {
         var list = sheet.list.map(function (x) { return x.ch; });
         if (list[i]) TV.live.play(list[i], list);
@@ -2384,6 +2530,9 @@
         }));
     }
     var sheetScreen = {
+        // the Back arrow on the screen (js/touch.js): the match closes at once (a finger on Statistics, then Back, only
+        // went up to the tabs: two presses)
+        backPress: function () { closeMatch(); },
         key: function (code) {
             var K = TV.KEY, z = sheet.zone, b = sheet.body, hasBtns = sheet.nav.tiles.length > 0, hasTabs = sheet.tabNav.tiles.length > 0;
             if (TV.isBack(code)) { if (z === "body" && hasTabs) { sheet.zone = "tabs"; TV.sound.tick(); sheet.paint(); return; } closeMatch(); return; }
@@ -2521,7 +2670,7 @@
     var SUGGEST = ["uefa.champions", "uefa.europa", "uefa.europa.conf", "fifa.world", "uefa.euro", "uefa.nations", "fifa.worldq.uefa", "uefa.euroq", "fifa.friendly",
                    "eng.1", "esp.1", "ita.1", "ger.1", "nba", "nfl", "nhl", "180659", "164205", "17567", "289234"];
     var SUGGEST_LANG = { fr: ["fra.1", "fra.2", "fra.coupe_de_france", "270559", "271937", "fra.w.1", "s365:569", "s365:38", "s365:6182", "s365:542", "s365:5712"], en: ["eng.fa", "eng.league_cup", "267979", "sco.1", "eng.w.1"],
-        es: ["esp.copa_del_rey", "esp.w.1"], pt: ["por.1"], it: ["ita.coppa_italia"], de: ["ger.dfb_pokal"], nl: ["ned.1"], tr: ["tur.1"], ar: ["ksa.1", "caf.nations"], pl: ["s365:153", "s365:157", "s365:5772", "s365:392"] };
+        es: ["esp.copa_del_rey", "esp.w.1"], pt: ["por.1"], it: ["ita.coppa_italia"], de: ["ger.dfb_pokal", "ger.2"], nl: ["ned.1"], tr: ["tur.1"], ar: ["ksa.1", "caf.nations"], pl: ["s365:153", "s365:157", "s365:5772", "s365:392"] };
     function draftOf() {
         var f = chosen();
         if (f) return JSON.parse(JSON.stringify(f));
@@ -2843,6 +2992,9 @@
         // where the tile is, measured once (layoutOf): its line near the middle of the frame
         var c = setup.layout && setup.layout.tops[i], top = c ? c[0] : t.offsetTop, h = c ? c[1] : t.offsetHeight;
         var frameH = setup.frameH || (setup.frameH = setup.frame.clientHeight);
+        // (2.0) a phone: the list moves only when the tile is out of sight (kept in the middle, the first tile slid the
+        // page's title off the top of a phone held sideways)
+        if (TV.PORTRAIT) { var at = setup.y || 0; if (top - 20 < at) slide(top - 20); else if (top + h + 20 > at + frameH) slide(top + h + 20 - frameH); return; }
         slide(top + h / 2 - frameH * 0.45);
     }
     function slide(y) {
@@ -2868,6 +3020,12 @@
         },
         ok: function () { if (setup.nav) setup.nav.ok(); },
         focus: function (i) { if (setup.nav) setup.nav.focus(i); },
+        // (2.0) the Back button at the top left (js/touch.js): straight back a step, or out (not to Continue first)
+        backPress: function () {
+            if (setup.q !== null && setup.step > 0) { setup.q = null; drawSetup(); }
+            else if (setup.step > 0) { setup.step--; drawSetup(true); }
+            else closeSetup(false);
+        },
         tiles: null
     };
 
@@ -3034,14 +3192,16 @@
             if (strips[zone] && strips[zone].isHero) { strips[zone].nav.ok(); return; }
             var m = strips[zone] && strips[zone].current();
             if (m) { TV.sound.select(); openMatch(m); }
-        }
+        },
+        canHold: function () { return zone >= 0 && !!strips[zone] && !!strips[zone].current(); },
+        longOk: function () { var m = strips[zone] && strips[zone].current(); if (m) matchMenu(m); }
     };
     TV.epg.onUpdate(function () { if (visible || sheet.open) findSoon(1500); });
     D.onChange(function () { langsCache = null; aliasMemo = {}; if (visible || sheet.open) findSoon(1500); });
 
     TV.views = TV.views || {};
     TV.views.sports = view;
-    TV.sports = { open: openMatch, matches: function () { return matches; }, where: function (id) { return where[id]; } };
+    TV.sports = { open: openMatch, matches: function () { return matches; }, where: function (id) { return where[id]; }, channelKey: tvKey };
     /* Development builds: the test bench (other favourites, another country, a tab by name), nothing saved */
     if (TV.DEV) {
         TV.sports.test = function (o) {

@@ -107,10 +107,12 @@
     }
 
     /* Reads a file's first bytes, once per link: the tracks, or null. Never fails. */
+    var reading = {};                // a read already on its way: the same answer for everyone who asks (2.0)
     function read(url) {
         if (url in known) return Promise.resolve(known[url]);
+        if (reading[url]) return reading[url];
         var t0 = Date.now();
-        return new Promise(function (resolve) {
+        var p = reading[url] = new Promise(function (resolve) {
             var x = new XMLHttpRequest(), over = false, seen = 0, buf = new Uint8Array(MAX), timer;
             function end(info, why) {
                 if (over) return;
@@ -133,7 +135,7 @@
                 else if (r === false) end(null, "no track list at the start of the file");
                 else if (done || len >= MAX) end(null, "no track list in its first " + Math.round(len / 1024) + " KB");
             }
-            timer = setTimeout(function () { end(null, "no answer in " + WAIT / 1000 + " s"); }, WAIT);
+            timer = setTimeout(function () { end(null, "no answer in " + WAIT / 1000 + " s"); }, /^http:\/\/[^\/]+:876\d\/bt\//i.test(String(url)) ? 15000 : WAIT);
             try {
                 x.open("GET", url, true);
                 x.overrideMimeType("text/plain; charset=x-user-defined");
@@ -151,6 +153,8 @@
                 x.send();
             } catch (e) { end(null, e.message); }
         });
+        p.then(function () { delete reading[url]; });
+        return p;
     }
 
     /* A movie or an episode in .mkv, not read yet. A playlist's or an Xtream account's link, and also the links asked
@@ -164,7 +168,9 @@
     function wanted(url, opts) {
         if (opts && opts.live) return false;
         if (busyHosts[hostOf(url)]) { TV.log("mkv: track names not read (this server refused it before, the player alone asks)"); return false; }
-        if (!/^https?:\/\/[^?#]+\.mkv([?#]|$)/i.test(String(url || ""))) {
+        // (2.0) APL TV's own torrent engine: its links may have no file name; the file says whether it is Matroska
+        var own = /^http:\/\/[^\/]+:876\d\/bt\/[0-9a-f]{40}\//i.test(String(url || ""));
+        if (!own && !/^https?:\/\/[^?#]+\.mkv([?#]|$)/i.test(String(url || ""))) {
             // what the link ends with, so a film that should have been read can be told (#34: a second film, from the same
             // Xtream account, had no "mkv:" line at all)
             var tail = String(url || "").split(/[?#]/)[0].split("/").pop();
@@ -212,5 +218,5 @@
         return list;
     }
 
-    TV.mkv = { wanted: wanted, read: read, fill: fill, parse: parse };
+    TV.mkv = { wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; } };
 })(window);

@@ -37,6 +37,9 @@
                 var p = global.webapis && global.webapis.productinfo;
                 if (p) { try { model = p.getRealModel(); } catch (e) { model = p.getModel(); } }
                 oled = /^(Q[AENS]|KQ)\d{2}S[89]\d[A-Z]/i.test(model || "");
+            } else if (TV.DESKTOP && global.APLDesktop) {
+                model = global.APLDesktop.oled ? "Steam Deck OLED" : "";
+                oled = !!global.APLDesktop.oled;
             } else if (TV.ANDROID && global.APLAndroid && global.APLAndroid.model) {
                 model = global.APLAndroid.model() || "";
                 oled = /OLED|\bXR-?\d{2}A[789]\d|\bKD-?\d{2}A[89]\d|BRAVIA.*\bA[789]\d[A-Z]?\b/i.test(model);
@@ -213,6 +216,15 @@
     }, 5000);
     setInterval(function () { shift(false); }, SHIFT_MS);
     TV.onPref(function (k) { if (k === "screenSaver") { shift(!on()); if (!on()) hide(); } });
+    /* (2.0) OLED Mode: true black (a black pixel is off on an OLED screen: deeper, and less wear), on by itself for the
+       screens APL TV knows as OLED, or chosen in Settings on any screen */
+    function oledMode() {
+        var p = TV.pref("oledMode");
+        var on = p === "on" || (p !== "off" && detect().oled);
+        document.documentElement.classList.toggle("is-oled", on);
+    }
+    oledMode();
+    TV.onPref(function (k) { if (k === "oledMode") oledMode(); });
 
-    TV.saver = { screen: detect, on: on, show: show, hide: hide, isShown: function () { return shown; } };
+    TV.saver = { oledMode: oledMode, screen: detect, on: on, show: show, hide: hide, isShown: function () { return shown; } };
 })(window);

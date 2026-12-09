@@ -1,7 +1,10 @@
 /* ============================================================
-   stremio.js: your Stremio account as a source, like a media server.
-   - Linked with a code shown on the screen, typed on link.stremio.com
-     (no password typed on the TV).
+   stremio.js: Stremio's addons as a source, like a media server.
+   - Without any account (2.0): APL TV keeps the list of addons itself
+     (Cinemeta and OpenSubtitles to start with, then the ones you add from
+     Stremio's catalog or paste from your phone). Nothing else to install.
+   - Or your Stremio account, linked with a code shown on the screen, typed
+     on link.stremio.com (no password typed on the TV): its addons.
    - The addons installed on your account give no catalog (Stremio's is
      unlimited): a title shows where APL TV already has it, and the ones of
      TMDB's lists your playlist misses show when your addons play them
@@ -82,7 +85,17 @@
                  }), description: String(m.description || "").slice(0, 300), logo: m.logo || "", version: m.version || "",
                  configurable: configurable(m) };
     }
+    /* Addons without a Stremio account: APL TV keeps their list (the same shape as Stremio's collection), in the source */
+    var DEFAULT_ADDONS = ["https://v3-cinemeta.strem.io/manifest.json", "https://opensubtitles-v3.strem.io/manifest.json"];
+    function isLocal(src) { return !!src && !!src.local && !src.authKey; }
     function addons(src) {
+        if (isLocal(src)) {
+            var mine = (src.localAddons || []).filter(function (a) { return a && a.transportUrl && a.manifest; }).map(function (a) {
+                return { url: baseOf(a.transportUrl), m: slim(a.manifest), locked: false, official: /strem\.io\//.test(a.transportUrl) };
+            });
+            save(src, { addons: mine });
+            return Promise.resolve(mine);
+        }
         return api("addonCollectionGet", { type: "AddonCollectionGet", authKey: src.authKey, update: true }).then(function (r) {
             var list = ((r && r.addons) || []).filter(function (a) { return a && a.transportUrl && /^https?:/i.test(a.transportUrl); }).map(function (a) {
                 return { url: baseOf(a.transportUrl), m: slim(a.manifest), locked: !!(a.flags && a.flags.protected), official: !!(a.flags && a.flags.official) };
@@ -109,9 +122,11 @@
        Stremio keeps the addons of your account as one list (its order is the order of the streams): APL TV asks for
        the whole list again before each change and sends it back whole, so every Stremio app sees the same. */
     function collection(src) {
+        if (isLocal(src)) return Promise.resolve((src.localAddons || []).slice());
         return api("addonCollectionGet", { type: "AddonCollectionGet", authKey: src.authKey, update: true }).then(function (r) { return (r && r.addons) || []; });
     }
     function setCollection(src, list) {
+        if (isLocal(src)) { save(src, { localAddons: list }); return addons(src); }
         return api("addonCollectionSet", { type: "AddonCollectionSet", authKey: src.authKey, addons: list }).then(function () { return addons(src); });
     }
     /* The address of an addon however it was copied: its stremio:// install link, its configure page, its manifest */
@@ -162,6 +177,8 @@
         function one(file, official) {
             return getJSON((TEST ? TEST + "/store/" : "https://api.strem.io/") + file, 20000).then(function (l) {
                 return (l || []).filter(function (a) { return a && a.transportUrl && a.manifest && /^https?:/i.test(a.transportUrl); })
+                    // (2.0) the iPhone and iPad App Store build: no addon for torrents or debrid services in the list
+                    .filter(function (a) { return !TV.NO_TORRENTS || !/torrent|debrid|magnet/i.test((a.manifest.name || "") + " " + (a.manifest.description || "")); })
                     .map(function (a) { return { url: baseOf(a.transportUrl), m: a.manifest, official: official }; });
             }, function () { return []; });
         }
@@ -210,6 +227,27 @@
             return id;
         });
     }
+    /* A title of the playlist found in Stremio's own catalog (Cinemeta) by its name and year, when TMDB gave nothing:
+       TMDB may not answer from a TV (#58: some networks block it, every TMDB request timed out, and no title of the
+       playlist got its Stremio versions, while Stremio's app found them). Only the same name: with a known year, one
+       year apart at most; without one, Cinemeta's best known. Kept like the others. */
+    function imdbByName(type, title, year) {
+        type = type === "series" ? "series" : "movie";
+        var f = S.fold(title || ""), k = "n" + (type === "series" ? "s" : "m") + ":" + f + ":" + (year || "");
+        if (!f) return Promise.resolve("");
+        if (imdbs[k] !== undefined) return Promise.resolve(imdbs[k]);
+        return getJSON(CINEMETA + "/catalog/" + type + "/top/search=" + encodeURIComponent(title) + ".json", 15000).then(function (j) {
+            var yearOf = function (m) { return parseInt(String(m.releaseInfo || m.year || "").slice(0, 4), 10) || 0; };
+            var same = ((j && j.metas) || []).filter(function (m) { return m && /^tt\d+$/.test(m.imdb_id || m.id || "") && S.fold(m.name || "") === f; });
+            // a known year: the one of that year; one without a year only when none of that name has one
+            var found = !year ? same[0] : same.filter(function (m) { var y = yearOf(m); return y && Math.abs(y - year) <= 1; })[0] ||
+                (same.some(yearOf) ? null : same[0]);
+            var id = found ? (found.imdb_id || found.id) : "";
+            imdbs[k] = id; keepSoon();
+            TV.log("stremio: " + (id ? "found in Cinemeta by its name: " : "not in Cinemeta by its name: ") + title + (year ? " (" + year + ")" : ""));
+            return id;
+        }, function (e) { TV.log("stremio: Cinemeta search: " + e.message); return ""; });
+    }
     /* true / false when known lately, null when not asked yet */
     function knownHas(type, tmdbId) {
         var e = has[hk(type, tmdbId)];
@@ -220,13 +258,15 @@
     function checkHas(type, tmdbId, imdbKnown) {
         var a = account();
         if (!a) return Promise.resolve(false);
-        return engine(false).then(function () { return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
+        var up = false;
+        return engine(false).then(function (u) { up = u; return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
             if (!imdb) return false;
-            var id = type === "series" ? imdb + ":1:1" : imdb, list = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); }), i = 0;
+            // the addons of the TV's Stremio engine (its local addon) only when that engine runs
+            var id = type === "series" ? imdb + ":1:1" : imdb, list = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id) && (up || !isLocalLink(String(x.url) + "/")); }), i = 0;
             function next() {
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++];
-                return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
+                return getJSON(addonBase(ad.url) + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
                     return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st); }) || next();
                 }, next);
             }
@@ -270,7 +310,7 @@
        Popular does). Movies and series, 20 of each at most, the ones APL TV has already left out. */
     function search(q, known) {
         q = String(q || "").trim();
-        var srcs = TV.data.sources().filter(function (s) { return s.type === "stremio" && s.authKey && s.addons; });
+        var srcs = TV.data.sources().filter(function (s) { return s.type === "stremio" && (s.authKey || s.local) && s.addons; });
         if (q.length < 2 || !srcs.length) return Promise.resolve({ movies: [], series: [] });
         var src = srcs[0], jobs = [];
         (src.addons || []).forEach(function (a) {
@@ -302,10 +342,20 @@
     }
     /* The account itself: its addons (no catalog: Stremio's is unlimited; a title shows when your playlist has it, or
        when your addons have a stream for it, js/data.js findTitles) */
+    function firstAddons(src) {
+        if (!isLocal(src) || src.localAddons) return Promise.resolve();
+        return Promise.all(DEFAULT_ADDONS.map(function (u) { return getJSON(u, 20000).then(function (m) { return m && m.id ? { transportUrl: u, transportName: "http", manifest: m, flags: {} } : null; }, function () { return null; }); }))
+            .then(function (l) {
+                l = l.filter(Boolean);
+                if (!l.length) throw new Error(T("Stremio's catalog of addons does not answer right now."));
+                save(src, { localAddons: l });
+                TV.log("stremio: addons kept in APL TV, " + l.length + " to start with");
+            });
+    }
     function load(src, progress, out) {
         progress(T("Connecting to {name}…", { name: "Stremio" }));
-        return addons(src).then(function () {
-            out.account = { server: src.email || "Stremio", kind: "stremio" };
+        return firstAddons(src).then(function () { return addons(src); }).then(function () {
+            out.account = { server: isLocal(src) ? T("No account") : src.email || "Stremio", kind: "stremio" };
             return out;
         }).catch(function (e) {
             if (e.auth) { save(src, { refused: true }); throw new Error(T("Stremio refused the access. Link the screen again.")); }
@@ -321,7 +371,7 @@
         function next() {
             if (i >= list.length) return Promise.resolve(null);
             var a = list[i++];
-            return getJSON(a.url + "/meta/" + type + "/" + pathId(id) + ".json", 20000).then(function (r) { return (r && r.meta) || next(); }, next);
+            return getJSON(addonBase(a.url) + "/meta/" + type + "/" + pathId(id) + ".json", 20000).then(function (r) { return (r && r.meta) || next(); }, next);
         }
         return next();
     }
@@ -360,7 +410,7 @@
        Stremio's app for Samsung TVs brings its streaming server as a service of its own (IkWsFHtOY9.StremioService,
        port 11470 of the TV): the torrent engine Stremio plays with. When it is installed, APL TV starts it in the
        background and plays the torrents of your addons through it, like Stremio does: no computer, no debrid service. */
-    var ENGINE_ID = "IkWsFHtOY9.StremioService", engineUp = false, engineAt = 0, engineStarting = null;
+    var ENGINE_ID = "IkWsFHtOY9.StremioService", engineUp = false, engineAt = 0, engineStarting = null, engineNoAt = 0;
     /* The engine by the TV's own network address: the TV keeps one app from another's 127.0.0.1 (EHOSTUNREACH) */
     function localBase() {
         var ip = "";
@@ -368,6 +418,9 @@
         return "http://" + (ip || "127.0.0.1") + ":11470";
     }
     function isLocalLink(u) { return /^http:\/\/[^\/]+:11470\//.test(String(u || "")); }
+    /* Stremio's own "Local Files" addon is saved as 127.0.0.1:11470: on the TV it is asked by the TV's own address
+       (M8, 06/12: every title asked it at 127.0.0.1 and got EHOSTUNREACH once the engine ran) */
+    function addonBase(u) { u = String(u || ""); return isLocalLink(u + "/") ? u.replace(/^http:\/\/[^\/]+:11470/, localBase()) : u; }
     /* The engine answers only Stremio's own pages: the screen keeps its answer from APL TV, so the helper service asks
        (the player plays its links itself, that is not concerned) */
     function pingEngine() {
@@ -379,7 +432,9 @@
     /* start: false asks only whether it runs (the background checks of the lists never open Stremio) */
     function engine(start) {
         if (!TV.TIZEN || !global.tizen || !stremioInstalled()) return Promise.resolve(false);
-        if (start === false) return engineUp && Date.now() - engineAt < 60000 ? Promise.resolve(true) : pingEngine().then(function (ok) { if (ok) { engineUp = true; engineAt = Date.now(); } return ok; });
+        // (asked only: a "no" is kept a minute, the background checks of a whole list asked it for every title)
+        if (start === false) return engineUp && Date.now() - engineAt < 60000 ? Promise.resolve(true) : (!engineUp && Date.now() - engineNoAt < 60000 ? Promise.resolve(false) :
+            pingEngine().then(function (ok) { if (ok) { engineUp = true; engineAt = Date.now(); } else engineNoAt = Date.now(); return ok; }));
         if (engineUp && Date.now() - engineAt < 60000) return Promise.resolve(true);
         if (engineStarting) return engineStarting;
         engineStarting = pingEngine().then(function (ok) {
@@ -436,12 +491,202 @@
     function serverOf(src) {
         var s = String(src.server || "").trim().replace(/\/+$/, "");
         if (s && !/^https?:\/\//i.test(s)) s = "http://" + s;
-        // Stremio's app on this TV: its torrents are versions like any other, its engine is started when one plays
-        return s || (engineUp || stremioInstalled() ? localBase() : "");
+        if (s) return s;
+        // Stremio's app on this TV, when you chose it in Settings: its engine is started when one plays
+        if (TV.pref("torrentEngine") === "stremio" && (engineUp || stremioInstalled())) return localBase();
+        // (2.0) APL TV's own engine, in its helper service (Samsung, LG): nothing to install
+        if (ownEngine()) return TV.helper.base() + "/bt";
+        return engineUp || stremioInstalled() ? localBase() : "";
+    }
+    function ownEngine() { return !TV.NO_TORRENTS && (TV.TIZEN || TV.WEBOS || TV.ANDROID || TV.DESKTOP) && !!TV.helper && !!TV.helper.base && TV.helper.hasBt() !== false && TV.pref("torrentEngine") !== "stremio"; }
+    function isOwnLink(u) { return /^http:\/\/[^\/]+:876\d\/bt\//.test(String(u || "")); }
+
+    /* ---------- your debrid service: every addon's torrents as direct links ----------
+       TorBox, Real-Debrid, AllDebrid or Premiumize, with your key (Settings › Stremio › Debrid Service). A torrent one
+       of your addons finds becomes a version that plays at once: the service gives the TV a direct link when it already
+       has the file (no Stremio app on the TV, no computer); one it does not have yet is fetched by the service first.
+       TorBox and Premiumize say beforehand which torrents they have ("TB+", "PM+"). The key goes only to the service
+       and is never written in the log. */
+    var DEBRID = {
+        torbox: { name: "TorBox", tag: "TB", site: "torbox.app/settings", api: "https://api.torbox.app/v1/api" },
+        realdebrid: { name: "Real-Debrid", tag: "RD", site: "real-debrid.com/apitoken", api: "https://api.real-debrid.com/rest/1.0" },
+        alldebrid: { name: "AllDebrid", tag: "AD", site: "alldebrid.com/apikeys", api: "https://api.alldebrid.com" },
+        premiumize: { name: "Premiumize", tag: "PM", site: "premiumize.me/account", api: "https://www.premiumize.me/api" }
+    };
+    var VIDEO = /\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|wmv|mpe?g|flv)$/i;
+    function dGet() { var d = TV.NO_TORRENTS ? null : TV.load("debrid", null); return d && DEBRID[d.svc] ? d : null; }
+    function debrid() { var d = dGet(); return d && d.key ? d : null; }
+    var cachedOf = {}, dLinks = {};
+    function dSet(svc, key) {
+        TV.save("debrid", svc && DEBRID[svc] ? { svc: svc, key: String(key || "").trim() } : null);
+        cachedOf = {}; dLinks = {}; cache = {};               // the versions are asked again with it
+    }
+    function dName(d) { return DEBRID[(d || dGet() || {}).svc] ? DEBRID[(d || dGet()).svc].name : ""; }
+    /* One request to the service: its key as Bearer (TorBox, Real-Debrid, AllDebrid) or apikey (Premiumize); a form
+       or FormData body. A GET the screen may not read goes through the helper. */
+    function dReq(d, method, url, o) {
+        o = o || {};
+        var hd = {}, body = null, svc = DEBRID[d.svc];
+        if (d.svc !== "premiumize") hd.Authorization = "Bearer " + d.key;
+        if (o.form) {
+            body = Object.keys(o.form).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o.form[k]); }).join("&");
+            hd["Content-Type"] = "application/x-www-form-urlencoded";
+        } else if (o.data) body = o.data;
+        return TV.http(url, { method: method, headers: hd, body: body, timeout: o.timeout || 15000 }).then(function (r) {
+            if (r.status === 0 && method === "GET" && TV.helper && TV.helper.sget) return TV.helper.sget(url, hd, o.timeout || 15000).then(function (t) { return { status: 200, text: t }; }, function () { return r; });
+            return r;
+        }).then(function (r) {
+            var j = null;
+            try { j = r.text ? JSON.parse(r.text) : null; } catch (e) {}
+            var said = j && (j.error && (j.error.message || j.error) || j.detail || j.message);
+            if (r.status === 401 || r.status === 403 || (j && /bad_token|AUTH_BAD_APIKEY|AUTH_MISSING|BAD_TOKEN|invalid api key|not logged in|NO_AUTH/i.test(JSON.stringify([j.error, j.error_code, j.detail, j.message])))) {
+                var e = new Error(T("{name} refused your key. Check it in Settings › Stremio › Debrid Service.", { name: svc.name })); e.auth = true; throw e;
+            }
+            if (r.status === 0) throw new Error(T("{name} can't be reached from this TV right now.", { name: svc.name }));
+            if (r.status >= 300 || (j && (j.success === false || j.status === "error"))) throw new Error(svc.name + ": " + (typeof said === "string" ? said : "HTTP " + r.status));
+            return j || {};
+        });
+    }
+    /* Which of these torrents the service already has (TorBox, Premiumize): kept for the session */
+    function dCheck(hashes) {
+        var d = debrid();
+        hashes = hashes.filter(function (h) { return cachedOf[h] === undefined; });
+        if (!d || !hashes.length || (d.svc !== "torbox" && d.svc !== "premiumize")) return Promise.resolve();
+        hashes = hashes.slice(0, 80);
+        var ask = d.svc === "torbox"
+            ? dReq(d, "GET", DEBRID.torbox.api + "/torrents/checkcached?hash=" + hashes.join(",") + "&format=list&list_files=false").then(function (j) {
+                var have = {}; (Array.isArray(j.data) ? j.data : j.data ? Object.keys(j.data).map(function (k) { return j.data[k]; }) : []).forEach(function (x) { if (x && x.hash) have[String(x.hash).toLowerCase()] = 1; });
+                hashes.forEach(function (h) { cachedOf[h] = !!have[h]; });
+            })
+            : dReq(d, "GET", DEBRID.premiumize.api + "/cache/check?apikey=" + encodeURIComponent(d.key) + hashes.map(function (h) { return "&items[]=" + h; }).join("")).then(function (j) {
+                hashes.forEach(function (h, i) { cachedOf[h] = !!(j.response && j.response[i]); });
+            });
+        return ask.then(null, function (e) { TV.log("debrid: cache check: " + e.message); });
+    }
+    /* The file of a torrent a stream means: its name first (the addon's), then its place in the torrent, then the biggest video */
+    function pickFile(files, idx, name, oneBased) {
+        var base = function (p) { return String(p || "").split("/").pop().toLowerCase(); };
+        var vids = files.filter(function (f) { return VIDEO.test(f.name); });
+        if (name) { var byName = files.filter(function (f) { return base(f.name) === String(name).toLowerCase(); })[0]; if (byName) return byName; }
+        if (idx >= 0) { var byIdx = files.filter(function (f) { return f.id === (oneBased ? idx + 1 : idx); })[0]; if (byIdx && VIDEO.test(byIdx.name)) return byIdx; }
+        return vids.sort(function (a, b) { return b.size - a.size; })[0] || null;
+    }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function notReady(d, pct) {
+        var e = new Error(T("{name} is getting this torrent ({n} %). It plays once it's ready: try again in a few minutes.", { name: DEBRID[d.svc].name, n: Math.max(0, Math.min(99, Math.round(pct || 0))) }));
+        e.notReady = true; return e;
+    }
+    function noFile(d) { return new Error(T("{name} found no video in this torrent.", { name: DEBRID[d.svc].name })); }
+    /* The direct link of a torrent's file, from the service (asked once in half an hour) */
+    function dLink(marker) {
+        var d = debrid(), m = /^debrid:([0-9a-f]{40}):(-?\d+):(.*)$/i.exec(marker || "");
+        if (!d) return Promise.reject(new Error(T("Choose a debrid service in Settings › Stremio first.")));
+        if (!m) return Promise.reject(new Error("bad debrid link"));
+        var hash = m[1].toLowerCase(), idx = +m[2], name = decodeURIComponent(m[3] || ""), k = d.svc + ":" + hash + ":" + idx + ":" + name, magnet = "magnet:?xt=urn:btih:" + hash;
+        if (dLinks[k] && Date.now() - dLinks[k].at < 30 * 60000) return Promise.resolve(dLinks[k].url);
+        var A = DEBRID[d.svc].api, t0 = Date.now(), p;
+        if (d.svc === "torbox") {
+            var fd = new FormData(); fd.append("magnet", magnet); fd.append("allow_zip", "false");
+            p = dReq(d, "POST", A + "/torrents/createtorrent", { data: fd }).then(function (j) {
+                var id = j.data && (j.data.torrent_id || j.data.id);
+                if (!id) throw new Error("TorBox: " + (j.detail || "no torrent"));
+                return (function look(n) {
+                    return dReq(d, "GET", A + "/torrents/mylist?id=" + id + "&bypass_cache=true").then(function (l) {
+                        var t = l.data || {};
+                        if (!(t.download_finished || t.download_present)) {
+                            if (n < 4) return wait(1500).then(function () { return look(n + 1); });
+                            throw notReady(d, (t.progress || 0) * 100);
+                        }
+                        var f = pickFile((t.files || []).map(function (x) { return { id: x.id, name: x.name || x.short_name || "", size: x.size || 0 }; }), idx, name, false);
+                        if (!f) throw noFile(d);
+                        return dReq(d, "GET", A + "/torrents/requestdl?token=" + encodeURIComponent(d.key) + "&torrent_id=" + id + "&file_id=" + f.id + "&zip_link=false&redirect=false").then(function (r) { return r.data; });
+                    });
+                })(0);
+            });
+        } else if (d.svc === "realdebrid") {
+            p = dReq(d, "POST", A + "/torrents/addMagnet", { form: { magnet: magnet } }).then(function (j) {
+                var id = j.id, chosen = false;
+                if (!id) throw new Error("Real-Debrid: no torrent");
+                return (function look(n) {
+                    return dReq(d, "GET", A + "/torrents/info/" + id).then(function (t) {
+                        if (t.status === "waiting_files_selection" && !chosen) {
+                            var f = pickFile((t.files || []).map(function (x) { return { id: x.id, name: x.path || "", size: x.bytes || 0 }; }), idx, name, true);
+                            if (!f) throw noFile(d);
+                            chosen = true;
+                            return dReq(d, "POST", A + "/torrents/selectFiles/" + id, { form: { files: String(f.id) } }).then(function () { return wait(800).then(function () { return look(n + 1); }); });
+                        }
+                        if (t.status === "downloaded" && t.links && t.links.length) return dReq(d, "POST", A + "/unrestrict/link", { form: { link: t.links[0] } }).then(function (u) { return u.download; });
+                        if (/error|dead|virus/.test(t.status || "")) throw new Error("Real-Debrid: " + t.status);
+                        if (n < 8) return wait(1500).then(function () { return look(n + 1); });
+                        throw notReady(d, t.progress);
+                    });
+                })(0);
+            });
+        } else if (d.svc === "alldebrid") {
+            var ag = "agent=apltv";
+            p = dReq(d, "POST", A + "/v4/magnet/upload?" + ag, { form: { "magnets[]": magnet } }).then(function (j) {
+                var mg = j.data && j.data.magnets && j.data.magnets[0], id = mg && mg.id;
+                if (!id) throw new Error("AllDebrid: " + ((mg && mg.error && mg.error.message) || "no torrent"));
+                return (function look(n) {
+                    return dReq(d, "POST", A + "/v4.1/magnet/status?" + ag, { form: { id: String(id) } }).then(function (s) {
+                        var st = s.data && s.data.magnets, x = Array.isArray(st) ? st[0] : st;
+                        if (!x || x.statusCode !== 4) {
+                            if (x && x.statusCode > 4) throw new Error("AllDebrid: " + (x.status || "error"));
+                            if (n < 6) return wait(1500).then(function () { return look(n + 1); });
+                            throw notReady(d, x && x.size ? (x.downloaded || 0) / x.size * 100 : 0);
+                        }
+                        return dReq(d, "POST", A + "/v4/magnet/files?" + ag, { form: { "id[]": String(id) } }).then(function (fj) {
+                            var out = [], i = 0;
+                            (function walk(list, dir) { (list || []).forEach(function (e) { if (e.e) walk(e.e, dir + e.n + "/"); else if (e.l) out.push({ id: i++, name: dir + e.n, size: e.s || 0, link: e.l }); }); })(fj.data && fj.data.magnets && fj.data.magnets[0] && fj.data.magnets[0].files, "");
+                            var f = pickFile(out, idx, name, false);
+                            if (!f) throw noFile(d);
+                            return dReq(d, "GET", A + "/v4/link/unlock?" + ag + "&link=" + encodeURIComponent(f.link)).then(function (u) {
+                                if (u.data && u.data.link) return u.data.link;
+                                throw notReady(d, 0);
+                            });
+                        });
+                    });
+                })(0);
+            });
+        } else {
+            p = dReq(d, "POST", A + "/transfer/directdl", { form: { src: magnet, apikey: d.key } }).then(function (j) {
+                var files = (j.content || []).map(function (x, i) { return { id: i, name: x.path || "", size: +x.size || 0, link: x.link }; });
+                var f = pickFile(files, idx, name, false);
+                if (!f) throw noFile(d);
+                return f.link;
+            }, function (e) {
+                if (e.auth) throw e;
+                // not in its cache: Premiumize fetches it first
+                return dReq(d, "POST", A + "/transfer/create", { form: { src: magnet, apikey: d.key } }).then(function () { throw notReady(d, 0); }, function () { throw notReady(d, 0); });
+            });
+        }
+        return p.then(function (url) {
+            if (!url || !/^https?:\/\//i.test(url)) throw new Error(DEBRID[d.svc].name + ": no link");
+            dLinks[k] = { at: Date.now(), url: url };
+            TV.log("debrid: " + DEBRID[d.svc].name + " link in " + (Date.now() - t0) + " ms");
+            return url;
+        }, function (e) { if (!e.notReady && !e.auth) TV.log("debrid: " + e.message); throw e; });
+    }
+    /* Your key checked once when you type it: the service's account */
+    function dTest(svc, key) {
+        var d = { svc: svc, key: String(key || "").trim() }, A = DEBRID[svc].api;
+        var u = svc === "torbox" ? A + "/user/me" : svc === "realdebrid" ? A + "/user" : svc === "alldebrid" ? A + "/v4/user?agent=apltv" : A + "/account/info?apikey=" + encodeURIComponent(d.key);
+        return dReq(d, "GET", u);
+    }
+    /* What the screen plays for a version: a debrid file's link asked now, the engine started for a local torrent */
+    function finalLink(link) {
+        if (/^debrid:/.test(link || "")) return dLink(link);
+        // APL TV's own engine: its helper started first (the base that answers may have changed port)
+        if (isOwnLink(link)) return TV.helper.ready().then(function () { return link.replace(/^http:\/\/[^\/]+:876\d/, TV.helper.base()); }, function () { return link; });
+        return isLocalLink(link) ? engine().then(function () { return link; }) : Promise.resolve(link);
     }
     /* The link the screen plays for a stream, or "" when it cannot play it */
     function linkOf(src, s) {
         var srv = serverOf(src), h = s.behaviorHints || {};
+        // a torrent with your debrid service: its file's link is asked when it plays (dLink)
+        if (s.infoHash && !s.url && debrid() && /^[0-9a-f]{40}$/i.test(String(s.infoHash))) {
+            return "debrid:" + String(s.infoHash).toLowerCase() + ":" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + ":" + encodeURIComponent(h.filename || "");
+        }
         if (s.url && /^https?:\/\//i.test(s.url)) {
             var px = h.proxyHeaders && h.proxyHeaders.request;
             if (!px || !Object.keys(px).length) return s.url;
@@ -453,12 +698,17 @@
         }
         if (s.infoHash && srv) {
             var tr = (s.sources || []).filter(function (x) { return /^(tracker|dht):/.test(x); }).map(function (x) { return "tr=" + encodeURIComponent(x); });
-            return srv + "/" + String(s.infoHash).toLowerCase() + "/" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + (tr.length ? "?" + tr.join("&") : "");
+            // (2.0) APL TV's own engine: the file's name at the end of the link (Samsung's player knows an .mkv by it,
+            // and APL TV reads its tracks' names and languages: a link without it had one audio and no subtitles)
+            var fname = h.filename && isOwnLink(srv + "/") ? "/" + encodeURIComponent(String(h.filename).split("/").join("_").split("\\").join("_")) : "";
+            return srv + "/" + String(s.infoHash).toLowerCase() + "/" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + fname + (tr.length ? "?" + tr.join("&") : "");
         }
         return "";
     }
+    var slowUntil = {};
     function streams(src, type, id, onPart) {
-        var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id); }), got = list.map(function () { return []; });
+        // the addon of Stremio's own server ("Local Files", 127.0.0.1:11470) only when that server runs here
+        var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id) && (engineUp || !isLocalLink(String(a.url) + "/")); }), got = list.map(function () { return []; });
         function sortOut(all) {
             var out = [], others = [];
             all.forEach(function (l) { l.forEach(function (x) { x.link = linkOf(src, x.s); if (x.link) out.push(x); else if (x.s.infoHash) { x.why = "torrent"; others.push(x); } else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); } }); });
@@ -466,11 +716,17 @@
             return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
         }
         return Promise.all(list.map(function (a, n) {
-            return getJSON(a.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
-                got[n] = ((r && r.streams) || []).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
+            // (2.0) an addon that did not answer lately is waited for 4 s, not 15
+            return getJSON(addonBase(a.url) + "/stream/" + type + "/" + pathId(id) + ".json", slowUntil[a.url] > Date.now() ? 4000 : 15000).then(function (r) {
+                // (2.0) the iPhone and iPad App Store build: no torrents at all, not even listed
+                got[n] = ((r && r.streams) || []).filter(function (s) { return !(TV.NO_TORRENTS && s && s.infoHash && !s.url); }).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
                 if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
                 return got[n];
-            }, function (e) { TV.log("stremio streams " + (a.m.name || a.url) + ": " + e.message); return []; });
+            }, function (e) {
+                TV.log("stremio streams " + (a.m.name || a.url) + ": " + e.message);
+                if (/timeout|time ?out|HTTP 5\d\d/i.test(e.message)) slowUntil[a.url] = Date.now() + 600000;
+                return [];
+            });
         })).then(function (all) {
             // others: what an addon gives that the screen cannot play by itself (a torrent, a link needing headers)
             // without a streaming server; shown too, so you see what each addon has
@@ -495,13 +751,6 @@
        its quality, its languages, its size and where it comes from. Play takes the best one for you (your language
        first, then 1080p, a link that plays at once before a torrent); Versions on the title's page lets you choose
        another, kept for that title. A series keeps the same kind for its next episodes (Stremio's bingeGroup). */
-    var LANGS = {
-        fr: { strong: /\b(true ?french|vff|vfq|vfi|vf2|vf|french|fran[cç]ais)\b|🇫🇷/i, weak: /\bvostfr\b|\bmulti\b/i },
-        // MULTI is French and English on the French sites: a weak hint for French only
-        es: { strong: /\b(castellano|espa[nñ]ol|spanish|esp)\b|🇪🇸/i, weak: /\blatino\b|🇲🇽/i },
-        pl: { strong: /\b(polish|polski|lektor|dubbing ?pl|pl)\b|🇵🇱/i, weak: /napisy/i },
-        en: { strong: /\b(english|eng)\b|🇬🇧|🇺🇸/i, weak: /\bmulti\b/i }
-    };
     function textOf(x) { var s = x.s; return [s.name, s.title, s.description, (s.behaviorHints || {}).filename].filter(Boolean).join(" \n "); }
     function qualityOf(t) { var m = t.match(/\b(2160p|4k|uhd|1440p|1080p|720p|576p|480p|360p)\b/i); if (!m) return ""; var q = m[1].toLowerCase(); return q === "4k" || q === "uhd" ? "2160p" : q; }
     /* "🇫🇷" -> "FR", "🇬🇧" -> "EN": the TV's fonts often have no flags */
@@ -518,7 +767,7 @@
     function languagesOf(t) {
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
-         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
+         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i], ["DE", /\b(german|deutsch)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
         flags(t).forEach(function (c) { if (out.indexOf(c) < 0 && !(fr && c === "FR")) out.push(c); });
@@ -527,34 +776,132 @@
     function sizeOf(t) { var m = t.match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)\b/i); return m ? m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB") : ""; }
     function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
     function score(x) {
-        var t = textOf(x), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
-        if (L.strong.test(t)) n += 30; else if (L.weak.test(t)) n += TV.lang === "en" ? 5 : 15;
+        var t = textOf(x), q = qualityOf(t), n = 0;
+        n += (x.lang = langScore(t));                                                      // (2.0) your audio and subtitle languages
         n += { "1080p": 15, "2160p": 11, "1440p": 12, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
         if (x.s.url && !(x.s.behaviorHints || {}).proxyHeaders) n += 20;                    // plays at once (a debrid service's cached link…)
+        if (/^debrid:/.test(x.link || "")) { var hc = cachedOf[x.link.slice(7, 47)]; n += hc === true ? 20 : hc === false ? -25 : 8; }   // your debrid service has it, or fetches it first
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
         if (/\bav1\b/i.test(t)) n -= 6;                                                     // many TVs cannot decode it
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
         var g = gigs(t); if (g > 25) n -= 6; else if (g > 15) n -= 2;
+        n += TV.formatBonus(t);                                                            // (2.0) Premium Formats First
         // a torrent: more seeders, a faster start (Torrentio's 👤 count)
         if (x.s.infoHash && !x.s.url) { var sd = t.match(/👤\s*(\d+)/); n += sd ? Math.min(10, Math.round(Math.log(+sd[1] + 1) / Math.LN2)) : 0; if (sd && +sd[1] < 3) n -= 8; }
+        return n;
+    }
+    /* (2.0) Your languages (Settings, Audio and Subtitles) choose the version by themselves: "Japanese sound, French
+       subtitles" takes a release in Japanese with French subtitles (VOSTFR), "French" a French one (VFF, MULTI), "Original
+       Version" the title's own language (TMDB's), so an episode is never chosen by hand. What a release speaks comes from
+       its name and the flags the addon shows; the player then picks the tracks inside the file. */
+    var AUD = {
+        fr: /\b(true ?french|vff|vfq|vfi|vf2|vf|french|fran[cç]ais)\b|🇫🇷/i, en: /\b(english|eng)\b|🇬🇧|🇺🇸/i,
+        es: /\b(castellano|espa[nñ]ol|spanish|esp|latino)\b|🇪🇸|🇲🇽/i, de: /\b(german|deutsch|ger)\b|🇩🇪/i,
+        it: /\b(italian|italiano|ita)\b|🇮🇹/i, pt: /\b(portugu[eê]se?|portugu[eê]s|dublado|pt-?br)\b|🇵🇹|🇧🇷/i,
+        ar: /\b(arabic|arabe)\b|🇸🇦|🇪🇬|🇦🇪/i, tr: /\b(turkish|t[uü]rk[cç]e)\b|🇹🇷/i, nl: /\b(dutch|nederlands)\b|🇳🇱/i,
+        ru: /\b(russian|rus)\b|🇷🇺/i, ja: /\b(japanese|japonais|jap|jpn)\b|🇯🇵/i, ko: /\b(korean|kor)\b|🇰🇷/i,
+        zh: /\b(chinese|mandarin|cantonese|chs|cht)\b|🇨🇳|🇹🇼|🇭🇰/i, hi: /\b(hindi)\b|🇮🇳/i, pl: /\b(polish|polski|lektor|dubbing ?pl)\b|🇵🇱/i
+    };
+    var SUB = {
+        fr: /\b(vostfr|subfrench|sub ?french|french ?subs?|fr ?subs?|st ?fr)\b/i, en: /\b(e-?subs?|eng ?subs?|english ?subs?|subs? ?eng(lish)?)\b/i,
+        es: /\b(vose|subespa[nñ]ol|subs? ?esp|subs? ?spa(nish)?|subtitulad[oa])\b/i, pt: /\b(legendad[oa]|pt ?subs?)\b/i,
+        it: /\b(subita|subs? ?ita)\b/i, pl: /\b(napisy|pl ?subs?)\b/i, de: /\b(ger(man)? ?subs?|untertitel)\b/i,
+        nl: /\b(nl ?subs?|dutch ?subs?)\b/i, ar: /\b(ar ?subs?|arabic ?subs?)\b/i, tr: /\b(tr ?subs?|turkish ?subs?|altyaz[ıi])\b/i
+    };
+    var MULTI = /\bmulti\b(?![- ]?subs?)/i, MULTISUB = /\bmulti[- ]?subs?\b/i, DUAL = /\bdual[- ]?audio\b/i;
+    var SUBBED = /\b(vost(fr)?|vose|subbed|legendad[oa]|subita|napisy|subfrench)\b/i;      // the original sound, with subtitles
+    var origs = {}, origNow = "";
+    function origLang(imdb, lang) { if (imdb && lang) origs[String(imdb).split(":")[0]] = lang; }
+    function wants() {
+        var p = TV.pref, a1 = p("audioLang") || "auto", a2 = p("audioLang2") || "none", s1 = p("subLang") || "auto", s2 = p("subLang2") || "off";
+        var A = [a1, a2].map(function (c) { return c === "auto" ? TV.lang : c; }).filter(function (c) { return c && c !== "none"; });
+        var S = [];
+        if (s1 === "auto") { var first = A[0] === "orig" ? origNow : A[0]; if (first && first !== TV.lang) S.push(TV.lang); }
+        else if (s1 !== "off") S.push(s1);
+        if (s2 && s2 !== "off" && S.indexOf(s2) < 0) S.push(s2);
+        return { A: A, S: S };
+    }
+    function prefSig() { return [TV.pref("audioLang"), TV.pref("audioLang2"), TV.pref("subLang"), TV.pref("subLang2"), TV.lang].join("|"); }
+    function langScore(t) {
+        var w = wants(), orig = origNow, has = {}, said = 0;
+        Object.keys(AUD).forEach(function (c) { if (AUD[c].test(t)) { has[c] = 1; said++; } });
+        var subbed = SUBBED.test(t), multi = MULTI.test(t), dual = DUAL.test(t);
+        if (orig && subbed) has[orig] = 1;                                    // VOSTFR & co: the original sound
+        if (orig && (multi || dual) && !has[orig]) has[orig] = 0.8;           // MULTI: the dub and the original
+        if (multi && !said) has.fr = has.fr || 0.6;                           // MULTI on the French sites: French too
+        if (dual && !has.en) has.en = 0.6;
+        if (!said && !multi && !subbed && !dual) has[orig || "en"] = has[orig || "en"] || 0.5;   // nothing said: most often the original
+        var n = 0, matched = false;
+        w.A.forEach(function (c, i) {
+            var v = c === "orig" ? (orig ? has[orig] || 0 : subbed ? 0.8 : !said ? 0.4 : 0) : has[c] || 0;
+            if (v) { n += Math.round((i === 0 ? 30 : 18) * v); matched = true; }
+        });
+        if (!matched && (said || subbed)) n -= 12;                            // speaks another language than yours
+        w.S.forEach(function (c, i) {
+            if (SUB[c] && SUB[c].test(t)) n += i === 0 ? 14 : 8;
+            else if (MULTISUB.test(t)) n += i === 0 ? 6 : 3;
+        });
         return n;
     }
     function describe(x) {
         var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(t), z = sizeOf(t);
         if (q) bits.push(q === "2160p" ? "4K" : q);
-        if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) bits.push("DV"); else if (/\bhdr(10\+?)?\b/i.test(t)) bits.push("HDR");
+        // (2.0) IMAX, 70 mm, Dolby Vision, Atmos… as the release name says
+        TV.formatsOf(t).forEach(function (f) { bits.push(f === "Dolby Vision" ? "DV" : f); });
         if (l.length) bits.push(l.slice(0, 4).join(" "));
         if (z) bits.push(z);
         var from = String(x.s.name || x.addon || "").replace(/\s*\n\s*/g, " ").replace(/\b(2160p|4k|uhd|1080p|720p|480p)\b/ig, "").replace(/\s{2,}/g, " ").trim();
-        if (x.s.infoHash && !x.s.url) from = (from ? from + " " : "") + "(torrent)";
+        if (/^debrid:/.test(x.link || "")) { var dd = dGet(); from = (from ? from + " " : "") + (dd ? DEBRID[dd.svc].tag : "") + (cachedOf[x.link.slice(7, 47)] ? "+" : ""); }
+        else if (x.s.infoHash && !x.s.url) from = (from ? from + " " : "") + "(torrent)";
         bits.push(from || x.addon || "Stremio");
         return bits.join(" · ");
     }
-    var picks = TV.load("stremioPicks", {}) || {}, chosen = {}, cache = {};
-    function remember(key, x) {
+    /* ---------- (2.0, n°25) Settings > Addons > Stream Filters ----------
+       The versions you never want, out of the lists and never played by themselves: above a quality, cinema copies
+       (CAM, TS, screener), above a size, Dolby Vision (a Samsung screen shows some copies green and purple), or with a
+       word you name. Your playlists' versions are not filtered. Versions shows what was left out, to play it anyway. */
+    var QN = { "360p": 1, "480p": 2, "576p": 3, "720p": 4, "1080p": 5, "1440p": 6, "2160p": 7 };
+    var CAM = /\b(cam|camrip|hdcam|ts|telesync|hdts|tc|hdtc|telecine|scr|screener|dvdscr)\b/i;
+    function filt() {
+        var p = TV.pref, w = String(p("streamNoWords") || "").toLowerCase().split(/[,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+        return { q: QN[p("streamMaxQ")] || 0, cam: !!p("streamNoCam"), gb: +p("streamMaxGB") || 0, dv: !!p("streamNoDV"), words: w };
+    }
+    function filterSig() { var f = filt(); return [f.q, f.cam, f.gb, f.dv, f.words.join(",")].join("|"); }
+    function filtersOn() { var f = filt(); return !!(f.q || f.cam || f.gb || f.dv || f.words.length); }
+    function blocked(x, f) {
+        var t = textOf(x), q;
+        if (f.cam && CAM.test(t)) return true;
+        if (f.q && (q = qualityOf(t)) && QN[q] > f.q) return true;
+        if (f.gb) { var g = gigs(t); if (g && g > f.gb) return true; }
+        if (f.dv && TV.formatsOf(t).indexOf("Dolby Vision") >= 0) return true;
+        if (f.words.length) { var low = t.toLowerCase(); if (f.words.some(function (w) { return low.indexOf(w) >= 0; })) return true; }
+        return false;
+    }
+    function filterPage(choose, redraw) {
+        var p = TV.pref, f = filt();
+        function pick(label, key, list) { var cur = String(p(key) || ""), v = list.filter(function (o) { return o[0] === cur; })[0] || list[0];
+            return { label: label, value: v[1], acc: "chevron", run: function () { choose(label, key, list); } }; }
+        function tog(label, key, desc) { return { label: label, value: p(key) ? T("On") : T("Off"), desc: desc, run: function () { TV.setPref(key, !p(key)); redraw(); } }; }
+        var rows = [
+            tog(T("Hide Cinema Copies"), "streamNoCam", T("Copies filmed in a cinema or from a screener (CAM, TS, TC, SCR): the picture and the sound are poor.")),
+            pick(T("Highest Quality"), "streamMaxQ", [["", T("Any")], ["2160p", "4K"], ["1080p", "1080p"], ["720p", "720p"]]),
+            pick(T("Largest Size"), "streamMaxGB", [["", T("Any")], ["2", "2 GB"], ["5", "5 GB"], ["10", "10 GB"], ["20", "20 GB"], ["40", "40 GB"]]),
+            tog(T("Hide Dolby Vision"), "streamNoDV", TV.TIZEN ? T("Samsung screens don't show Dolby Vision: some of these copies come out green and purple.")
+                                                               : T("For a screen that doesn't show Dolby Vision: some of these copies come out green and purple.")),
+            { label: T("Words to Leave Out"), value: f.words.length ? f.words.join(", ") : T("No Words"), acc: "chevron",
+              desc: T("A version whose name has one of these words is left out. Separate them with commas: 3D, HC, KORSUB."),
+              run: function () { TV.prompt({ title: T("Words to Leave Out"), placeholder: "3D, HC, KORSUB", value: p("streamNoWords") || "", onDone: function (v) { TV.setPref("streamNoWords", String(v || "").trim()); redraw(); } }); } }
+        ];
+        return { title: T("Stream Filters"), icon: "quality", desc: T("The versions of your addons you never want: out of the lists, never played by themselves. Your playlists' versions are not filtered."),
+                 rows: rows, rebuild: function () { return filterPage(choose, redraw); } };
+    }
+
+    var picks = TV.load("stremioPicks", {}) || {}, chosen = {}, cache = {}, flying = {};
+    function remember(key, x, auto) {
         var k = Object.keys(picks);
         if (k.length > 200) delete picks[k[0]];
         picks[key] = { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || "") };
+        if (auto) { picks[key].auto = 1; picks[key].sig = prefSig(); }
         TV.save("stremioPicks", picks);
     }
     function parseUrl(url) {
@@ -564,10 +911,18 @@
     }
     /* A title's versions, the best first (asked again after 10 minutes: a debrid link does not last) */
     function finish(r, type, id, src) {
-        r.playable.forEach(function (x) { x.score = score(x); x.label = describe(x); });
-        r.playable.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
-        (r.others || []).forEach(function (x) { x.score = score(x); x.label = describe(x); });
-        (r.others || []).sort(function (a, b) { return b.score - a.score || a.order - b.order; });
+        origNow = origs[String(id).split(":")[0]] || "";
+        // every version kept (allP, allO): a filter changed in Settings puts them back without asking the addons again
+        if (!r.allP) { r.allP = r.playable; r.allO = r.others || []; }
+        r.allP.forEach(function (x) { x.score = score(x); x.label = describe(x); x.formats = TV.formatsOf(textOf(x)); });
+        r.allP.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
+        r.allO.forEach(function (x) { x.score = score(x); x.label = describe(x); });
+        r.allO.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
+        var f = filt(), hid = [];
+        function keep(x) { if (blocked(x, f)) { hid.push(x); return false; } return true; }
+        r.playable = r.allP.filter(keep);
+        r.others = r.allO.filter(keep);
+        r.hidden = hid;
         r.showKey = type === "series" ? id.split(":")[0] : "";
         r.noServer = !serverOf(src);
         return r;
@@ -583,12 +938,28 @@
             return versions("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb), onPart);
         });
         var c = cache[url];
-        if (c && Date.now() - c.at < 600000) return Promise.resolve(c.r);
-        return engine(false).then(function () { return streams(u.src, u.type, u.id, onPart ? function (p) { onPart(finish(p, u.type, u.id, u.src)); } : null); }).then(function (r) {
+        if (c && Date.now() - c.at < 600000) {
+            if (c.sig !== prefSig() + "#" + filterSig() || c.orig !== (origs[String(u.id).split(":")[0]] || "")) { finish(c.r, u.type, u.id, u.src); c.sig = prefSig() + "#" + filterSig(); c.orig = origNow; }
+            return Promise.resolve(c.r);
+        }
+        // (2.0) asked once at a time: the next episode prepared, then played, waits for the same answers
+        var f = flying[url];
+        if (f) { if (onPart) { f.cbs.push(onPart); if (f.last) { try { onPart(f.last); } catch (e) {} } } return f.p; }
+        f = flying[url] = { cbs: onPart ? [onPart] : [], last: null };
+        f.p = engine(false).then(function () { return streams(u.src, u.type, u.id, function (p) {
+            f.last = finish(p, u.type, u.id, u.src);
+            f.cbs.forEach(function (cb) { try { cb(f.last); } catch (e) {} });
+        }); }).then(function (r) {
+            var hs = r.playable.filter(function (x) { return /^debrid:/.test(x.link); }).map(function (x) { return x.link.slice(7, 47); });
+            if (!hs.length) return r;
+            return Promise.race([dCheck(hs), wait(3500)]).then(function () { return r; });
+        }).then(function (r) {
             finish(r, u.type, u.id, u.src);
-            cache[url] = { at: Date.now(), r: r };
+            cache[url] = { at: Date.now(), r: r, sig: prefSig() + "#" + filterSig(), orig: origNow };
+            delete flying[url];
             return r;
-        });
+        }, function (e) { delete flying[url]; throw e; });
+        return f.p;
     }
     /* The version chosen on the title's page: played now, and next time for this title */
     function choose(url, x) {
@@ -601,7 +972,7 @@
     /* Stremio for every title: the linked account, a title's Stremio address from its IMDb id (a movie "tt…", an episode
        "tt…:season:episode"), and whether a Stremio version was chosen for it (Play then takes it before the playlist's) */
     // a Stremio account switched off in Settings (#58) counts as none: no streams, no titles of its addons
-    function account() { return TV.data.sources().filter(function (x) { return x.type === "stremio" && !x.off && x.authKey && (x.addons || []).length; })[0] || null; }
+    function account() { return TV.data.sources().filter(function (x) { return x.type === "stremio" && !x.off && (x.authKey || x.local) && (x.addons || []).length; })[0] || null; }
     function urlFor(type, id) { var a = account(); return a && id ? "stremio:" + a.id + ":" + type + ":" + encodeURIComponent(id) : ""; }
     function prefers(url) { return !!url && !!(chosen[url] || picks["t:" + url]); }
     function isPick(url, x) {
@@ -622,35 +993,64 @@
             });
         }, function () { return []; });
     }
+    function pickFor(r, url) {
+        var p = (r.showKey && picks[r.showKey]) || picks["t:" + url];
+        return p && p.auto && p.sig !== prefSig() ? null : p;
+    }
+    function sameAs(list, p) {
+        return (p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
+               list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0];
+    }
     function resolve(url) {
-        if (chosen[url]) return isLocalLink(chosen[url]) ? engine().then(function () { return chosen[url]; }) : Promise.resolve(chosen[url]);
+        if (chosen[url]) return finalLink(chosen[url]);
         var u = parseUrl(url);
         if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
             if (!imdb) throw new Error(T("Your Stremio addons found nothing that plays on a TV for this title."));
             return resolve("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb));
         });
-        return versions(url).then(function (r) {
+        // (2.0) what plays is taken as soon as it is there: the version chosen before for this series as soon as its
+        // addon answers, else the best one after 4 s; a slow addon (WebStreamrMBG: 15 s, then HTTP 504) no longer
+        // holds the episode back
+        var early = null, t0 = Date.now(), timer = null;
+        var go = new Promise(function (res) { early = res; });
+        function pickOf(r) {
+            var p = pickFor(r, url);
+            return p && sameAs(r.playable, p);
+        }
+        var last = null;
+        function part(r) {
+            last = r;
+            if (pickOf(r)) { early(r); return; }
+            if (r.playable.length && !timer) timer = setTimeout(function () { early(last); }, Math.max(0, 4000 - (Date.now() - t0)));
+        }
+        var full = versions(url, part);
+        full.then(function () { clearTimeout(timer); }, function () { clearTimeout(timer); });
+        return Promise.race([full, go]).then(function (r) {
+            if (r === last && r !== null) TV.log("stremio: playing without waiting for the slower addons");
             var list = r.playable;
             if (!list.length) {
+                if (r.hidden && r.hidden.length) throw new Error(T("Your stream filters leave out every version of this title ({n}). Settings, Addons, Stream Filters.", { n: r.hidden.length }));
                 throw new Error(r.any && r.noServer ? T("Your Stremio addons only found torrents. Set a Stremio streaming server in this playlist's settings to play them.")
                                                     : T("Your Stremio addons found nothing that plays on a TV for this title."));
             }
             // the kind chosen before for this series (its next episodes) or this movie, when it is there again
-            var p = (r.showKey && picks[r.showKey]) || picks["t:" + url];
-            var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
-                             list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
+            var p = pickFor(r, url), same = p && sameAs(list, p);
+            // the same kind of release, unless another one speaks your languages better (this episode's copy of it is dubbed)
+            if (same && list[0].lang > same.lang + 5) { TV.log("stremio: a version in your languages instead of the usual one"); same = null; }
             var x = same || list[0];
-            if (r.showKey && !p) remember(r.showKey, x);
-            if (isLocalLink(x.link)) return engine().then(function () { TV.log("stremio: " + list.length + " versions, playing " + x.label); return x.link; });
+            if (r.showKey && !p) remember(r.showKey, x, true);
             TV.log("stremio: " + list.length + " versions, playing " + x.label);
-            return x.link;
+            return finalLink(x.link);
         });
     }
 
-    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
+    /* (2.0) the torrent engine changed (Settings): the versions and what plays are asked again */
+    function reset() { cache = {}; Object.keys(has).forEach(function (k) { if (!has[k][0]) delete has[k]; }); keepSoon(); }
+    TV.stremio = { reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
-                   configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
-                   account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
-                   imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas };
+                   configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,
+                   account: account, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
+                   imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
+                   debrid: { services: DEBRID, get: dGet, set: dSet, name: dName, test: dTest, link: dLink }, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas };
 })(window);

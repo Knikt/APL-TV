@@ -18,7 +18,32 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, K = TV.KEY;
-    var root, shade, bar, list, listClip, clock, numBox, stateBox, errBox, subsBox, popEl, nextEl;
+    var root, shade, bar, list, listClip, clock, numBox, stateBox, errBox, subsBox, popEl, nextEl, skipEl, pauseEl, btEl;
+    /* (2.0) A torrent of APL TV's own engine loading: under the spinner, how many people share it and how fast it comes,
+       or that nobody shares it (the wheel turned without a word) */
+    var btSeen = null, btAsk = false;
+    function btWatch() {
+        var c = TV.player.current(), u = c && String(c.url || ""), m = /^(http:\/\/[^\/]+:876\d)\/bt\/([0-9a-f]{40})\//i.exec(u || "");
+        if (!m || !stateBox.classList.contains("is-on") || !root.classList.contains("is-on")) { btEl.classList.remove("is-on"); if (!m) btSeen = null; return; }
+        if (!btSeen || btSeen.url !== u) btSeen = { url: u, at: Date.now(), any: false };
+        if (btAsk) return;
+        btAsk = true;
+        TV.http(m[1] + "/bt/stats", { timeout: 1400 }).then(function (r) {
+            btAsk = false;
+            var all = []; try { all = JSON.parse(r.text || "[]"); } catch (e) {}
+            var t = all.filter(function (x) { return String(x.hash).toLowerCase() === m[2].toLowerCase(); })[0];
+            if (!t || !btSeen || btSeen.url !== u || !stateBox.classList.contains("is-on")) return;
+            // sources: the people who said which parts they have (addresses being tried, or that answer any torrent, are not)
+            var n = t.has != null ? t.has : t.unchoked;
+            if (t.pieces) btSeen.any = true;
+            var long = Date.now() - btSeen.at > 25000, txt;
+            if (!t.pieces && long && !btSeen.any) txt = T("Nobody is sharing this torrent right now. Try another version.");
+            else if (!t.pieces) txt = T("Looking for people sharing it…");
+            else txt = T("{n} sources", { n: n }) + "  ·  " + T("{n} MB/s", { n: (t.speedKBs / 1024).toFixed(1).replace(".", TV.lang === "en" ? "." : ",") });
+            btEl.textContent = txt;
+            btEl.classList.add("is-on");
+        }, function () { btAsk = false; });
+    }
     var mode = null, open = false, hideTimer = null, clockTimer = null;
     var ch = null, ctx = [], prevCh = null, onClose = null, onZap = null, vlist = null, zapTimer = null;
     var vod = null;            // { item, ep, prev, next, title, sub, resumeKey, art }
@@ -43,7 +68,12 @@
         errBox = el("div", "osd__err glass");
         popEl = el("div", "osd__pop");
         nextEl = el("div", "osd__nextcard");
-        [shade, subsBox, bar, list, clock, numBox, stateBox, errBox, popEl, nextEl].forEach(function (n) { root.appendChild(n); });
+        skipEl = el("div", "osd__skip");
+        pauseEl = el("div", "osd__pausing");
+        btEl = el("div", "osd__bt");
+        [pauseEl, shade, subsBox, bar, list, clock, numBox, stateBox, btEl, errBox, popEl, nextEl, skipEl].forEach(function (n) { root.appendChild(n); });
+        setInterval(btWatch, 1500);
+        if (TOUCHY) buildTouch();
         list.appendChild(el("div", "osd__listhead"));
         listClip = el("div", "osd__listclip");
         list.appendChild(listClip);
@@ -75,20 +105,24 @@
 
     function openOsd(m) {
         if (!root) build();
+        if (TV.PHONE && TV.videoTurn) TV.videoTurn(true);   // (2.0) a video plays sideways on a phone (js/core.js)
         mode = m; open = true;
         zone = m === "live" ? "live" : "track"; iconIndex = 0; tabIndex = 0;
         streamQ = null; qFor = null; qAsked = false;
         closePop(true);
         root.className = "osd is-on" + (m === "vod" ? " osd--vod" : "");
+        // (2.0) a touch screen or a mouse: the movie player answers them itself (below), Live TV through js/touch.js
+        if (TOUCHY && m === "vod") root.setAttribute("data-own-touch", "1"); else root.removeAttribute("data-own-touch");
         applySubStyle();
         document.body.classList.add("is-fullscreen");
         errBox.classList.remove("is-on");
         subsBox.innerHTML = "";
         nextEl.classList.remove("is-on");
+        skipEl.classList.remove("is-on");
         tickClock(); clearInterval(clockTimer);
         var ticks = 0;
         clockTimer = setInterval(function () {
-            if (mode === "vod" && vod) checkNextCard();
+            if (mode === "vod" && vod && !pip) { checkNextCard(); checkSkip(); checkPause(); }
             if (pop && pop.kind === "info") refreshPop();
             watchQualities();
             if (tsh) tsTick();
@@ -104,8 +138,11 @@
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer);
         scrub = null; pop = null;
+        if (TOUCHY) { endFast(); clearTimeout(tapPend); tp = null; root.removeAttribute("data-own-touch"); }
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
+        if (pip) pipOff();
+        vodOpts = null;
         TV.popNav(screen);
     }
 
@@ -115,13 +152,13 @@
         it: "it ita italian italiano italien", pt: "pt por portuguese portugues português", pb: "pob pb ptbr pt-br", ar: "ar ara arabic arabe", tr: "tr tur turkish turc türkçe turkce",
         nl: "nl dut nld dutch nederlands", ru: "ru rus russian russe", ja: "ja jpn japanese japonais", ko: "ko kor korean coreen coréen", zh: "zh chi zho chinese chinois zht zhe",
         hi: "hi hin hindi", pl: "pl pol polish polski", el: "el gre ell greek", ro: "ro rum ron romanian", sv: "sv swe swedish", he: "he heb hebrew", hu: "hu hun hungarian",
-        cs: "cs cze ces czech", da: "da dan danish", fi: "fi fin finnish", no: "no nor nob norwegian", uk: "uk ukr ukrainian", bg: "bg bul bulgarian", hr: "hr hrv croatian",
+        cs: "cs cze ces czech", da: "da dan danish", fi: "fi fin finnish", no: "no nor nob norwegian", uk: "uk ukr ukrainian", bg: "bg bul bulgarian", hr: "hr hrv croatian", bs: "bs bos bosnian",
         sr: "sr srp scc serbian", sl: "sl slv slovenian", sk: "sk slo slk slovak", vi: "vi vie vietnamese", th: "th tha thai", id: "id ind indonesian", ms: "ms may msa malay",
         fa: "fa per fas persian", lt: "lt lit", lv: "lv lav", sq: "sq alb sqi", ta: "ta tam", te: "te tel"
     };
     var LANG_NAMES = { fr: "Français", en: "English", es: "Español", de: "Deutsch", it: "Italiano", pt: "Português", pb: "Português (Brasil)", ar: "العربية", tr: "Türkçe", nl: "Nederlands",
                        ru: "Русский", ja: "日本語", ko: "한국어", zh: "中文", hi: "हिन्दी", pl: "Polski", el: "Ελληνικά", ro: "Română", sv: "Svenska", he: "עברית", hu: "Magyar",
-                       cs: "Čeština", da: "Dansk", fi: "Suomi", no: "Norsk", uk: "Українська", bg: "Български", hr: "Hrvatski", sr: "Srpski", sl: "Slovenščina", sk: "Slovenčina",
+                       cs: "Čeština", da: "Dansk", fi: "Suomi", no: "Norsk", uk: "Українська", bg: "Български", hr: "Hrvatski", bs: "Bosanski", sr: "Srpski", sl: "Slovenščina", sk: "Slovenčina",
                        vi: "Tiếng Việt", th: "ไทย", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fa: "فارسی", lt: "Lietuvių", lv: "Latviešu", sq: "Shqip", ta: "தமிழ்", te: "తెలుగు" };
     var aliasOf = {};
     Object.keys(LANG_ALIASES).forEach(function (k) { LANG_ALIASES[k].split(" ").forEach(function (a) { aliasOf[a] = k; }); });
@@ -154,6 +191,20 @@
     // a subtitle track marked forced: in the file (.mkv), or in its name ("Forced", "Forcés", "Forzados", "Wymuszone")
     function isForced(t) { return !!t.forced || /\bforc|\bforzad|\bforzat|\bwymusz/i.test(String(t.name || "")); }
 
+    /* (2.0) The subtitles chosen in the player stay chosen for that movie or series: turned off, Resume (or its next
+       episode) starts without them; a language picked comes back first. Settings decide only until then. */
+    function subMemKey() { return vod && vod.item && vod.item.id != null ? String(vod.item.id) : ""; }
+    function subMem() { var k = subMemKey(); return k ? ((TV.load("subPick", {}) || {})[k] || "") : ""; }
+    function setSubMem(v) {
+        var k = subMemKey();
+        if (!k) return;
+        var m = TV.load("subPick", {}) || {}, ks = Object.keys(m);
+        if (ks.length > 300) delete m[ks[0]];
+        if (v) m[k] = v; else delete m[k];
+        TV.save("subPick", m);
+    }
+    function subWants() { var mem = subMem(); return (mem && mem !== "off" ? [mem] : []).concat([TV.pref("subLang"), TV.pref("subLang2")]); }
+
     /* Audio and subtitles of a new video: your language first, then the second choice (never OpenSubtitles) */
     function applyTrackPrefs() {
         if (tracksDone) return;
@@ -176,7 +227,8 @@
         }
         if (audio.length) setTimeout(function () { offerVersion(audio); }, 1500);
         if (ext) return;                                   // OpenSubtitles chosen by you stays
-        var sw = [TV.pref("subLang"), TV.pref("subLang2")], picked = null, heard = chosenAudio ? norm(chosenAudio.lang) : "";
+        if (subMem() === "off") { TV.player.subtitlesOff(true); subsOn = false; TV.log("subtitles: off, as you left them for this title"); return; }
+        var sw = subWants(), picked = null, heard = chosenAudio ? norm(chosenAudio.lang) : "";
         /* Forced subtitles (#45): only the lines in another language and the signs. A language asked for gets its full
            subtitles first; with none asked for, the forced ones in the language you hear (or yours) come on by themselves. */
         var full = subs.filter(function (t) { return !isForced(t); }), forced = subs.filter(isForced);
@@ -194,6 +246,7 @@
         if (picked) { TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", picked.index); }
         else TV.player.subtitlesOff(true);
         subsOn = !!picked;
+        if (!picked) autoFileSub(heard, vod);                // (2.0) the file's own ones the TV does not list
     }
 
     /* ---------- subtitles, drawn by APL TV ---------- */
@@ -201,7 +254,7 @@
         size: [["s", "Small"], ["m", "Medium"], ["l", "Large"], ["xl", "Extra Large"]],
         color: [["white", "White"], ["yellow", "Yellow"], ["cyan", "Cyan"], ["green", "Green"]],
         bg: [["outline", "Outline"], ["shadow", "Drop Shadow"], ["box", "Translucent Box"], ["solid", "Black Box"]],
-        pos: [["low", "Bottom"], ["high", "A Little Higher"]]
+        pos: [["low", "Bottom"], ["mid", "Slightly Higher"], ["high", "A Little Higher"], ["higher", "Higher"], ["top", "Much Higher"]]
     };
     function applySubStyle() {
         if (!root) return;
@@ -215,13 +268,27 @@
         t = String(t || "").replace(/\{[^}]*\}/g, "").replace(/\\N/g, "\n");
         return esc(t).replace(/&lt;(\/?)(i|b|u)&gt;/gi, "<$1$2>").replace(/&lt;[^&]*?&gt;/g, "").replace(/\r?\n/g, "<br>").trim();
     }
-    var lastSub = "";
-    function putSub(h) { if (h === lastSub) return; lastSub = h; subsBox.innerHTML = h ? "<span>" + h + "</span>" : ""; }
+    /* (2.0, #74) Two subtitles at once (Settings > Two Subtitles at Once, or the player's Subtitles menu): the video's
+       own stay on when OpenSubtitles' (or a file's drawn by APL TV) come, and show above them. On LG, the video's own
+       that LG draws itself stay on the same way. */
+    function dualOn() { return !!TV.pref("subDual"); }
+    var lastSub = "", lastSub2 = "", sub2Timer = null;
+    function drawSubs() {
+        subsBox.innerHTML = (lastSub2 ? "<div class='osd__sub2'><span>" + lastSub2 + "</span></div>" : "") + (lastSub ? "<span>" + lastSub + "</span>" : "");
+    }
+    function putSub(h) { if (h === lastSub) return; lastSub = h; drawSubs(); }
+    function putSub2(h) { if (h === lastSub2) return; lastSub2 = h; drawSubs(); }
     function showSub(o) {
         clearTimeout(subTimer);
         var h = cleanSub(o && o.text);
         putSub(h);
         if (h && o.dur > 0) subTimer = setTimeout(function () { putSub(""); }, o.dur + 150);
+    }
+    function showSub2(o) {
+        clearTimeout(sub2Timer);
+        var h = cleanSub(o && o.text);
+        putSub2(h);
+        if (h && o.dur > 0) sub2Timer = setTimeout(function () { putSub2(""); }, o.dur + 150);
     }
     function sampleSub() {
         if (!root) build();
@@ -351,14 +418,19 @@
             var cues = parseSubs(txt);
             os.loadingId = null;
             if (!cues.length) { TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
-            TV.player.subtitlesOff(true); subsOn = false;
-            var k = o.exact ? 1 : speedOf(o, cues);
-            if (k !== 1) cues.forEach(function (c) { c.s = Math.round(c.s * k); c.e = Math.round(c.e * k); });
-            ext = { id: o.id, cues: cues, name: o.name, at: 0 };
-            startExt();
-            TV.toast(T("Subtitles: {name}", { name: o.name + " · OpenSubtitles" }) + (o.exact ? " · " + T("made for this file") : k !== 1 ? " · " + T("set to this video's speed") : ""));
-            closePop();
+            useCues(o, cues);
         }).catch(function (e) { os.loadingId = null; TV.log("opensubtitles download: " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
+    }
+    // OpenSubtitles' lines, downloaded and read: drawn by APL TV (the video's own stay on with Two Subtitles at Once)
+    function useCues(o, cues) {
+        if (!(dualOn() && subsOn)) { TV.player.subtitlesOff(true); subsOn = false; }
+        var k = o.exact ? 1 : speedOf(o, cues);
+        if (k !== 1) cues.forEach(function (c) { c.s = Math.round(c.s * k); c.e = Math.round(c.e * k); });
+        ext = { id: o.id, cues: cues, name: o.name, at: 0 };
+        if (subMem() === "off") setSubMem("");
+        startExt();
+        TV.toast(T("Subtitles: {name}", { name: o.name + " · OpenSubtitles" }) + (o.exact ? " · " + T("made for this file") : k !== 1 ? " · " + T("set to this video's speed") : ""));
+        closePop();
     }
     /* Subtitles timed on a copy at another speed drift a little more each minute: a European copy runs at 25 images
        a second, 4 % faster than the film's 23.976 or 24. OpenSubtitles says the speed each one was timed for and the
@@ -392,27 +464,114 @@
             if (i >= c.length || (c[i] && c[i].s > t)) i = 0;
             while (i < c.length && c[i].e < t) i++;
             ext.at = i;
-            putSub(i < c.length && c[i].s <= t ? c[i].h : "");
+            var on = [];
+            for (var j = i; j < c.length && c[j].s <= t; j++) if (c[j].e >= t && on.indexOf(c[j].h) < 0) on.push(c[j].h);
+            putSub(on.join("<br>"));
         }, 100);
     }
-    function stopExt(keep) { clearInterval(extTimer); extTimer = null; if (!keep) ext = null; }
+    function stopExt(keep) { clearInterval(extTimer); extTimer = null; if (!keep) { if (ext && ext.poll) clearTimeout(ext.poll); ext = null; clearTimeout(sub2Timer); putSub2(""); } }
+    /* (2.0) The subtitles inside an .mkv that Samsung's player does not list (ASS and SSA: an anime's 12 tracks showed
+       none). APL TV's torrent engine reads their lines from the pieces it has (service.js, SubScan) and they are drawn
+       here like OpenSubtitles' ones, filled in as the file comes. Signs placed on the picture and drawings are left out. */
+    var OWN_RE = /^(http:\/\/[^\/]+:876\d\/bt\/[0-9a-f]{40}\/-?\d+)/i;
+    var engineTracks = {};           // the engine's list of a file's text subtitles, by link
+    function fileSubs() {
+        var c = TV.player.current(), u = c ? String(c.url || "") : "";
+        if (!(TV.TIZEN || TV.WEBOS || TV.DESKTOP) || !OWN_RE.test(u)) return [];
+        var info = TV.mkv && TV.mkv.info ? TV.mkv.info(u) : null;
+        var text = info ? info.subs.filter(function (s) { return /^S_TEXT\//i.test(s.codec || ""); }) : engineTracks[u] || [];
+        if (!text.length) return [];
+        var tvN = TV.player.tracks().filter(function (t) { return t.type === "TEXT"; }).length;
+        if (tvN >= text.length) return [];
+        return tvN ? text.filter(function (s) { return /^S_TEXT\/(ASS|SSA)$/i.test(s.codec); }) : text;
+    }
+    function fileCues(list) {
+        var out = [];
+        list.forEach(function (c) {
+            var t = String(c[2] || "");
+            if (/\{[^}]*\\p[1-9]/.test(t) || /\{[^}]*\\(pos|move)\s*\(/.test(t)) return;
+            var h = cleanSub(t.replace(/\\h/g, " ").replace(/\\n/g, " "));
+            if (h) out.push({ s: c[0], e: c[1], h: h });
+        });
+        return out.sort(function (a, b) { return a.s - b.s; });
+    }
+    function useFileSub(t, auto) {
+        var c = TV.player.current(), m = c && OWN_RE.exec(String(c.url || ""));
+        if (!m) return;
+        stopExt(); putSub("");
+        if (!(dualOn() && subsOn)) { TV.player.subtitlesOff(true); subsOn = false; }
+        var my = vod, num = t.num, url = m[1] + "/subs?n=" + num;
+        ext = { id: "mkv:" + num, file: num, cues: [], raw: -1, name: trackLabel(t, 0).label, at: 0, t0: Date.now() };
+        startExt();
+        TV.log("subtitles: track " + num + " of the file (" + (t.lang || "?") + ", " + t.codec + ") drawn by APL TV" + (auto ? ", from your settings" : ""));
+        var mine = ext;
+        (function tick() {
+            if (vod !== my || ext !== mine) return;
+            mine.tick = tick;
+            TV.http(url, { timeout: 6000 }).then(function (r) {
+                if (vod !== my || !ext || ext.file !== num) return;
+                var j = {}; try { j = JSON.parse(r.text || "{}"); } catch (e) {}
+                var list = j.cues || [];
+                if (list.length !== ext.raw) { ext.raw = list.length; ext.cues = fileCues(list); ext.at = 0; }
+                if (j.done || j.bad || j.none) { TV.log("subtitles of the file: " + ext.cues.length + " lines" + (j.jumps ? ", " + j.jumps + " jumps" : "")); return; }
+                // often at first (the lines of the first minutes come with the first pieces), then every 3 s
+                ext.poll = setTimeout(tick, Date.now() - mine.t0 < 15000 ? 700 : 3000);
+            }, function () { if (vod === my && ext && ext.file === num) ext.poll = setTimeout(tick, 4000); });
+        })();
+    }
+    /* Your subtitle languages, among the file's tracks the TV does not list: the engine knows them from the file's
+       first piece, already there when the picture comes (the app's own read of the start took up to 12 s) */
+    function autoFileSub(heard, my) {
+        var c = TV.player.current(), u = c && String(c.url || ""), m = u && OWN_RE.exec(u), tries = 0;
+        if (!m || !(TV.TIZEN || TV.WEBOS || TV.DESKTOP)) return;
+        (function ask() {
+            if (vod !== my || ext || subsOn) return;
+            TV.http(m[1] + "/subs", { timeout: 3000 }).then(function (r) {
+                var j = {}; try { j = JSON.parse(r.text || "{}"); } catch (e) {}
+                if (j.tracks) { engineTracks[u] = j.tracks; pick(); }
+                else if (!j.none && !j.bad && ++tries < 40) setTimeout(ask, 400);
+            }, function () { if (++tries < 40) setTimeout(ask, 800); });
+        })();
+        function pick() {
+            if (vod !== my || ext || subsOn || subMem() === "off") return;
+            var list = fileSubs();
+            if (!list.length) return;
+            var sw = subWants(), hit = null;
+            var full = list.filter(function (t) { return !isForced(t); }), forced = list.filter(isForced);
+            function first(l, lang) { var h = null; l.forEach(function (t) { if (!h && norm(t.lang) === lang) h = t; }); return h; }
+            for (var j = 0; j < sw.length && !hit; j++) {
+                var s = sw[j];
+                if (!s || s === "off") continue;
+                if (s === "auto") { if (heard && heard !== TV.lang) hit = first(full, TV.lang) || first(forced, TV.lang); continue; }
+                hit = first(full, s) || first(forced, s);
+            }
+            if (hit) useFileSub(hit, true);
+        }
+    }
     function setDelay(d) {
         delayMs = Math.max(-60000, Math.min(60000, d));
+        // (2.0) a series keeps its subtitles' delay for its next episodes
+        if (vod && vod.ep && vod.item) { var sd = TV.load("subDelay", {}) || {}, ks = Object.keys(sd); if (ks.length > 200) delete sd[ks[0]]; if (delayMs) sd[vod.item.id] = delayMs; else delete sd[vod.item.id]; TV.save("subDelay", sd); }
         TV.log("subtitle delay " + delayMs + " ms" + (ext ? " (OpenSubtitles)" : subsOn ? " (the video's own)" : ""));   // to follow it on the LG
         TV.player.subtitleDelay(delayMs);                  // the video's own subtitles move too
         refreshPop();
     }
-    function fmtDelay() { var s = delayMs / 1000; return (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" ? "," : ".") + " s"; }
+    function fmtDelay() { var s = delayMs / 1000; return (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" || TV.lang === "pt" || TV.lang === "de" ? "," : ".") + " s"; }
 
     /* ---------- the menus above the buttons (Apple TV style) ---------- */
     function subsItems() {
         var tr = TV.player.tracks(), subs = tr.filter(function (t) { return t.type === "TEXT"; }), curS = TV.player.currentTrack("TEXT"), items = [];
-        items.push({ label: T("Off"), check: !subsOn && !ext, run: function () { TV.player.subtitlesOff(true); subsOn = false; stopExt(); putSub(""); closePop(); } });
+        items.push({ label: T("Off"), check: !subsOn && !ext, run: function () { TV.player.subtitlesOff(true); subsOn = false; stopExt(); putSub(""); putSub2(""); setSubMem("off"); closePop(); } });
         subs.forEach(function (s, i) {
             var tl = trackLabel(s, i);
-            items.push({ label: tl.label, sub: tl.sub, check: subsOn && !ext && s.index === curS, run: function () {
-                stopExt(); putSub(""); TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", s.index); subsOn = true; closePop();
+            items.push({ label: tl.label, sub: tl.sub + (dualOn() && ext ? (tl.sub ? " · " : "") + T("Above") : ""), check: subsOn && (!ext || dualOn()) && s.index === curS, run: function () {
+                if (!(dualOn() && ext)) { stopExt(); putSub(""); }        // two at once: OpenSubtitles' stay below
+                TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", s.index); subsOn = true; setSubMem(norm(s.lang)); closePop();
             } });
+        });
+        fileSubs().forEach(function (s, i) {
+            var tl = trackLabel(s, subs.length + i);
+            items.push({ label: tl.label, sub: tl.sub, check: !!ext && ext.file === s.num, run: function () { useFileSub(s, false); setSubMem(norm(s.lang)); closePop(); } });
         });
         if (mode === "vod") {
             items.push({ head: "OpenSubtitles" });
@@ -430,6 +589,10 @@
             }
         }
         items.push({ head: T("Settings") });
+        items.push({ label: T("Two Subtitles at Once"), value: dualOn() ? T("On") : T("Off"), sub: T("The video's own above, OpenSubtitles' below"), keep: true, run: function () {
+            TV.setPref("subDual", !dualOn());
+            if (!dualOn() && ext && subsOn) { TV.player.subtitlesOff(true); subsOn = false; putSub2(""); }
+        } });
         items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
         if (ext && ext.cues.length) items.push({ label: T("Sync to a Line"), sub: T("OK the moment you hear it"), keep: true, run: function () { openPop("line"); } });
         items.push({ label: T("Subtitle Style"), run: function () { closePop(); styleMenu(); } });
@@ -618,7 +781,7 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", info: "info" };
+    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", pip: "pip", info: "info", more: "more" };
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
        set from that (a quarter of a second taken off for the time the thumb takes). ◀ ▶ another line. */
     function lineFrom(t) {
@@ -743,10 +906,15 @@
         if (s) out.push("subs");
         out.push("audio");
         if (hasQuality()) out.push("quality");
-        out.push("picture", "info");
+        out.push("picture");
+        if (pipCan()) out.push("pip");
+        out.push("info");
+        if (TOUCHY) out.push("more");
         return out;
     }
-    function vodIcons() { return ["subs", "audio"].concat(hasQuality() ? ["quality"] : [], ["picture", "info"]); }
+    /* (2.0) "more": the player's menu (the remote's OK held: Playback Speed, Watch Together, Sleep Timer, the episode
+       before, Favorites, Record…). A mouse and a finger had no way to it: a right click is Back, a finger held is 2×. */
+    function vodIcons() { return ["subs", "audio"].concat(hasQuality() ? ["quality"] : [], ["picture"], pipCan() ? ["pip"] : [], ["info"], TOUCHY ? ["more"] : []); }
     function drawLive() {
         if (!ch) return;
         var n = TV.epg.now(ch), cur = n && n.cur, next = n && n.next, logo = el("div", "osd__logo");
@@ -774,6 +942,7 @@
         }
     }
     function live(c, context, closeCb, zapCb) {
+        if (pip) { onClose = null; finish(); }            // (2.0) the corner's channel (or another) full screen: the corner goes
         ch = c; ctx = context && context.length ? context : [c]; onClose = closeCb; onZap = zapCb;
         vod = null;
         openOsd("live");
@@ -806,25 +975,34 @@
     function indexIn(arr, c) { for (var i = 0; i < arr.length; i++) if (arr[i].id === c.id || (arr[i].variants && arr[i].variants.some(function (v) { return v.id === c.id; }))) return i; return -1; }
     function openList() {
         var cat = D.catOf(ctx[0] || ch);
-        list.firstChild.innerHTML = "<span>" + esc(ctx === D.favChannels() ? T("Favorites") : (cat.name || T("Channels"))) + "</span><small>" + ctx.length + "</small>";
+        list.firstChild.innerHTML = "<span>" + esc(ctx === D.favChannels() ? T("Favorites") : (cat.name || T("Channels"))) + "</span>" + (guideOn() ? "<em>▶ " + esc(T("TV Guide")) + "</em>" : "") + "<small>" + ctx.length + "</small>";
         root.classList.add("has-list");
         vlist.set(ctx, Math.max(0, indexIn(ctx, ch)));
         vlist.setActive(true);
         show(0);
         TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10));
     }
+    /* The TV guide over the same picture: the channel goes on playing behind it, Back comes back here */
+    function guideOn() { return !(TV.SMALL && TV.pref("tvGuide") === false); }
+    function openGuide() {
+        if (!ch || !guideOn() || !TV.views.guide.openFrom) return;
+        TV.views.guide.openFrom(ch, ctx);     // first: the OSD is still open, so Live TV does not stop the picture as it goes
+        onClose = null;
+        finish();
+    }
     function closeList() { root.classList.remove("has-list"); show(); }
 
     function liveMenu() {
         var fav = D.isFav(ch.id);
         var items = [
-            { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { var on = D.toggleFav(ch.id); TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name })); drawLive(); } },
-            { label: T("Watch in Multiview"), icon: "grid", run: function () { var c = ch; finish(); TV.multiview.open([c]); } },
+            { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { var on = D.toggleFav(ch.id); TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name })); drawLive(); } }
+        ].concat(TV.multiview.items(ch, function () { finish(); }), [
             TV.channelHideItem(ch)            // the one you are watching keeps playing; it leaves the lists
-        ];
+        ]);
         if (liveIcons().indexOf("subs") >= 0) items.push({ label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } });
         items.push({ label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } });
         if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
+        if (pipCan()) items.push({ label: T("Picture in Picture"), icon: "pip", run: function () { pipStart(); } });
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         // the provider's replay: the programme on now, from its start (issue #10)
         var pnow = TV.epg.now(ch), pcur = pnow && pnow.cur;
@@ -984,24 +1162,35 @@
 
     /* ---------- movies and episodes ---------- */
     function vodPlay(o) {
+        if (pip) { onClose = null; finish(); }            // (2.0) a video in the corner: its place is kept, it closes
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
+        segs = null; skipOn = null; skipDone = {};
+        var keptDelay = o.ep && o.item ? (TV.load("subDelay", {}) || {})[o.item.id] : 0;
+        if (keptDelay) { delayMs = keptDelay; setTimeout(function () { if (vod === o) { TV.player.subtitleDelay(delayMs); TV.log("subtitle delay " + delayMs + " ms, kept for this series"); } }, 2500); }
         openOsd("vod");
+        // an episode's intro and recap (IntroDB): offered to skip, or skipped (Settings › Skip Intros)
+        if (o.ep && o.imdb && TV.pref("skipIntro") !== "off" && TV.meta.segments) TV.meta.segments(o.imdb, o.ep.season, o.ep.episode).then(function (s) {
+            if (vod !== o || !s) return;
+            segs = s;
+            TV.log("introdb: " + ["intro", "recap", "outro"].filter(function (k) { return s[k]; }).join(", ") + " known for this episode");
+        });
         var start = o.start || 0;
         stateBox.classList.add("is-on");
         var usingAlt = null;
         var popts = {
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length),
+            lengthNow: o.lengthNow || null,                     // (2.0) a recording still being written: its length so far
             live: false, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
             onReconnect: function () { stateBox.classList.add("is-on"); tracksDone = false; },
             onBuffering: function (b) { stateBox.classList.toggle("is-on", !!b); },
             // the picture moves: no spinner and no error left over it (a slow start had shown "timeout" first)
-            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); tell("start");
+            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); tell("start"); trakt("start");
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; } },
             onTime: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); },
-            onSubtitle: function (s) { if (subsOn && !ext) showSub(s); },
-            onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext")) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
+            onSubtitle: function (s) { if (!subsOn) return; if (!ext) showSub(s); else if (dualOn()) showSub2(s); },
+            onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext") && !pip) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
             onError: function (e) {
                 stateBox.classList.remove("is-on");
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
@@ -1020,13 +1209,17 @@
                 var dec = /DECOD|FORMAT_UNSUPPORTED|NOT_SUPPORTED/i.test(String(e));
                 // refused right after a video of the same provider was left (#27: Next pressed before the end)
                 if (/^held /.test(String(e))) { error(T("Your provider still counts the video you just left."), String(e), T("With an account for one screen, wait a few minutes, then try again.")); return; }
+                // (2.0) refused by the provider (an account that ended: js/player.js refusedFor)
+                if (/^HTTP 401/.test(String(e))) { error(T("Your provider refuses this video."), String(e), T("Your subscription may have ended: check it with your provider.")); return; }
                 error(dec ? T("This screen cannot decode this video.") : T("This video cannot be played."), String(e),
                       dec ? T("Try another version of it, if there is one.") : T("Try again later, or try another version if there is one."));
             }
         };
+        vodOpts = popts;
         TV.player.play(o.url, popts);
-        // the series' (or movie's) picture for the "next episode" card: never a picture of the episode
-        o.art = o.item && TV.sized(o.item.backdrop || "", "w780");
+        // the series' (or movie's) picture for the "next episode" card: never a picture of the episode;
+        // a playlist's series with no backdrop known shows its poster (the card was an empty grey box)
+        o.art = o.item && TV.sized(o.item.backdrop || o.item.poster || "", "w780");
         TV.meta.lookup(o.noResume ? null : o.item).then(function (m) {
             if (!m || vod !== o) return;
             if (m.backdrop) o.art = TV.sized(m.backdrop, "w780");
@@ -1039,6 +1232,8 @@
         clearInterval(saveTimer);
         saveTimer = setInterval(function () { save(false); tell("progress"); }, 10000);
     }
+    /* (2.0) Your Trakt account, when linked (js/trakt.js): what you watch, paused, stopped */
+    function trakt(event) { if (mode === "vod" && vod && TV.trakt && TV.trakt.linked()) TV.trakt.watch(vod, event, TV.player.position(), TV.player.duration()); }
     /* Your Jellyfin or Emby server hears where you are: once the picture moves, every 10 s, and once when
        the video stops (other sources: js/media.js sends nothing). A video that never started tells nothing. */
     function tell(event) {
@@ -1066,7 +1261,13 @@
         if (vod.ep) {
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
             else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
-            else D.setResume(vod.item.id, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true });
+            else {
+                // (2.0) the next episode only started (under a minute, Continue Watching's limit): the series stays there,
+                // on this episode (it went: the episodes before watched, the series gone after 10 s of the next one)
+                var was = D.resumeOf(vod.item.id), keep = pos < 60 && was && (was.upNext || was.done || (was.ep && was.ep !== base.ep && was.pos >= 60));
+                D.setResume(vod.item.id, keep ? { pos: 0, dur: 0, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, upNext: true }
+                                               : { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true });
+            }
         }
     }
 
@@ -1078,17 +1279,37 @@
             if (vod.prev) t.push({ id: "prev", label: T("Previous Episode"), icon: "back10" });
             if (vod.next) t.push({ id: "next", label: T("Next Episode"), icon: "fwd10" });
         } else t.push({ id: "restart", label: T("Start Over"), icon: "restart" });
+        t.push({ id: "said", label: T("What Did They Say?"), icon: "back10" });
         return t;
+    }
+    /* "What did they say?" (2.0, like Siri on Apple TV): 15 s back, with subtitles in your language for those 15 s only
+       when none are on (the full ones, else the forced ones, else the first there is); then as they were. */
+    var saidTimer = null;
+    function whatSaid() {
+        var pos = TV.player.position(), back = Math.max(0, pos - 15);
+        clearTimeout(saidTimer);
+        if (!subsOn && !ext) {
+            var subs = TV.player.tracks().filter(function (t) { return t.type === "TEXT"; }), lang = wantLang(TV.pref("subLang") === "off" || !TV.pref("subLang") ? "auto" : TV.pref("subLang"));
+            var full = subs.filter(function (t) { return !isForced(t); }), hit = null;
+            [full, subs].forEach(function (l) { l.forEach(function (t) { if (!hit && norm(t.lang) === lang) hit = t; }); });
+            hit = hit || full[0] || subs[0];
+            if (hit) {
+                TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", hit.index); subsOn = true;
+                saidTimer = setTimeout(function () { if (vod && subsOn) { TV.player.subtitlesOff(true); subsOn = false; putSub(""); } }, (pos - back + 3) * 1000);
+            } else TV.toast(T("This video has no subtitles."));
+        }
+        TV.player.seekTo(back);
+        TV.log("what did they say: back " + Math.round(pos - back) + " s" + (subsOn ? ", subtitles on" : ""));
     }
     function buildVodBar() {
         var tabs = vodTabs(), kinds = vodIcons();
-        bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span></div><div class='pv__title'></div></div>" +
+        bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span><span class='pv__badges'></span></div><div class='pv__title'></div></div>" +
             "<div class='pv__icons'>" + kinds.map(function (k) { return "<div class='pv__btn'>" + TV.icon(BTN_ICON[k], 30) + "</div>"; }).join("") + "</div></div>" +
             "<div class='osd__seek'><div class='bar'><i></i><em></em><b class='osd__bubble'><span></span><small></small></b><u></u></div></div>" +
             "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span></div>" +
             "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div></div>";
         var q = function (s) { return bar.querySelector(s); };
-        vb = { root: bar.firstChild, age: q(".pv__age"), pp: q(".pv__pp"), title: q(".pv__title"), sub: q(".pv__sub"), now: q(".osd__now"), left: q(".osd__left"), end: q(".pv__end"),
+        vb = { root: bar.firstChild, age: q(".pv__age"), badges: q(".pv__badges"), pp: q(".pv__pp"), title: q(".pv__title"), sub: q(".pv__sub"), now: q(".osd__now"), left: q(".osd__left"), end: q(".pv__end"),
                fill: q(".bar i"), range: q(".bar em"), bubble: q(".osd__bubble"), bt: q(".osd__bubble span"), bd: q(".osd__bubble small"), dot: q(".bar u"), seek: q(".osd__seek"),
                icons: [].slice.call(bar.querySelectorAll(".pv__btn")), tabs: [].slice.call(bar.querySelectorAll(".pv__tab")), tabDefs: tabs, kinds: kinds, last: {} };
         vb.title.textContent = vod.title;
@@ -1096,12 +1317,28 @@
         vb.age.innerHTML = vod.age || "";
     }
     function put(key, val, fn) { if (vb.last[key] !== val) { vb.last[key] = val; fn(val); } }
+    /* What is playing, as Apple TV shows it next to the title: 4K, Dolby Vision or HDR, Dolby Atmos or 5.1 (2.0, the
+       most asked for in Nuvio). From the stream itself, else from its name ("4K HDR DV Atmos"); read every 3 s. */
+    function badgesOf() {
+        var s = TV.player.stats() || {}, name = String((vod && vod.item && (vod.item.raw || vod.item.name)) || "") + " " + String((vod && vod.label) || ""), out = [];
+        var h = +s.h || 0, hdr = String(s.hdr || ""), ac = String(s.acodec || ""), ch = +s.channels || 0;
+        if (h >= 2000 || (!h && /\b(4k|uhd|2160p?)\b/i.test(name))) out.push("4K"); else if (h >= 700) out.push("HD");
+        if (/dolby|vision|dovi|\bdv/i.test(hdr) || (!hdr && /\b(dolby ?vision|dovi|dv)\b/i.test(name))) out.push("Dolby Vision");
+        else if (/hdr10\+|hdr10plus/i.test(hdr) || (!hdr && /\bhdr10\+/i.test(name))) out.push("HDR10+");
+        else if (/hdr|pq|hlg|st2084/i.test(hdr) || (!hdr && /\bhdr(10)?\b/i.test(name))) out.push(/hlg/i.test(hdr) ? "HLG" : "HDR");
+        // (2.0) IMAX, 70 mm, DTS:X… as the version's name says
+        TV.formatsOf(name).forEach(function (f) { if (/IMAX|70 mm|Open Matte/.test(f) && out.indexOf(f) < 0) out.unshift(f); if ((f === "DTS:X" || f === "TrueHD") && out.indexOf(f) < 0) out.push(f); });
+        if (/joc|atmos/i.test(ac) || /\batmos\b/i.test(name)) out.push("Dolby Atmos");
+        else if (ch >= 8) out.push("7.1"); else if (ch >= 6) out.push("5.1");
+        return out;
+    }
     function drawVod() {
         if (!vod) return;
         if (!vb || vb.root.parentNode !== bar) buildVodBar();
         var dur = TV.player.duration(), now = TV.player.position(), paused = TV.player.state() === "PAUSED";
         var pos = scrub ? scrub.target : now, pct = dur ? TV.clamp(pos / dur, 0, 1) * 100 : 0, nowPct = dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
-        put("pp", paused, function (p) { vb.pp.innerHTML = p ? TV.icon("pause", 22) : ""; });
+        put("pp", paused, function (p) { vb.pp.innerHTML = p ? TV.icon("pause", 22) : ""; if (tc) tc.querySelector(".is-pp").innerHTML = TV.icon(p ? "play" : "pause", 76); });
+        if (!vb.bAt || Date.now() - vb.bAt > 3000) { vb.bAt = Date.now(); put("badges", badgesOf().join("|"), function (b) { vb.badges.innerHTML = b ? b.split("|").map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") : ""; }); }
         put("now", TV.duration(pos), function (t) { vb.now.textContent = t; });
         put("left", "-" + TV.duration(Math.max(0, dur - pos)), function (t) { vb.left.textContent = t; });
         put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
@@ -1173,6 +1410,7 @@
             if (!ok) TV.toast(T("This video does not let you move forward or back."));
             if (ext) ext.at = 0;
             if (TV.DEV) TV.log("seek to " + Math.round(s.target) + " s took " + (Date.now() - t0) + " ms");
+            if (ext && ext.tick) { clearTimeout(ext.poll); ext.t0 = Date.now(); ext.tick(); }      // (2.0) the file's subtitles of the new place
             drawVod(); show();
         }
         setTimeout(function () { TV.player.seekTo(s.target, function () { done(true); }, function () { done(false); }); }, 40);
@@ -1188,9 +1426,24 @@
         finish(true);
         cb(target.ep);
     }
+    /* (2.0) "Are you still watching?": after three episodes that started by themselves without a key being pressed,
+       the next one waits for an answer (a TV left on all night used the provider's connection for hours) */
+    var autoRun = 0;
+    function autoNext() {
+        if (autoRun >= 3) {
+            TV.alert({ title: T("Are you still watching?"), message: vod.next.label, buttons: [
+                { label: T("Continue Watching"), run: function () { autoRun = 0; goEpisode(vod.next); } },
+                { label: T("Stop"), run: function () { autoRun = 0; finish(); TV.player.stop(); } }
+            ] });
+            return;
+        }
+        autoRun++;
+        goEpisode(vod.next);
+    }
     function checkNextCard() {
         if (!vod.next || nextShown || scrub) return;
         var dur = TV.player.duration(), pos = TV.player.position();
+        if (dur >= 300 && dur - pos <= 120 && vod.onNearEnd && !vod._near) { vod._near = true; try { vod.onNearEnd(); } catch (e) {} }
         if (!dur || dur < 300 || dur - pos > 40) return;
         nextShown = true;
         nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + vod.art.replace(/'/g, "%27") + "')\"" : "") + "></div>" +
@@ -1205,11 +1458,81 @@
             count.textContent = T("in {n} s", { n: nextLeft });
             clearInterval(nextTimer);
             nextTimer = setInterval(function () {
-                if (--nextLeft <= 0) { clearInterval(nextTimer); goEpisode(vod.next); return; }
+                if (--nextLeft <= 0) { clearInterval(nextTimer); autoNext(); return; }
                 count.textContent = T("in {n} s", { n: nextLeft });
             }, 1000);
         }
     }
+    /* ---------- skip the intro or the recap (IntroDB) ----------
+       In the part: "Skip Intro" at the bottom right, OK skips it, Back or Down leaves it there. Automatic (Settings):
+       skipped once by itself, with a word on the screen. */
+    var segs = null, skipOn = null, skipDone = {};
+    function checkSkip() {
+        if (!segs || scrub) return;
+        var pos = TV.player.position(), now = null;
+        ["recap", "intro"].forEach(function (k) { var s = segs[k]; if (!now && s && pos >= s.start && pos < s.end - 2 && !skipDone[k]) now = k; });
+        if (now && TV.pref("skipIntro") === "auto") {
+            skipDone[now] = true;
+            var to = segs[now].end;
+            TV.player.seekTo(to);
+            TV.toast(now === "intro" ? T("Intro skipped") : T("Recap skipped"));
+            return;
+        }
+        if (now === skipOn) return;
+        skipOn = now;
+        if (!now) { skipEl.classList.remove("is-on"); if (zone === "skip") zone = "track"; return; }
+        skipEl.innerHTML = TV.icon("fwd10", 26) + "<span>" + esc(now === "intro" ? T("Skip Intro") : T("Skip Recap")) + "</span>";
+        skipEl.classList.add("is-on");
+        if (zone === "track" || zone === "skip") zone = "skip";
+        skipEl.classList.toggle("is-focused", zone === "skip");
+    }
+    function doSkip() {
+        if (!skipOn || !segs || !segs[skipOn]) return;
+        var k = skipOn, to = segs[k].end;
+        skipDone[k] = true; skipOn = null;
+        skipEl.classList.remove("is-on");
+        zone = "track";
+        TV.sound.select();
+        TV.player.seekTo(to);
+        TV.log("introdb: " + k + " skipped");
+    }
+    /* ---------- paused for a while: "You're watching" (2.0, Nuvio #4142) ----------
+       Six seconds into a pause, the title's logo or name, its year, length and rating, the plot, the cast and when it
+       ends if it goes on now, over the picture darkened on the left. Any key brings the player back. */
+    var pausedFor = 0, pauseOn = false, backArmed = 0;
+    function checkPause() {
+        // (2.0) a video that could not play is not "paused": no "You're watching" over its message (each tap only took it away)
+        var paused = TV.player.state() === "PAUSED" && !scrub && !pop && !errBox.classList.contains("is-on");
+        if (!paused) { if (pausedFor >= 3) trakt("start"); pausedFor = 0; if (pauseOn) hidePause(); return; }
+        if (pausedFor === 2) trakt("pause");                     // paused for 3 s: Trakt hears it (not a seek's short stop)
+        if (++pausedFor === 6 && !pauseOn) showPause();
+        else if (pauseOn) { var e = pauseEl.querySelector(".pz__end"), dur = TV.player.duration(), pos = TV.player.position(); if (e && dur) e.textContent = T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }); }
+    }
+    function showPause() {
+        var it = vod && vod.item;
+        if (!it) return;
+        function draw(m) {
+            if (!pauseOn || vod.item !== it) return;
+            var dur = TV.player.duration(), pos = TV.player.position(), bits = [];
+            if (m && m.year) bits.push(m.year);
+            if (m && m.runtime) bits.push(TV.runtime(m.runtime));
+            if (m && m.genres && m.genres.length) bits.push(m.genres.slice(0, 2).join(", "));
+            var cast = ((m && m.cast) || []).filter(function (c) { return c.photo; }).slice(0, 6);
+            pauseEl.innerHTML = "<div class='pz__in'><small>" + esc(T("You're watching")) + "</small>" +
+                (m && m.logo ? "<img class='pz__logo' src='" + esc(TV.sized(m.logo, "w500")) + "'>" : "<div class='pz__title'>" + esc(vod.title || it.title || it.name) + "</div>") +
+                (vod.sub && !(m && String(m.year) === String(vod.sub)) ? "<div class='pz__sub'>" + esc(vod.sub) + "</div>" : "") +
+                (bits.length ? "<div class='pz__meta'>" + esc(bits.join("  ·  ")) + (m && m.imdb ? TV.meta.imdbBadge(m.imdb) : "") + "</div>" : "") +
+                (m && m.overview ? "<p class='pz__plot'>" + esc(m.overview) + "</p>" : "") +
+                (cast.length ? "<div class='pz__cast'>" + cast.map(function (c) { return "<div><i style=\"background-image:url('" + esc(TV.sized(c.photo, "w185")).replace(/'/g, "%27") + "')\"></i><span>" + esc(c.name) + "</span></div>"; }).join("") + "</div>" : "") +
+                (dur ? "<div class='pz__end'>" + esc(T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) })) + "</div>" : "") + "</div>";
+        }
+        pauseOn = true;
+        root.classList.add("is-pausing");
+        draw(TV.meta.known(it));
+        if (!TV.meta.known(it)) TV.meta.lookup(it).then(draw, function () {});
+    }
+    function hidePause() { pauseOn = false; pausedFor = 0; root.classList.remove("is-pausing"); }
+    function leaveSkip() { if (skipOn) skipDone[skipOn] = true; skipOn = null; skipEl.classList.remove("is-on"); if (zone === "skip") zone = "track"; drawVod(); show(); }
     function dismissNext() { clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track"; drawVod(); show(); }
 
     function vodMenu() {
@@ -1217,6 +1540,19 @@
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
                      { label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } }];
         if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
+        // (2.0) playback speed
+        if (TV.player.canSpeed()) {
+            var sp = TV.player.speed();
+            items.push({ label: T("Playback Speed") + (sp !== 1 ? "  ·  " + String(sp).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×" : ""), icon: "speed", run: function () {
+                TV.menu(T("Playback Speed"), [0.5, 0.75, 1, 1.25, 1.5, 2].map(function (r) {
+                    return { label: r === 1 ? T("Normal") : String(r).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×", check: r === sp, focus: r === sp,
+                        run: function () { TV.player.setSpeed(r); TV.toast(r === 1 ? T("Normal speed") : T("Speed {n}", { n: String(r).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×" })); } };
+                }));
+            } });
+        }
+        if (pipCan()) items.push({ label: T("Picture in Picture"), icon: "pip", run: function () { pipStart(); } });
+        // (2.0, n°7) js/party.js: friends watch it at the same moment, each from their own playlists
+        if (TV.party && vod && vod.item && (vod.item.kind === "movie" || vod.item.kind === "series") && !/^(rec|replay):/.test(String(vod.item.id))) items.push(TV.party.menuItem());
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         if (vod && vod.prev) items.push({ label: T("Previous Episode") + "  ·  " + vod.prev.label, icon: "back10", run: function () { goEpisode(vod.prev); } });
         if (vod && vod.next) items.push({ label: T("Next Episode") + "  ·  " + vod.next.label, icon: "fwd10", run: function () { goEpisode(vod.next); } });
@@ -1242,8 +1578,125 @@
         TV.toast(T("Playback stops in {n} min", { n: min }));
     }
 
+    /* ---------- (2.0) picture in picture (n°143) ----------
+       The video goes on in a corner while you browse the app. On every screen the video is under the page (Samsung's
+       and Android's own players, the <video> elsewhere), so each page layer gets a hole there (clip-path, the hole
+       drawn the other way round: no evenodd needed on older screens) and a frame is drawn round it. The remote goes
+       back to the page under the player. ⏯ pauses it, ⏹ closes it; the tabs end with its pill (OK: full screen),
+       and Back on Home's tabs brings it back full screen. Another video takes its place (js/player.js asks here
+       first: pipYield); Live TV and the Guide show no preview meanwhile. Not on a phone (its system has its own)
+       nor from Live TV or the Guide, whose pages already show the picture beside the list. */
+    var PIP = [1296, 708, 576, 324], pip = false, pipEl = null, pipCss = null, vodOpts = null, pipShown = 0;
+    var PIP_LAYERS = [".bg", ".views", ".detail", ".match", ".sfav", ".scal", ".person", ".sheet"];
+    function pipCan() {
+        var b = document.body.classList;
+        return open && !pip && !TV.PHONE && !TV.PORTRAIT && !b.contains("in-live") && !b.contains("in-guide") && !(TV.multiview && TV.multiview.isOpen());
+    }
+    // bottom right of the picture's whole size (a computer's window can be wider than 16:9: js/player.js FULL)
+    function pipRect() { var F = TV.player.FULL, w = 576, h = 324, m = 48; PIP = [F[0] + F[2] - w - m, F[1] + F[3] - h - m, w, h]; return PIP; }
+    function pipHole(on) {
+        if (!pipCss) { pipCss = document.createElement("style"); document.head.appendChild(pipCss); }
+        if (!on) { pipCss.textContent = ""; return; }
+        var x1 = PIP[0], y1 = PIP[1], x2 = PIP[0] + PIP[2], y2 = PIP[1] + PIP[3], px = function (x, y) { return x + "px " + y + "px"; };
+        var poly = "polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, " + [px(x1, y1), px(x1, y2), px(x2, y2), px(x2, y1), px(x1, y1)].join(", ") + ", 0 0)";
+        pipCss.textContent = PIP_LAYERS.map(function (l) { return ".has-pip " + l; }).join(", ") + " { -webkit-clip-path: " + poly + "; clip-path: " + poly + "; }";
+    }
+    function pipTitle() { return mode === "vod" && vod ? vod.title + (vod.sub ? "  ·  " + vod.sub : "") : ch ? ch.name : ""; }
+    function pipFrame(on) {
+        if (!pipEl) {
+            pipEl = el("div", "pip");
+            pipEl.innerHTML = "<div class='pip__state'></div><div class='pip__bar'><span class='pip__t'></span><span class='pip__keys'></span></div><div class='pip__x'>" + TV.icon("close", 26) + "</div>";
+            document.body.appendChild(pipEl);
+        }
+        pipEl.classList.toggle("is-on", on);
+        if (!on) { pipEl.classList.remove("is-told", "is-paused"); return; }
+        pipEl.style.left = PIP[0] + "px"; pipEl.style.top = PIP[1] + "px"; pipEl.style.width = PIP[2] + "px"; pipEl.style.height = PIP[3] + "px";
+        pipEl.querySelector(".pip__t").textContent = pipTitle();
+        pipEl.querySelector(".pip__keys").innerHTML = TV.icon("playpause", 20) + "<span>" + esc(T("Pause")) + "</span><b>·</b>" + TV.icon("stop", 18) + "<span>" + esc(T("Close")) + "</span>";
+        pipPaint();
+        // the title and the keys for a few seconds, then the picture alone
+        pipEl.classList.add("is-told"); clearTimeout(pipShown);
+        pipShown = setTimeout(function () { if (pipEl) pipEl.classList.remove("is-told"); }, 5000);
+    }
+    function pipPaint() {
+        if (!pipEl) return;
+        var st = TV.player.state();
+        pipEl.querySelector(".pip__state").innerHTML = st === "PAUSED" ? TV.icon("pause", 54) : "";
+        pipEl.classList.toggle("is-paused", st === "PAUSED");
+    }
+    function pipStart() {
+        if (!pipCan()) return;
+        closePop(true); hideBar(); clearTimeout(nextTimer);
+        if (pauseOn) hidePause();
+        root.classList.remove("has-list");
+        zone = mode === "live" ? "live" : "track"; iconIndex = 0;
+        nextEl.classList.remove("is-on"); skipEl.classList.remove("is-on");
+        pip = true;
+        pipRect();
+        root.classList.add("is-pip");
+        document.body.classList.remove("is-fullscreen");
+        document.body.classList.add("has-pip");
+        pipHole(true);
+        pipFrame(true);
+        TV.player.setRect(PIP);
+        TV.popNav(screen);                                // the page under the player has the remote again
+        if (TV.shell && TV.shell.pipChanged) TV.shell.pipChanged();
+        TV.log("pip: " + (mode === "vod" ? "movie" : "channel") + " in the corner");
+    }
+    // the corner's look goes (the player itself stays as it is: full screen again, or closed by finish)
+    function pipOff() {
+        pip = false;
+        clearTimeout(pipShown);
+        if (root) root.classList.remove("is-pip");
+        document.body.classList.remove("has-pip");
+        pipHole(false);
+        pipFrame(false);
+        if (TV.shell && TV.shell.pipChanged) TV.shell.pipChanged();
+    }
+    function pipFull() {
+        if (!pip) return;
+        pipOff();
+        document.body.classList.add("is-fullscreen");
+        TV.player.setRect(TV.player.FULL);
+        TV.pushNav(screen);
+        if (mode === "vod") drawVod(); else drawLive();
+        show();
+        TV.log("pip: full screen again");
+    }
+    function pipEnd() { if (pip) finish(); }
+    // a computer's window made bigger or smaller: the corner follows its new bottom right
+    global.addEventListener("resize", function () {
+        if (pip) setTimeout(function () { if (!pip) return; pipRect(); pipHole(true); pipFrame(true); TV.player.setRect(PIP); }, 80);
+        // a phone turned sideways for the film: the bar's width is measured again (the dot stayed at a third of it,
+        // measured on the upright page before the turn); again once the new layout has settled
+        if (vb) { vb.w = 0; setTimeout(function () { if (vb) { vb.w = 0; drawVod(); } }, 300); }
+    });
+    /* Another picture asks for the player (js/player.js play): the corner's own (a replay's other address, the same
+       channel in MPEG-TS) stays in the corner; any other closes it first (the movie's place is kept) */
+    function pipYield(opts) {
+        if (!pip) return;
+        var now = mode === "live" && TV.live.playingNow && TV.live.playingNow();
+        var same = (mode === "vod" && opts === vodOpts) || (mode === "live" && opts.live && ch && now && (now.id === ch.id || (!!now.key && now.key === ch.key)));
+        if (same) { opts.rect = PIP; return; }
+        TV.log("pip: another picture takes the player");
+        onClose = null;                                   // (Live TV's own: it would stop the picture just asked for)
+        finish();
+    }
+    TV.addHotkey(function (code) {
+        if (!pip) return false;
+        if (code === K.PLAY || code === K.PAUSE || code === K.PLAYPAUSE) {
+            var paused = TV.player.state() === "PAUSED";
+            if (code === K.PLAYPAUSE || (code === K.PLAY && paused) || (code === K.PAUSE && !paused)) TV.player.toggle();
+            setTimeout(pipPaint, 150);
+            return true;
+        }
+        if (code === K.STOP) { pipEnd(); return true; }
+        return false;
+    });
+
     /* ---------- shared ---------- */
     function error(title, detail, hint) {
+        if (pip) { TV.toast(title, true); finish(); return; }
         errBox.innerHTML = "<h3>" + esc(title) + "</h3><p>" + esc(hint || T("Try another channel, or try again later.")) + (detail ? "<br><small style='opacity:.6'>" + esc(detail) + "</small>" : "") + "</p>";
         errBox.classList.add("is-on");
         stateBox.classList.remove("is-on");
@@ -1251,6 +1704,7 @@
     function buffering(b) { stateBox.classList.toggle("is-on", !!b); if (!b) errBox.classList.remove("is-on"); }
     function finish(keepPlayer) {
         var last = ch;
+        if (TV.PHONE && TV.videoTurn) TV.videoTurn(false);  // the phone turns as it is held again
         if (tsh) tsLive();                                // the picture under Live TV is live again
         try {
             if (mode === "vod" && vod) {
@@ -1258,7 +1712,7 @@
                 if (!vod.noResume) TV.save("lastWatch", r && !r.done && r.pos > 60 ? { kind: "vod", item: vod.item.id, key: vod.resumeKey, at: Date.now() } : null);
             } else if (mode === "live" && ch) TV.save("lastWatch", { kind: "live", id: ch.id, at: Date.now() });
         } catch (e) {}
-        if (mode === "vod") { save(false); tell("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
+        if (mode === "vod") { save(false); tell("stop"); trakt("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
         stopExt(); clearTimeout(subTimer); putSub("");     // no subtitle line left on screen after the video
         closeOsd();
         if (TV.pushShelf) TV.pushShelf();
@@ -1286,8 +1740,10 @@
 
     function liveKey(code) {
         var d = TV.digit(code), shown = root.classList.contains("is-shown");
-        if (d >= 0) { number(d, function (n) { var c = TV.live.findNumber(n); if (c) zapTo(c); else TV.toast(T("No channel {n}", { n: n })); }); return; }
+        if (d >= 0) { number(d, function (n) { var c = TV.live.findNumber(n, ch && ch.src); if (c) zapTo(c); else TV.toast(T("No channel {n}", { n: n })); }); return; }
+        if (code === K.GUIDE) { openGuide(); return; }
         if (root.classList.contains("has-list")) {
+            if (code === K.RIGHT) { openGuide(); return; }
             if (code === K.UP) { vlist.move(-1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
             if (code === K.DOWN) { vlist.move(1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
             if (code === K.LEFT || TV.isBack(code)) { closeList(); return; }
@@ -1309,8 +1765,13 @@
         if (tsh && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(0); return; }
         if (code === K.RW && tsOn()) { TV.toast(T("Pause the channel first: APL TV keeps it from that moment.")); return; }
         switch (code) {
-            case K.UP: case K.CH_UP: zap(-1); return;
-            case K.DOWN: case K.CH_DOWN: zap(1); return;
+            // CH+ and CH- as on every TV: the next and the previous channel. The arrows go up and down the list, or (#63:
+            // Settings > Up Arrow: Next Channel) Up to the next channel, as on many remotes
+            case K.CH_UP: zap(1); return;
+            case K.CH_DOWN: zap(-1); return;
+            // a phone: a swipe up is always the next channel (the TV's setting, brought by a move, turned it around)
+            case K.UP: zap(TV.pref("zapUpNext") && !TV.PHONE ? 1 : -1); return;
+            case K.DOWN: zap(TV.pref("zapUpNext") && !TV.PHONE ? -1 : 1); return;
             case K.RIGHT:
                 if (shown && liveIcons().length) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(0); return; }
                 drawLive(); tickClock(); show(); return;
@@ -1328,6 +1789,11 @@
         if (zone === "next") {
             if (code === K.UP || code === K.LEFT || code === K.RIGHT) { /* the card keeps the focus */ return; }
             if (TV.isBack(code) || code === K.DOWN) { dismissNext(); return; }
+        }
+        if (zone === "skip") {
+            if (TV.isBack(code) || code === K.DOWN) { leaveSkip(); return; }
+            if (code === K.UP) return;
+            zone = "track"; skipEl.classList.remove("is-focused");          // ◀ ▶ move in the video as usual, the button stays
         }
         if (d >= 0) { jumpTo(d / 10); return; }
         if (zone === "icons") {
@@ -1363,20 +1829,225 @@
         }
         if (TV.isBack(code)) {
             if (scrub) { cancelSeek(); return; }
+            /* (2.0) Back with nothing on the screen no longer leaves at once: the bar shows and says so; Back again
+               within 3 s leaves (a press by mistake stopped the movie) */
+            if (Date.now() - backArmed <= 3000) { backArmed = 0; finish(); return; }
             if (shown && TV.player.state() !== "PAUSED") { hideBar(); return; }
+            if (!shown) { backArmed = Date.now(); drawVod(); show(); TV.toast(T("Press Back again to stop")); return; }
             finish();
         }
     }
 
+    /* ---------- (2.0) a touch screen or a mouse: the movie player as YouTube's app does it ----------
+       - A tap on the picture: the bar shows or hides (a mouse click: play/pause; moving the mouse shows the bar).
+       - Two quick taps on the left or the right of the picture: 10 s back or forward, and each more tap there 10 s
+         more (a ripple says how much). Held on the picture: 2× while the finger stays.
+       - The timeline follows the finger (a touch near it is enough); −10 s, play/pause and +10 s in the middle, and
+         a button to leave at the top left, while the bar shows. Its buttons, its menus, Skip Intro and Next Episode
+         answer a tap directly.
+       js/touch.js leaves the player to this ([data-own-touch]); Live TV keeps js/touch.js (a tap is the remote's OK). */
+    var TOUCHY = !!(TV.TOUCH || TV.DESKTOP), tz = null, rip = null, tc = null, tClose = null, fastEl = null;
+    var tp = null, lastTap = { at: 0, side: 0 }, ripN = 0, ripTimer = null, tapPend = null, fast = null, mouseAt = 0;
+    function buildTouch() {
+        tz = el("div", "osd__tz");
+        rip = el("div", "osd__rip", "<div class='osd__ripin'><i>" + TV.icon("play", 30) + TV.icon("play", 30) + TV.icon("play", 30) + "</i><b></b></div>");
+        tz.appendChild(rip);
+        root.insertBefore(tz, subsBox);
+        // a round arrow with 10 in it (the remote's icons for these are "previous" and "next")
+        function ten(fwd) {
+            return "<svg viewBox='0 0 48 48' width='88' height='88' fill='none' stroke='currentColor' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'>" +
+                (fwd ? "<path d='M38 24a14 14 0 1 1-4.1-9.9'/><path d='M34 6v8.5h-8.5'/>" : "<path d='M10 24a14 14 0 1 0 4.1-9.9'/><path d='M14 6v8.5h8.5'/>") +
+                "<text x='24' y='29' text-anchor='middle' font-size='13' font-weight='700' fill='currentColor' stroke='none'>10</text></svg>";
+        }
+        tc = el("div", "osd__tc", "<div class='osd__tbtn' data-t='back'>" + ten(false) + "</div><div class='osd__tbtn is-pp' data-t='pp'></div>" +
+            "<div class='osd__tbtn' data-t='fwd'>" + ten(true) + "</div>");
+        tClose = el("div", "osd__tclose", TV.icon("chevron", 44));
+        tClose.setAttribute("data-t", "close");
+        fastEl = el("div", "osd__fast", "<b>2×</b>" + TV.icon("play", 24) + TV.icon("play", 24));
+        root.appendChild(tc); root.appendChild(tClose); root.appendChild(fastEl);
+        root.addEventListener("pointerdown", tDown);
+        root.addEventListener("pointermove", tMove);
+        root.addEventListener("pointerup", tUp);
+        root.addEventListener("pointercancel", tCancel);
+    }
+    function tOwn() { return open && mode === "vod" && !!vod && TOUCHY; }
+    function within(t, sel) { return t && t.closest ? t.closest(sel) : null; }
+    function sideOf(x) { var w = global.innerWidth || 1920; return x < w * 0.38 ? -1 : x > w * 0.62 ? 1 : 0; }
+    /* the timeline under (or near) the finger, while the bar shows */
+    function nearBar(x, y) {
+        if (!vb || !vb.dot || !root.classList.contains("is-shown")) return false;
+        // as wide as a finger: on a phone the whole page is 1080 high, so 90 is about a centimetre
+        var r = vb.dot.parentNode.getBoundingClientRect(), k = r.height / 10 || 1;
+        return r.width > 0 && x >= r.left - 40 * k && x <= r.right + 40 * k && y >= r.top - 90 * k && y <= r.bottom + 90 * k;
+    }
+    function barTo(x) {
+        var dur = TV.player.duration();
+        if (!dur || (scrub && scrub.pending)) return;
+        var r = vb.dot.parentNode.getBoundingClientRect();
+        if (!scrub) scrub = {};
+        scrub.target = TV.clamp(dur * TV.clamp((x - r.left) / (r.width || 1), 0, 1), 0, Math.max(0, dur - 2));
+        clearTimeout(seekTimer);
+        drawVod(); show(0);
+    }
+    function ripple(side) {
+        ripN++;
+        rip.className = "osd__rip is-on " + (side < 0 ? "is-left" : "is-right");
+        rip.querySelector("b").textContent = (ripN * 10) + " s";
+        root.classList.add("is-rippling");                  // the buttons in the middle step aside, as on YouTube
+        clearTimeout(ripTimer);
+        ripTimer = setTimeout(function () { rip.classList.remove("is-on"); root.classList.remove("is-rippling"); ripN = 0; }, 800);
+    }
+    function endFast() {
+        if (!fast) return;
+        try { TV.player.setSpeed(fast.was || 1); } catch (e) {}
+        fast = null; fastEl.classList.remove("is-on");
+    }
+    function tDown(e) {
+        if (!tOwn()) return;
+        e.preventDefault();
+        autoRun = 0;
+        var t = e.target, x = e.clientX, y = e.clientY;
+        tp = { id: e.pointerId, x: x, y: y, t: t, mouse: e.pointerType === "mouse", moved: false, kind: "pic" };
+        if (e.button === 2) { tp = null; screen.key(K.RETURN); return; }       // a right click: the remote's Back
+        // the "You're watching" screen: a tap takes it away; on a button (the Back arrow…), the button works at once too
+        if (pauseOn) { hidePause(); drawVod(); show(); if (!within(t, ".osd__tclose, .osd__tbtn, .pv__btn, .pv__tab")) { tp.kind = "done"; return; } }
+        if (pop) { var lb = popEl.querySelector(".osd__poplist"); tp.kind = "pop"; tp.scroll = lb ? lb.scrollTop : 0; tp.lb = lb; return; }
+        if (within(t, ".osd__tbtn, .osd__tclose, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard")) { tp.kind = "btn"; return; }
+        if (nearBar(x, y)) {
+            tp.kind = "bar";
+            try { root.setPointerCapture(e.pointerId); } catch (er) {}
+            barTo(x);
+            return;
+        }
+        tp.hold = setTimeout(function () {
+            if (!tp || tp.kind !== "pic" || tp.moved || !TV.player.canSpeed() || TV.player.state() !== "PLAYING") return;
+            tp.kind = "fast";
+            clearTimeout(tapPend);
+            fast = { was: TV.player.speed() };
+            TV.player.setSpeed(2);
+            fastEl.classList.add("is-on");
+        }, 550);
+    }
+    function tMove(e) {
+        if (!tOwn()) return;
+        if (!tp) {
+            // the mouse moving over the picture: the bar shows (and stays while it moves)
+            if (e.pointerType === "mouse" && Date.now() - mouseAt > 400) { mouseAt = Date.now(); drawVod(); show(); }
+            return;
+        }
+        if (e.pointerId !== tp.id) return;
+        var dx = e.clientX - tp.x, dy = e.clientY - tp.y;
+        if (tp.kind === "bar") { barTo(e.clientX); return; }
+        if (Math.abs(dx) > (tp.mouse ? 8 : 20) || Math.abs(dy) > (tp.mouse ? 8 : 20)) { tp.moved = true; clearTimeout(tp.hold); }
+        if (tp.kind === "pop" && tp.lb && tp.moved) tp.lb.scrollTop = tp.scroll - dy;
+    }
+    function tCancel() { if (tp) clearTimeout(tp.hold); if (tp && tp.kind === "fast") endFast(); if (tp && tp.kind === "bar") commitSeek(); tp = null; }
+    function tUp(e) {
+        if (!tp || e.pointerId !== tp.id) return;
+        var p = tp; tp = null;
+        clearTimeout(p.hold);
+        if (p.kind === "fast") { endFast(); return; }
+        if (p.kind === "bar") { if (scrub && !scrub.pending) commitSeek(); return; }
+        if (p.moved && p.kind === "pic" && !p.mouse) {
+            var sx = e.clientX - p.x, sy = e.clientY - p.y;
+            if (Math.abs(sx) > 50 && Math.abs(sx) > Math.abs(sy) * 1.2) finish();          // to the side: back, as a phone's gesture
+            return;
+        }
+        if (p.moved || p.kind === "done") return;
+        if (p.kind === "pop") { popTap(p.t); return; }
+        if (p.kind === "btn") { btnTap(p.t); return; }
+        picTap(p.x, p.mouse);
+    }
+    function picTap(x, mouse) {
+        var now = Date.now(), side = sideOf(x);
+        // a second tap on the same side soon after: 10 s, and 10 s more for each tap that follows
+        var again = side !== 0 && side === lastTap.side && now - lastTap.at < (ripN ? 700 : 350);
+        lastTap = { at: now, side: side };
+        if (again) { clearTimeout(tapPend); seek(side); ripple(side); return; }
+        ripN = 0;
+        function single() {
+            if (mouse) { TV.player.toggle(); drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 3000); return; }
+            if (root.classList.contains("is-shown")) hideBar(); else { drawVod(); show(); }
+        }
+        clearTimeout(tapPend);
+        // on a side, wait to see whether a second tap comes; in the middle, at once
+        if (side !== 0) tapPend = setTimeout(single, 300); else single();
+    }
+    function btnTap(t) {
+        var b = within(t, "[data-t]");
+        if (b) {
+            var k = b.getAttribute("data-t");
+            if (k === "back") { seek(-1); return; }
+            if (k === "fwd") { seek(1); return; }
+            if (k === "pp") { TV.player.toggle(); drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 3000); return; }
+            if (k === "close") { finish(); return; }
+        }
+        if (within(t, ".osd__skip")) { doSkip(); return; }
+        if (within(t, ".osd__nextcard")) { goEpisode(vod.next); return; }
+        var i = vb ? vb.icons.indexOf(within(t, ".pv__btn")) : -1;
+        if (i >= 0 && vb.kinds[i] === "pip") { pipStart(); return; }
+        if (i >= 0 && vb.kinds[i] === "more") { zone = "icons"; iconIndex = i; drawVod(); vodMenu(); return; }
+        if (i >= 0) { zone = "icons"; iconIndex = i; drawVod(); openPop(vb.kinds[i] || "subs"); return; }
+        i = vb ? vb.tabs.indexOf(within(t, ".pv__tab")) : -1;
+        if (i >= 0) { zone = "tabs"; tabIndex = i; drawVod(); screen.ok(); }
+    }
+    function popTap(t) {
+        if (!pop) return;
+        if (!within(t, ".osd__pop")) { popKey(K.RETURN); return; }                // outside the menu: closes it
+        var arrows = popEl.querySelectorAll(".osd__sync span, .osd__line span"), a = within(t, ".osd__sync span, .osd__line span");
+        if (a) { popKey(a === arrows[0] ? K.LEFT : K.RIGHT); return; }
+        if (pop.kind === "sync" || pop.kind === "line") { if (within(t, "b")) popOk(); return; }
+        var it = within(t, ".osd__popitem");
+        if (!it) return;
+        pop.index = +it.getAttribute("data-i");
+        refreshPop();
+        popOk();
+    }
+
+    /* (2.0) Live TV on a touch screen or with a mouse (js/touch.js asks here before walking the arrows): a tap answers
+       where it is. A channel of the list plays (the one playing closes the list), a button of the bar does what it does,
+       a line of a menu is chosen; the picture shows the bar, then the channel list. true: done here. */
+    function liveTap(t) {
+        if (!open || mode !== "live" || !t || !t.closest) return false;
+        if (pauseOn) { hidePause(); show(); return true; }
+        if (pop) {
+            var it = t.closest(".osd__popitem");
+            if (it) { pop.index = +it.getAttribute("data-i"); refreshPop(); popOk(); }
+            else if (!t.closest(".osd__pop")) popKey(K.RETURN);
+            return true;
+        }
+        if (root.classList.contains("has-list")) {
+            if (t.closest(".osd__list > :first-child")) { openGuide(); return true; }   // the list's title line ("▶ TV Guide"): the guide over the picture
+            var row = t.closest(".crow");
+            if (row) {
+                for (var k in vlist.rows) if (vlist.rows[k] === row) {
+                    vlist.focus(+k);
+                    var c = vlist.current();
+                    if (c && ch && c.id === ch.id) closeList(); else if (c) { zapTo(c); vlist.refresh(); }
+                    break;
+                }
+            } else if (!t.closest(".osd__list")) closeList();
+            return true;
+        }
+        var b = root.classList.contains("is-shown") && t.closest(".osd__liveicons .pv__btn");
+        if (b) { zone = "icons"; iconIndex = Array.prototype.indexOf.call(b.parentNode.children, b); drawLive(); screen.ok(); return true; }
+        if (root.classList.contains("is-shown")) openList(); else { drawLive(); tickClock(); show(); }
+        return true;
+    }
+
     var screen = {
         key: function (code) {
+            autoRun = 0;
+            if (pauseOn) { hidePause(); if (TV.isBack(code) || code === K.DOWN || code === K.UP) { show(); return; } }
             if (pop) { popKey(code); return; }
             if (mode === "live") liveKey(code); else vodKey(code);
         },
         ok: function () {
+            autoRun = 0;
+            if (pauseOn) { hidePause(); show(); return; }
             if (pop) { popOk(); return; }
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     var c = vlist.current();
@@ -1387,10 +2058,12 @@
                 return;
             }
             if (zone === "next") { goEpisode(vod.next); return; }
-            if (zone === "icons") { openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }
+            if (zone === "skip") { doSkip(); return; }                 // "Skip Intro" (IntroDB)
+            if (zone === "icons") { if (vb && vb.kinds[iconIndex] === "pip") { pipStart(); return; } if (vb && vb.kinds[iconIndex] === "more") { vodMenu(); return; } openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }
             if (zone === "tabs") {
                 var t = vb.tabDefs[tabIndex];
-                if (t && t.id === "prev") goEpisode(vod.prev);
+                if (t && t.id === "said") { whatSaid(); zone = "track"; drawVod(); show(); }
+                else if (t && t.id === "prev") goEpisode(vod.prev);
                 else if (t && t.id === "next") goEpisode(vod.next);
                 else if (t && t.id === "restart") { TV.player.seekTo(0); zone = "track"; drawVod(); show(); }
                 return;
@@ -1429,9 +2102,15 @@
     };
 
     TV.osd = {
-        live: live, vod: vodPlay, isOpen: function () { return open; }, buffering: buffering, error: error, number: number,
-        close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice
+        live: live, vod: vodPlay, isOpen: function () { return open && !pip; }, tap: liveTap, leave: function () { if (open) finish(); }, screenNav: screen, buffering: buffering, error: error, number: number,
+        close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
+        // (2.0) picture in picture: playing() is true in the corner too (isOpen() is the full screen player only)
+        playing: function () { return open; }, pipYield: pipYield,
+        // (2.0) js/party.js: the movie or episode playing ({ item, ep }), in the corner too
+        vodNow: function () { return open && mode === "vod" && vod ? { item: vod.item, ep: vod.ep || null } : null; },
+        pip: { on: function () { return pip; }, full: pipFull, end: pipEnd, title: pipTitle }
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs };
-    TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl"] };
+    TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "hr", "bs", "sr"] };
+    if (TV.DEV) TV.osd.testSubs = function (cues) { if (mode !== "vod" || !vod) return "no video"; useCues({ id: "test", name: "Test", exact: true }, cues); return { subsOn: subsOn, ext: !!ext, dual: dualOn() }; };
 })(window);

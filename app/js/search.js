@@ -25,6 +25,7 @@
     /* The TV's own keyboard (Gboard, Samsung's, LG's): what you type there searches as you type */
     function tvKeyboard() {
         var before = query;
+        if (D.prefold) D.prefold();                         // typing at once: the forms are made now (once)
         TV.editText({ value: query,
             onInput: function (v) { query = String(v || "").slice(0, 60); drawField(); runSoon(); },
             // done: straight into the results
@@ -32,7 +33,7 @@
                keyboard's area stayed black a moment after OK while the same results were made a second time); else
                once the keyboard has gone */
             onDone: function (v) {
-                query = String(v || "").slice(0, 60); drawField();
+                query = String(v || "").slice(0, 60); drawField(); addRecent(query);
                 var into = function () { if (strips.length) zone = 0; paint(); };
                 runSoon.cancel();
                 if (ranFor === query) { into(); return; }
@@ -52,24 +53,38 @@
         drawField();
         runSoon();
     }
-    var runSoon = TV.debounce(run, 280), asked = 0, ranFor = null;
+    var runSoon = TV.debounce(run, 280), asked = 0, ranFor = null, foldSoon = null, sugSoon = null;
+    /* Your last searches, kept on the screen (2.0): shown with what is trending in your catalog before you type */
+    var recents = TV.load("recentSearches", []) || [];
+    function addRecent(q) {
+        q = String(q || "").trim();
+        if (q.length < 2) return;
+        recents = [q].concat(recents.filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); })).slice(0, 12);
+        TV.save("recentSearches", recents);
+    }
     function run() {
         ranFor = query;
         resIn.innerHTML = ""; strips = [];
         var my = ++asked;
-        if (query.trim().length < 2) {
-            if (!query) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("Type at least two letters.")) + "</div></div>";
-            return;
-        }
-        var r = D.search(query, 40);
         function add(title, items, kind, what) {
             if (!items.length) return null;
-            var s = new TV.Strip({ title: title, items: items.slice(), kind: kind, height: kind === "channel" ? 290 : 440,
-                make: function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.poster(it); } });
+            var s = new TV.Strip({ title: title, items: items.slice(), kind: kind === "recent" || kind === "replay" ? "channel" : kind, height: kind === "poster" ? 440 : 290,
+                make: function (it) { return kind === "poster" ? TV.card.poster(it) : kind === "replay" ? replayCard(it) : TV.card.channel(it); } });
             s.kindOf = kind; s.what = what;
             strips.push(s); resIn.appendChild(s.root);
             return s;
         }
+        if (query.trim().length < 2) {
+            // nothing typed yet: your last searches, then what is trending in your catalog (2.0)
+            if (!query) {
+                add(T("Recent Searches"), recents.map(function (q) { return { id: "rq:" + q, name: q, logo: "" }; }), "recent", "recent");
+                add(T("Trending Movies"), D.itemsIn("movies", "trend").slice(0, 20), "poster", "movies");
+                add(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 20), "poster", "series");
+                if (!strips.length) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("Type at least two letters.")) + "</div></div>";
+            }
+            return;
+        }
+        var r = D.search(query, 40);
         // Asked by voice for movies (or series, or channels): that row comes first
         var rows = [[T("Channels"), r.live, "channel", "live"], [T("Movies"), r.movies, "poster", "movies"], [T("Series"), r.series, "poster", "series"]];
         if (first) rows = rows.filter(function (x) { return x[3] === first; }).concat(rows.filter(function (x) { return x[3] !== first; }));
@@ -77,6 +92,28 @@
         if (!strips.length) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("No results for “{q}”", { q: query })) + "</div></div>";
         TV.epg.ensure(r.live.slice(0, 12));
         remote(my);
+        // (2.0, #79) the past programmes with a replay on the channels you watch: a Replay row, OK plays it from its start
+        if (TV.epg.searchReplay) {
+            var seenC = {}, mine = D.recentChannels().concat(D.favChannels()).filter(function (c) { if (seenC[c.id]) return false; seenC[c.id] = 1; return true; });
+            TV.epg.searchReplay(query, mine, function (found) {
+                if (my !== asked || !found.length) return;
+                var empty = resIn.querySelector(".empty");
+                if (empty) empty.parentNode.removeChild(empty);
+                add(T("Replay"), found.map(function (x) { return { id: "rp:" + x.ch.id + ":" + x.p[0], ch: x.ch, p: x.p }; }), "replay", "replay");
+                paint();
+            });
+        }
+    }
+    // a past programme of Search's Replay row: the channel's logo, the programme, its day and time
+    function replayCard(it) {
+        var c = el("div", "card card--channel"), art = el("div", "card__art"), ch = it.ch;
+        var logo = el("div", "card__logo" + (ch.logo ? "" : " card__logo--txt"), ch.logo ? "" : esc(ch.name));
+        art.appendChild(logo);
+        art.appendChild(el("div", "card__now", esc(TV.dayName(new Date(it.p[0])) + " " + TV.hhmm(it.p[0]) + " · " + ch.name)));
+        c.appendChild(art);
+        c.appendChild(el("div", "card__cap", esc(it.p[2])));
+        c._art = function () { if (ch.logo) { var im = new Image(); im.onload = function () { logo.style.backgroundImage = TV.cssUrl(ch.logo); }; im.src = ch.logo; } };
+        return c;
     }
     /* With a Stremio account: the titles TMDB finds in your language that your playlists miss and your addons play
        join the Movies and Series rows (one row each, not a row of their own), as the addons are asked */
@@ -123,7 +160,10 @@
         });
     }
     // your addons were found to play more titles: they join the rows of the search on the screen
-    D.onChange(function (w) { if (w === "virtual" && visible && lastRemote) mergeRemote(); });
+    D.onChange(function (w) {
+        if (w === "virtual" && visible && lastRemote) mergeRemote();
+        if (w === "trend" && visible && !query) { run(); paint(); }           // the trending titles came: the suggestions with them
+    });
     /* The results fill the whole screen under the field: the list inside moves, never the frame, so nothing
        is cut at the bottom. In the results the keyboard steps aside, the field goes up, the tab bar hides. */
     function paint() {
@@ -134,12 +174,17 @@
         root.classList.toggle("is-results", si >= 0);
         document.body.classList.toggle("in-results", si >= 0 && visible);
         var y = 0;
-        if (si >= 0) y = 170 - 290 - (strips[si].root.offsetTop - strips[0].root.offsetTop);
+        // (2.0) a phone: the field stays where it is (going up, it ran under the clock), the list starts under it
+        if (si >= 0) y = (TV.PORTRAIT ? 0 : 170 - 290) - (strips[si].root.offsetTop - strips[0].root.offsetTop);
         resIn.style.transform = "translateY(" + y + "px)";
     }
 
     var view = {
-        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); paint(); if (D.prefold) D.prefold(); },
+        // its titles' searchable forms made once you stay on Search, not when its tab is only passed over (crash reports:
+        // "search ready: 300,000 titles" just before Samsung TVs closed, on the way to Settings)
+        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); paint();
+            // the suggestions once you stay on Search, not when its tab is only passed over
+            clearTimeout(sugSoon); if (!query) sugSoon = setTimeout(function () { if (visible && !query) { run(); paint(); } }, 400); clearTimeout(foldSoon); foldSoon = setTimeout(function () { if (visible && D.prefold) D.prefold(); }, 1500); },
         hide: function () { visible = false; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
         enter: function () { zone = "field"; paint(); },
         blur: function () { paint(); },
@@ -165,10 +210,16 @@
             if (zone === "field") { tvKeyboard(); return; }
             var s = strips[zone], it = s.current();
             if (!it) return;
+            if (s.kindOf === "recent") { query = it.name; drawField(); run(); zone = strips.length ? 0 : "field"; paint(); return; }
+            addRecent(query);
+            if (s.kindOf === "replay") { TV.catchup.play(it.ch, it.p); return; }
             if (s.kindOf === "channel") TV.live.play(it, s.items); else TV.detail.open(it);
         },
         backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return true; } return false; },
-        canHold: function () { return typeof zone === "number" && strips[zone] && !!strips[zone].current(); },
+        // in the results (the tab bar hidden): the Back button shows (js/touch.js), it brings the field and the tabs
+        // back; with a finger only, a tap there opened the keyboard again and the tabs never came back
+        canBack: function () { return typeof zone === "number"; },
+        canHold: function () { return typeof zone === "number" && strips[zone] && strips[zone].kindOf !== "replay" && !!strips[zone].current(); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();
             if (!it) return;
@@ -195,5 +246,6 @@
 
     TV.views = TV.views || {};
     TV.views.search = view;
-    TV.search = { ask: ask };
+    // (2.0) a computer's keyboard (desktop/keys.js): the letters as typed, accents too (é is not a digit there)
+    TV.search = { ask: ask, type: function (k) { if (!root) build(); type(k); }, query: function () { return query; } };
 })(window);

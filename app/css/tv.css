@@ -63,11 +63,13 @@ body.is-preview { cursor: default; }
 .bg { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; background: radial-gradient(120% 90% at 20% 0%, #1b2233 0%, #0c0f17 45%, #06070b 100%); transition: opacity 300ms ease; }
 .bg__img { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 500ms ease; }
 .bg__img.is-on { opacity: 1; }
-.bg__scrim { position: absolute; top: 0; right: 0; bottom: 0; left: 0;
-    background: linear-gradient(90deg, rgba(6,7,11,0.92) 0%, rgba(6,7,11,0.70) 35%, rgba(6,7,11,0.15) 70%, rgba(6,7,11,0.05) 100%),
-                linear-gradient(180deg, rgba(6,7,11,0.35) 0%, rgba(6,7,11,0) 22%, rgba(6,7,11,0) 50%, rgba(6,7,11,0.85) 78%, #06070b 100%); }
+.bg__scrim { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: 0 0 / 100% 100% no-repeat;
+    /* The shades are small pictures stretched to the screen, not CSS gradients: on an M8 a full-screen gradient is drawn again
+       on every frame the page moves (banner to rows 120 to 170 ms a frame, 17 to 50 ms like this). tools/make-scrim.py draws them
+       from the old gradients: left to right 0.92 / 0.70 at 35% / 0.15 at 70% / 0.05, over top to bottom 0.35 / 0 at 22% to 50% / 0.85 at 78% / 1. */
+    background-image: url(data:image/png;base64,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); }
 .bg.is-soft .bg__img { filter: none; }
-.bg.is-dark .bg__scrim { background: rgba(6,7,11,0.86); }
+.bg.is-dark .bg__scrim { background: rgba(6,7,11,0.86); } /* tv2.css gives it its own shade */
 /* While a picture plays under the page (full screen, preview window, multiview), no backdrop */
 .has-video .bg, .in-live .bg, .in-guide .bg { opacity: 0; }
 
@@ -112,6 +114,7 @@ body.is-preview { cursor: default; }
 .view { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: none; overflow: hidden; }
 .view.is-on { display: block; animation: viewIn 260ms var(--ease); }
 @keyframes viewIn { from { opacity: 0; } to { opacity: 1; } }
+.view.is-shut { visibility: hidden; }          /* Settings of a kids profile, or locked by a code: nothing shows behind the tab */
 .has-video:not(.in-live):not(.in-guide) .views, .has-video .top { opacity: 0; pointer-events: none; }
 .in-live.has-video .views, .in-guide.has-video .views { opacity: 1; }
 .in-live.has-video .top, .in-guide.has-video .top { opacity: 1; }
@@ -148,7 +151,7 @@ body.is-preview { cursor: default; }
 .home { position: absolute; left: 0; top: 0; width: 1920px; transition: transform 380ms var(--ease); }
 .hero { position: relative; height: 780px; padding: 220px 0 0 96px; transition: opacity 320ms ease; }
 .home.is-rows .hero { opacity: 0; }
-.in-rows .bg__scrim { background: linear-gradient(180deg, rgba(6,7,11,0.5) 0%, rgba(6,7,11,0.78) 45%, rgba(6,7,11,0.92) 100%); }
+.in-rows .bg__scrim { background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAABICAYAAADRa1RpAAAA2klEQVR42m3IXWuBAQBAYVd24VdrraUkLbW0pLSWVtLSSktKEjYzH8NmPmcYv4Jzdy7ei+dcnFD4IhK10DmXxrgyxrUxYsaIGyNhjKQxboyRMsatMdLGuDNGxhhZY+SMcW+MB2PkjfFojIIxisZ4MkbJGM/GKBvjxRgVY1SNUTNG3RgNYzSN0TJG2xivxnizwNExxrsxusb4MEbPGH1jDIwxNManMUYWOMbGmBjjyxjfxpga48cYM2PMjbGwwLE0xsoYa2P8GmNjjD9jbI2xM8beAse/MQ7GONoJnwbzvbu+pA8AAAAASUVORK5CYII=); } /* top to bottom 0.5 / 0.78 at 45% / 0.92 (tools/make-scrim.py) */
 .hero__logo { max-width: 760px; max-height: 170px; display: block; margin-bottom: 26px; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 20px rgba(0,0,0,0.5)); }
 .hero__title { font-size: 84px; font-weight: 700; letter-spacing: -1.5px; line-height: 1.02; max-width: 1100px; margin-bottom: 22px; text-shadow: 0 4px 30px rgba(0,0,0,0.5);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -164,11 +167,12 @@ body.is-preview { cursor: default; }
 
 .rows { padding-bottom: 300px; }
 .row { position: relative; margin-bottom: 26px; }
-/* LG: the Home Screen's 26 rows are one tall layer that slides; each ▲ ▼ to a new part of it made the TV paint again
-   every row near it (46 to 72 ms on an LG G5, the move missed several frames). Only the rows near the screen are
-   painted now (3 to 20 ms a move). The 40 px below each row keep the focused card's growth and shadow, which the row
+/* The Home Screen's 26 rows are one tall layer that slides; each ▲ ▼ to a new part of it made the TV paint again
+   every row near it (46 to 72 ms on an LG G5, 67 ms on a Samsung M8: the move missed several frames). Only the rows
+   near the screen are painted now (LG 3 to 20 ms a move; M8 one frame, 17 ms). First on LG, then everywhere (06/12),
+   the media server pages too. The 40 px below each row keep the focused card's growth and shadow, which the row
    would otherwise cut, the rows staying where they were. */
-.is-webos #v-home .row { content-visibility: auto; contain-intrinsic-size: auto 494px; padding-bottom: 40px; margin-bottom: -14px; }
+.view--home .row { content-visibility: auto; contain-intrinsic-size: auto 494px; padding-bottom: 40px; margin-bottom: -14px; }
 .row__title { padding-left: 96px; height: 54px; font-size: 31px; font-weight: 700; letter-spacing: -0.2px; display: flex; align-items: center; gap: 14px; }
 .row__title small { font-size: 23px; font-weight: 500; color: var(--faint); }
 .row__clip { position: relative; height: var(--row-h, 300px); overflow: visible; }
@@ -272,7 +276,7 @@ body.is-preview { cursor: default; }
 .guide__cat { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
 .guide__title { font-size: 44px; font-weight: 700; line-height: 1.1; margin-bottom: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .guide__meta { font-size: 23px; color: var(--dim); margin-bottom: 14px; display: flex; align-items: center; gap: 14px; }
-.guide__desc { font-size: 23px; line-height: 1.4; color: rgba(255,255,255,0.72); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.guide__desc { font-size: 23px; line-height: 1.4; color: rgba(255,255,255,0.72); white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .guide__grid { position: absolute; left: 50px; top: 478px; width: 1820px; height: 580px; overflow: hidden; z-index: 1; }
 .guide__ruler { position: absolute; left: 300px; top: 0; right: 0; height: 44px; overflow: hidden; }
 .guide__tick { position: absolute; top: 6px; font-size: 21px; font-weight: 600; color: var(--dim); padding-left: 12px; border-left: 2px solid rgba(255,255,255,0.18); height: 30px; line-height: 30px; }
@@ -414,6 +418,7 @@ body.is-preview { cursor: default; }
     transition: opacity 220ms ease, transform 300ms var(--ease); pointer-events: none; }
 .osd.has-list .osd__list { opacity: 1; transform: none; }
 .osd__listhead { height: 56px; padding: 0 18px; font-size: 26px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+.osd__listhead em { font-size: 19px; font-style: normal; font-weight: 500; color: var(--faint); margin: 0 auto 0 18px; }
 .osd__listhead small { font-size: 21px; font-weight: 500; color: var(--faint); }
 .osd__listclip { position: absolute; left: 22px; right: 22px; top: 92px; bottom: 26px; overflow: hidden; }
 .osd.has-list .osd__bar { opacity: 0; }
@@ -440,7 +445,7 @@ body.is-preview { cursor: default; }
 .sheet__hero { position: absolute; left: 160px; top: 230px; width: 640px; display: flex; flex-direction: column; align-items: center; }
 .sheet__icon { width: 400px; height: 400px; border-radius: 96px; display: flex; align-items: center; justify-content: center; background: var(--glass), rgba(255,255,255,0.10); box-shadow: var(--glass-shadow); }
 .sheet__desc { margin-top: 40px; width: 600px; font-size: 25px; line-height: 1.4; font-weight: 500; color: rgba(255,255,255,0.75); text-align: center; white-space: pre-line; min-height: 70px; }
-.sheet__listwrap { position: absolute; left: 1000px; top: 170px; width: 820px; height: 870px; overflow: hidden; padding: 20px 20px 0;
+.sheet__listwrap { position: absolute; left: 1000px; top: 170px; width: 820px; bottom: 40px; overflow: hidden; padding: 20px 20px 0;
     -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 40px), transparent 100%); }
 .sheet__list { transition: transform 300ms var(--ease); }
 .srow { display: flex; align-items: center; height: 76px; margin-bottom: 12px; padding: 0 30px 0 34px; border-radius: 38px; background: rgba(255,255,255,0.12); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14);
@@ -514,7 +519,7 @@ body.is-preview { cursor: default; }
 .menu__head { padding: 20px 30px 8px; font-size: 21px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu__item { display: flex; align-items: center; justify-content: space-between; gap: 40px; height: 80px; padding: 0 28px 0 30px; border-radius: 20px; font-size: 30px; font-weight: 600;
     transition: background 150ms ease, color 150ms ease, transform 220ms var(--spring); }
-.menu__item.is-focused { background: #fff; color: #1d1d1f; transform: scale(1.03); }
+.menu__item.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.03); }
 .menu__item.is-danger { color: #ff453a; }
 .menu__item.is-focused.is-danger { color: #ff3b30; }
 .menu__item svg { flex: none; opacity: 0.9; }
@@ -535,7 +540,7 @@ body.is-preview { cursor: default; }
 /* js/crash.js: the report, as it will be sent */
 .alert__report { margin: 0 0 36px; padding: 18px 24px; max-height: 470px; overflow: hidden; text-align: left; white-space: pre; font: 19px/1.4 "SF Mono", Menlo, Consolas, monospace; color: rgba(255, 255, 255, 0.78); background: rgba(0, 0, 0, 0.32); border-radius: 18px; }
 .alert__btn.is-danger { color: #ff453a; }
-.alert__btn.is-focused { background: #fff; color: #1d1d1f; transform: scale(1.06); }
+.alert__btn.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); }
 .alert__btn.is-focused.is-danger { color: #ff3b30; }
 
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); padding: 18px 34px; border-radius: 22px; background: var(--glass), rgba(30, 30, 36, 0.96); box-shadow: var(--glass-shadow);
@@ -597,7 +602,7 @@ body.is-preview { cursor: default; }
 .alert__box.setup { width: 1000px; }
 .setup__list { margin: 0 0 30px; text-align: left; }
 .setup__row { display: flex; align-items: center; gap: 24px; padding: 20px 30px; margin-bottom: 12px; border-radius: 24px; background: rgba(255,255,255,0.08); transition: background 160ms ease, color 160ms ease, transform 200ms ease; }
-.setup__row.is-focused { background: #fff; color: #000; transform: scale(1.02); }
+.setup__row.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.02); }
 .setup__txt { flex: 1; min-width: 0; }
 .setup__txt b { display: block; font-size: 30px; font-weight: 600; }
 .setup__txt small { display: block; margin-top: 6px; font-size: 22px; opacity: 0.7; }
@@ -700,7 +705,7 @@ body.is-preview { cursor: default; }
 .sfav__key { min-width: 54px; height: 66px; padding: 0 6px; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 600; color: rgba(255,255,255,0.86);
     background: rgba(255,255,255,0.08); transition: transform 180ms var(--spring), background 120ms ease, color 120ms ease; }
 .sfav__key.is-wide { padding: 0 22px; font-size: 24px; }
-.sfav__key.is-focused { background: #fff; color: #000; transform: scale(1.16); z-index: 2; }
+.sfav__key.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.16); z-index: 2; }
 .sfav__sub { max-height: 26px; overflow: hidden; margin-top: -8px; font-size: 18px; color: var(--dim); }
 .sfav__tile.has-sub { height: 214px; gap: 10px; }
 .sfav__tile.has-sub .sfav__logo { width: 72px; height: 72px; }
@@ -763,10 +768,12 @@ body.is-preview { cursor: default; }
 .scal__marks i { flex: none; width: 34px; height: 34px; margin-right: 8px; background: center / contain no-repeat; }
 .scal__marks b { flex: none; width: 10px; height: 10px; margin-right: 8px; border-radius: 5px; background: rgba(255,255,255,0.7); }
 .scal__marks em { font-style: normal; font-size: 18px; color: var(--dim); }
-.scal__day.is-focused { background: #fff; color: #000; transform: scale(1.08); z-index: 2; box-shadow: 0 16px 34px rgba(0,0,0,0.45); }
+.scal__day.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); z-index: 2; box-shadow: 0 16px 34px rgba(0,0,0,0.45); }
 .scal__day.is-focused.is-shown { box-shadow: inset 0 0 0 3px var(--blue), 0 16px 34px rgba(0,0,0,0.45); }
 .scal__day.is-focused .scal__marks em { color: rgba(0,0,0,0.6); }
 .scal__day.is-focused .scal__marks b { background: rgba(0,0,0,0.6); }
+/* the leagues' logos are often white: on the white focused day, each on a dark disc */
+.scal__day.is-focused .scal__marks i { background-color: #1c1c1e; background-size: 74%; border-radius: 50%; }
 .scal__info { will-change: transform; flex: none; height: 150px; margin-top: 18px; padding: 18px 28px; border-radius: 24px; background: var(--glass), rgba(255,255,255,0.08); box-shadow: var(--glass-shadow); overflow: hidden; }
 .scal__info h2 { font-size: 30px; font-weight: 700; }
 .scal__info p { display: flex; align-items: center; margin-top: 8px; font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,0.86); }

@@ -290,8 +290,11 @@
     };
     TV.Nav = Nav;
 
-    // Mouse (PC preview): click = focus + OK on a Nav's tile
+    // Mouse (PC preview): click = focus + OK on a Nav's tile. Not where js/touch.js answers the finger and the mouse
+    // (phones, tablets, computers): the click the browser adds after a tap came on what was under the finger AFTER the
+    // tap, and chose a second time (a menu line that opens a menu: its line under the finger was chosen too)
     global.addEventListener("click", function (e) {
+        if (TV.TOUCH) return;
         var s = top();
         if (!s || !s.tiles) return;
         for (var el = e.target; el && el !== document; el = el.parentNode) {

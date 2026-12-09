@@ -9,14 +9,193 @@
 
     var TV = global.TV;
     var PORT = 8765;
-    var bases = null, baseIndex = 0, starting = null, lastAnswer = "";
+    var bases = null, baseIndex = 0, starting = null, lastAnswer = "", hasBt = null;
     /* A helper that didn't start is not asked to start again for 10 minutes: each try took 17 s of the TV's time, and
        every guide and every lookup tried again (#27: a Tizen 6.0 TV where it never starts, tried every 20 s) */
-    var deadUntil = 0, deadWhy = null;
+    var deadUntil = 0, deadWhy = null, heard = false;
+
+    /* The phone pages' lock (2.0): what the phone and this app say to each other on the Wi-Fi is sealed with a key
+       made here for each code. The key goes to the phone in the QR code's address after "#", which a browser never
+       sends: the helper and anyone listening on the network only see sealed boxes. The same text as in
+       service/service.js, whose phone pages use it (tools/check.py checks both are the same). */
+    function lanBox() {
+        var KS = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+            0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+            0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+            0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+        function rnd(n) {
+            var c = typeof crypto !== "undefined" && crypto.getRandomValues ? crypto : typeof msCrypto !== "undefined" ? msCrypto : null;
+            if (!c) throw new Error("no random numbers here");
+            return c.getRandomValues(new Uint8Array(n));
+        }
+        function bin(u) {
+            var s = "";
+            for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+            return s;
+        }
+        function bytes(s) { var out = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; }
+        function utf8(s) { return typeof TextEncoder !== "undefined" ? new TextEncoder().encode(s) : bytes(unescape(encodeURIComponent(s))); }
+        function unutf8(u) { return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }).decode(u) : decodeURIComponent(escape(bin(u))); }
+        function b64u(u) { return btoa(bin(u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+        function unb64u(s) {
+            s = String(s).replace(/-/g, "+").replace(/_/g, "/");
+            while (s.length % 4) s += "=";
+            return bytes(atob(s));
+        }
+        function join(parts) {
+            var n = 0, i, out;
+            for (i = 0; i < parts.length; i++) n += parts[i].length;
+            out = new Uint8Array(n); n = 0;
+            for (i = 0; i < parts.length; i++) { out.set(parts[i], n); n += parts[i].length; }
+            return out;
+        }
+        /* SHA-256 (FIPS 180-4), fed in pieces */
+        function sha() {
+            var h = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]),
+                w = new Int32Array(64), buf = new Uint8Array(64), n = 0, len = 0, me;
+            function block(p, o) {
+                var i, a, b, c, d, e, f, g, hh, t1, t2, x, y;
+                for (i = 0; i < 16; i++, o += 4) w[i] = p[o] << 24 | p[o + 1] << 16 | p[o + 2] << 8 | p[o + 3];
+                for (i = 16; i < 64; i++) {
+                    x = w[i - 15]; y = w[i - 2];
+                    w[i] = ((x >>> 7 | x << 25) ^ (x >>> 18 | x << 14) ^ x >>> 3) + w[i - 7] + ((y >>> 17 | y << 15) ^ (y >>> 19 | y << 13) ^ y >>> 10) + w[i - 16] | 0;
+                }
+                a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+                for (i = 0; i < 64; i++) {
+                    t1 = hh + ((e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7)) + (e & f ^ ~e & g) + KS[i] + w[i] | 0;
+                    t2 = ((a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10)) + (a & b ^ a & c ^ b & c) | 0;
+                    hh = g; g = f; f = e; e = d + t1 | 0; d = c; c = b; b = a; a = t1 + t2 | 0;
+                }
+                h[0] = h[0] + a | 0; h[1] = h[1] + b | 0; h[2] = h[2] + c | 0; h[3] = h[3] + d | 0;
+                h[4] = h[4] + e | 0; h[5] = h[5] + f | 0; h[6] = h[6] + g | 0; h[7] = h[7] + hh | 0;
+            }
+            me = {
+                update: function (p) {
+                    var i = 0, L = p.length;
+                    len += L;
+                    if (n) { while (n < 64 && i < L) buf[n++] = p[i++]; if (n === 64) { block(buf, 0); n = 0; } }
+                    for (; i + 64 <= L; i += 64) block(p, i);
+                    while (i < L) buf[n++] = p[i++];
+                    return me;
+                },
+                digest: function () {
+                    var hi = Math.floor(len / 0x20000000), lo = len * 8 >>> 0, out = new Uint8Array(32), i;
+                    buf[n++] = 0x80;
+                    if (n > 56) { while (n < 64) buf[n++] = 0; block(buf, 0); n = 0; }
+                    while (n < 56) buf[n++] = 0;
+                    buf[56] = hi >>> 24; buf[57] = hi >>> 16; buf[58] = hi >>> 8; buf[59] = hi;
+                    buf[60] = lo >>> 24; buf[61] = lo >>> 16; buf[62] = lo >>> 8; buf[63] = lo;
+                    block(buf, 0);
+                    for (i = 0; i < 8; i++) { out[4 * i] = h[i] >>> 24; out[4 * i + 1] = h[i] >>> 16; out[4 * i + 2] = h[i] >>> 8; out[4 * i + 3] = h[i]; }
+                    return out;
+                }
+            };
+            return me;
+        }
+        /* HMAC-SHA256 (RFC 2104) of the pieces, one after the other */
+        function hmac(key, parts) {
+            var k = key.length > 64 ? sha().update(key).digest() : key, ip = new Uint8Array(64), op = new Uint8Array(64), i, s;
+            for (i = 0; i < 64; i++) { ip[i] = (k[i] || 0) ^ 0x36; op[i] = (k[i] || 0) ^ 0x5c; }
+            s = sha().update(ip);
+            for (i = 0; i < parts.length; i++) s.update(parts[i]);
+            return sha().update(op).update(s.digest()).digest();
+        }
+        /* ChaCha20 (RFC 8439): a 32-byte key, a 12-byte nonce, the first block's counter */
+        function qr(x, a, b, c, d) {
+            var t;
+            x[a] = x[a] + x[b] | 0; t = x[d] ^ x[a]; x[d] = t << 16 | t >>> 16;
+            x[c] = x[c] + x[d] | 0; t = x[b] ^ x[c]; x[b] = t << 12 | t >>> 20;
+            x[a] = x[a] + x[b] | 0; t = x[d] ^ x[a]; x[d] = t << 8 | t >>> 24;
+            x[c] = x[c] + x[d] | 0; t = x[b] ^ x[c]; x[b] = t << 7 | t >>> 25;
+        }
+        function u32(b, o) { return b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24; }
+        function chacha(key, nonce, counter, data) {
+            var L = data.length, out = new Uint8Array(L), s = new Int32Array(16), x = new Int32Array(16), ks = new Uint8Array(64), pos = 0, i, j, n, v;
+            s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
+            for (i = 0; i < 8; i++) s[4 + i] = u32(key, 4 * i);
+            s[12] = counter; s[13] = u32(nonce, 0); s[14] = u32(nonce, 4); s[15] = u32(nonce, 8);
+            while (pos < L) {
+                x.set(s);
+                for (j = 0; j < 10; j++) {
+                    qr(x, 0, 4, 8, 12); qr(x, 1, 5, 9, 13); qr(x, 2, 6, 10, 14); qr(x, 3, 7, 11, 15);
+                    qr(x, 0, 5, 10, 15); qr(x, 1, 6, 11, 12); qr(x, 2, 7, 8, 13); qr(x, 3, 4, 9, 14);
+                }
+                for (i = 0; i < 16; i++) { v = x[i] + s[i] | 0; ks[4 * i] = v; ks[4 * i + 1] = v >>> 8; ks[4 * i + 2] = v >>> 16; ks[4 * i + 3] = v >>> 24; }
+                n = L - pos < 64 ? L - pos : 64;
+                for (i = 0; i < n; i++) out[pos + i] = data[pos + i] ^ ks[i];
+                pos += n;
+                s[12] = s[12] + 1 | 0;
+            }
+            return out;
+        }
+        /* The box: 1 | nonce (12) | ChaCha20 of the text | HMAC-SHA256 (32) of the label, 0, and all before it.
+           Two keys made from the one in the QR code: one to hide, one to check. */
+        function keyOf(k) {
+            var b = typeof k === "string" ? unb64u(k.replace(/^#/, "")) : k;
+            if (!b || b.length !== 32) throw new Error("not a key");
+            return { e: hmac(b, [utf8("apl-tv lan box: hide")]), m: hmac(b, [utf8("apl-tv lan box: check")]) };
+        }
+        function seal(key, label, text) {
+            var k = keyOf(key), head = new Uint8Array([1]), nonce = rnd(12), ct = chacha(k.e, nonce, 1, utf8(text));
+            return b64u(join([head, nonce, ct, hmac(k.m, [utf8(label), new Uint8Array(1), head, nonce, ct])]));
+        }
+        function open(key, label, box) {
+            try {
+                var k = keyOf(key), b = unb64u(box), d = 0, i, want, tag;
+                if (b.length < 45 || b[0] !== 1) return null;
+                tag = b.subarray(b.length - 32);
+                want = hmac(k.m, [utf8(label), new Uint8Array(1), b.subarray(0, 1), b.subarray(1, 13), b.subarray(13, b.length - 32)]);
+                for (i = 0; i < 32; i++) d |= want[i] ^ tag[i];
+                if (d) return null;
+                return unutf8(chacha(k.e, b.subarray(1, 13), 1, b.subarray(13, b.length - 32)));
+            } catch (e) { return null; }
+        }
+        function isKey(k) { try { keyOf(k); return true; } catch (e) { return false; } }
+        return { newKey: function () { return b64u(rnd(32)); }, isKey: isKey, seal: seal, open: open, sha256: function (u) { return sha().update(u).digest(); }, hmac: hmac, chacha: chacha };
+    }
+    var box = lanBox();
+    // what the phone's page sent, opened with this code's key, and only what an item may hold (as the helper did before 2.0)
+    function phoneItem(it, key) {
+        var b = it, t;
+        if (key) {
+            t = it && typeof it.box === "string" ? box.open(key, "submit", it.box) : null;
+            try { b = t === null ? null : JSON.parse(t); } catch (e) { b = null; }
+            if (!b) { TV.log("phone: a box that does not open with this code's key, left out"); return null; }
+        }
+        if (!b || typeof b !== "object") return null;
+        function s(v, n) { return String(v == null ? "" : v).slice(0, n); }
+        var ty = b.type, item = { type: ty === "m3u" || ty === "stalker" || ty === "jellyfin" || ty === "plex" || ty === "key" ? ty : "xtream", name: s(b.name, 80), epg: s(b.epg, 2000) };
+        if (b.tmdb) item.tmdb = String(b.tmdb).replace(/\s+/g, "").slice(0, 400);
+        if (item.type === "m3u") item.url = s(b.url, 4000);
+        else if (item.type === "stalker") {
+            item.portal = s(b.portal, 400); item.mac = s(b.mac, 40);
+            ["sn", "id1", "id2"].forEach(function (k) { if (b[k]) item[k] = s(b[k], 200); });
+        }
+        else { item.server = s(b.server, 400); item.user = s(b.user, 200); item.pass = s(b.pass, 200); }
+        return item;
+    }
+    function withKey(s, key) {
+        s.key = key;
+        if (s.urls) s.urls = s.urls.map(function (u) { return u + "#" + key; });
+        return s;
+    }
 
     /* Samsung: the service is "<package>.Helper". Apps2Samsung can give the package another id on a TV (#22: an id
        blocked there, or taken by another app) and rewrites it in the installed files, not in the code that comes
        later through the automatic updates: the id is the running app's own. */
+    /* Samsung: the service's own words at its start (service.js tellApp), through a message port: whether it started,
+       its port, or why it couldn't open one (#62). In the log, so they are in a report. */
+    (function listenService() {
+        try {
+            if (!global.tizen || !global.tizen.messageport || TV.WEBOS || TV.ANDROID) return;
+            var lp = global.tizen.messageport.requestLocalMessagePort("apltv-helper");
+            lp.addMessagePortListener(function (data) {
+                (data || []).forEach(function (d) { if (d && d.key === "line") { heard = true; TV.log("helper says: " + d.value); } });
+            });
+        } catch (e) { TV.log("helper messages: " + why(e)); }
+    })();
     function serviceId() {
         try { var p = global.tizen.application.getCurrentApplication().appInfo.packageId; if (p) return p + ".Helper"; } catch (e) {}
         return "APLTVMedia.Helper";
@@ -55,6 +234,38 @@
         });
         setTimeout(fin, 4000);
     }
+    /* (2.0, #62) Tizen 9 and 10: launchAppControl and application.launch answer "launched", yet the helper's code
+       never runs (heeeedi's checks on an S90H: not even its first line; the same in TizenBrew #234 #244 and
+       tizen-youtube #101). The system's own module wrt:service starts it: new Service(id).start(). It is loaded once,
+       through a module script; where it is missing (Tizen 8 and before), the usual launch, after 3 s at most. */
+    var wrtSvc = null, wrtTried = false;
+    function platformMajor() { try { return parseInt(global.tizen.systeminfo.getCapability("http://tizen.org/feature/platform.version"), 10) || 0; } catch (e) { return 0; } }
+    function withWrtService(cb) {
+        if (wrtSvc || wrtTried || platformMajor() < 9) { cb(); return; }
+        wrtTried = true;
+        var done = false;
+        function once() { if (done) return; done = true; global.removeEventListener("apltv-wrt-service", once); wrtSvc = global.__apltvWrtService || null; cb(); }
+        global.addEventListener("apltv-wrt-service", once);
+        setTimeout(once, 3000);
+        try {
+            var sc = document.createElement("script");
+            sc.type = "module";
+            sc.text = "import { Service } from 'wrt:service'; window.__apltvWrtService = Service; window.dispatchEvent(new Event('apltv-wrt-service'));";
+            sc.onerror = once;
+            document.body.appendChild(sc);
+        } catch (e) { once(); }
+    }
+    // Samsung: the service among the running apps (Tizen lists it, in about 30 ms on the M8); unknown = not running
+    function alreadyRunning(id, cb) {
+        var done = false;
+        function fin(v) { if (!done) { done = true; cb(v); } }
+        try {
+            global.tizen.application.getAppsContext(function (list) {
+                fin((list || []).some(function (c) { return c && c.appId === id; }));
+            }, function () { fin(false); });
+        } catch (e) { fin(false); }
+        setTimeout(function () { fin(false); }, 1500);
+    }
     function startService() {
         if (starting) return starting;
         /* After a failure, a minute before trying again (10 minutes before: #62, the attempt that failed had left the
@@ -73,9 +284,37 @@
                 try { T.application.launch(id, resolve, function (e2) { TV.log("helper " + id + " not started: " + why(e2)); lastAnswer = why(e2); resolve(); }); }
                 catch (e3) { TV.log("helper " + id + " not started: " + why(e3)); lastAnswer = why(e3); resolve(); }
             }
-            var ok = function () { TV.log("helper " + id + " launched, waiting for its answer"); resolve(); };
-            try { T.application.launchAppControl(new T.ApplicationControl("http://tizen.org/appcontrol/operation/service"), id, ok, plain); }
-            catch (e) { plain(e); }
+            var ok = function () {
+                var pv = ""; try { pv = ", Tizen " + T.systeminfo.getCapability("http://tizen.org/feature/platform.version"); } catch (e) {}
+                TV.log("helper " + id + " launched" + pv + ", waiting for its answer"); resolve();
+            };
+            function usual() {
+                try { T.application.launchAppControl(new T.ApplicationControl("http://tizen.org/appcontrol/operation/service"), id, ok, plain); }
+                catch (e) { plain(e); }
+            }
+            withWrtService(function () {
+                if (!wrtSvc) { usual(); return; }
+                /* wrt:service starts one more copy of a service that is already running (the M8, 06/12: a second one on
+                   port 8766, twice the memory), where launchAppControl did nothing: a helper already running, busy or
+                   just starting, is waited for first; started all the same if it stays silent (#62: listed, yet its
+                   code never ran) */
+                alreadyRunning(id, function (yes) {
+                    if (!yes) { startWrt(); return; }
+                    TV.log("helper " + id + ": already running, waiting for its answer");
+                    waitUp(Date.now() + 6000).then(function () { resolve(); }, function () {        // it listens ~3 s after its start
+                        TV.log("helper " + id + ": running but silent, started through wrt:service");
+                        startWrt();
+                    });
+                });
+            });
+            function startWrt() {
+                try {
+                    var st = new wrtSvc(id).start();
+                    TV.log("helper " + id + ": started through wrt:service (Tizen " + platformMajor() + ")");
+                    if (st && typeof st.then === "function") st.then(function () { ok(); }, function (e) { TV.log("helper " + id + ": wrt:service: " + why(e)); usual(); });
+                    else ok();
+                } catch (e) { TV.log("helper " + id + ": wrt:service: " + why(e)); usual(); }
+            }
         }).then(function () { return waitUp(Date.now() + 12000); });
         starting.then(function () { starting = null; deadUntil = 0; }, function (e) { starting = null; deadUntil = Date.now() + 60000; deadWhy = e; });
         return starting;
@@ -87,6 +326,7 @@
             if (r.status !== 200) { if (r.status) lastAnswer = "port " + portOf(base) + ": HTTP " + r.status + ", another app?"; throw new Error("no"); }
             // APL TV's own answer ({"ok":1,"v":…}): another program can answer 200 on one of these ports too
             if (r.text && !/"ok"\s*:\s*1/.test(r.text)) { lastAnswer = "port " + portOf(base) + ": another app answers"; throw new Error("no"); }
+            hasBt = /"bt"\s*:\s*1/.test(r.text || "");            // (2.0) its own torrent engine
             return base;
         });
     }
@@ -99,6 +339,8 @@
                         if (Date.now() > until) {
                             // nothing said by the TV nor by another app: it started, or said so, but nothing answers (#62, Tizen 10)
                             if (!lastAnswer) lastAnswer = "no answer on ports " + list.map(portOf).join(", ");
+                            // Samsung: not a word from its code either (service.js tells the app when it starts): it never ran (#62)
+                            if (global.tizen && !TV.WEBOS && !TV.ANDROID && !heard) TV.log("helper: its code never ran (no message from it since APL TV started)");
                             TV.log("helper unavailable: " + lastAnswer); reject(new Error("helper unavailable, " + lastAnswer));
                         }
                         else setTimeout(again, 400);
@@ -134,7 +376,33 @@
 
     TV.helper = {
         PORT: PORT,
+        // (2.0) the helper's address that answers (APL TV's own torrent engine: <base>/bt/…)
+        base: function () { return hosts()[baseIndex]; },
+        // the helper has APL TV's torrent engine (null: not asked yet; a helper started since says it at its ping)
+        hasBt: function () { return hasBt; },
         start: startService,
+        /* Answering now: the port that answered last, else started (#64: a frame on the helper's page showed the
+           browser's "connection refused" page when the helper never started) */
+        ready: function () { return ping(hosts()[baseIndex]).then(function () {}, function () { return startService(); }); },
+        down: function () { return Date.now() < deadUntil; },
+        /* (2.0) the helper's own update (Samsung, service.js svcUpdate): { state: "current"|"ready"|"error"… }; restart:
+           the ready copy takes its place at once */
+        svcUpdate: function (base) {
+            return call("/svc/update" + (base ? "?base=" + encodeURIComponent(base) : ""), { timeout: 120000 }).then(function (r) {
+                if (r.status === 404) return { state: "old" };
+                try { return JSON.parse(r.text || "{}"); } catch (e) { return { state: "error", error: "answer" }; }
+            }, function (e) { return { state: "error", error: e.message }; });
+        },
+        /* (2.0) LG: the new .ipk named by the signed update.json: { state: "ready", version, url, sha256 } or "none"|"error" */
+        ipkInfo: function (base) {
+            return call("/svc/ipk" + (base ? "?base=" + encodeURIComponent(base) : ""), { timeout: 60000 }).then(function (r) {
+                if (r.status === 404) return { state: "old" };
+                try { return JSON.parse(r.text || "{}"); } catch (e) { return { state: "error", error: "answer" }; }
+            }, function (e) { return { state: "error", error: e.message }; });
+        },
+        svcRestart: function () {
+            return call("/svc/restart", { timeout: 8000 }).then(function (r) { try { return JSON.parse(r.text || "{}"); } catch (e) { return { ok: 0 }; } }, function (e) { return { ok: 0, why: e.message }; });
+        },
         /* A Stalker portal's request with its own headers (Cookie with the MAC, MAG User-Agent, token).
            An installed helper from before 1.0.7 does not know it: "needs the new install". */
         sget: function (url, headers, timeout) {
@@ -192,7 +460,11 @@
                 return json(r).ratings || {};
             });
         },
-        session: function () { return call("/session", { method: "POST", body: "{}" }).then(json); },
+        /* The phone page's code: { token, urls, key }. A helper that seals (2.0) gets the key in the QR code's address; an
+           older one (an Android package before 2.0) serves its own page, which sends in clear: no key then. */
+        session: function () {
+            return call("/session", { method: "POST", body: "{\"seal\":1}" }).then(json).then(function (s) { return s && s.sealed ? withKey(s, box.newKey()) : s; });
+        },
         /* Stremio's torrent engine started by the service (Samsung): { ok, base } (an older service: not known) */
         stremioEngine: function () {
             return call("/stremio/engine", { timeout: 32000 }).then(function (r) {
@@ -202,13 +474,27 @@
         },
         /* The phone editor (1.0.11): the playlist goes to the helper, the phone's changes come back */
         editStart: function (data) {
-            return call("/edit/start", { method: "POST", timeout: 30000, body: JSON.stringify(data) }).then(function (r) {
-                if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
-                if (r.status !== 200) { var e2 = new Error("HTTP " + r.status); e2.status = r.status; throw e2; }
-                return json(r);
+            function start(body) {
+                return call("/edit/start", { method: "POST", timeout: 30000, body: body }).then(function (r) {
+                    if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
+                    if (r.status !== 200) { var e2 = new Error("HTTP " + r.status); e2.status = r.status; throw e2; }
+                    return json(r);
+                });
+            }
+            // the playlist goes locked (2.0); a helper that doesn't say "sealed" has an older page: it gets it as it is
+            var key = box.newKey(), text = JSON.stringify(data);
+            return start(JSON.stringify({ box: box.seal(key, "edit-data", text) })).then(function (s) { return s && s.sealed ? withKey(s, key) : start(text); });
+        },
+        editPending: function (token, key) {
+            return call("/edit/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json).then(function (r) {
+                if (r && r.data && key) {
+                    var t = typeof r.data.box === "string" ? box.open(key, "edit-save", r.data.box) : null;
+                    try { r.data = t === null ? null : JSON.parse(t); } catch (e) { r.data = null; }
+                    if (!r.data) TV.log("phone editor: a box that does not open with this code's key, left out");
+                }
+                return r;
             });
         },
-        editPending: function (token) { return call("/edit/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json); },
         editClose: function () { return call("/edit/close", { timeout: 5000 }).catch(function () {}); },
         /* Timeshift (1.0.11): the service keeps the channel; the player reads it back from tsUrl */
         tsStart: function (url) {
@@ -220,8 +506,25 @@
         },
         tsInfo: function (id) { return call("/ts/info?id=" + encodeURIComponent(id), { timeout: 6000 }).then(function (r) { if (r.status !== 200) throw new Error("none"); return json(r); }); },
         tsStop: function () { return call("/ts/stop", { timeout: 5000 }).catch(function () {}); },
+        /* (2.0, #80) Recordings (js/recordings.js): the helper records and keeps them on the drive */
+        recList: function () { return call("/rec/list", { timeout: 8000 }).then(function (r) { if (r.status === 404) return { list: [], old: true }; return json(r); }); },
+        recAdd: function (o) {
+            return call("/rec/add", { method: "POST", timeout: 30000, body: JSON.stringify(o) }).then(function (r) {
+                if (r.status === 200) return json(r);
+                var e = new Error("HTTP " + r.status); e.status = r.status; if (r.status === 404) e.old = true;
+                throw e;
+            });
+        },
+        recStop: function (id) { return call("/rec/stop", { method: "POST", timeout: 8000, body: JSON.stringify({ id: id }) }).catch(function () {}); },
+        recDelete: function (id) { return call("/rec/delete", { method: "POST", timeout: 8000, body: JSON.stringify({ id: id }) }).catch(function () {}); },
+        recUrl: function (id) { return hosts()[baseIndex] + "/rec/file/" + encodeURIComponent(id) + ".ts"; },
         tsUrl: function (id, t) { return hosts()[baseIndex] + "/ts/stream.ts?id=" + encodeURIComponent(id) + "&t=" + Math.floor(t); },
-        pending: function (token) { return call("/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json); },
+        pending: function (token, key) {
+            return call("/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json).then(function (r) {
+                if (r && r.items) r.items = r.items.map(function (it) { return phoneItem(it, key); }).filter(Boolean);
+                return r;
+            });
+        },
         close: function () { return call("/session/close", { timeout: 5000 }).catch(function () {}); },
         shelf: function (data) { return call("/shelf", { method: "POST", timeout: 8000, body: JSON.stringify(data) }).catch(function () {}); },
         sendLog: function (lines, dev) { return call("/log", { method: "POST", timeout: 8000, body: JSON.stringify({ lines: lines, dev: !!dev }) }).catch(function () {}); }
@@ -260,7 +563,10 @@
     }
     setInterval(function () {
         if (!TV.DEV || TV.PREVIEW) return;
-        call("/dev/keys", { timeout: 3000 }).then(function (r) {
+        /* a page loaded from the PC (iPhone APLiOS.devPage, another origin than the app's own): helpers before 2.0 sent
+           /dev/keys without the page's CORS answer, so the page asks for it through the helper's /fetch, which has it */
+        var keysPath = TV.IOS && /^https?:$/.test(global.location.protocol) ? "/fetch?t=2500&u=" + encodeURIComponent(hosts()[baseIndex] + "/dev/keys") : "/dev/keys";
+        call(keysPath, { timeout: 3000 }).then(function (r) {
             var j = json(r);
             if (!j.keys || !j.keys.length) return;
             // development builds: "js:…" runs a test in the app, its answer goes to the log

@@ -70,6 +70,17 @@
         var p = TV.blackbox && TV.blackbox.prev, a = android() || {};
         var onScreen = !!(p && p.v === 1 && p.shown && !p.end);
         var java = a.crash || null, page = a.page || null, exit = a.exit || null;
+        /* (2.0) Android 11 and later say how the app's last process ended: updated while open (a new version installed
+           over it), stopped by the person, or quit by itself is no crash (installing over an open app sent reports) */
+        if (exit && exit.normal && !java && !page) { TV.log("last session ended normally (Android: " + exit.normal + "): not reported"); return null; }
+        /* The TV's standby, not a stop of APL TV (crash reports of 29/11: the screen saver on, or hours without the
+           remote, or the network gone just before, then nothing; a TV turns itself off after hours without the remote).
+           Nothing to report, unless Android said what went wrong. */
+        if (onScreen && !java && !page && !(exit && exit.reason && exit.reason !== "user request")) {
+            var lines = p.lines || [], lastLine = String(lines[lines.length - 1] || "");
+            var standby = p.saver || (p.idle > 30 * 60000 && !p.playing) || /network: off\s*$/.test(lastLine);
+            if (standby) { TV.log("last session ended " + (p.saver ? "under the screen saver" : /network: off/.test(lastLine) ? "with the network gone" : "after " + Math.round(p.idle / 60000) + " min without the remote") + ": the TV's standby, not reported"); return null; }
+        }
         if (!onScreen && !java) return null;
         var kind = "closed", why = "", reason = "";
         if (java) {
@@ -189,6 +200,7 @@
 
     TV.crash = {
         manual: manual,
+        model: model,          // the screen's model (js/account.js names the screens signed in with it)
         /* At start-up, before anything else is offered (js/app.js): the box when the last session stopped on screen,
            then "then" (the resume offer…) */
         check: function (then) {

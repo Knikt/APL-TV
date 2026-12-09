@@ -13,6 +13,7 @@
     var TV = global.TV;
     var av = global.webapis && global.webapis.avplay;
     var useAv = !!av && !TV.PREVIEW;
+    var AV0 = useAv;           // the screen's own player, when there is one (useAv can leave it for one video: engineFor)
     var video = null;
     var cur = null;            // { url, opts, token }
     var token = 0, rect = null, watchdog = null, lastTime = 0, buffering = false;
@@ -24,11 +25,20 @@
     /* The HTML <video>: the player on LG (webOS, whose own media pipeline reads HLS, MPEG-TS, MP4, MKV…)
        and on the PC preview. Its events only count for the stream it is playing now. */
     function mine() { return !!cur && !!video && video._token === cur.token; }
+    /* (2.0) Paused on purpose with its picture there (a Watch Together party joined while it is paused, a jump made in
+       pause): not loading. LG says "waiting" and nothing more until Play: the spinner stayed, the party was never told
+       of the jump, and 40 s later "This video cannot be played (timeout)" stood over a movie ready to play. */
+    function pausedReady() {
+        if (!mine() || !userPaused || !video.paused || video.readyState < 2) return;
+        if (!started) { started = true; goodSince = tickAt = Date.now(); TV.log("ready, paused before its first picture moved"); }
+        if (buffering) { buffering = false; emit("onBuffering", false); }
+    }
     function ensureVideo() {
         if (video) return video;
         video = document.createElement("video");
         video.className = "pvideo";
         video.autoplay = true;
+        video.setAttribute("playsinline", ""); video.playsInline = true;      // (2.0, iPhone) in the page, not iOS's own full screen
         document.body.insertBefore(video, document.body.firstChild.nextSibling);
         video.addEventListener("waiting", function () { if (!mine()) return; buffering = true; emit("onBuffering", true); });
         video.addEventListener("playing", function () {
@@ -39,9 +49,14 @@
             emit("onBuffering", false); emit("onPlaying");
         });
         video.addEventListener("loadedmetadata", function () { if (mine()) emit("onReady"); });
+        video.addEventListener("canplay", pausedReady);
+        video.addEventListener("seeked", pausedReady);
         video.addEventListener("timeupdate", function () {
             if (!mine()) return;
             var ms = video.currentTime * 1000;
+            /* (2.0) LG says "timeupdate" once more after an error (at 0, nothing moving): not a picture. It hid the
+               error's message, and "You're watching" (the pause screen) stood over a movie that never played. */
+            if (video.error || (!started && !(ms > 0)) || (ms === lastTime && video.paused)) return;
             if (ms !== lastTime) {
                 tickAt = Date.now();
                 // LG does not always say "playing" again after a short wait: the picture moving is enough
@@ -58,13 +73,27 @@
             // LG refuses some MPEG-TS streams (4K HEVC channels): the same channel in HLS goes through LG's
             // own player, which reads them. Tried at once, and remembered for that channel.
             if (TV.WEBOS && video.error.code === 4 && !started && !cur.opts._hls && /\.ts(\?|$)/i.test(cur.url)) {
-                TV.log("LG refused this stream: trying it in HLS");
-                rememberHls(cur.url);
-                cur.opts._hls = true;
-                open(toHls(cur.url), cur.opts, true);
+                var c = cur;
+                c.opts._hls = true;
+                // (2.0) a refusal of the provider (its answer read as a broken video) is said, not tried in HLS (above)
+                refusedFor(toHls(c.url), function (s) {
+                    if (cur !== c || c.failed) return;
+                    if (s) { TV.log("the provider refuses this stream (HTTP " + s + ")"); fail("HTTP " + s); return; }
+                    TV.log("LG refused this stream: trying it in HLS");
+                    rememberHls(c.url);
+                    open(toHls(c.url), c.opts, true);
+                });
                 return;
             }
-            if (started || cur.opts.live) reconnect(why); else emit("onError", why);
+            if (started || cur.opts.live) { reconnect(why); return; }
+            // (2.0) LG reads a refusal of the provider as a broken file ("Format error"): which one it is, is said
+            // (a computer's player too: a Steam Deck said "Format error" for every movie of an ended subscription, 401)
+            if ((TV.WEBOS || TV.DESKTOP) && video.error.code === 4) {
+                var cv = cur;
+                refusedFor(cv.url, function (s) { if (cur === cv && !cv.failed) emit("onError", s ? "HTTP " + s : why); }, true);
+                return;
+            }
+            emit("onError", why);
         });
         return video;
     }
@@ -72,19 +101,64 @@
        4K and should start at the best quality (by default LG stops at 1080p and starts low). */
     var MIME = { m3u8: "application/vnd.apple.mpegurl", mpd: "application/dash+xml" };
     function adaptiveKind(url) { return /\.mpd(\?|$)/i.test(url) ? "mpd" : (/\.m3u8(\?|$)|\/hls\/|format=m3u8/i.test(url) ? "m3u8" : ""); }
-    function setSource(v, url, opts) {
+    /* (2.0) a computer (desktop/): Chromium plays MP4, WebM and many .mkv files itself; HLS goes through hls.js and a
+       live MPEG-TS stream (most IPTV channels) through mpegts.js, loaded with the page (desktop/build.js) */
+    var desk = null;
+    function deskStop() { detach(desk); desk = null; }
+    /* A source on a <video>: hls.js, mpegts.js or the file itself on a computer; LG's own options for an adaptive stream.
+       Returns what detach() frees. Also used by the multiview's silent tiles (js/multiview.js). */
+    function attach(v, url, opts, onErr) {
+        opts = opts || {};
         v.removeAttribute("src");
         while (v.firstChild) v.removeChild(v.firstChild);
         var kind = adaptiveKind(url);
-        if (!TV.WEBOS || !kind) { v.src = url; return; }
+        if (TV.DESKTOP) {
+            var H = global.Hls, M = global.mpegts;
+            if (kind === "m3u8" && H && H.isSupported()) {
+                var h = new H(opts.small ? { maxBufferLength: 10, startLevel: -1, capLevelToPlayerSize: true, enableWorker: true, subtitleDisplay: false }
+                                         : { maxBufferLength: 30, startLevel: -1, capLevelToPlayerSize: false, enableWorker: true });
+                h.on(H.Events.ERROR, function (ev, d) { if (d && d.fatal) { TV.log("hls.js: " + d.type + " " + d.details); onErr("HLS " + d.details); } });
+                h.loadSource(url); h.attachMedia(v);
+                return { hls: h };
+            }
+            if ((opts.live || /\.ts(\?|$)/i.test(url)) && !kind && M && M.isSupported() && !/\.(mp4|mkv|webm|m4v|avi|mov)(\?|$)/i.test(url)) {
+                var p = M.createPlayer({ type: "mpegts", isLive: !!opts.live, url: url }, { enableWorker: true, liveBufferLatencyChasing: false, lazyLoad: false });
+                p.on(M.Events.ERROR, function (type, detail) { TV.log("mpegts.js: " + type + " " + detail); onErr("TS " + detail); });
+                p.attachMediaElement(v); p.load();
+                return { ts: p };
+            }
+            v.src = url;
+            return null;
+        }
+        if (!TV.WEBOS || !kind) { v.src = url; return null; }
         var o = { option: {} };
-        if (kind) o.option.adaptiveStreaming = { maxWidth: 3840, maxHeight: 2160, adaptiveResolution: true, seamlessPlay: true, bps: { start: 40000000 } };
+        o.option.adaptiveStreaming = { maxWidth: opts.small ? 1920 : 3840, maxHeight: opts.small ? 1080 : 2160, adaptiveResolution: true, seamlessPlay: true, bps: { start: opts.small ? 6000000 : 40000000 } };
         if (opts.start && !opts.live) o.option.transmission = { playTime: { start: Math.floor(opts.start * 1000) } };
         var s = document.createElement("source");
         s.setAttribute("src", url);
-        if (kind) s.setAttribute("type", MIME[kind] + ";mediaOption=" + encodeURI(JSON.stringify(o)));
+        s.setAttribute("type", MIME[kind] + ";mediaOption=" + encodeURI(JSON.stringify(o)));
         v.appendChild(s);
         v.load();
+        return null;
+    }
+    function detach(d) {
+        if (!d) return;
+        try { if (d.hls) d.hls.destroy(); if (d.ts) { d.ts.unload(); d.ts.detachMediaElement(); d.ts.destroy(); } } catch (e) {}
+    }
+    function setSource(v, url, opts) {
+        deskStop();
+        desk = attach(v, url, opts, function (msg) { emit("onError", msg); });
+    }
+    /* (2.0) The sound on or off without stopping the picture: the multiview gives the sound to another tile at once
+       (a <video> on LG and computers, Android's player). Samsung's AVPlay has no such switch: false there. */
+    var muted = false;
+    function canMute() { return !useAv || (TV.ANDROID && !!(global.APLAndroid && global.APLAndroid.volume)); }
+    function setMuted(on) {
+        muted = !!on;
+        if (!canMute()) return false;
+        if (!useAv) { if (video) video.muted = muted; }
+        else { try { global.APLAndroid.volume(muted ? 0 : 1); } catch (e) { return false; } }
+        return true;
     }
     function place(r) {
         rect = r || FULL;
@@ -153,6 +227,16 @@
         // Samsung's player says one failure two or three times (an error, then the prepare failing): one try (#27: the five
         // tries were used up in 8 s)
         if (retrying === c || c.failed) return;               // and once given up, the rest of its errors are not said again
+        /* The best picture through the helper (#54) that never showed a picture here: back to the stream as it is, at once,
+           not five more tries of the same copy under a spinner (Reddit: a Samsung "waiting for the picture" on HLS) */
+        if (c.opts && c.opts._orig && c.url !== c.opts._orig && !started) {
+            var orig = c.opts._orig;
+            c.opts._orig = null;
+            delete bestOf[orig]; bestTried[orig] = 1;
+            TV.log("the best picture through the helper did not play (" + why + "): back to the stream as it is");
+            open(orig, c.opts, true);
+            return;
+        }
         // another address is waiting for this video (a replay's other format): given up at once, the other one is tried
         if (c.opts && c.opts.quickFail) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
         var held = refusedConn(why) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
@@ -198,7 +282,18 @@
             if (useAv) { var st = "NONE"; try { st = av.getState(); } catch (e) {} if (st !== "PLAYING") return; }
             else if (!video || video.paused || video.ended || video.seeking) return;
             var limit = cur.opts.live ? 10000 : 20000;
-            if (Date.now() - tickAt > limit) reconnect("no picture for " + Math.round((Date.now() - tickAt) / 1000) + " s");
+            if (Date.now() - tickAt > limit) {
+                /* (2.0) A movie at its very end whose player never said it ended (a Samsung M8, after Resume): it ended.
+                   Opened again, it started over from the beginning, again and again */
+                var dur = cur.opts.live ? 0 : duration();
+                if (dur > 0 && position() >= dur - 3) {
+                    TV.log("no picture at the end (" + Math.round(position()) + " of " + Math.round(dur) + " s): ended");
+                    clearInterval(stallTimer);
+                    emit("onEnded");
+                    return;
+                }
+                reconnect("no picture for " + Math.round((Date.now() - tickAt) / 1000) + " s");
+            }
             if (goodSince && Date.now() - goodSince > 60000) attempts = 0;
         }, 2000);
     }
@@ -241,8 +336,71 @@
     function toHls(url) { return String(url).replace(/\.ts(\?|$)/i, ".m3u8$1"); }
     function knownHls(url) { return !!(TV.load("hlsOnly", {}) || {})[fp(url)]; }
     function rememberHls(url) { var m = TV.load("hlsOnly", {}) || {}, k = Object.keys(m); if (k.length > 400) delete m[k[0]]; m[fp(url)] = 1; TV.save("hlsOnly", m); }
+    /* (2.0) A live stream its provider refuses for good (an account that ended: 401; a channel taken off: 404, 410):
+       LG's player says nothing and waits under its spinner, 25 s a try and five tries (2.5 min on a G5, a TF1 of an
+       ended account). Its HLS playlist (a few lines) is asked for once, headers only, and a refusal is said at once.
+       Not 403 or 429: a provider says those to a second connection of a one-screen account (#27), a later try passes. */
+    function refusedFor(url, cb, any) {
+        // (any: a movie's own file, asked for its headers only and cut off at once)
+        if (!(any ? /^https?:\/\//i : /^https?:\/\/[^?#]+\.m3u8([?#]|$)/i).test(String(url))) { cb(0); return; }
+        var x = new XMLHttpRequest(), done = false, t = null;
+        function end(s) { if (done) return; done = true; clearTimeout(t); try { x.abort(); } catch (e) {} cb(s === 401 || s === 404 || s === 410 ? s : 0); }
+        t = setTimeout(function () { end(0); }, 4000);
+        try { x.open("GET", url); x.onreadystatechange = function () { if (x.readyState >= 2) end(x.status); }; x.onerror = function () { end(0); }; x.send(); } catch (e) { end(0); }
+    }
+    /* (2.0) Playback speed (the player's menu): Android's player and LG's <video>; Samsung's AVPlay only has fast
+       forward without sound. Back to normal for each new video. */
+    var speed = 1;
+    function canSpeed() { return !useAv || TV.ANDROID; }
+    function setSpeed(r) {
+        speed = r;
+        try {
+            if (useAv) { if (TV.ANDROID) av.setStreamingProperty("SPEED", String(r)); }
+            else if (video) video.playbackRate = r;
+        } catch (e) { TV.log("speed: " + e.message); }
+    }
+    /* (2.0) The picture on screen now, small, for a channel's card: Android's player copies it (PixelCopy, Android 7
+       and later); LG's and the PC's <video> are drawn on a canvas when the stream lets it be read. Samsung's AVPlay
+       shows its video on a layer of its own that no app can read: nothing. A black picture is not kept. */
+    var snapCbs = {}, snapId = 0;
+    function dark(c) {
+        var d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, s = 0, n = 0;
+        for (var i = 0; i < d.length; i += 4 * 7) { s += d[i] + d[i + 1] + d[i + 2]; n++; }
+        return !n || s / n / 3 < 12;
+    }
+    function snapshot(cb) {
+        var A = global.APLAndroid;
+        if (useAv) {
+            if (!TV.ANDROID || !A || typeof A.snapshot !== "function") { cb(null); return; }
+            var id = ++snapId;
+            snapCbs[id] = cb;
+            setTimeout(function () { if (snapCbs[id]) { delete snapCbs[id]; cb(null); } }, 4000);
+            try { A.snapshot(id); } catch (e) { delete snapCbs[id]; cb(null); }
+            return;
+        }
+        try {
+            if (!video || !video.videoWidth) { cb(null); return; }
+            var c = document.createElement("canvas");
+            c.width = 384; c.height = Math.round(384 * video.videoHeight / video.videoWidth) || 216;
+            c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+            cb(dark(c) ? null : c.toDataURL("image/jpeg", 0.72));
+        } catch (e) { cb(null); }        // a stream from another site without CORS: the canvas can't be read
+    }
+    function gotSnap(a) {
+        var cb = a && snapCbs[a.id];
+        if (!cb) return;
+        delete snapCbs[a.id];
+        if (!a.img) { cb(null); return; }
+        var im = new Image();
+        im.onload = function () { try { var c = document.createElement("canvas"); c.width = 48; c.height = 27; c.getContext("2d").drawImage(im, 0, 0, 48, 27); cb(dark(c) ? null : a.img); } catch (e) { cb(a.img); } };
+        im.onerror = function () { cb(null); };
+        im.src = a.img;
+    }
     function play(url, opts) {
         opts = opts || {};
+        // (2.0) a video in the corner (picture in picture, js/osd.js): another picture closes it first, its own stays there
+        if (TV.osd && TV.osd.pipYield) TV.osd.pipYield(opts);
+        if (speed !== 1) setSpeed(1);
         loggedTracks = false;
         if (!cur || cur.url !== url) noteLeft();
         // A Stalker portal's channel or movie, a media server's (Jellyfin, Emby, Plex), a Stremio title or a public
@@ -265,6 +423,9 @@
         if (TV.WEBOS && /\.ts(\?|$)/i.test(url) && knownHls(url)) { opts._hls = true; url = toHls(url); }
         // A movie or an episode in .mkv: its tracks' languages and names read from the file first, the player closed
         // meanwhile, so the provider sees one connection at a time (js/mkv.js, #34)
+        // (2.0) APL TV's own torrent engine: no connection limit there, so the tracks are read while the video opens
+        // (waiting for them held an episode up to 15 s on a slow torrent)
+        if (useAv && TV.mkv && /^http:\/\/[^\/]+:876\d\/bt\//.test(url) && TV.mkv.wanted(url, opts)) { TV.mkv.read(url); open(url, opts, false); return; }
         if (useAv && TV.mkv && TV.mkv.wanted(url, opts)) {
             var mine = ++token;
             clearTimeout(watchdog); clearTimeout(retryTimer);
@@ -275,7 +436,7 @@
             return;
         }
         // a link already seen keeping its smallest picture (#54): straight to the helper's copy with the best one
-        if (useAv && bestOf[url]) { opts._best = true; open(bestOf[url], opts, false); return; }
+        if (useAv && bestOf[url]) { opts._best = true; opts._orig = url; open(bestOf[url], opts, false); return; }
         open(url, opts, false);
     }
     /* A movie that showed nothing in 40 s: what its link answers, in the log (#30: a portal's movies on an LG ended in
@@ -293,8 +454,19 @@
                 TV.toast(TV.t("This portal's movies only open for a MAG box. Install the latest APL TV once (LG: the .ipk or the Homebrew Channel; Samsung: APL Launcher Setup), then they play."), true);
         });
     }
+    /* (2.0, iPhone) a WebM (1045 of the Public Domain Movies, from Wikimedia Commons): iOS's own player cannot open it,
+       the page's <video> can (iOS 17 and later, VP9): that video plays there; the next one goes back to iOS's player */
+    function engineFor(url) {
+        var want = AV0 && !(TV.IOS && /\.webm([?#]|$)/i.test(url));
+        if (want === useAv) return;
+        if (useAv) closeAv();
+        else if (video) { video._token = 0; textOff(); try { video.pause(); video.removeAttribute("src"); video.load(); } catch (e) {} }
+        useAv = want;
+        TV.log("player: " + (want ? "the screen's own player" : "the page's video") + " for this one");
+    }
     function open(url, opts, again) {
         if (TV.mark) TV.mark("player");
+        engineFor(url);
         var my = ++token;
         clearTimeout(watchdog); clearTimeout(retryTimer);
         closeAv();
@@ -310,7 +482,17 @@
             if (cur && cur.token === my && !started) {
                 TV.log("start timeout");
                 if (!opts.live) probeLink(url, opts);
-                if (again || opts.live) reconnect("start timeout"); else emit("onError", "timeout");
+                // (2.0) LG, a live HLS stream: refused for good (above), said now rather than after five more tries
+                if (TV.WEBOS && opts.live && !useAv && /\.m3u8([?#]|$)/i.test(url)) {
+                    var c = cur;
+                    refusedFor(url, function (s) {
+                        if (cur !== c || started || c.failed) return;
+                        if (s) { TV.log("the provider refuses this stream (HTTP " + s + ")"); fail("HTTP " + s); }
+                        else reconnect("start timeout");
+                    });
+                    return;
+                }
+                if (again || opts.live || opts._orig) reconnect("start timeout"); else emit("onError", "timeout");
             }
         }, opts.live ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
         if (!useAv) {
@@ -320,6 +502,7 @@
             place(opts.rect);
             applyPicture();
             lgListen(my);
+            v.muted = muted;
             setSource(v, url, opts);
             // Where a movie starts again (if LG's own start time was not already used)
             if (opts.start && !opts.live) v.addEventListener("loadedmetadata", function once() {
@@ -334,6 +517,7 @@
             // A server that only lets some players in (core.js remembered which): the same name for its streams
             var ua = TV.uaFor ? TV.uaFor(url) : "";
             if (ua || TV.ANDROID) { try { av.setStreamingProperty("USER_AGENT", ua); } catch (e) { TV.log("user agent: " + e.message); } }
+            if (muted && canMute()) setMuted(true);
             av.setListener({
                 onbufferingstart: function () { if (cur && cur.token === my) { buffering = true; emit("onBuffering", true); } },
                 onbufferingprogress: function () {},
@@ -366,8 +550,11 @@
                 onerror: function (type) {
                     if (!cur || cur.token !== my) return;
                     TV.log("avplay error " + type);
+                    /* (2.0) the same failure said again once its prepare failed and a new try is planned: that try stays.
+                       It gave up at once (M8 07/12: the toast said "APL TV keeps trying", then "This video cannot be played") */
+                    if (retrying === cur) return;
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
-                    if (started || opts.live || refusedConn(type)) reconnect(String(type)); else fail(String(type));
+                    if (started || opts.live || refusedConn(type) || opts._orig) reconnect(String(type)); else fail(String(type));
                 },
                 onevent: function (type, data) { if (type !== "PLAYER_MSG_RESOLUTION_CHANGED") TV.log("avplay event " + type + " " + (data || "")); },
                 onsubtitlechange: function (dur, text) { if (cur && cur.token === my) emit("onSubtitle", { text: text, dur: +dur || 0 }); },
@@ -399,7 +586,7 @@
                 // refused in 4K mode: the next try without it, once; remembered if it plays then (#27)
                 if (opts.uhd && TV.TIZEN && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("next try without the 4K mode"); }
                 // a movie that cannot open: its error stays, the start timer does not add a "timeout" later
-                if (again || opts.live || refusedConn(why)) reconnect("prepare " + why); else fail(why);
+                if (again || opts.live || refusedConn(why) || opts._orig) reconnect("prepare " + why); else fail(why);
             });
         } catch (e) {
             TV.log("open failed " + e.message);
@@ -415,6 +602,7 @@
         shelved = null;
         if (video) {
             video._token = 0; textOff(); lgShow(false);
+            deskStop();
             try { video.pause(); video.removeAttribute("src"); while (video.firstChild) video.removeChild(video.firstChild); video.load(); } catch (e) {}
         }
         cur = null;
@@ -426,12 +614,18 @@
         if (useAv) { try { return av.getState(); } catch (e) { return "NONE"; } }
         return video && !video.paused ? "PLAYING" : "PAUSED";
     }
-    function pause() { userPaused = true; try { if (useAv) av.pause(); else video.pause(); } catch (e) {} }
+    function pause() { userPaused = true; try { if (useAv) av.pause(); else { video.pause(); pausedReady(); } } catch (e) {} }
     function resume() { userPaused = false; try { if (useAv) av.play(); else video.play(); } catch (e) {} }
     function toggle() { if (state() === "PLAYING") { pause(); return false; } resume(); return true; }
     function position() { return lastTime / 1000; }
     function duration() {
-        try { return useAv ? (av.getDuration() || 0) / 1000 : (video && isFinite(video.duration) ? video.duration : 0); } catch (e) { return 0; }
+        var d = 0;
+        try { d = useAv ? (av.getDuration() || 0) / 1000 : (video && isFinite(video.duration) ? video.duration : 0); } catch (e) { d = 0; }
+        // (2.0) a recording still being written (js/recordings.js): the file says nothing true about its length (49 days
+        // on a computer, -1193:02:40 left): what is written so far, which keeps growing as it plays
+        var h = cur && cur.opts && cur.opts.lengthNow ? +cur.opts.lengthNow() || 0 : 0;
+        if (h > 0 && (!d || d > h + 30)) return h;
+        return d;
     }
     function seekTo(sec, ok, fail) {
         sec = Math.max(0, sec);
@@ -501,8 +695,10 @@
     function htmlTracks() {
         if (lgPending) return [];
         var out = [], a = video && video.audioTracks, t = video && video.textTracks, i, n = 0;
-        for (i = 0; a && i < a.length; i++) out.push({ index: i, type: "AUDIO", lang: a[i].language || "", name: a[i].label || "", codec: "", channels: "" });
-        for (i = 0; t && i < t.length; i++) if (t[i].kind === "subtitles" || t[i].kind === "captions") { out.push({ index: i, type: "TEXT", lang: t[i].language || "", name: t[i].label || "", codec: "", channels: "" }); n++; }
+        // an .mp4's tracks often carry the name of the program that made them ("SoundHandler", "Core Media Audio"): no name
+        function nm(x) { x = x || ""; return /^(sound|video|subtitle|text)\s*(media\s*)?handler$|^core media|^iso media|^gpac|^l-smash|^mainconcept|^apple (sound|video)/i.test(x) ? "" : x; }
+        for (i = 0; a && i < a.length; i++) out.push({ index: i, type: "AUDIO", lang: a[i].language || "", name: nm(a[i].label), codec: "", channels: "" });
+        for (i = 0; t && i < t.length; i++) if (t[i].kind === "subtitles" || t[i].kind === "captions") { out.push({ index: i, type: "TEXT", lang: t[i].language || "", name: nm(t[i].label), codec: "", channels: "" }); n++; }
         // LG's own: numbered after the page's (100, 101…), drawn by the TV
         if (!n) lgSubs.forEach(function (s, j) { out.push({ index: 100 + j, type: "TEXT", lang: s.lang || "", name: s.label || "", codec: "", channels: "", tv: true }); });
         return out;
@@ -585,7 +781,7 @@
     /* Subtitle Style for the subtitles LG draws itself (Settings > Subtitle Style). Seen on the G5: font
        sizes 0 to 4 (4 is huge, so Extra Large is 3), the colour by name, position 0 at the bottom and
        higher above. The background stays LG's own. */
-    var LG_SIZE = { s: 0, m: 1, l: 2, xl: 3 }, LG_POS = { low: 0, high: 2 };
+    var LG_SIZE = { s: 0, m: 1, l: 2, xl: 3 }, LG_POS = { low: 0, mid: 1, high: 2, higher: 3, top: 4 };
     function lgStyle() {
         if (lgOn < 0) return;
         var size = LG_SIZE[TV.pref("subSize")], pos = LG_POS[TV.pref("subPos")], color = TV.pref("subColor");
@@ -685,7 +881,7 @@
                 if (!cur || cur.token !== my) return;
                 TV.log("sound apart and " + h + "p shown of " + top + "p: the best picture through the helper");
                 bestOf[url] = b;
-                opts._best = true;
+                opts._best = true; opts._orig = url;
                 if (!opts.live) opts.start = ms / 1000;
                 open(b, opts, true);
             });
@@ -738,8 +934,12 @@
        paused for minutes or hours came back as a still picture, and the frozen picture made APL TV take HLS for the
        whole account (a KickPi box on Android TV 14, whose provider has no HLS). */
     var hiddenAt = 0, aliveAt = Date.now(), backAt = 0;
+    /* (iPhone) the video went on in iOS's small window (Picture in Picture) while APL TV was away: it never stopped,
+       so nothing starts again (a channel watched 30 s and more in the window started over on return) */
+    function pipWent() { var A = global.APLiOS; try { return !!(A && typeof A.pipUsed === "function" && A.pipUsed()); } catch (e) { return false; } }
     function backLive(gap) {
         backAt = Date.now();
+        if (pipWent()) { TV.log("back from iOS's small window: the video goes on"); return false; }
         if (!TV.ANDROID || !cur || !cur.opts.live || cur.opts.onHide) return false;
         TV.log("back after " + Math.round(gap / 1000) + " s: the channel starts again live");
         open(cur.url, cur.opts, true);
@@ -807,7 +1007,10 @@
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, FULL: FULL, native: useAv,
         backAt: function () { return backAt; },
+        canSpeed: canSpeed, setSpeed: setSpeed, speed: function () { return speed; },
+        snapshot: snapshot, onSnap: gotSnap,
         streamInfo: function () { return useAv && cur ? streamInfo() : null; },
-        stats: stats, qualities: qualities, setQuality: setQuality
+        stats: stats, qualities: qualities, setQuality: setQuality,
+        attach: attach, detach: detach, canMute: canMute, setMuted: setMuted, muted: function () { return muted; }
     };
 })(window);

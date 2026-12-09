@@ -57,15 +57,22 @@
         var c = chosen(ch);
         if (c && c.id) return (c.src || ch.src) + "|" + c.id;
         if (ch.epg) { var k = ch.src + "|" + ch.epg; if (progs[k]) return k; }
-        var n = byName[ch.src + "|" + S.fold(ch.cname || ch.name)];
+        // the folded name kept on the channel (never saved): S.fold for every channel at every look was the most of the
+        // time the guide, the channel lists and Sports spent finding programmes
+        var nm = ch.cname || ch.name;
+        if (ch._gn !== nm) { ch._gf = S.fold(nm); ch._gn = nm; }
+        var n = byName[ch.src + "|" + ch._gf];
         return n || (ch.epg ? ch.src + "|" + ch.epg : null);
     }
     /* Whether a channel has programmes, without unpacking them */
     /* A channel's programmes: your guides first when you chose so, then the provider's, the public guides, yours */
+    /* (S7 08/12) a provider's guide with nothing left for today (its file is old, or the download failed and the copy kept
+       is from days ago) gives an empty list: it no longer hides the public guide, which had TF1's programmes all along */
+    function filled(c) { return c && (c.n !== undefined ? c.n > 0 : c.length > 0) ? c : null; }
     function pick(v) {
         if (!v) return null;
         var k = keyOf(v), first = TV.pref("myGuidesFirst") && mine[v.id];
-        return first || (k && progs[k]) || progs["id|" + v.id] || extra[v.id] || mine[v.id] || null;
+        return first || filled(k && progs[k]) || filled(progs["id|" + v.id]) || extra[v.id] || mine[v.id] || null;
     }
     function has(ch) {
         if (ch) ch = viaOther(ch);
@@ -89,15 +96,18 @@
     function wantPast(row) {
         // the row's version with the replay asks (TV.catchup.archOf); its programmes go to the row
         var ch = row && TV.catchup && TV.catchup.archOf ? TV.catchup.archOf(row) : row;
-        if (!ch || !ch.sid || !ch.arch || off() || (pastAsked[ch.id] && Date.now() - pastAsked[ch.id] < 30 * 60000)) return;
+        if (!ch || !ch.sid || !ch.arch || off() || (pastAsked[ch.id] && Date.now() - pastAsked[ch.id] < 30 * 60000)) return Promise.resolve();
         var src = TV.data.sourceOf(ch);
-        if (!src || src.type !== "xtream") return;
+        if (!src || src.type !== "xtream") return Promise.resolve();
         pastAsked[ch.id] = Date.now();
         var g = gen, days = Math.min(30, ch.arch);
-        TV.data.xApi(src, "get_simple_data_table", "stream_id=" + ch.sid).then(function (j) {
+        return TV.data.xApi(src, "get_simple_data_table", "stream_id=" + ch.sid).then(function (j) {
             var now = Date.now(), lim = now - days * 86400000;
             var l = (j && j.epg_listings || []).map(function (p) {
-                return [(parseInt(p.start_timestamp, 10) || 0) * 1000, (parseInt(p.stop_timestamp, 10) || 0) * 1000, b64(p.title), b64(p.description)];
+                var x = [(parseInt(p.start_timestamp, 10) || 0) * 1000, (parseInt(p.stop_timestamp, 10) || 0) * 1000, b64(p.title), b64(p.description)];
+                // (#75) the provider says this one is not kept (has_archive 0): shown, but no replay; no has_archive: the channel's window decides
+                if (p.has_archive !== undefined && p.has_archive !== null && String(p.has_archive) === "0") x[6] = true;
+                return x;
             }).filter(function (p) { return p[0] && p[1] > p[0] && p[0] >= lim && p[0] < now; }).sort(function (a, b) { return a[0] - b[0]; });
             if (g !== gen) return;
             TV.log("replay guide: " + l.length + " programmes back to " + (l.length ? new Date(l[0][0]).toISOString().slice(0, 16) : "-") + " for " + ch.name);
@@ -119,6 +129,18 @@
         return l.filter(function (p) { return p[1] > from && p[0] < to; });
     }
     function progress(p) { return p ? TV.clamp((Date.now() - p[0]) / (p[1] - p[0]), 0, 1) : 0; }
+    /* (2.0) A picture of what is on now, for a channel's card (Samsung's player gives no picture of the channel itself):
+       the guide's own for this programme, else TMDB's for a movie or a series by its title. Never for the news, sports or
+       a programme without a real title ("Journal", "Météo", "Programmes de nuit"…): the logo stays. */
+    var NO_ART = /^(le |la |les )?(journal|jt|info|infos|flash|news|m[ée]t[ée]o|weather|direct|live|en direct|programmes? de nuit|fin des programmes|t[ée]l[ée]achat|teleshopping|no information|pas d'information|[àa] suivre|coming up|off air|hors antenne|pause|interlude)\b/i;
+    var NOT_ART_CAT = /\b(sports?|news|info|actualit[ée]s?|xxx|adult[eos]*|18\+|ppv|radio)\b/i;
+    function artOf(ch, p) {
+        if (!p) return Promise.resolve("");
+        if (p[5]) return Promise.resolve(p[5]);
+        var t = String(p[2] || "").trim(), cat = TV.data.catOf ? TV.data.catOf(ch) : null;
+        if (t.length < 3 || NO_ART.test(t) || (cat && NOT_ART_CAT.test(cat.name || "")) || !TV.meta || !TV.meta.progArt) return Promise.resolve("");
+        return TV.meta.progArt(t);
+    }
 
     /* ---------- XMLTV through the helper ---------- */
     /* The guide switched off in Settings: nothing is downloaded and nothing is shown. On a slow TV a provider's
@@ -136,10 +158,12 @@
         var cat = TV.data.catalog();
         if (!cat) return Promise.resolve();
         if (!force && Date.now() - loadedAt < MAX_AGE) return Promise.resolve();
-        if (!cat.epg.length) {                     // no guide from the provider: only the ones you added
-            if (!(TV.pref("myGuides") || []).length) return Promise.resolve();
+        if (!cat.epg.length) {                     // no guide from the provider: the ones you added
+            // (2.0) and the public ones APL TV's server has made ready (light for the screen; never the files here)
+            var cloud = !!(TV.cloud && TV.cloud.ok());
+            if (!(TV.pref("myGuides") || []).length && !cloud) return Promise.resolve();
             loadedAt = Date.now();
-            return (loading = loadMine(g).then(function () { loading = null; }, function () { loading = null; }));
+            return (loading = loadMine(g).then(function () { if (cloud) return loadExtra(true); }).then(function () { loading = null; }, function () { loading = null; }));
         }
         loading = TV.data.sources().reduce(function (p, src) {
             return p.then(function () { if (g === gen) return loadSource(src, cat, force, g); });
@@ -204,20 +228,28 @@
     var BASE = 1700000000;
     function slim(list) {
         var from = Date.now() - 2 * 3600000, plotUntil = Date.now() + 6 * 3600000, keep = [];
-        for (var i = 0; i < list.length; i++) if (list[i][1] >= from) keep.push(list[i]);
-        var n = keep.length, s = new Int32Array(n), e = new Int32Array(n), t = new Array(n), d = null;
+        for (var i = 0; i < list.length; i++) {
+            var q = list[i], last = keep[keep.length - 1];
+            if (q[1] < from) continue;
+            // the same programme twice (a provider's merged guides, or one guide id given to two channels): shown once, the one with a plot
+            if (last && last[0] === q[0]) { if (!last[3] && q[3]) keep[keep.length - 1] = q; continue; }
+            keep.push(q);
+        }
+        var n = keep.length, s = new Int32Array(n), e = new Int32Array(n), t = new Array(n), d = null, im = null;
         for (i = 0; i < n; i++) {
             var p = keep[i];
-            s[i] = Math.round(p[0] / 1000) - BASE; e[i] = Math.round(p[1] / 1000) - BASE; t[i] = p[2];
-            if (p[3] && p[0] < plotUntil) { d = d || new Array(n); d[i] = p[3].length > 240 ? p[3].slice(0, 240) + "…" : p[3]; }
+            s[i] = Math.round(p[0] / 1000) - BASE; e[i] = Math.round(p[1] / 1000) - BASE; t[i] = unq(p[2]);
+            if (p[3] && p[0] < plotUntil) { var pl = unq(p[3]); d = d || new Array(n); d[i] = pl.length > 240 ? pl.slice(0, 240) + "…" : pl; }
+            if (p[4] && p[0] < plotUntil && /^https?:\/\//i.test(p[4])) { im = im || new Array(n); im[i] = p[4]; }
         }
-        return { s: s, e: e, t: t, d: d, n: n };
+        return { s: s, e: e, t: t, d: d, im: im, n: n };
     }
     var ready = [];
     function expand(c) {
         if (c.arr) return c.arr;
         var out = new Array(c.n);
-        for (var i = 0; i < c.n; i++) out[i] = [(c.s[i] + BASE) * 1000, (c.e[i] + BASE) * 1000, c.t[i], c.d && c.d[i] || ""];
+        // [start, end, title, plot]; [5]: the programme's picture (never [4]: the guide's mark for an empty cell)
+        for (var i = 0; i < c.n; i++) { out[i] = [(c.s[i] + BASE) * 1000, (c.e[i] + BASE) * 1000, c.t[i], c.d && c.d[i] || ""]; if (c.im && c.im[i]) out[i][5] = c.im[i]; }
         c.arr = out;
         ready.push(c);
         if (ready.length > 300) { var old = ready.shift(); old.arr = null; }
@@ -248,7 +280,7 @@
         kenya: "ke", uganda: "ug", somalia: "so", congo: "cd", mali: "ml", benin: "bj", togo: "tg", gabon: "ga", morocco: "ma", maroc: "ma", algeria: "dz", algerie: "dz",
         tunisia: "tn", tunisie: "tn", egypt: "eg", ethiopia: "et", tanzania: "tz", rwanda: "rw", angola: "ao", mozambique: "mz", zambia: "zm", zimbabwe: "zw" };
     var EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };
-    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it" };
+    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de" };
     function compact(s) {
         s = String(s || "").toLowerCase();
         try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
@@ -271,6 +303,15 @@
         if (k) { names[k] = 1; (byName[k] = byName[k] || []).push(c); }
         if (c.epg) { var ik = "#id:" + String(c.epg).toLowerCase(); names[ik] = 1; (byName[ik] = byName[ik] || []).push(c); }
     }
+    /* A guide's channel logos (<icon src>, from the helper's /epg/match): given to the channels that have none of their own
+       (the provider's logo always wins). A helper from before answers no icons. */
+    function giveLogos(j, byName) {
+        var n = 0, icons = (j && j.icons) || {};
+        Object.keys(icons).forEach(function (k) {
+            (byName[k] || []).forEach(function (c) { if (!c.logo && icons[k]) { c.logo = icons[k]; c.glogo = 1; n++; } });
+        });
+        return n;
+    }
     var extraBusy = false;
     /* While a video plays, 10 s between two public guides: each one is a big list to read for the TV, and back to back
        on top of the video they were in most of the Samsung crash reports */
@@ -278,26 +319,127 @@
         var c = TV.player && TV.player.current && TV.player.current();
         return c ? new Promise(function (r) { setTimeout(r, 10000); }) : Promise.resolve();
     }
-    function loadExtra() {
+    /* Before a refresh that weighs (data.js refresh): the public guides let go, then asked again (reExtra) */
+    var lightened = false;
+    function lighten() {
+        var n = Object.keys(extra).length;
+        if (!n) return;
+        extra = {}; lightened = true;
+        TV.log("public guides let go for the refresh (" + n + " channels), back after it");
+        fire();
+    }
+    function reExtra() { if (lightened && !off()) { lightened = false; loadExtra(extraServerOnly); } }
+    // serverOnly: a playlist without a guide of its own (only APL TV's server, never the heavy files here)
+    var extraServerOnly = false;
+    function loadExtra(serverOnly) {
         extraBusy = true;
+        extraServerOnly = !!serverOnly;
         return loadExtraNow().then(function () { extraBusy = false; }, function () { extraBusy = false; });
     }
     function loadExtraNow() {
         var cat = TV.data.catalog(), g = gen;
         if (!cat || off()) return Promise.resolve();
         var by = {}, total = 0;
-        cat.live.chans.forEach(function (c) {
+        /* every channel looked at in slices of 12 ms: all at once (53,000 channels) held the screen 150 ms on a PC,
+           over a second on a Samsung M8, while the grid scrolled */
+        return eachSliced(cat.live.chans, function (c) {
             if (has(c)) return;
             var ct = TV.data.catOf(c);
             if (ct.adult) return;
             countriesOf(ct).forEach(function (code) { (by[code] = by[code] || []).push(c); });
             total++;
+        }).then(function () { return extraFor(by, total, g); });
+    }
+    /* Search the guide (2.0): programmes still to come or on now whose title has every word, on these channels. The
+       compact lists are read as they are (nothing unpacked), 12 ms at a time; the soonest first, 120 at most. */
+    var searchTok = 0, titleFold = new Map();
+    function foldTitle(t) { var f = titleFold.get(t); if (f === undefined) { if (titleFold.size > 50000) titleFold.clear(); f = " " + S.fold(t) + " "; titleFold.set(t, f); } return f; }
+    function searchProgrammes(q, chans, done) {
+        var words = S.fold(q).split(" ").filter(Boolean), out = [], now = Date.now(), tok = ++searchTok, seen = {};
+        if (!words.length) { done([]); return; }
+        function ok(t) { if (!t) return false; var f = foldTitle(t); for (var w = 0; w < words.length; w++) if (f.indexOf(words[w]) < 0) return false; return true; }
+        function add(ch, s, e, t, d) { var k = ch.cname + "|" + s; if (seen[k]) return; seen[k] = 1; out.push({ ch: ch, p: [s, e, t, d || ""] }); }
+        eachSliced(chans, function (ch) {
+            var c = pick(viaOther(ch));
+            if (!c) return;
+            if (c.n !== undefined) {
+                for (var n = 0; n < c.n; n++) { var e = (c.e[n] + BASE) * 1000; if (e > now && ok(c.t[n])) add(ch, (c.s[n] + BASE) * 1000, e, c.t[n], c.d && c.d[n]); }
+            } else c.forEach(function (p) { if (p[1] > now && ok(p[2])) add(ch, p[0], p[1], p[2], p[3]); });
+        }).then(function () {
+            if (tok !== searchTok) return;
+            done(out.sort(function (a, b) { return a.p[0] - b.p[0]; }).slice(0, 120));
         });
-        var codes = Object.keys(by).filter(function (k) { return by[k].length >= 3; }).sort(function (a, b) { return by[b].length - by[a].length; }).slice(0, TV.SMALL || TV.LOW_RAM ? 2 : TV.data.big && TV.data.big() ? 12 : 30);   // little memory (Light Mode off too): the 2 main countries; a big account: 12
+    }
+    /* (2.0, #79) Search's Replay row: the past programmes with a replay, on the channels you watch (recent ones and
+       favorites, 20 at most): their past asked to the provider once per half hour each, never hundreds at once. The
+       ones the provider marks as not kept (has_archive 0) are left out. The newest first. */
+    var replayTok = 0;
+    function searchReplay(q, chans, done) {
+        var words = S.fold(q).split(" ").filter(Boolean), tok = ++replayTok;
+        if (!words.length || !TV.catchup || off()) { done([]); return; }
+        var rows = chans.filter(function (c) { var a = TV.catchup.archOf(c); return a && a.arch; }).slice(0, 20);
+        Promise.all(rows.map(function (c) { return wantPast(c) || null; })).then(function () {
+            if (tok !== replayTok) return;
+            var out = [], now = Date.now();
+            rows.forEach(function (c) {
+                var a = TV.catchup.archOf(c), lim = now - Math.min(30, a.arch) * 86400000;
+                (list(c) || []).forEach(function (p) {
+                    if (p[6] || p[1] > now || p[0] < lim) return;
+                    var f = foldTitle(p[2]);
+                    for (var w = 0; w < words.length; w++) if (f.indexOf(words[w]) < 0) return;
+                    out.push({ ch: c, p: p });
+                });
+            });
+            done(out.sort(function (a, b) { return b.p[0] - a.p[0]; }).slice(0, 60));
+        }, function () { if (tok === replayTok) done([]); });
+    }
+    function eachSliced(list, fn) {
+        return new Promise(function (resolve) {
+            var i = 0;
+            (function run() {
+                var end = Date.now() + 12;
+                while (i < list.length && Date.now() < end) for (var k = 0; k < 200 && i < list.length; k++) fn(list[i++]);
+                if (i < list.length) setTimeout(run, 0); else resolve();
+            })();
+        });
+    }
+    function extraFor(by, total, g) {
+        if (g !== gen || off()) return Promise.resolve();
+        // read here (the files): little memory (Light Mode off too) the 2 main countries; a big account 12
+        var heavy = extraServerOnly ? 0 : TV.SMALL || TV.LOW_RAM ? 2 : TV.data.big && TV.data.big() ? 12 : 30;
+        // (2.0) APL TV's server has them made ready (tools/guides, every 6 hours): 30 countries on every screen
+        var codes = Object.keys(by).filter(function (k) { return by[k].length >= 3; }).sort(function (a, b) { return by[b].length - by[a].length; }).slice(0, TV.cloud && TV.cloud.ok() ? 30 : heavy);
         if (!codes.length) return Promise.resolve();
         TV.log("extra guides: " + total + " channels without programmes, countries " + codes.join(" "));
         var from = Date.now() - 4 * 3600 * 1000, to = Date.now() + 26 * 3600 * 1000, found = 0;
-        return codes.reduce(function (p, code) {
+        /* (2.0) A country's public guide from APL TV's data server (tools/data/worker.js): the server has read
+           iptv-epg.org's and epg.pw's files (the United States': 60 MB compressed) and gives back only the channels
+           asked for, as the helper gave them. The S7 read 12 countries' files in 96 s for 1,421 channels. Not there
+           (or the server down): the files, here, as before. */
+        function viaServer(code) {
+            if (g !== gen || !TV.cloud || !TV.cloud.ok()) return Promise.resolve(false);
+            var still = by[code].filter(function (c) { return !has(c); });
+            if (!still.length) return Promise.resolve(true);
+            var names = {}, byName = {};
+            still.forEach(function (c) { asked(c, names, byName); });
+            return TV.cloud.post("/v1/guide", { cc: code, names: Object.keys(names) }).then(function (j) {
+                if (!j) return false;
+                if (g !== gen) return true;
+                var n = 0;
+                Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { extra[c.id] = l; n++; }); });
+                found += n;
+                TV.log("extra guide " + code.toUpperCase() + " (APL TV's server): " + n + " of " + still.length + " channels");
+                if (n) fire();
+                return true;
+            }, function (e) { TV.cloud.down(e); return false; });
+        }
+        return codes.reduce(function (p, code, rank) {
+            return p.then(function () { return viaServer(code); }).then(function (done) {
+                if (done || rank >= heavy) return;
+                return files(code);
+            });
+        }, Promise.resolve()).then(function () { if (g === gen) TV.log("extra guides: " + found + " more channels with programmes"); });
+        function files(code) {
             var urls = ["https://iptv-epg.org/files/epg-" + code + ".xml.gz"];
             if (EPGPW[code]) urls.push("https://epg.pw/xmltv/epg_" + code.toUpperCase() + ".xml.gz");
             return urls.reduce(function (p2, url) {
@@ -312,12 +454,14 @@
                         if (g !== gen) return;
                         Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { extra[c.id] = l; n++; }); });
                         found += n;
+                        var lg = giveLogos(j, byName);
+                        if (lg) TV.log("extra guide " + code.toUpperCase() + ": " + lg + " logos");
                         TV.log("extra guide " + code.toUpperCase() + " (" + url.split("/")[2] + "): " + n + " of " + still.length + " channels");
                         if (n) fire();
                     }, function (e) { TV.log("extra guide " + code + " " + url.split("/")[2] + ": " + e.message); });
                 });
-            }, p);
-        }, Promise.resolve()).then(function () { if (g === gen) TV.log("extra guides: " + found + " more channels with programmes"); });
+            }, Promise.resolve());
+        }
     }
 
     /* Your own XMLTV guides (Settings > TV Guide > Your Guides, #26): matched by channel name, like the public ones.
@@ -330,23 +474,26 @@
         return urls.reduce(function (p, url) {
             return p.then(function () {
                 if (g !== gen) return;
-                var still = cat.live.chans.filter(function (c) { return !next[c.id] && (first || !has(c)) && !TV.data.catOf(c).adult; });
+                var still = cat.live.chans.filter(function (c) { return (!next[c.id] || !c.logo) && (first || !has(c) || !c.logo) && !TV.data.catOf(c).adult; });   // a channel without a logo is asked too, for its logo
                 if (!still.length) return;
                 var names = {}, byName = {};
                 still.forEach(function (c) { asked(c, names, byName); });
                 return TV.helper.epgMatch(url, Object.keys(names), from, to).then(function (j) {
                     if (g !== gen) return;
                     var n = 0;
-                    Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { next[c.id] = l; n++; }); });
-                    TV.log("your guide " + url.split("/")[2] + ": " + n + " of " + still.length + " channels");
+                    Object.keys(j.chans || {}).forEach(function (k) { var l = slim(j.chans[k]); (byName[k] || []).forEach(function (c) { if (!next[c.id]) { next[c.id] = l; n++; } }); });
+                    var lg = giveLogos(j, byName);
+                    TV.log("your guide " + url.split("/")[2] + ": " + n + " of " + still.length + " channels" + (lg ? ", " + lg + " logos" : ""));
                 }, function (e) { TV.log("your guide " + url.split("/")[2] + ": " + e.message); });
             });
         }, Promise.resolve()).then(function () { if (g === gen) { mine = next; fire(); } });
     }
 
     /* ---------- Xtream short guide, for the channels on screen ---------- */
+    /* Some providers' guides keep the backslashes of their JSON ("\"Terminator\""): taken off */
+    function unq(s) { return s && s.indexOf("\\") >= 0 ? s.replace(/\\(["'\\\/])/g, "$1") : s; }
     function b64(s) {
-        try { return decodeURIComponent(escape(global.atob(s || ""))); } catch (e) { try { return global.atob(s || ""); } catch (e2) { return s || ""; } }
+        try { return unq(decodeURIComponent(escape(global.atob(s || "")))); } catch (e) { try { return unq(global.atob(s || "")); } catch (e2) { return s || ""; } }
     }
     var queue = [], running = 0;
     function ensure(chans) {
@@ -447,6 +594,6 @@
         }
     }
 
-    TV.epg = { busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, list: list, has: has, wantPast: wantPast, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices,
+    TV.epg = { searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices,
                chosen: chosen, setChannelGuide: setChannelGuide, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
 })(window);

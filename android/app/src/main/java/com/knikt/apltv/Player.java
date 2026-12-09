@@ -14,6 +14,7 @@ import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.text.Cue;
@@ -63,8 +64,18 @@ final class Player {
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
     static volatile long audioOffsetUs = 0;
+    /* Development builds: our MP2 decoder before the device's, to try it on a device that has its own */
+    static volatile boolean mp2First = false;
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
+        /* (2.0, #33) MP2 sound (channels from satellite): our own decoder after the device's, for the devices with none
+           (Fire TV Stick 4K Plus). A device that has one keeps it: the player takes the first renderer that can. */
+        @Override protected void buildAudioRenderers(android.content.Context c, int mode, androidx.media3.exoplayer.mediacodec.MediaCodecSelector sel, boolean fallback,
+                androidx.media3.exoplayer.audio.AudioSink sink, android.os.Handler handler, androidx.media3.exoplayer.audio.AudioRendererEventListener listener,
+                java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+            super.buildAudioRenderers(c, mode, sel, fallback, sink, handler, listener, out);
+            out.add(mp2First ? 0 : out.size(), new com.knikt.apltv.mp2.Mp2Renderer(handler, listener, sink));
+        }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             androidx.media3.exoplayer.audio.AudioSink sink = super.buildAudioSink(c, floatOut, params);
             if (sink == null) return null;
@@ -136,6 +147,7 @@ final class Player {
             .setLoadControl(load)
             .build();
         view.setPlayer(exo);
+        exo.setVolume(volume);
         exo.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == androidx.media3.common.Player.STATE_BUFFERING) event("buffering", "true");
@@ -226,6 +238,9 @@ final class Player {
     void play() { ui.post(() -> { wantPlay = true; if (exo != null) exo.setPlayWhenReady(true); }); }
     void pause() { ui.post(() -> { wantPlay = false; if (exo != null) exo.setPlayWhenReady(false); }); }
     void stop() { ui.post(() -> { wantPlay = false; if (exo != null) exo.stop(); }); }
+    /* (2.0) The sound on or off, the picture going on (js/player.js setMuted: the multiview gives the sound to another tile) */
+    void volume(float v) { ui.post(() -> { volume = v; if (exo != null) exo.setVolume(v); }); }
+    private float volume = 1f;
     void close() {
         ui.post(() -> {
             wantPlay = false; url = null; prepared = false;
@@ -238,14 +253,16 @@ final class Player {
     double duration() { return durationMs; }
     double position() { return positionMs; }
 
-    /* Where the picture goes, in the page's 1920 x 1080 coordinates */
+    /* Where the picture goes, in the page's coordinates (1920 wide; 1080 on a phone held upright, js/core.js) */
+    static volatile float pageW = 1920f;
     void rect(double x, double y, double w, double h) {
         lastRect = new double[]{x, y, w, h};
         ui.post(this::placeView);
     }
+    void replace() { ui.post(this::placeView); }
     private void placeView() {
-        if (view == null || web == null) return;
-        float k = web.getWidth() > 0 ? web.getWidth() / 1920f : act.getResources().getDisplayMetrics().widthPixels / 1920f;
+        if (view == null || web == null || lastRect == null) return;
+        float k = (web.getWidth() > 0 ? web.getWidth() : act.getResources().getDisplayMetrics().widthPixels) / pageW;
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.round((float) lastRect[2] * k), Math.round((float) lastRect[3] * k));
         p.leftMargin = Math.round((float) lastRect[0] * k);
         p.topMargin = Math.round((float) lastRect[1] * k);
@@ -255,8 +272,40 @@ final class Player {
         ui.post(() -> view.setResizeMode(m != null && m.contains("FULL_SCREEN") ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT));
     }
     private DefaultHttpDataSource.Factory http;
+    /* (2.0) The picture on screen now, small (384 wide, JPEG), for a channel's card on Home: PixelCopy reads the
+       video's surface (Android 7 and later) and scales it on the way; the page gets event "snap" { id, img } */
+    void snapshot(final int id) {
+        ui.post(() -> {
+            View sv = view != null ? view.getVideoSurfaceView() : null;
+            if (android.os.Build.VERSION.SDK_INT < 24 || !(sv instanceof android.view.SurfaceView) || exo == null || view.getVisibility() != View.VISIBLE
+                || sv.getWidth() <= 0 || sv.getHeight() <= 0) { event("snap", "{\"id\":" + id + "}"); return; }
+            int w = 384, h = Math.max(1, Math.round(384f * sv.getHeight() / sv.getWidth()));
+            final android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            try {
+                android.view.PixelCopy.request((android.view.SurfaceView) sv, bmp, result -> {
+                    String img = null;
+                    if (result == android.view.PixelCopy.SUCCESS) {
+                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, out);
+                        img = "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+                    }
+                    bmp.recycle();
+                    event("snap", "{\"id\":" + id + (img != null ? ",\"img\":\"" + img + "\"" : "") + "}");
+                }, ui);
+            } catch (Exception e) { bmp.recycle(); event("snap", "{\"id\":" + id + "}"); }
+        });
+    }
+
     void property(String key, String value) {
         // a server that only lets some players in (the app remembered which): its streams under the same name
+        // (2.0) playback speed, from the player's menu (0.5 to 2)
+        if ("SPEED".equals(key)) {
+            float v = 1f;
+            try { v = Float.parseFloat(value); } catch (Exception e) { v = 1f; }
+            final float sp = Math.max(0.25f, Math.min(4f, v));
+            ui.post(() -> { if (exo != null) exo.setPlaybackParameters(new PlaybackParameters(sp)); });
+            return;
+        }
         if ("USER_AGENT".equals(key)) { String ua = value == null || value.isEmpty() ? UA : value; ui.post(() -> { if (http != null) http.setUserAgent(ua); }); return; }
         // "the best quality from the start" (Samsung's ADAPTIVE_INFO STARTBITRATE=HIGHEST)
         if ("ADAPTIVE_INFO".equals(key) && value != null && value.contains("HIGHEST"))
@@ -290,6 +339,8 @@ final class Player {
                 if (type == C.TRACK_TYPE_VIDEO) for (int i = 0; i < grp.length; i++) {
                     if (!grp.isTrackSupported(i, true)) continue;
                     Format f = grp.getTrackFormat(i);
+                    // an HLS I-frame playlist (EXT-X-I-FRAME-STREAM-INF) is for previews while seeking, not a quality (#72)
+                    if ((f.roleFlags & C.ROLE_FLAG_TRICK_PLAY) != 0) continue;
                     JSONObject q = new JSONObject();
                     q.put("index", video.size()); q.put("w", f.width); q.put("h", f.height); q.put("bitrate", f.bitrate > 0 ? f.bitrate : 0);
                     video.add(new int[]{g, i});

@@ -101,7 +101,16 @@ final class Crash {
                 if (!c.getPackageName().equals(x.getProcessName())) continue;     // the app itself, not its page's processes
                 if (x.getTimestamp() <= sp.getLong("exitSeen", 0)) return null;
                 String r = reason(x.getReason());
-                if (r == null) return null;                                       // its last end was a normal one
+                if (r == null) {
+                    // its last end was a normal one: said, so the page does not take it for a stop on screen (an update
+                    // of the app while it was open, the person who stopped it, the app quitting by itself)
+                    String n = normal(x.getReason());
+                    if (n == null) return null;
+                    JSONObject o = new JSONObject();
+                    o.put("normal", n);
+                    o.put("at", x.getTimestamp());
+                    return o;
+                }
                 JSONObject o = new JSONObject();
                 o.put("reason", r);
                 o.put("at", x.getTimestamp());
@@ -112,6 +121,16 @@ final class Crash {
             }
         } catch (Exception ignored) {}
         return null;
+    }
+    private static String normal(int r) {
+        switch (r) {
+            case 1: return "the app quit";                // REASON_EXIT_SELF
+            case 10: return "stopped by the person";      // REASON_USER_REQUESTED
+            case 11: return "stopped by the person";      // REASON_USER_STOPPED
+            case 15: return "the app changed";            // REASON_PACKAGE_STATE_CHANGE
+            case 16: return "the app was updated";        // REASON_PACKAGE_UPDATED
+            default: return null;
+        }
     }
     private static String reason(int r) {
         switch (r) {

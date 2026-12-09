@@ -19,14 +19,39 @@
     var MAX_AGE = 30 * 86400 * 1000;
     var memo = {}, inflight = {};
 
+    /* TMDB not answering from this TV (#58: a network that blocks it; each request waited 15 s, the screen saver's 48
+       titles four at a time for minutes): after four in a row, not asked for 2 minutes, said once in the log */
+    var tmdbFails = 0, tmdbDownUntil = 0;
+    /* (2.0) No key of its own: TMDB through APL TV's data server, with the server's key (tools/data/worker.js /v1/tmdb),
+       so nobody needs one. A screen with its own key (APL Launcher Setup, Settings) asks TMDB itself, as before. The
+       server without a key (503): off for this run. */
+    var viaServer = !KEY;
+    function on() { return !!KEY || viaServer; }
+    if (!KEY && TV.cloud) setTimeout(function () {
+        TV.cloud.get("/v1/info").then(function (j) { if (!KEY && j && j.tmdb === false) { viaServer = false; TV.log("TMDB: no key here nor on APL TV's server"); } }, function () {});
+    }, 1500);
     function tmdb(path, params) {
+        if (Date.now() < tmdbDownUntil) { var d = new Error("TMDB not answering"); d.down = true; return Promise.reject(d); }
+        if (!KEY) {
+            if (!viaServer || !TV.cloud) return Promise.reject(new Error("no TMDB key"));
+            return TV.cloud.get("/v1/tmdb" + path + (params ? (path.indexOf("?") < 0 ? "?" : "&") + params : ""), { timeout: 15000, noProxy: true }).then(null, function (e) {
+                if (e.status === 503) { viaServer = false; TV.log("TMDB: APL TV's server has no key"); }
+                throw e;
+            });
+        }
         var u = API + path + (path.indexOf("?") < 0 ? "?" : "&") + "api_key=" + KEY + (params ? "&" + params : "");
-        return TV.fetchJSON(u, { timeout: 15000, noProxy: true });
+        return TV.fetchJSON(u, { timeout: 15000, noProxy: true }).then(function (j) { tmdbFails = 0; return j; }, function (e) {
+            if (/timeout|HTTP 0/.test(e.message) && ++tmdbFails >= 4 && Date.now() >= tmdbDownUntil) {
+                tmdbDownUntil = Date.now() + 120000; tmdbFails = 0;
+                TV.log("TMDB does not answer from this TV (" + e.message + "): not asked for 2 minutes");
+            }
+            throw e;
+        });
     }
     function img(p, size) { return p ? IMG + (size || "w780") + p : ""; }
     /* TMDB's search, in your language: movies and series (t: title, o: original title, y: year), the best known first */
     function searchTitles(q) {
-        if (!KEY || !q) return Promise.resolve([]);
+        if (!on() || !q) return Promise.resolve([]);
         return tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + encodeURIComponent(q)).then(function (j) {
             return ((j && j.results) || []).filter(function (r) { return r.media_type === "movie" || r.media_type === "tv"; }).slice(0, 30).map(function (r) {
                 return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0,
@@ -34,9 +59,47 @@
             });
         }, function () { return []; });
     }
+    /* (2.0) A programme on now ("Friends - S03E12", "Film : Titanic (1997)"): its TMDB backdrop when the title is that of a
+       known movie or series, "" otherwise; kept (also the misses) so the same shows are not asked again */
+    var progMem = null, progQ = [], progBusy = 0;
+    function progArt(raw) {
+        if (!on()) return Promise.resolve("");
+        var t = String(raw || "").replace(/^\s*(film|movie|s[ée]rie|series|t[ée]l[ée]film|cin[ée]ma|pel[ií]cula)\s*[:\-]\s*/i, "")
+            .replace(/\s*[\-–:|(]?\s*(s\d{1,2}\s*[ex]\s*\d{1,3}|saison\s*\d+.*|season\s*\d+.*|[ée]p(isode)?\.?\s*\d+.*|\d+x\d+.*)\)?\s*$/i, "")
+            .replace(/\s*\((\d{4})\)\s*$/, "").replace(/\s*\[[^\]]*\]\s*/g, " ").trim();
+        var key = S.fold(t);
+        if (key.length < 3) return Promise.resolve("");
+        if (!progMem) progMem = TV.load("progArt", {}) || {};
+        if (key in progMem) return Promise.resolve(progMem[key]);
+        return new Promise(function (resolve) { progQ.push({ t: t, key: key, done: resolve }); progNext(); });
+    }
+    function progNext() {
+        if (progBusy >= 2 || !progQ.length) return;
+        var job = progQ.shift();
+        if (job.key in progMem) { job.done(progMem[job.key]); progNext(); return; }
+        progBusy++;
+        tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + encodeURIComponent(job.t)).then(function (j) {
+            var hit = ((j && j.results) || []).filter(function (r) {
+                if (r.media_type !== "movie" && r.media_type !== "tv") return false;
+                var names = [r.title, r.name, r.original_title, r.original_name].filter(Boolean).map(S.fold);
+                return names.indexOf(job.key) >= 0 && r.backdrop_path && ((r.vote_count || 0) >= 5 || (r.popularity || 0) >= 8);
+            })[0];
+            return hit ? img(hit.backdrop_path, "w780") : "";
+        }, function () { return null; }).then(function (url) {
+            progBusy--;
+            if (url !== null) {
+                var ks = Object.keys(progMem);
+                if (ks.length > 600) ks.slice(0, 100).forEach(function (k) { delete progMem[k]; });
+                progMem[job.key] = url;
+                clearTimeout(progNext.save); progNext.save = setTimeout(function () { TV.save("progArt", progMem); }, 3000);
+            }
+            job.done(url || "");
+            progNext();
+        });
+    }
     /* A title's IMDb id alone (a small request: Stremio's addons want it, js/stremio.js keeps it) */
     function imdbIdOf(kind, id) {
-        if (!KEY || !id) return Promise.resolve("");
+        if (!on() || !id) return Promise.resolve("");
         return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids").then(function (j) { return (j && j.imdb_id) || ""; }, function () { return ""; });
     }
 
@@ -103,7 +166,23 @@
         });
     }
 
+    /* (2.0) A title's page made by APL TV's data server (core.js TV.cloud): TMDB's details with their cast, crew, logos,
+       videos and keywords, and the IMDb rating, read there and given back as the object below (2 to 4 KB, where this
+       screen downloaded and read 100 to 400 KB, and Cinemeta's page of a series on top). The key goes with the request
+       and is kept nowhere. The server down: asked here, as before. */
+    function fromServer(path, here) {
+        if (!TV.cloud || !TV.cloud.ok()) return here();
+        // a key of this screen's own goes in a header, never in the address (addresses end in logs)
+        return TV.cloud.get(path + "&locale=" + TV.locale, { timeout: 20000, noProxy: true, headers: KEY ? { "X-TMDB-Key": KEY } : undefined }).then(null, function (e) {
+            if (e.status === 401 || e.status === 404) throw e;      // TMDB's own answer (a wrong key, an unknown title): the same here
+            TV.cloud.down(e);
+            return here();
+        });
+    }
     function details(kind, id) {
+        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang, function () { return detailsHere(kind, id); }).then(function (d) { d.at = Date.now(); return d; });
+    }
+    function detailsHere(kind, id) {
         var lang = TV.locale;
         return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords&include_image_language=" + TV.lang + ",en,null&include_video_language=" + TV.lang + ",en,null").then(function (d) {
             var needEn = !d.overview && TV.lang !== "en";
@@ -140,9 +219,25 @@
         });
     }
 
+    /* (iPhone 08/12) A title's tall picture for a phone's Home (js/home.js): its poster without words (TMDB's posters in
+       no language), the best liked; "" when it has none. Asked once, kept with the title's details */
+    function tallArt(item) {
+        return lookup(item).then(function (m) {
+            if (!m || !m.tmdbId) return "";
+            if (typeof m.tall === "string") return m.tall;
+            return tmdb("/" + (m.kind === "tv" ? "tv" : "movie") + "/" + m.tmdbId + "/images", "include_image_language=null").then(function (j) {
+                var p = (j && j.posters || []).filter(function (x) { return !x.iso_639_1 || x.iso_639_1 === "xx"; })
+                    .sort(function (a, b) { return (b.vote_average || 0) - (a.vote_average || 0) || (b.width || 0) - (a.width || 0); })[0];
+                m.tall = p ? img(p.file_path, "w780") : "";
+                TV.idb.set("meta:" + cacheKey(item), m);
+                return m.tall;
+            }, function () { return ""; });
+        }, function () { return ""; });
+    }
+
     /* Everything about a movie or a series (item from data.js; tmdbId when the provider gives it) */
     function lookup(item, tmdbId) {
-        if (!KEY || !item) return Promise.resolve(null);
+        if (!on() || !item) return Promise.resolve(null);
         var key = cacheKey(item), fly = key + (tmdbId ? "#" + tmdbId : "");
         if (memo[key] && (!tmdbId || memo[key].tmdbId === tmdbId) && memo[key].lang === TV.lang) return Promise.resolve(memo[key]);
         if (inflight[fly]) return inflight[fly];
@@ -163,42 +258,34 @@
             memo[key] = m;
             if (m && TV.data && TV.data.checkTheme) TV.data.checkTheme(item, m);
             return m;
-        }, function (e) { delete inflight[fly]; TV.log("meta " + item.title + ": " + e.message); return null; });
+        }, function (e) { delete inflight[fly]; if (!e.down) TV.log("meta " + (item.title || item.name) + ": " + e.message); return null; });
         inflight[fly] = p;
         return p;
     }
 
-    /* A rating Cinemeta does not have yet (often a new title): IMDb's own daily file, through the helper
-       service. Asked in groups, once every 12 hours per title; the cover gets its badge when it comes. */
-    var imdbWait = {}, imdbPending = {}, imdbTimer = null;
-    function askImdb(id) {
-        if (imdbPending[id]) return imdbPending[id];
-        imdbPending[id] = new Promise(function (resolve) { imdbWait[id] = resolve; });
-        if (!imdbTimer) imdbTimer = setTimeout(flushImdb, 1500);
-        return imdbPending[id];
+    /* An episode's intro, recap and end credits (IntroDB, community timestamps, by the series' IMDb id): the player offers
+       to skip them. Kept for the session; nothing known is kept too, so it is asked once. */
+    var segMemo = {};
+    function segments(imdb, season, episode) {
+        if (!/^tt\d+$/.test(imdb || "") || !(season >= 0) || !(episode >= 0)) return Promise.resolve(null);
+        var k = imdb + ":" + season + ":" + episode;
+        if (segMemo[k] !== undefined) return Promise.resolve(segMemo[k]);
+        return TV.fetchJSON("https://api.introdb.app/segments?imdb_id=" + imdb + "&season=" + (+season) + "&episode=" + (+episode), { timeout: 8000 }).then(function (j) {
+            function seg(x) { return x && x.end_sec > x.start_sec && x.end_sec - x.start_sec < 900 ? { start: +x.start_sec, end: +x.end_sec } : null; }
+            var r = j ? { intro: seg(j.intro), recap: seg(j.recap), outro: seg(j.outro) } : null;
+            if (r && !r.intro && !r.recap && !r.outro) r = null;
+            segMemo[k] = r;
+            return r;
+        }, function (e) { if (!/HTTP 404/.test(e.message)) TV.log("introdb: " + e.message); segMemo[k] = null; return null; });
     }
-    function flushImdb() {
-        imdbTimer = null;
-        var ids = Object.keys(imdbWait).slice(0, 500), waiting = {};
-        ids.forEach(function (id) { waiting[id] = imdbWait[id]; delete imdbWait[id]; });
-        if (Object.keys(imdbWait).length) imdbTimer = setTimeout(flushImdb, 1500);
-        function settle(ratings) {
-            ids.forEach(function (id) { delete imdbPending[id]; waiting[id](ratings ? (ratings[id] || 0) : -1); });
-        }
-        TV.helper.imdb(ids).then(settle, function (e) {
-            // A helper installed before this feature (Samsung screens until APL Launcher Setup runs again)
-            // answers 404: not asked again today. Otherwise again in 10 minutes.
-            imdbOffUntil = Date.now() + (/HTTP 404/.test(e.message) ? 24 * 3600 * 1000 : 10 * 60 * 1000);
-            TV.log("imdb ratings: " + e.message);
-            settle(null);
-        });
-    }
-    var imdbOffUntil = 0;
+
+    /* A rating Cinemeta did not have yet (often a new title): Cinemeta asked again 12 hours later. IMDb's own daily
+       file through the helper is no longer used (2.0): it weighed on the TV, failed where the helper doesn't run (Tizen
+       10, LG with an old Node: "imdb ratings: HTTP 502" in the reports), and Cinemeta gets IMDb's ratings anyway. */
     function fillImdb(key, m) {
-        if (!m || !m.imdbId || m.imdb || !TV.helper || !TV.helper.imdb || Date.now() < imdbOffUntil || (m.imdbTry && Date.now() - m.imdbTry < 12 * 3600 * 1000)) return null;
-        return askImdb(m.imdbId).then(function (r) {
-            if (r < 0) return null;                    // the helper could not answer: asked again next time
-            m.imdbTry = Date.now();
+        if (!m || !m.imdbId || m.imdb || (m.imdbTry && Date.now() - m.imdbTry < 12 * 3600 * 1000)) return null;
+        m.imdbTry = Date.now();
+        return imdbRating(m.kind, m.imdbId).then(function (r) {
             if (r) m.imdb = r;
             TV.idb.set("meta:" + key, m);
             return r ? m : null;
@@ -229,13 +316,35 @@
 
     /* A season's episodes from TMDB: names, plots and pictures in your language */
     function season(tvId, n) {
-        if (!KEY || !tvId) return Promise.resolve(null);
-        var key = "season:" + tvId + ":" + n + ":" + TV.lang;
+        if (!on() || !tvId) return Promise.resolve(null);
+        var key = "season2:" + tvId + ":" + n + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved;
-            return tmdb("/tv/" + tvId + "/season/" + n, "language=" + TV.locale).then(function (s) {
-                var out = { at: Date.now(), eps: {} };
-                (s.episodes || []).forEach(function (e) { out.eps[e.episode_number] = { name: e.name, overview: e.overview, still: img(e.still_path, "w500"), runtime: e.runtime || 0 }; });
+            // (2.0) through the data server: TMDB's season without its crews and guest stars (a tenth of it)
+            return fromServer("/v1/season?id=" + tvId + "&n=" + n, function () {
+                return tmdb("/tv/" + tvId + "/season/" + n, "language=" + TV.locale).then(function (s) {
+                    var eps = {};
+                    (s.episodes || []).forEach(function (e) { eps[e.episode_number] = { name: e.name, overview: e.overview, still: img(e.still_path, "w500"), runtime: e.runtime || 0,
+                        vote: e.vote_count ? Math.round(e.vote_average * 10) / 10 : 0, votes: e.vote_count || 0, air: e.air_date || "" }; });
+                    return { eps: eps };
+                });
+            }).then(function (s) {
+                var out = { at: Date.now(), eps: s.eps || {} };
+                TV.idb.set(key, out);
+                return out;
+            });
+        }).catch(function () { return null; });
+    }
+
+    /* (2.0) A series' last and next episode (TMDB), for Home's "New Episodes": kept 12 hours */
+    function airing(tvId) {
+        if (!on() || !tvId) return Promise.resolve(null);
+        var key = "airing:" + tvId;
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && Date.now() - saved.at < 12 * 3600 * 1000) return saved;
+            return tmdb("/tv/" + tvId, "language=" + TV.locale).then(function (d) {
+                function ep(e) { return e ? { date: e.air_date || "", s: e.season_number, e: e.episode_number, name: e.name || "" } : null; }
+                var out = { at: Date.now(), last: ep(d.last_episode_to_air), next: ep(d.next_episode_to_air), status: d.status || "" };
                 TV.idb.set(key, out);
                 return out;
             });
@@ -248,7 +357,7 @@
          WR = (v x R + m x C) / (v + m)   R its rating, v its votes, C = 7.0, m = 3,000 (series: 1,000)
        A title rated 10 by three people stays far behind Breaking Bad's 8.9 from 15,000 people. */
     function topRated(kind) {
-        if (!KEY) return Promise.resolve([]);
+        if (!on()) return Promise.resolve([]);
         var key = "top:" + kind + ":" + TV.lang, minVotes = kind === "movie" ? 1500 : 400;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
@@ -271,7 +380,7 @@
     /* What everyone is watching this week (TMDB's trending list, 100 titles), most popular first; data.js
        finds them in your catalog. Kept 12 hours. */
     function trending(kind) {
-        if (!KEY) return Promise.resolve([]);
+        if (!on()) return Promise.resolve([]);
         var key = "trend:" + kind + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 12 * 3600 * 1000) return saved.list;
@@ -283,6 +392,43 @@
                 all.forEach(function (rs) { rs.forEach(function (r) {
                     if (seen[r.id] || r.adult) return; seen[r.id] = 1;
                     list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0 });
+                }); });
+                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                return list;
+            });
+        }).catch(function () { return []; });
+    }
+
+    /* (2.0) A title's extras from TMDB (making-of, behind the scenes, bloopers, clips, teasers), on YouTube: in your
+       language and in English, the official ones first; kept a week */
+    function extrasOf(kind, id) {
+        if (!on() || !id) return Promise.resolve([]);
+        var key = "extras:" + kind + ":" + id + ":" + TV.lang;
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
+            return tmdb("/" + kind + "/" + id + "/videos", "include_video_language=" + TV.lang + ",en,null").then(function (j) {
+                var order = { "Behind the Scenes": 0, "Featurette": 1, "Bloopers": 2, "Clip": 3, "Teaser": 4, "Trailer": 5 };
+                var list = ((j && j.results) || []).filter(function (v) { return v.site === "YouTube" && v.key && order[v.type] !== undefined; })
+                    .sort(function (a, b) { return (order[a.type] - order[b.type]) || ((b.official ? 1 : 0) - (a.official ? 1 : 0)); })
+                    .slice(0, 16).map(function (v) { return { id: v.key, title: v.name || "", type: v.type }; });
+                TV.idb.set(key, { at: Date.now(), list: list });
+                return list;
+            }, function () { return []; });
+        });
+    }
+    /* TMDB's trending of the day (2.0, Home's Top 10 Today): kept 3 hours */
+    function trendingToday(kind) {
+        if (!on()) return Promise.resolve([]);
+        var key = "trendday:" + kind + ":" + TV.lang;
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && Date.now() - saved.at < 3 * 3600 * 1000) return saved.list;
+            return Promise.all([1, 2].map(function (p) {
+                return tmdb("/trending/" + kind + "/day", "language=" + TV.locale + "&page=" + p).then(function (j) { return j && j.results || []; }, function () { return []; });
+            })).then(function (all) {
+                var list = [], seen = {};
+                all.forEach(function (rs) { rs.forEach(function (r) {
+                    if (seen[r.id] || r.adult) return; seen[r.id] = 1;
+                    list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0 });
                 }); });
                 if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
@@ -328,6 +474,12 @@
         y70: { name: "The 70s", q: { movie: "primary_release_date.gte=1970-01-01&primary_release_date.lte=1979-12-31" }, sort: "vote_count.desc" },
         y80: { name: "The 80s", q: { movie: "primary_release_date.gte=1980-01-01&primary_release_date.lte=1989-12-31" }, sort: "vote_count.desc" },
         y90: { name: "The 90s", q: { movie: "primary_release_date.gte=1990-01-01&primary_release_date.lte=1999-12-31" }, sort: "vote_count.desc" },
+        // (2.0) kids profiles: TMDB's family and animation films rated for the age (US ratings, the ones TMDB fills best),
+        // and its series for children and families. The ratings named one by one: "certification.lte=G" also took the
+        // films "NR" (not rated, below G for TMDB): Perfect Blue, a thriller for grown-ups, in a 7-year-old's Top 100
+        kids7: { name: "Kids", kids: true, q: { movie: "certification_country=US&certification=G&with_genres=10751|16", tv: "with_genres=10762&without_genres=80|27|10768" }, sort: "popularity.desc" },
+        kids12: { name: "Kids", kids: true, q: { movie: "certification_country=US&certification=G|PG&with_genres=10751|16|12", tv: "with_genres=10762|10751&without_genres=80|27|10768" }, sort: "popularity.desc" },
+        kids15: { name: "Kids", kids: true, q: { movie: "certification_country=US&certification=G|PG|PG-13&without_genres=27|53", tv: "with_genres=10762|10751|16|10759&without_genres=80|27" }, sort: "popularity.desc" },
         classictv: { name: "Classic Series", q: { tv: "first_air_date.lte=1999-12-31&without_genres=10763|10764|10767" }, sort: "vote_count.desc" }    // no news, reality or talk shows
     };
     var GENRES = {
@@ -337,7 +489,21 @@
         tv: [18, 35, "x:anime", "x:kdrama", "x:horror", 80, 10759, 10765, 9648, "x:netflix", "x:hbo", "x:appletv", "x:disneyplus", "x:prime", "x:paramount", "x:canal",
              "x:classictv", 16, 10751, 10762, 99, 10764, "x:turkish", "x:xmas", "x:hero", 10768, 37, 10766]
     };
-    function special(id) { return String(id).indexOf("x:") === 0 && SPECIAL[String(id).slice(2)] || null; }
+    function special(id) { return String(id).indexOf("x:") === 0 && SPECIAL[String(id).slice(2)] || String(id).indexOf("u:") === 0 && userCollection(String(id).slice(2)) || null; }
+    /* (2.0, #65) Your own collections (Settings > Home > New Collection): "u:<id>", TMDB's titles that fit your choices
+       (original language, genre, rating, years), then the ones your catalog has, like a genre */
+    function userCollection(id) {
+        var l = TV.pref("collections"), c = Array.isArray(l) ? l.filter(function (x) { return x && x.id === id; })[0] : null;
+        if (!c) return null;
+        var both = [], mv = [], tv = [];
+        if (c.lang) both.push("with_original_language=" + c.lang);
+        if (c.genre) both.push("with_genres=" + c.genre);
+        if (c.rating) both.push("vote_average.gte=" + c.rating);
+        if (c.from) { mv.push("primary_release_date.gte=" + c.from + "-01-01"); tv.push("first_air_date.gte=" + c.from + "-01-01"); }
+        if (c.to) { mv.push("primary_release_date.lte=" + c.to + "-12-31"); tv.push("first_air_date.lte=" + c.to + "-12-31"); }
+        var sortOf = c.sort === "rating" ? { movie: "vote_average.desc", tv: "vote_average.desc" } : c.sort === "new" ? { movie: "primary_release_date.desc", tv: "first_air_date.desc" } : null;
+        return { name: c.name, q: { movie: both.concat(mv).join("&") || "sort_by=popularity.desc", tv: both.concat(tv).join("&") || "sort_by=popularity.desc" }, sortOf: sortOf, user: true };
+    }
     /* The country for "what's on Netflix": the one chosen in Settings for the age ratings, or the screen's.
        Any country here, not only the twelve with age rules (Poland too). */
     function watchRegion() {
@@ -354,7 +520,7 @@
         return sp.q && sp.q[kind] || "";
     }
     function genres(kind) {
-        if (!KEY) return Promise.resolve([]);
+        if (!on()) return Promise.resolve([]);
         var cc = watchRegion(), key = "genres3:" + kind + ":" + TV.lang + (kind === "movie" ? ":" + cc : "");
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved.list;
@@ -377,15 +543,15 @@
         }).catch(function () { return []; });
     }
     function genreTitles(kind, id) {
-        if (!KEY) return Promise.resolve([]);
+        if (!on()) return Promise.resolve([]);
         var sp = special(id), filter = filterOf(kind, id);
-        var key = "genre:" + kind + ":" + id + ":" + TV.lang + (filter.indexOf("watch_region=") >= 0 ? ":" + watchRegion() : "");
+        var key = "genre:" + kind + ":" + id + ":" + TV.lang + (filter.indexOf("watch_region=") >= 0 ? ":" + watchRegion() : "") + (sp && (sp.user || sp.kids) ? ":" + filter + ":" + (sp.sortOf ? sp.sortOf[kind] : "") : "");    // a kids list kept by its query: one kept before this fix is not used
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             var pages = []; for (var p = 1; p <= 8; p++) pages.push(p);
             return Promise.all(pages.map(function (p) {
                 if (!filter) return Promise.resolve([]);
-                return tmdb("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=" + (sp && sp.sort || "popularity.desc") +
+                return tmdb("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=" + (sp && (sp.sortOf ? sp.sortOf[kind] : sp.sort) || "popularity.desc") +
                             "&vote_count.gte=" + (kind === "movie" ? (sp ? 80 : 150) : (sp ? 30 : 60)) + "&include_adult=false&page=" + p)
                     .then(function (j) { return j && j.results || []; }, function () { return []; });
             })).then(function (all) {
@@ -411,7 +577,7 @@
        well known each one is, and TMDB's own order. */
     function similar(kind, m) {
         var id = m && m.tmdbId;
-        if (!KEY || !id) return Promise.resolve([]);
+        if (!on() || !id) return Promise.resolve([]);
         var key = "similar2:" + kind + ":" + id + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
@@ -438,6 +604,27 @@
             });
         }).catch(function () { return []; });
     }
+    /* (2.0) Suggestions worth giving: well rated by enough people (TMDB's marks run higher than IMDb's: 6.5 there is
+       about 6 on IMDb, the badge you see), one title per saga ("twilight" for Twilight and The Twilight Saga: New
+       Moon), none of the saga of the title you are on (its own row shows them). When that leaves fewer than min,
+       one per saga only. */
+    var SAGA_STOP = { the: 1, and: 1, les: 1, des: 1, from: 1, with: 1, this: 1, that: 1, what: 1, when: 1, your: 1, story: 1, movie: 1, part: 1, saga: 1 };
+    function sagaWord(t) { var w = TV.smart.fold(t || "").split(/[^a-z0-9]+/); for (var i = 0; i < w.length; i++) if (w[i].length >= 4 && !SAGA_STOP[w[i]]) return w[i]; return w.join(" "); }
+    function goodOnes(list, min, not) {
+        function pass(strict) {
+            var sagas = {}, out = [];
+            if (not) sagas[sagaWord(not)] = 1;
+            list.forEach(function (b) {
+                if (strict && (b.n >= 300 ? b.v < 6.5 : (b.n >= 60 && b.v < 6.3))) return;
+                var sg = sagaWord(b.t || b.o);
+                if (sagas[sg]) return;
+                sagas[sg] = 1; out.push(b);
+            });
+            return out;
+        }
+        var out = pass(true);
+        return out.length >= (min || 8) ? out : pass(false);
+    }
     /* A director's other movies (or a creator's other series), the best known first */
     function byPerson(pid, kind) {
         return person(pid).then(function (p) {
@@ -449,7 +636,7 @@
         });
     }
     function collection(id) {
-        if (!KEY || !id) return Promise.resolve([]);
+        if (!on() || !id) return Promise.resolve([]);
         var key = "saga:" + id + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
@@ -508,7 +695,7 @@
     }
     function themeTitles(theme, kind) {
         var t = THEMES[theme];
-        if (!KEY || !t) return Promise.resolve([]);
+        if (!on() || !t) return Promise.resolve([]);
         var key = "theme2:" + theme + ":" + kind + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
@@ -530,7 +717,7 @@
 
     /* ---------- a person: photo, biography, and everything they played in or directed ---------- */
     function person(id) {
-        if (!KEY || !id) return Promise.resolve(null);
+        if (!on() || !id) return Promise.resolve(null);
         var key = "person2:" + id + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved;
@@ -560,7 +747,7 @@
     var COUNTRIES = ["FR", "BE", "CH", "CA", "US", "GB", "DE", "ES", "IT", "NL", "PT", "BR"];
     var certMemo = {}, RELEASE_ORDER = [3, 2, 4, 5, 1, 6];
     function certs(kind, id) {
-        if (!KEY || !id) return Promise.resolve(null);
+        if (!on() || !id) return Promise.resolve(null);
         var key = "cert:" + kind + ":" + id;
         if (certMemo[key]) return Promise.resolve(certMemo[key]);
         return TV.idb.get(key).then(function (saved) {
@@ -690,16 +877,17 @@
     function esc0(s) { return String(s).replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]; }); }
 
     /* "7.8" with a decimal comma in French and Polish */
-    function fmt(n) { return n ? n.toFixed(1).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" ? "," : ".") : ""; }
+    function fmt(n) { return n ? n.toFixed(1).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" || TV.lang === "pt" || TV.lang === "de" ? "," : ".") : ""; }
     function known(item) { return memo[cacheKey(item)] || null; }      // what is already known, without asking TMDB
     function imdbBadge(n) { return n ? '<span class="imdb"><b>IMDb</b><span>' + fmt(n) + "</span></span>" : ""; }
 
     function setKey(k) {
         KEY = String(k || "").trim() || (global.TV_KEYS && global.TV_KEYS.tmdb) || "";
+        viaServer = !KEY;
         memo = {}; inflight = {}; certMemo = {};
     }
     function testKey(k) {
         return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
+    TV.meta = { goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on };
 })(window);

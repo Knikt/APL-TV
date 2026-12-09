@@ -1,0 +1,18 @@
+/* What the page knows about the computer it runs on (js/core.js TV.DESKTOP), and the few things it may ask */
+"use strict";
+const { contextBridge, ipcRenderer } = require("electron");
+contextBridge.exposeInMainWorld("APLDesktop", {
+    platform: process.platform,                  // linux, win32, darwin
+    steamDeck: process.platform === "linux" && /steamdeck|jupiter|galileo/i.test(String(process.env.SteamDeck || "") + " " + String(process.env.HOSTNAME || "")),
+    // Steam running (the Steam Deck, a PC with Steam): its keyboard can be opened
+    steam: !!(process.env.SteamAppId || process.env.SteamGameId || process.env.STEAM_COMPAT_CLIENT_INSTALL_PATH || process.env.SteamDeck || process.platform === "linux"),
+    // a Steam Deck, LCD ("Jupiter") or OLED ("Galileo"), from its board's name (js/account.js names the screen with it)
+    deck: (() => { try { return /jupiter|galileo/i.test(require("fs").readFileSync("/sys/class/dmi/id/product_name", "utf8")); } catch (e) { return false; } })(),
+    // the Steam Deck OLED (its board is "Galileo"; the LCD one "Jupiter")
+    oled: (() => { try { return /galileo/i.test(require("fs").readFileSync("/sys/class/dmi/id/product_name", "utf8")); } catch (e) { return false; } })(),
+    steamKeyboard: () => ipcRenderer.send("apl:steam-keyboard"),
+    fullscreen: (on) => ipcRenderer.send("apl:fullscreen", on),
+    minimize: () => ipcRenderer.send("apl:minimize"),
+    copy: (text) => ipcRenderer.send("apl:copy", String(text)),
+    quit: () => ipcRenderer.send("apl:quit")
+});

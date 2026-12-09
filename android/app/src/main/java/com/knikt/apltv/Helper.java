@@ -163,7 +163,7 @@ final class Helper {
     }
 
     private static final class Req {
-        String method, path, query = "", origin = null, lang = "", remote = "";
+        String method, path, query = "", origin = null, lang = "", remote = "", range = null;
         Map<String, String> q = new HashMap<>();
         byte[] body = new byte[0];
         boolean sent = false;          // the answer has begun (relay): an error after that can only cut it
@@ -199,8 +199,9 @@ final class Helper {
                 if (k.equals("content-length")) { try { length = Integer.parseInt(v); } catch (Exception ignored) {} }
                 else if (k.equals("origin")) r.origin = v;
                 else if (k.equals("accept-language")) r.lang = v;
+                else if (k.equals("range")) r.range = v;
             }
-            if (length > 0 && length <= 5000000) {
+            if (length > 0 && length <= 8000000) {          // the phone editor's playlist, sealed: a third bigger
                 byte[] b = new byte[length]; int got = 0;
                 while (got < length) { int n = in.read(b, got, length - got); if (n < 0) break; got += n; }
                 r.body = got == length ? b : Arrays.copyOf(b, got);
@@ -307,7 +308,17 @@ final class Helper {
         boolean post = "POST".equals(r.method);
         String p = r.path;
 
-        if (p.equals("/ping")) { json(out, r, 200, "{\"ok\":1,\"v\":\"android\",\"session\":" + (sessionToken != null) + "}"); return; }
+        if (p.equals("/ping")) { json(out, r, 200, "{\"ok\":1,\"v\":\"android\",\"session\":" + (sessionToken != null) + ",\"bt\":1}"); return; }
+        // (2.0) APL TV's own torrent engine (Bt.java): for this device only, its cache in the app's cache folder
+        if (p.startsWith("/bt/")) {
+            if (!isLocal(r)) { json(out, r, 403, err("local only")); return; }
+            Bt.setup(ctx.getCacheDir(), this::log);
+            List<String> trs = new ArrayList<>();
+            for (String kv : r.query.split("&")) if (kv.startsWith("tr=")) { try { trs.add(URLDecoder.decode(kv.substring(3), "UTF-8")); } catch (Exception ignored) {} }
+            r.sent = true;
+            Bt.handle(r.method, p, r.range, trs, new BufferedOutputStream(out, 65536));
+            return;
+        }
         if (p.equals("/dev/log") && devLog) {
             StringBuilder b = new StringBuilder();
             synchronized (logs) { for (String l : logs) b.append(redact(l)).append("\n"); }
@@ -323,22 +334,13 @@ final class Helper {
         if (p.equals("/submit") && post) {
             JSONObject b = parse(r.body);
             if (b == null || !sessionOk(b.optString("k", null))) { wrongCode(); json(out, r, 403, "{\"ok\":0}"); return; }
+            // a sealed box (2.0): only the app has its key (in the QR code, after "#"), and checks what is inside
+            String box = b.optString("box", "");
+            if (box.isEmpty() || box.length() > 40000) { json(out, r, 400, "{\"ok\":0}"); return; }
             JSONObject item = new JSONObject();
-            String ty = b.optString("type");
-            boolean m3u = "m3u".equals(ty), stalker = "stalker".equals(ty);
-            item.put("type", m3u ? "m3u" : stalker ? "stalker" : "jellyfin".equals(ty) ? "jellyfin" : "plex".equals(ty) ? "plex" : "key".equals(ty) ? "key" : "xtream");   // Jellyfin and Emby: server, user, password like Xtream
-            String tmdb = b.optString("tmdb").replaceAll("\\s+", "");
-            if (!tmdb.isEmpty()) item.put("tmdb", cut(tmdb, 400));            // the TMDB key, with the playlist or alone
-            item.put("name", cut(b.optString("name"), 80));
-            item.put("epg", cut(b.optString("epg"), 2000));
-            if (m3u) item.put("url", cut(b.optString("url"), 4000));
-            else if (stalker) {
-                item.put("portal", cut(b.optString("portal"), 400)); item.put("mac", cut(b.optString("mac"), 40));
-                for (String k : new String[] { "sn", "id1", "id2" }) if (!b.optString(k).isEmpty()) item.put(k, cut(b.optString(k), 200));   // a MAG box's serial and device IDs (#19)
-            }
-            else { item.put("server", cut(b.optString("server"), 400)); item.put("user", cut(b.optString("user"), 200)); item.put("pass", cut(b.optString("pass"), 200)); }
+            item.put("box", box);
             synchronized (lock) { pending.add(item); while (pending.size() > 5) pending.remove(0); }
-            log("phone sent a " + item.getString("type") + " source");
+            log("phone sent a sealed source");
             json(out, r, 200, "{\"ok\":1}");
             return;
         }
@@ -382,7 +384,7 @@ final class Helper {
             synchronized (lock) {
                 editToken = newToken(); editAt = System.currentTimeMillis(); editData = new String(r.body, StandardCharsets.UTF_8); editSaved = null; editWrong = 0;
                 for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/edit?k=" + editToken);
-                json(out, r, 200, "{\"token\":" + JSONObject.quote(editToken) + ",\"urls\":" + urls + "}");
+                json(out, r, 200, "{\"token\":" + JSONObject.quote(editToken) + ",\"sealed\":1,\"urls\":" + urls + "}");   // sealed: the playlist comes locked (2.0)
             }
             return;
         }
@@ -418,6 +420,68 @@ final class Helper {
             return;
         }
         if (p.equals("/ts/stop")) { tsStop(); json(out, r, 200, "{\"ok\":1}"); return; }
+        // (2.0, #80) recordings
+        if (p.equals("/rec/list")) {
+            try {
+                JSONObject o = new JSONObject(); JSONArray a = new JSONArray();
+                synchronized (recLock) {
+                    recLoad();
+                    if (recList != null) for (int i = 0; i < recList.length(); i++) { JSONObject x = recList.optJSONObject(i); if (x != null) a.put(recPublic(x)); }
+                    o.put("dir", recDirNow == null ? JSONObject.NULL : (recUsb ? "USB/" : "") + "APL TV Recordings"); o.put("usb", recUsb);
+                }
+                o.put("list", a);
+                json(out, r, 200, o.toString());
+            } catch (Exception e) { json(out, r, 500, err(e.getMessage())); }
+            return;
+        }
+        if (p.equals("/rec/add") && post) {
+            JSONObject b = parse(r.body);
+            long now = System.currentTimeMillis();
+            if (b == null || !b.optString("url").matches("(?i)^https?://.+") || b.optLong("end") <= now) { json(out, r, 400, err("fields")); return; }
+            try {
+                JSONObject rc = new JSONObject();
+                synchronized (recLock) {
+                    recLoad();
+                    if (recDirNow == null) { json(out, r, 409, err("no_drive")); return; }
+                    rc.put("id", Long.toString(now, 36) + Integer.toString((int) (Math.random() * 1296), 36));
+                    rc.put("url", b.optString("url")); rc.put("ch", cut(b.optString("ch"), 120)); rc.put("title", cut(b.optString("title"), 200)); rc.put("logo", cut(b.optString("logo"), 500));
+                    rc.put("start", Math.max(b.optLong("start"), now - 60000)); rc.put("end", b.optLong("end")); rc.put("state", "scheduled"); rc.put("bytes", 0);
+                    recList.put(rc);
+                    if (rc.optLong("start") <= now + 1000) recBegin(rc); else { recSchedule(rc, now); recSave(); }
+                }
+                json(out, r, 200, "{\"id\":" + JSONObject.quote(rc.optString("id")) + ",\"state\":" + JSONObject.quote(rc.optString("state")) + "}");
+            } catch (Exception e) { json(out, r, 500, err(e.getMessage())); }
+            return;
+        }
+        if ((p.equals("/rec/stop") || p.equals("/rec/delete")) && post) {
+            JSONObject b = parse(r.body);
+            String id = b == null ? null : b.optString("id", null);
+            JSONObject rc;
+            synchronized (recLock) { recLoad(); rc = recFind(id); }
+            if (rc == null) { json(out, r, 404, err("none")); return; }
+            boolean on;
+            synchronized (recLock) { on = recLive.containsKey(id) || recTimers.containsKey(id); }
+            if (on) { try { rc.put("stopped", true); } catch (Exception e) {} recEnd(id, ""); }
+            if (p.equals("/rec/delete")) {
+                synchronized (recLock) {
+                    recFile(rc).delete();
+                    JSONArray keep = new JSONArray();
+                    for (int i = 0; i < recList.length(); i++) { JSONObject x = recList.optJSONObject(i); if (x != null && !id.equals(x.optString("id"))) keep.put(x); }
+                    recList = keep;
+                    recSave();
+                }
+            }
+            json(out, r, 200, "{\"ok\":1}");
+            return;
+        }
+        if (p.startsWith("/rec/file/") && p.endsWith(".ts")) {
+            String id = p.substring(10, p.length() - 3);
+            JSONObject rc;
+            synchronized (recLock) { recLoad(); rc = recFind(id); }
+            if (rc == null) { json(out, r, 404, err("none")); return; }
+            recServe(out, r, rc);
+            return;
+        }
         if (p.equals("/edit/close")) { synchronized (lock) { editToken = null; editData = null; editSaved = null; } json(out, r, 200, "{\"ok\":1}"); return; }
 
         if (p.equals("/session") && post) {
@@ -425,7 +489,7 @@ final class Helper {
             synchronized (lock) {
                 sessionToken = newToken(); sessionAt = System.currentTimeMillis(); wrong = 0; pending.clear();
                 for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/?k=" + sessionToken);
-                json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"urls\":" + urls + "}");
+                json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"sealed\":1,\"urls\":" + urls + "}");   // sealed: the phone's page locks what it sends (2.0)
             }
             return;
         }
@@ -545,6 +609,194 @@ final class Helper {
     }
     private void wrongCode() {
         synchronized (lock) { if (sessionToken != null && ++wrong >= 20) { log("too many wrong phone codes: session closed"); sessionToken = null; pending.clear(); } }
+    }
+    /* ---------- (2.0, #80) Recordings: a channel written to a USB drive (Android sees it as removable storage; none:
+       the app's own storage), in "APL TV Recordings" (rec.json + one .ts each), as service.js does on the TVs. Android
+       gives each app its own folder on a USB drive without asking (Android/data/<app>/files): the files stay there
+       while APL TV is installed. The app must stay open while it records (Android may stop it in the background). */
+    private final Object recLock = new Object();
+    private final java.util.HashMap<String, RecJob> recLive = new java.util.HashMap<>();
+    private final java.util.HashMap<String, java.util.concurrent.ScheduledFuture<?>> recTimers = new java.util.HashMap<>();
+    private final java.util.concurrent.ScheduledExecutorService recClock = Executors.newSingleThreadScheduledExecutor();
+    private JSONArray recList = null;
+    private File recDirNow = null;
+    private boolean recUsb = false;
+    private static final class RecJob { JSONObject r; volatile boolean stopped; volatile Got got; java.io.FileOutputStream f; }
+    private File recDir() {
+        File usb = null, own = null;
+        try {
+            File[] dirs = ctx.getExternalFilesDirs(null);
+            for (File d : dirs) {
+                if (d == null) continue;
+                boolean removable = false;
+                try { removable = android.os.Environment.isExternalStorageRemovable(d); } catch (Exception e) {}
+                if (removable && usb == null) usb = d;
+                else if (own == null) own = d;
+            }
+        } catch (Exception e) {}
+        File base = usb != null ? usb : own != null ? own : ctx.getFilesDir();
+        File d = new File(base, "APL TV Recordings");
+        if (!d.exists()) d.mkdirs();
+        recUsb = usb != null;
+        return d.isDirectory() && d.canWrite() ? d : null;
+    }
+    private void recLoad() {
+        synchronized (recLock) {
+            File d = recDir();
+            if (recList != null && d != null && d.equals(recDirNow)) return;
+            recDirNow = d; recList = new JSONArray();
+            if (d == null) return;
+            try (InputStream in = new java.io.FileInputStream(new File(d, "rec.json"))) {
+                JSONObject o = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+                JSONArray a = o.optJSONArray("list");
+                if (a != null) recList = a;
+            } catch (Exception e) {}
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < recList.length(); i++) {
+                JSONObject r = recList.optJSONObject(i);
+                if (r == null) continue;
+                String st = r.optString("state");
+                try {
+                    // the app stopped meanwhile: what the file holds is the recording
+                    if (st.equals("recording") && !recLive.containsKey(r.optString("id"))) { r.put("bytes", new File(d, r.optString("id") + ".ts").length()); r.put("state", r.optLong("bytes") > 0 ? "done" : "failed"); }
+                    if (st.equals("scheduled")) recSchedule(r, now);
+                } catch (Exception e) {}
+            }
+            recSave();
+        }
+    }
+    private void recSave() {
+        if (recDirNow == null || recList == null) return;
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(new File(recDirNow, "rec.json"))) {
+            JSONObject o = new JSONObject(); o.put("v", 1); o.put("list", recList);
+            f.write(o.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) { log("recordings: " + e.getMessage()); }
+    }
+    private JSONObject recFind(String id) {
+        if (recList == null || id == null) return null;
+        for (int i = 0; i < recList.length(); i++) { JSONObject r = recList.optJSONObject(i); if (r != null && id.equals(r.optString("id"))) return r; }
+        return null;
+    }
+    private File recFile(JSONObject r) { return new File(recDirNow, r.optString("id") + ".ts"); }
+    private void recSchedule(final JSONObject r, long now) throws Exception {
+        if (r.optLong("end") <= now) { r.put("state", "failed"); r.put("err", "missed"); return; }
+        final String id = r.optString("id");
+        java.util.concurrent.ScheduledFuture<?> old = recTimers.remove(id);
+        if (old != null) old.cancel(false);
+        recTimers.put(id, recClock.schedule(() -> { synchronized (recLock) { recTimers.remove(id); recBegin(r); } }, Math.max(0, r.optLong("start") - now), java.util.concurrent.TimeUnit.MILLISECONDS));
+    }
+    private void recBegin(final JSONObject r) {
+        if (recDirNow == null || "done".equals(r.optString("state")) || r.optBoolean("stopped")) return;
+        final RecJob job = new RecJob();
+        job.r = r;
+        try {
+            job.f = new java.io.FileOutputStream(recFile(r), true);
+            r.put("state", "recording"); r.put("err", "");
+        } catch (Exception e) { try { r.put("state", "failed"); r.put("err", "disk: " + e.getMessage()); } catch (Exception x) {} recSave(); return; }
+        final String id = r.optString("id");
+        recLive.put(id, job);
+        recTimers.put(id, recClock.schedule(() -> recEnd(id, ""), Math.max(1000, r.optLong("end") - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS));
+        recSave();
+        log("recording " + id + " (" + r.optString("ch") + ")");
+        bg(() -> recRun(job));
+    }
+    private void recRun(RecJob job) {
+        byte[] buf = new byte[65536], rest;
+        int retries = 0;
+        while (!job.stopped) {
+            Got g = null;
+            try {
+                g = get(job.r.optString("url"), 30000);
+                job.got = g;
+                if (g.status != 200) throw new IOException("HTTP " + g.status);
+                boolean synced = false;
+                rest = new byte[0];
+                long okSince = System.currentTimeMillis();
+                int n;
+                while (!job.stopped && (n = g.in.read(buf)) > 0) {
+                    byte[] c = new byte[rest.length + n];
+                    System.arraycopy(rest, 0, c, 0, rest.length);
+                    System.arraycopy(buf, 0, c, rest.length, n);
+                    int off = 0;
+                    if (!synced) {                                         // start on a packet (0x47 every 188 bytes)
+                        while (off + 376 < c.length && !(c[off] == 0x47 && c[off + 188] == 0x47 && c[off + 376] == 0x47)) off++;
+                        if (off + 376 >= c.length) { rest = c; continue; }
+                        synced = true;
+                    }
+                    int whole = (c.length - off) - ((c.length - off) % 188);
+                    rest = java.util.Arrays.copyOfRange(c, off + whole, c.length);
+                    if (whole <= 0) continue;
+                    synchronized (recLock) {
+                        if (job.stopped) break;
+                        job.f.write(c, off, whole);
+                        job.r.put("bytes", job.r.optLong("bytes") + whole);
+                    }
+                    if (retries > 0 && System.currentTimeMillis() - okSince > 60000) retries = 0;
+                }
+                if (job.stopped) break;
+                throw new IOException("the channel stopped");
+            } catch (Exception e) {
+                if (job.stopped) break;
+                try { job.r.put("err", String.valueOf(e.getMessage())); } catch (Exception x) {}
+                long wait = ++retries > 10 ? 30000 : 5000;
+                if (retries == 1 || retries % 10 == 0) log("recording " + job.r.optString("id") + ": " + e.getMessage() + ", again in " + wait / 1000 + " s");
+                try { Thread.sleep(wait); } catch (InterruptedException x) { return; }
+            } finally { if (g != null) g.close(); }
+        }
+    }
+    private void recEnd(String id, String why) {
+        final RecJob job;
+        synchronized (recLock) {
+            java.util.concurrent.ScheduledFuture<?> t = recTimers.remove(id);
+            if (t != null) t.cancel(false);
+            job = recLive.remove(id);
+            JSONObject r = job != null ? job.r : recFind(id);
+            if (job != null) job.stopped = true;
+            if (r == null) return;
+            try {
+                r.put("state", r.optLong("bytes") > 0 ? "done" : "failed");
+                if (why != null && !why.isEmpty()) r.put("err", why); else if (r.optLong("bytes") > 0) r.put("err", "");
+            } catch (Exception e) {}
+            recSave();
+            log("recording " + id + " " + r.optString("state") + " (" + (r.optLong("bytes") >> 20) + " MB)");
+        }
+        // closed apart, after: closing a live stream can wait on the network (a list asked meanwhile must not)
+        if (job != null) bg(() -> {
+            // the socket first: closing the stream of a live channel alone waits to read it to its end, which never comes
+            try { if (job.got != null && job.got.conn != null) job.got.conn.disconnect(); } catch (Throwable e) {}
+            try { if (job.got != null) job.got.close(); } catch (Throwable e) {}
+            synchronized (recLock) { try { job.f.close(); } catch (Throwable e) {} }
+        });
+    }
+    private JSONObject recPublic(JSONObject r) throws Exception {
+        JSONObject o = new JSONObject();
+        for (String k : new String[] { "id", "ch", "title", "start", "end", "state", "bytes", "err", "logo" }) o.put(k, r.opt(k) == null ? (k.equals("bytes") || k.equals("start") || k.equals("end") ? (Object) 0 : "") : r.opt(k));
+        return o;
+    }
+    /* A recording read back: the file as it is now (it may still grow), with Range for seeking */
+    private void recServe(OutputStream out, Req r, JSONObject rc) throws IOException {
+        File f = recFile(rc);
+        long size = f.length();
+        if (!f.exists()) { json(out, r, 404, err("gone")); return; }
+        long a = 0, b = size - 1;
+        boolean part = false;
+        java.util.regex.Matcher m = r.range == null ? null : java.util.regex.Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(r.range);
+        if (m != null && m.find()) { part = true; a = Long.parseLong(m.group(1)); if (!m.group(2).isEmpty()) b = Math.min(Long.parseLong(m.group(2)), size - 1); }
+        if (a >= size) { out.write(("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + size + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8)); out.flush(); return; }
+        StringBuilder hd = new StringBuilder("HTTP/1.1 ").append(part ? "206 Partial Content" : "200 OK").append("\r\n");
+        String o = allowOrigin(r);
+        if (o != null) hd.append("Access-Control-Allow-Origin: ").append(o).append("\r\nVary: Origin\r\n");
+        hd.append("Content-Type: video/mp2t\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: ").append(b - a + 1).append("\r\n");
+        if (part) hd.append("Content-Range: bytes ").append(a).append("-").append(b).append("/").append(size).append("\r\n");
+        hd.append("\r\n");
+        out.write(hd.toString().getBytes(StandardCharsets.UTF_8));
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            raf.seek(a);
+            byte[] buf = new byte[65536];
+            long left = b - a + 1;
+            while (left > 0) { int n = raf.read(buf, 0, (int) Math.min(buf.length, left)); if (n <= 0) break; out.write(buf, 0, n); left -= n; }
+        }
+        out.flush();
     }
     /* ---------- timeshift: the live channel kept in pieces of about 4 s (60 min or 800 MB at most, in the app's
        cache), read back by the player from /ts/stream.ts?t=<time>, then followed as it comes. One channel at a time:
@@ -695,7 +947,7 @@ final class Helper {
     /** The language of the phone's pages (tools/make-android.py makes them in English, French, Polish and Italian). */
     private static String pageLang(String lang) {
         String l = lang == null ? "" : lang.toLowerCase(Locale.US);
-        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : "en";
+        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : "en";
     }
     private String editPage(String lang, String token) {
         String name = (token != null ? "edit-" : "edit-expired-") + pageLang(lang) + ".html";
@@ -749,12 +1001,13 @@ final class Helper {
         try { status = c.getResponseCode(); }
         catch (javax.net.ssl.SSLException e) {
             c.disconnect();
-            if (!insecure && target.toLowerCase(Locale.US).startsWith("https:")) {
+            if (!insecure && target.toLowerCase(Locale.US).startsWith("https:") && tlsMayRelax(url.getHost())) {
                 log("certificate not valid (" + e.getMessage() + "), retried without the check");
                 return get(target, timeoutMs, hops, true, extra);
             }
             throw e;
         }
+        if (!insecure && c instanceof HttpsURLConnection) tlsVerified(url.getHost());
         if (status >= 300 && status < 400 && c.getHeaderField("Location") != null && hops < 6) {
             String next = new URL(url, c.getHeaderField("Location")).toString();
             c.disconnect();
@@ -773,6 +1026,21 @@ final class Helper {
         if (b0 >= 0) pb.unread(b0);
         g.in = b0 == 0x1f && b1 == 0x8b ? new GZIPInputStream(pb, 65536) : pb;
         return g;
+    }
+    /* (2.0) A server that showed a valid certificate once never gets the second try without the check: someone on the
+       network could break its certificate on purpose to read a provider's login. Only a server whose own certificate
+       was never valid (many IPTV providers) gets it. The servers' names kept in the app's own settings (tls_ok). */
+    private void tlsVerified(String host) {
+        if (host == null || host.isEmpty()) return;
+        android.content.SharedPreferences p = ctx.getSharedPreferences("tls_ok", Context.MODE_PRIVATE);
+        String h = host.toLowerCase(Locale.US);
+        if (!p.getBoolean(h, false)) p.edit().putBoolean(h, true).apply();
+    }
+    private boolean tlsMayRelax(String host) {
+        if (host == null) return false;
+        boolean seen = ctx.getSharedPreferences("tls_ok", Context.MODE_PRIVATE).getBoolean(host.toLowerCase(Locale.US), false);
+        if (seen) log("certificate not valid for a server that had a valid one: refused (" + host + ")");
+        return !seen;
     }
     private static SSLContext trustAll() {
         try {
@@ -793,7 +1061,7 @@ final class Helper {
     }
 
     /* ---------- XMLTV, read as it arrives ---------- */
-    private static final class Prog { long st, sp; String title, desc; }
+    private static final class Prog { long st, sp; String title, desc, pic; }
     private static final class Epg {
         long at, used; int count, cut; volatile boolean ready = false; Exception error;
         final Map<String, List<Prog>> chans = new HashMap<>();
@@ -804,10 +1072,36 @@ final class Helper {
        times are read by hand (indexOf), and regexes are kept for the few programmes that pass the time window. */
     private static final String ID = "id=\"", CH = "channel=\"", START = "start=\"", STOP = "stop=\"";
     private static final Pattern TITLE = Pattern.compile("<title[^>]*>(.*?)</title>", Pattern.DOTALL), DESC = Pattern.compile("<desc[^>]*>(.*?)</desc>", Pattern.DOTALL),
-        NAME = Pattern.compile("<display-name[^>]*>(.*?)</display-name>", Pattern.DOTALL),
+        NAME = Pattern.compile("<display-name[^>]*>(.*?)</display-name>", Pattern.DOTALL), PIC = Pattern.compile("<icon[^>]*src=\"([^\"]*)\""),
         CDATA = Pattern.compile("<!\\[CDATA\\[(.*?)\\]\\]>", Pattern.DOTALL), ENT = Pattern.compile("&(amp|lt|gt|quot|apos|#(\\d+)|#x([0-9a-fA-F]+));");
 
     private static String grab(Pattern p, String s) { Matcher m = p.matcher(s); return m.find() ? m.group(1) : null; }
+    /* A programme's episode, put before its plot (#67), as in service.js: <episode-num system="onscreen"> ("S13E06"),
+       else xmltv_ns ("12.5." counts from zero), and its <sub-title> */
+    private static final Pattern SUB = Pattern.compile("<sub-title[^>]*>(.*?)</sub-title>", Pattern.DOTALL),
+        ONSCREEN = Pattern.compile("<episode-num[^>]*system=\"onscreen\"[^>]*>(.*?)</episode-num>", Pattern.DOTALL),
+        XMLTV_NS = Pattern.compile("<episode-num[^>]*system=\"xmltv_ns\"[^>]*>(.*?)</episode-num>", Pattern.DOTALL);
+    private static int firstNum(String s) { try { return Integer.parseInt(s.split("/")[0].trim()); } catch (Exception e) { return -1; } }
+    private static String epLine(String inner, String title) {
+        if (inner.indexOf("<episode-num") < 0 && inner.indexOf("<sub-title") < 0) return "";
+        String sub = decodeXml(grab(SUB, inner)).trim(), on = decodeXml(grab(ONSCREEN, inner)).trim(), num = "";
+        if (!on.isEmpty() && on.length() <= 24) num = on;
+        else {
+            String ns = grab(XMLTV_NS, inner);
+            if (ns != null) {
+                String[] p = ns.replaceAll("\\s", "").split("\\.", -1);
+                int s = p.length > 0 ? firstNum(p[0]) : -1, e = p.length > 1 ? firstNum(p[1]) : -1;
+                if (e >= 0) num = (s >= 0 ? String.format(java.util.Locale.ROOT, "S%02d", s + 1) : "") + String.format(java.util.Locale.ROOT, "E%02d", e + 1);
+                else if (s >= 0) num = String.format(java.util.Locale.ROOT, "S%02d", s + 1);
+            }
+        }
+        if (sub.equals(title)) sub = "";
+        return num.isEmpty() ? sub : sub.isEmpty() ? num : num + " · " + sub;
+    }
+    private static String withEp(String inner, String title, String desc) {
+        String ep = epLine(inner, title), d = ep.isEmpty() ? desc : desc.isEmpty() ? ep : ep + "\n" + desc;
+        return d.length() > 320 ? d.substring(0, 320) : d;
+    }
     /* The value of an attribute, given as its name with the opening quote (id="); null when it is not there */
     private static String grab(String key, String s) {
         int a = s.indexOf(key);
@@ -950,7 +1244,7 @@ final class Helper {
                 Prog p = new Prog();
                 p.st = st; p.sp = sp; p.title = decodeXml(grab(TITLE, inner));
                 if (room.light) p.desc = "";
-                else { String d = decodeXml(grab(DESC, inner)); p.desc = d.length() > 320 ? d.substring(0, 320) : d; }
+                else { p.desc = withEp(inner, p.title, decodeXml(grab(DESC, inner))); String pc = grab(PIC, inner); if (pc != null) p.pic = decodeXml(pc); }
                 List<Prog> l = mine.chans.get(ch);
                 if (l == null) { l = new ArrayList<>(); mine.chans.put(ch, l); }
                 l.add(p);
@@ -1002,7 +1296,9 @@ final class Helper {
         for (Prog p : list) {
             if (p.sp <= from || p.st >= to) continue;
             if (!first) sb.append(','); first = false;
-            sb.append('[').append(p.st).append(',').append(p.sp).append(',').append(JSONObject.quote(p.title)).append(',').append(JSONObject.quote(p.desc)).append(']');
+            sb.append('[').append(p.st).append(',').append(p.sp).append(',').append(JSONObject.quote(p.title)).append(',').append(JSONObject.quote(p.desc));
+            if (p.pic != null) sb.append(',').append(JSONObject.quote(p.pic));        // (2.0) the programme's picture, for the channel cards
+            sb.append(']');
         }
         sb.append(']');
     }
@@ -1053,7 +1349,7 @@ final class Helper {
             Prog p = new Prog();
             p.st = st; p.sp = sp; p.title = decodeXml(grab(TITLE, inner));
             if (room.light) p.desc = "";
-            else { String d = decodeXml(grab(DESC, inner)); p.desc = d.length() > 320 ? d.substring(0, 320) : d; }
+            else { p.desc = withEp(inner, p.title, decodeXml(grab(DESC, inner))); String pc = grab(PIC, inner); if (pc != null) p.pic = decodeXml(pc); }
             for (String n : who) { List<Prog> l = out.get(n); if (l == null) { l = new ArrayList<>(); out.put(n, l); } l.add(p); }
             if ((++count[0] & 2047) == 0) room(room, null);
         });

@@ -44,6 +44,7 @@
                 else call("onerror", a);
                 break;
             case "subtitle": call("onsubtitlechange", 0, a); break;
+            case "update": if (global.TV && TV.updater && TV.updater.onApk) TV.updater.onApk(a); break;       // (2.0) Updater.java
             case "info":
                 // every track of the video and whether this device can play it (for the log), and a word
                 // when none of its sounds can be played here (DTS, TrueHD… on many Android boxes)
@@ -51,7 +52,10 @@
                 if (a && a.noAudio && global.TV && TV.toast) TV.toast(TV.t("This device cannot play the sound of this video ({format}). Try another version if there is one.", { format: a.noAudio }), true);
                 break;
             // the sound goes on, the picture stays still (Player.java): js/live.js takes a lower quality
+            // (2.0) the picture asked by player.js snapshot (Player.java PixelCopy)
+            case "snap": if (global.TV && TV.player && TV.player.onSnap) TV.player.onSnap(a); break;
             case "videostall": if (global.TV && TV.player && TV.player.onVideoStall) TV.player.onVideoStall(a); break;
+            case "mverror": if (global.TV && TV.multiview && TV.multiview.tileError && a) TV.multiview.tileError(a.i, a.why); break;    // (2.0) Tiles.java
             case "seeked": var cb = seekCbs[a]; delete seekCbs[a]; if (cb) { clearTimeout(cb.t); if (cb.ok) cb.ok(); } break;
         }
     };

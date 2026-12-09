@@ -13,17 +13,38 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t;
 
     /* ---------- backdrop ---------- */
-    var bgFlip = false, bgUrl = "", bgTimer = null;
+    var bgFlip = false, bgUrl = "", bgTimer = null, bgDark = false;
+    /* (2.0) A phone: the backdrop's shade is baked into its picture (one layer to draw instead of four: the screen's
+       own backdrop, two pictures crossfading and the shade over them); a smaller picture, the shade hiding its detail */
+    var SHADE = "linear-gradient(90deg, rgba(6,7,11,0.92) 0%, rgba(6,7,11,0.70) 35%, rgba(6,7,11,0.15) 70%, rgba(6,7,11,0.05) 100%), " +
+                "linear-gradient(180deg, rgba(6,7,11,0.35) 0%, rgba(6,7,11,0) 22%, rgba(6,7,11,0) 50%, rgba(6,7,11,0.85) 78%, #06070b 100%)";
+    var SHADE_DARK = "linear-gradient(180deg, rgba(10,13,20,0.55) 0%, rgba(10,13,20,0.72) 50%, rgba(10,13,20,0.86) 100%)";
+    /* (iPhone 08/12) upright, the picture is a banner at the top (css/tv2.css .is-portrait .bg__img), at its own shape: the
+       status bar's words readable over it, its foot darker for the title written there. Before, a 780 picture covered
+       the whole tall screen: 2.3 times enlarged and its sides cut off. */
+    var SHADE_TALL = "linear-gradient(180deg, rgba(6,7,11,0.55) 0%, rgba(6,7,11,0) 24%, rgba(6,7,11,0) 48%, rgba(6,7,11,0.62) 82%, rgba(6,7,11,0.9) 100%)";
+    var SHADE_TALL_DARK = "linear-gradient(180deg, rgba(10,13,20,0.6) 0%, rgba(10,13,20,0.55) 40%, rgba(10,13,20,0.9) 100%)";
+    function bgPicture(url) {
+        if (!TV.PHONE) return TV.cssUrl(url);
+        return (TV.PORTRAIT && !TV.WIDE ? (bgDark ? SHADE_TALL_DARK : SHADE_TALL) : (bgDark ? SHADE_DARK : SHADE)) + ", " + TV.cssUrl(url);
+    }
+    // turned: the picture on screen takes the shade of its new shape
+    if (TV.turned) TV.turned(function () { var on = TV.$(bgFlip ? "bgImgB" : "bgImgA"); if (on && bgUrl && on.classList.contains("is-on")) on.style.backgroundImage = bgPicture(bgUrl); });
     TV.bg = function (url, mode) {
-        url = TV.sized(url, "w1280");
-        var b = TV.$("bg");
-        b.classList.toggle("is-dark", mode === "dark");
+        url = TV.sized(url, TV.PHONE ? "w780" : "w1280");
+        var b = TV.$("bg"), dark = mode === "dark";
+        b.classList.toggle("is-dark", dark);
+        if (TV.PHONE && dark !== bgDark) {
+            bgDark = dark;
+            var on = TV.$(bgFlip ? "bgImgB" : "bgImgA");         // the picture on screen: its shade follows
+            if (bgUrl && on.classList.contains("is-on")) on.style.backgroundImage = bgPicture(bgUrl);
+        }
         if (url === bgUrl) return;
         bgUrl = url;
         TV.uncalm(bgTimer);
         bgTimer = TV.calm(function () {
             var a = TV.$(bgFlip ? "bgImgA" : "bgImgB"), o = TV.$(bgFlip ? "bgImgB" : "bgImgA");
-            if (!url) { a.classList.remove("is-on"); o.classList.remove("is-on"); return; }
+            if (!url) { a.classList.remove("is-on"); o.classList.remove("is-on"); b.classList.remove("has-img"); return; }
             var im = new Image();
             im.onload = function () {
                 var swap = function () {
@@ -31,8 +52,9 @@
                     TV.calm(function () {
                         if (bgUrl !== url) return;
                         if (TV.mark) TV.mark("bg");
-                        a.style.backgroundImage = TV.cssUrl(url);
+                        a.style.backgroundImage = bgPicture(url);
                         a.classList.add("is-on"); o.classList.remove("is-on");
+                        b.classList.add("has-img");
                         bgFlip = !bgFlip;
                     }, 380);
                 };
@@ -62,6 +84,7 @@
         this.rows = {};
         this.marked = -1;
         this.viewH = opts.viewH || 900;
+        this.clip._tscroll = this.inner._tscroll = this.touchScroll();         // (2.0) js/touch.js
     }
     VList.prototype.set = function (items, index) {
         this.items = items || [];
@@ -129,6 +152,30 @@
         this.draw();
     };
     VList.prototype.rowOf = function (i) { return this.rows[i] || null; };
+    /* (2.0) A touch screen or a mouse wheel (js/touch.js): the list follows the finger, the rows coming into view are
+       made, and the focus stays on a row in sight (told once the list stops) */
+    VList.prototype.touchScroll = function () {
+        var self = this;
+        return { axis: "y", el: this.inner,
+            get: function () { return self.scroll; },
+            max: function () { return Math.max(0, self.top + self.items.length * self.rowH - self.viewH + self.rowH * 1.2); },
+            set: function (s) {
+                var n = self.items.length, h = self.rowH;
+                if (!n) return;
+                s = TV.clamp(s, 0, this.max());
+                var lo = s <= 0 ? 0 : Math.ceil((s + h * 1.2 - self.top) / h), hi = Math.floor((s + self.viewH - h * 2.2 - self.top) / h);
+                self.index = TV.clamp(self.index, Math.max(0, lo), Math.min(n - 1, Math.max(lo, hi)));
+                self.scroll = s;
+                self.draw();
+            },
+            // a glide the screen plays by itself (js/touch.js): the rows on its way made first
+            prepare: function (a, b) {
+                var lo = Math.min(a, b), hi = Math.max(a, b), h = self.rowH, n = self.items.length;
+                var f = Math.max(0, Math.floor((lo - self.top) / h) - 2), l = Math.min(n, Math.ceil((hi + self.viewH - self.top) / h) + 2);
+                for (var j = f; j < l; j++) if (!self.rows[j]) self.makeRow(j);
+            },
+            settle: function () { self.onFocus(self.index, self.current()); } };
+    };
     TV.VList = VList;
 
     /* ---------- HList: a long row of cards (Live TV channels), built as it scrolls ---------- */
@@ -140,7 +187,10 @@
         this.render = opts.render; this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.onWindow = opts.onWindow || null;
+        this.vert = !!opts.vert;          // (2.0, iPhone) down instead of across (Live TV on a phone held upright): step and viewW are heights
+        this.clip._tscroll = this.inner._tscroll = this.touchScroll();         // (2.0) js/touch.js
     }
+    HList.prototype.at = function (v) { return (this.vert ? "translateY(" : "translateX(") + (-v) + "px)"; };
     HList.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
@@ -156,7 +206,7 @@
         var first = Math.max(0, Math.floor(this.scroll / step)), last = Math.min(n, Math.ceil((this.scroll + this.viewW) / step) + 1);
         if (TV.mark) for (var m = first; m < last; m++) if (!this.cards[m]) { TV.mark("make"); break; }
         this.fill(first, last, false);
-        this.inner.style.transform = "translateX(" + (-this.scroll) + "px)";
+        this.inner.style.transform = this.at(this.scroll);
         this.mark();
         var self = this;
         TV.uncalm(this.spare);
@@ -180,7 +230,8 @@
         if (prune) for (var k in this.cards) { var i = +k; if (i < first || i >= last) { this.inner.removeChild(this.cards[k]); delete this.cards[k]; if (i === this.marked) this.marked = -1; } }
         for (var j = first; j < last; j++) if (!this.cards[j]) {
             var c = this.render(this.items[j], j);
-            c.style.left = (j * this.step) + "px";
+            c.style.left = this.vert ? "" : (j * this.step) + "px";
+            c.style.top = this.vert ? (j * this.step) + "px" : "";
             this.cards[j] = c; this.inner.appendChild(c);
             if (j === this.index && this.active) { c.classList.add("is-focused"); this.marked = j; }
         }
@@ -207,6 +258,32 @@
     };
     HList.prototype.setActive = function (on) { this.active = on; var c = this.cards[this.index]; if (c) c.classList.toggle("is-focused", on); this.marked = this.index; };
     HList.prototype.refresh = function () { for (var k in this.cards) this.inner.removeChild(this.cards[k]); this.cards = {}; this.marked = -1; this.draw(); };
+    /* (2.0) A touch screen (js/touch.js): the row follows the finger; once it stops, the card nearest the left edge takes
+       the focus and the row settles on it, as a press would have left it */
+    HList.prototype.touchScroll = function () {
+        var self = this;
+        return { get axis() { return self.vert ? "y" : "x"; }, el: this.inner,
+            get: function () { return self.scroll; },
+            max: function () { return Math.max(0, self.items.length * self.step - self.viewW + self.step * 0.4); },
+            set: function (x) {
+                var n = self.items.length, st = self.step;
+                if (!n) return;
+                x = TV.clamp(x, 0, this.max());
+                self.scroll = x;
+                self.fill(Math.max(0, Math.floor(x / st)), Math.min(n, Math.ceil((x + self.viewW) / st) + 1), false);
+                self.inner.style.transform = self.at(x);
+            },
+            prepare: function (a, b) {
+                var lo = Math.min(a, b), hi = Math.max(a, b), st = self.step, n = self.items.length;
+                self.fill(Math.max(0, Math.floor(lo / st)), Math.min(n, Math.ceil((hi + self.viewW) / st) + 1), false);
+            },
+            settle: function () {
+                var n = self.items.length;
+                if (!n) return;
+                var i = self.scroll <= 0 ? 0 : TV.clamp(Math.round(self.scroll / self.step) + 1, 0, n - 1);
+                if (i !== self.index) self.focus(i); else self.draw();
+            } };
+    };
     TV.HList = HList;
 
     /* ---------- Strip (a row of cards) ---------- */
@@ -219,9 +296,13 @@
         this.onSelect = opts.onSelect || function () {};
         this.onLong = opts.onLong || null;
         this.index = 0; this.scroll = 0; this.active = false;
-        this.gap = opts.gap || 36;
-        this.left = opts.left === undefined ? 96 : opts.left;
-        this.width = opts.width || 1920;
+        /* (2.0, iPhone 08/12) a phone held upright: the rows in its 760 (TV.PW), from the page's margin, closer together */
+        var tall = TV.PORTRAIT;
+        this.gap = tall ? Math.min(opts.gap || 36, 22) : (opts.gap || 36);
+        var pad = 30 + TV.safe.left;
+        // a phone: at the page's margin (sideways, past the notch), unless the row sits in a page that has one (left 0)
+        this.left = tall ? (opts.left === 0 ? 0 : pad) : opts.left === undefined ? 96 : opts.left;
+        this.width = tall ? Math.min(opts.width || 1920, TV.PW) : (opts.width || 1920);
         if (opts.title) this.root.appendChild(el("div", "row__title", esc(opts.title) + (opts.sub ? " <small>" + esc(opts.sub) + "</small>" : "")));
         this.clipEl = el("div", "row__clip");
         this.clipEl.style.setProperty("--row-h", (opts.height || 300) + "px");
@@ -231,6 +312,7 @@
         this.root.appendChild(this.clipEl);
         this.cards = [];
         this.build();
+        this.clipEl._tscroll = this.strip._tscroll = this.touchScroll();       // (2.0) js/touch.js
     }
     Strip.prototype.build = function () {
         this.strip.innerHTML = ""; this.cards = []; this._cw = 0;
@@ -291,6 +373,37 @@
         return true;
     };
     Strip.prototype.current = function () { return this.items[this.index]; };
+    /* (2.0) A touch screen or a mouse (js/touch.js): the row follows the finger, its next cards are made as they come,
+       and the focus stays on a card in sight (told once the row stops, when the row is the one in use) */
+    Strip.prototype.touchScroll = function () {
+        var self = this;
+        function right() { return self.width - self.left - 140; }
+        return { axis: "x", el: this.strip,
+            get: function () { return self.scroll; },
+            max: function () { return Math.max(0, self.items.length * self.step() - right()); },
+            set: function (x) {
+                var n = self.items.length, w = self.step();
+                if (!n) return;
+                x = TV.clamp(x, 0, this.max());
+                var need = Math.ceil((x + self.width) / w) + 2;
+                if (need >= self.cards.length) self.grow(need + 9);
+                var lo = Math.ceil(x / w), hi = Math.floor((x + right() - w) / w);
+                var i = TV.clamp(self.index, Math.max(0, lo), Math.min(self.cards.length - 1, Math.max(lo, hi)));
+                self.scroll = x;
+                if (i !== self.index) self.focus(i, true);           // in sight: focus() leaves the row where it is
+                self.strip.style.transform = "translateX(" + (-x) + "px)";
+                self.lazy();
+            },
+            prepare: function (a, b) {
+                var w = self.step(), lo = Math.min(a, b), hi = Math.max(a, b), need = Math.ceil((hi + self.width) / w) + 2;
+                if (need >= self.cards.length) self.grow(need + 9);
+                for (var i = Math.max(0, Math.floor(lo / w) - 1); i < Math.min(self.cards.length, need); i++) {
+                    var c = self.cards[i];
+                    if (c._art && !c._loaded) { c._loaded = true; c._art(); }
+                }
+            },
+            settle: function () { if (self.active) self.onFocus(self.index, self.items[self.index], self.cards[self.index]); } };
+    };
     TV.Strip = Strip;
 
     /* ---------- Grid (covers, 7 columns) ---------- */
@@ -305,6 +418,7 @@
         this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.viewH = opts.viewH || 840;
+        this.clip._tscroll = this.inner._tscroll = this.touchScroll();         // (2.0) js/touch.js
     }
     Grid.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
@@ -417,6 +531,29 @@
         if (i === this.index) this.marked = i;
     };
     Grid.prototype.cardAt = function (i) { return this.cards[i]; };
+    /* (2.0) A touch screen or a mouse wheel (js/touch.js): the covers follow the finger, the rows coming into view are
+       made, and the focus stays on a cover in sight (same column), told once the grid stops */
+    Grid.prototype.touchScroll = function () {
+        var self = this;
+        return { axis: "y", el: this.inner,
+            get: function () { return self.scroll; },
+            max: function () { return Math.max(0, Math.ceil(self.items.length / self.cols) * self.ch - self.viewH + self.ch * 0.1); },
+            set: function (s) {
+                var n = self.items.length, ch = self.ch, cols = self.cols;
+                if (!n) return;
+                s = TV.clamp(s, 0, this.max());
+                var lo = Math.ceil(s / ch), hi = Math.floor((s + self.viewH - ch * 1.1) / ch);
+                var row = TV.clamp(Math.floor(self.index / cols), lo, Math.max(lo, hi));
+                self.index = Math.min(n - 1, row * cols + self.index % cols);
+                self.scroll = s;
+                self.draw();
+            },
+            prepare: function (a, b) {
+                var lo = Math.min(a, b), hi = Math.max(a, b), ch = self.ch;
+                self.fill(Math.floor(lo / ch) - 1, Math.ceil((hi + self.viewH) / ch) + 1, false);
+            },
+            settle: function () { if (self.active) self.onFocus(self.index, self.items[self.index], self.cards[self.index]); } };
+    };
     TV.Grid = Grid;
 
     /* ---------- cards ---------- */
@@ -458,9 +595,15 @@
             c.appendChild(el("div", "card__cap", esc(item.title || item.name)));
             var sub = el("div", "card__sub", item.year ? String(item.year) : "");
             c.appendChild(sub);
-            var r = TV.data.resumeOf(item.id);
-            if (item.kind === "movie" && TV.data.watched(item)) art.appendChild(el("div", "card__seen", TV.icon("check", 22)));
+            var r = TV.data.resumeOf(item.id), epAt = r && r.series && /^\S{1,2}\d+\s*\S{1,2}\d+/.exec(r.epLabel || "");
+            /* (2.0) "Watched", plain to see at the bottom of the cover: a movie seen, a series seen to its last
+               episode; a series under way shows the episode it is at */
+            if (item.kind === "movie" ? TV.data.watched(item) : (item.kind === "series" && r && r.series && r.done && !r.upNext))
+                art.appendChild(el("div", "card__seen", TV.icon("check", 20) + "<span>" + esc(T("Watched")) + "</span>"));
+            else if (item.kind === "series" && epAt) art.appendChild(el("div", "card__seen card__seen--ep", TV.icon(r.upNext ? "play" : "eye", 18) + "<span>" + esc(epAt[0].replace(/\s+/, " ")) + "</span>"));
             else if (r && r.dur && item.kind === "movie") { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(100 * r.pos / r.dur) + "%'></i>"; art.appendChild(b); }
+            var tags = TV.card.tags(item);
+            if (tags) art.insertBefore(tags, rate);      // before the IMDb mark, which steps down for "New Episode" (css/tv2.css)
             c._art = function () {
                 // The provider's cover first; if it is missing or broken, TMDB's
                 var found = null, failed = !item.poster, swapped = false;
@@ -471,7 +614,7 @@
                     found = m; fromTmdb();
                     if (m.imdb || (!item.year && m.year)) TV.later(function () {
                         if (m.imdb) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
-                        if (!item.year && m.year) sub.textContent = m.year;
+                        if (!item.year && m.year && sub.className.indexOf("is-cal") < 0) sub.textContent = m.year;
                     });
                 });
             };
@@ -494,14 +637,72 @@
                     if (found && found.backdrop) { swapped = true; artLoader(art, found.backdrop, "w780")(); }
                     else if (found !== null || !(TV.meta.enabled() && (item.kind === "movie" || item.kind === "series"))) { if (item.poster) { swapped = true; artLoader(art, item.poster)(); } }
                 }
-                if (url) artLoader(art, url, "w780", function () { failed = true; next(); })();
-                if (TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) TV.meta.lookup(item).then(function (m) { found = m || false; next(); });
-                else next();
+                function plain() {
+                    if (url) artLoader(art, url, "w780", function () { failed = true; next(); })();
+                    if (TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) TV.meta.lookup(item).then(function (m) { found = m || false; next(); });
+                    else next();
+                }
+                /* (2.0) a series under way: the picture of its episode (TMDB), as Netflix and the Apple TV app show it;
+                   the series' own picture if TMDB has none, or after 1.5 s (then the episode's takes its place) */
+                var ep = opts.episode;
+                if (!ep || item.kind !== "series" || !TV.meta.enabled()) { plain(); return; }
+                var fell = false, wait = setTimeout(function () { fell = true; plain(); }, 1500);
+                function fall() { clearTimeout(wait); if (!fell) { fell = true; plain(); } }
+                TV.meta.lookup(item).then(function (m) {
+                    if (!m || !m.tmdbId) throw new Error("no page");
+                    return TV.meta.season(m.tmdbId, ep.s);
+                }).then(function (s) {
+                    var e = s && s.eps && s.eps[ep.e];
+                    if (!e || !e.still) throw new Error("no picture");
+                    clearTimeout(wait);
+                    artLoader(art, e.still, "w500", fall)();
+                }).catch(fall);
             };
             c._item = item;
             return c;
         },
-        channel: function (ch) {
+        /* (2.0) Settings > Display > Appearance > Movie and Series Cards (js/look.js): a wide picture of the movie with its
+           title instead of the poster, in the rows of Home and the grids of Movies and Series. Light Mode keeps the posters
+           (a wide picture weighs about twice a poster). */
+        land: function () { return TV.pref("cardShape") === "landscape" && !TV.SMALL; },
+        landscape: function (item) {
+            var r = TV.data.resumeOf(item.id), seen = item.kind === "movie" ? TV.data.watched(item) : !!(item.kind === "series" && r && r.series && r.done && !r.upNext);
+            var c = TV.card.wide(item, { sub: item.year ? String(item.year) : "", progress: !seen && item.kind === "movie" && r && r.dur ? r.pos / r.dur : 0 });
+            c.classList.add("card--land");
+            var art = c.querySelector(".card__art"), rate = el("div", "card__rate"), wide = c._art;
+            var tags = TV.card.tags(item, seen ? el("div", "card__seen", TV.icon("check", 20) + "<span>" + esc(T("Watched")) + "</span>") : null);
+            if (tags) art.appendChild(tags);
+            art.appendChild(rate);
+            c._art = function () {
+                wide();
+                if (TV.meta.enabled()) TV.meta.want(item, function (m) { if (m && m.imdb) TV.later(function () { rate.innerHTML = TV.meta.imdbBadge(m.imdb); }); });
+            };
+            return c;
+        },
+        /* (2.0, n°79) top left of a cover: a new episode out these last days (js/home.js, TMDB's dates), 4K, your
+           language (js/data.js badges); on a landscape card, after its Watched */
+        tags: function (item, seenEl) {
+            var b = TV.data.badges(item), bits = [], air = item.kind === "series" && TV.airing ? TV.airing(item.id) : null;
+            if (air && air.isNew) { var r = TV.data.resumeOf(item.id); if (!(r && r.at > air.when)) bits.push("<span class='card__tag card__tag--new'>" + esc(T("New Episode")) + "</span>"); }
+            if (b.uhd) bits.push("<span class='card__tag'>4K</span>");
+            if (b.lang) bits.push("<span class='card__tag'>" + esc(b.lang) + "</span>");
+            if (!bits.length && !seenEl) return null;
+            var d = el("div", "card__tags" + (bits.length && bits[0].indexOf("card__tag--new") > 0 ? " has-new" : ""), bits.join(""));
+            if (seenEl) d.insertBefore(seenEl, d.firstChild);
+            return d;
+        },
+        // a movie or a series in a row or a grid: its poster, or its wide picture (above)
+        title: function (item) { return TV.card.land() && (item.kind === "movie" || item.kind === "series") ? TV.card.landscape(item) : TV.card.poster(item); },
+        // a Continue Watching line ({ item, resume } of TV.data.continueWatching): where you are, the episode's picture
+        resume: function (x) {
+            // a movie's label is only its year: the time left says more
+            var r = x.resume, left = r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : "", label = x.item.kind === "movie" && left ? "" : r.epLabel;
+            var sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (label || left);
+            // the episode's numbers, season first in every language ("S6 É1 · …", "T1 E8", "S2 O3")
+            var se = x.item.kind === "series" && /^\D*(\d+)\D+(\d+)/.exec(String(r.epLabel || "").split(" · ")[0]);
+            return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0), episode: se ? { s: +se[1], e: +se[2] } : null });
+        },
+        channel: function (ch, opts) {
             var c = el("div", "card card--channel"), art = el("div", "card__art");
             // a long name without a logo ("EVENT 01 : ALBANIE VS FINLANDE 20:45") in smaller letters, under the LIVE badge
             var txt = " card__logo--txt" + (String(ch.name).length > 16 ? " is-long" : "");
@@ -514,9 +715,40 @@
             c.appendChild(art);
             c.appendChild(el("div", "card__cap", esc(ch.name)));
             c._art = function () {
+                c._shown = true;
+                loadShot();
                 if (ch.logo) { var im = new Image(); im.onload = function () { logo.style.backgroundImage = TV.cssUrl(ch.logo); }; im.onerror = function () { logo.className = "card__logo" + txt; logo.textContent = ch.name; }; im.src = ch.logo; }
             };
+            // (2.0) the last picture seen on this channel (Recently Watched Channels, Android): read again each time Home comes
+            // back; else a picture of what is on now (the guide's, or TMDB's for a movie or a series), on every TV
+            function loadShot() {
+                if (!(opts && opts.shot && TV.shots)) { loadProg(); return; }
+                TV.shots.get(ch.id).then(function (img) {
+                    if (!img) { loadProg(); return; }
+                    if (img === art._shot) return;
+                    art._shot = img;
+                    TV.later(function () { art.style.backgroundImage = "url(\"" + img + "\")"; art.classList.add("has-shot"); });
+                });
+            }
+            function loadProg() {
+                if (art._shot || !TV.epg.artOf) return;
+                var n = TV.epg.now(ch), p = n && n.cur, key = p ? p[0] + "|" + p[2] : "";
+                if (key === art._prog) return;
+                art._prog = key;
+                TV.epg.artOf(ch, p).then(function (url) {
+                    if (art._shot || art._prog !== key) return;
+                    if (!url) { if (art._progUrl) { art._progUrl = ""; TV.later(function () { art.style.backgroundImage = ""; art.classList.remove("has-shot"); }); } return; }
+                    var im = new Image();
+                    im.onload = function () {
+                        if (art._shot || art._prog !== key) return;
+                        art._progUrl = url;
+                        TV.later(function () { art.style.backgroundImage = TV.cssUrl(url); art.classList.add("has-shot"); });
+                    };
+                    im.src = url;
+                });
+            }
             c._update = function () {
+                if (c._shown) loadShot();
                 var n = TV.epg.now(ch);
                 now.textContent = n && n.cur ? n.cur[2] : "";
                 bar.style.display = n && n.cur ? "" : "none";
@@ -527,8 +759,29 @@
             return c;
         }
     };
-    var logoOk = {}, logoBad = {}, logoWait = {};
+    var logoOk = {}, logoBad = {}, logoWait = {}, logoSaid = 0;
+    /* The first logos the screen could not show, in the log (#66: a TV that showed no logo at all) */
+    function badLogo(u) {
+        logoBad[u] = 1;
+        if (logoSaid++ < 3) TV.log("logo not shown: " + String(u).replace(/^(https?:\/\/)([^\/@]*@)?/i, "$1").replace(/[?#].*$/, "").slice(0, 90));
+    }
     /* A logo fetched and decoded before its card appears: the move itself then costs nothing */
+    /* (2.0) A line of facts with dots that wraps on a phone (js/home.js's banner, js/detail.js): where it breaks, the
+       dot becomes the break (it ended the first line or began the next one) */
+    TV.trimDots = function (box) {
+        if (!box || !TV.PHONE) return;
+        requestAnimationFrame(function () {
+            var kids = [].slice.call(box.children);
+            kids.forEach(function (k) { if (k.classList.contains("dot")) k.classList.remove("is-br"); else k.style.marginLeft = ""; });
+            if (TV.PORTRAIT) kids.forEach(function (k, i) {
+                var a = kids[i - 1], b = kids[i + 1];
+                if (!k.classList.contains("dot") || !a || !b || b.offsetTop <= a.offsetTop + 4) return;
+                k.classList.add("is-br");
+                b.style.marginLeft = "0";
+            });
+        });
+    };
+    if (TV.turned) TV.turned(function () { [].forEach.call(document.querySelectorAll(".hero__meta, .detail__meta"), function (b) { TV.trimDots(b); }); });
     TV.prefetchLogo = function (u) {
         if (!u || logoOk[u] || logoBad[u] || logoWait[u]) return;
         logoWait[u] = 1;
@@ -537,7 +790,7 @@
             if (im.decode) im.decode().then(function () { logoOk[u] = 1; delete logoWait[u]; }, function () { logoOk[u] = 1; delete logoWait[u]; });
             else { logoOk[u] = 1; delete logoWait[u]; }
         };
-        im.onerror = function () { logoBad[u] = 1; delete logoWait[u]; };
+        im.onerror = function () { badLogo(u); delete logoWait[u]; };
         im.src = u;
     };
     TV.logoBox = function (node, ch) {
@@ -548,7 +801,7 @@
         if (logoOk[u]) { node.style.backgroundImage = TV.cssUrl(u); return; }
         var im = new Image();
         im.onload = function () { logoOk[u] = 1; node.style.backgroundImage = TV.cssUrl(u); };
-        im.onerror = function () { logoBad[u] = 1; node.textContent = ch.name; };
+        im.onerror = function () { badLogo(u); node.textContent = ch.name; };
         im.src = u;
     };
 
@@ -567,7 +820,20 @@
             var seen = D.watched(it);
             items.push({ label: seen ? T("Mark as Unwatched") : T("Mark as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, null, !seen); done(); } });
         }
-        if (opts.continueRow) items.push({ label: T("Remove from Continue Watching"), icon: "trash", run: function () { D.forget(it); TV.toast(T("Removed from Continue Watching")); done(); } });
+        if (TV.collections && (it.kind === "movie" || it.kind === "series")) items.push({ label: T("Add to a Collection"), icon: "grid", run: function () { TV.collections.addMenu(it, done); } });    // (2.0, n°5)
+        if (opts.continueRow) {
+            // (2.0, n°69) where you are: from the beginning again; a series' episode marked watched, the row then offers the next one
+            var cr = opts.resume || D.resumeOf(it.id);
+            if (cr && !cr.upNext && cr.pos > 0) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
+                if (it.kind === "movie") TV.detail.play(it, 0);
+                else if (cr.ep) TV.detail.open(it, { playEp: { id: cr.ep, pos: -1 } });
+            } });
+            if (it.kind === "series" && cr && cr.ep) items.push({ label: T("Mark This Episode as Watched"), icon: "eyeCheck", run: function () {
+                D.finishEpisode(it).then(function (ok) { if (!ok) TV.toast(T("This episode is no longer in your playlist.")); else done(); });
+            } });
+            items.push({ label: T("Remove from Continue Watching"), icon: "trash", run: function () { D.forget(it); TV.toast(T("Removed from Continue Watching")); done(); } });
+        }
+        items = items.concat(TV.kidsItems(it, done));
         items.push({ label: T("Hide This Title"), icon: "eyeOff", run: function () {
             TV.alert({ title: T("Hide “{name}”?", { name: name }), message: T("It will no longer appear anywhere in APL TV. You can bring it back in Settings, Hidden Titles."), buttons: [
                 { label: T("Cancel") },
@@ -592,16 +858,19 @@
         } };
     };
     /* OK held on a category of the playlist (Live TV, Movies, Series): hide it, or everything from its country */
-    TV.categoryMenu = function (c, after) {
+    TV.categoryMenu = function (c, after, first) {
         if (!c || !c.kind) return;
         var D = TV.data, name = (c.tag ? c.tag + " · " : "") + c.name;
         function done() { if (after) after(); }
-        var items = [{ label: T("Hide This Category"), icon: "eyeOff", run: function () {
+        var items = [];
+        // a first choice of the screen that asks (Live TV: pin it to the front)
+        if (first) items.push({ label: first.label, icon: first.icon, run: function () { first.run(done); } });
+        items.push({ label: T("Hide This Category"), icon: "eyeOff", run: function () {
             TV.alert({ title: T("Hide “{name}”?", { name: name }), message: T("Its channels, movies and series will no longer appear anywhere in APL TV. You can bring it back in Settings, Countries and Categories."), buttons: [
                 { label: T("Cancel") },
                 { label: T("Hide"), run: function () { D.setCatOff(c, true); TV.toast(T("“{name}” is hidden", { name: name })); done(); } }
             ] });
-        } }];
+        } });
         if (c.grp) {
             var g = D.offGroups().filter(function (x) { return x.id === c.grp; })[0], country = D.groupLabel ? D.groupLabel(c.grp) : TV.smart.groupName(c.grp);
             items.push({ label: T("Hide Everything from {name}", { name: country }), icon: "eyeOff", run: function () {
@@ -625,7 +894,7 @@
         var tiles = [];
         items.forEach(function (it) {
             if (it.header) { list.appendChild(el("div", "menu__head", esc(it.header))); return; }
-            var r = el("div", "menu__item" + (it.danger ? " is-danger" : ""), "<span class='menu__label'>" + esc(it.label) + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            var r = el("div", "menu__item" + (it.danger ? " is-danger" : ""), "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
             list.appendChild(r);
             tiles.push(r);
         });
@@ -669,6 +938,301 @@
         root.classList.add("is-open");
         TV.pushNav(nav);
         nav.setTiles(tiles, o.focus || 0);
+        return close;
+    };
+
+    /* ---------- (2.0) Supporter: what it adds, its price, where to take it ----------
+       APL TV stays free; Supporter adds profiles 4 to 6, kids profiles and the map of episode ratings. It is taken
+       on the site (its QR code on a TV), with the APL TV account of the screen: js/account.js then turns it on here by
+       itself (or at once with Check Again). what: the feature that was asked for; after: called when it closes. */
+    var SUPPORT_URL = "https://aplsuite.com/supporter";
+    function usd(n) { try { return new Intl.NumberFormat(TV.locale, { style: "currency", currency: "USD" }).format(n); } catch (e) { return "$" + n; } }
+    function openSite(link) {
+        try {
+            if (TV.DESKTOP) { global.open(link, "_blank"); return true; }                  // desktop/main.js: the computer's browser
+            if (TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.openPage === "function") return !!global.APLAndroid.openPage(link);
+        } catch (e) {}
+        return false;
+    }
+    TV.openSite = openSite;
+    TV.becomeSupporter = function (what, after) {
+        var A = TV.account, inn = !!(A && A.signedIn()), here = TV.DESKTOP || TV.TOUCH;
+        var msg = (what ? T("{what} comes with Supporter.", { what: what }) + "\n\n" : "") +
+            T("APL TV stays free for everyone. Supporter adds profiles 4 to 6, kids profiles and the map of episode ratings, and keeps APL TV going.") + "\n\n" +
+            T("Supporter: {month} a month or {year} a year. Lifetime: {life}, once. Plus your country's VAT.", { month: usd(2.49), year: usd(14.99), life: usd(29.99) }) + "\n\n" +
+            (inn ? T("On the site, sign in with this screen's account ({email}): Supporter then turns on here by itself.", { email: A.email() })
+                 : T("Supporter goes with an APL TV account: sign in on this screen too, with the same account as on the site."));
+        var node = el("div", "sup");
+        if (!here) node.appendChild(TV.qr.canvas(SUPPORT_URL, 240));
+        node.appendChild(el("div", "sup__url", esc(SUPPORT_URL.replace(/^https:\/\//, ""))));
+        function back() { if (after) after(); }
+        var buttons = [];
+        if (inn) buttons.push({ label: T("Check Again"), run: function () {
+            TV.toast(T("Checking…"));
+            A.refreshPlan(true).then(function (p) {
+                TV.toast(p.plan === "free" ? T("This account is not a Supporter yet.") : T("Thank you! Supporter is on."));
+                back();
+            }, function (e) { TV.toast(A.why(e), true); back(); });
+        } });
+        else buttons.push({ label: T("Sign In"), run: function () { if (TV.setup && TV.setup.account) TV.setup.account(); else back(); } });
+        if (here) buttons.push({ label: T("Open the Site"), run: function () { if (!openSite(SUPPORT_URL)) TV.toast(SUPPORT_URL.replace(/^https:\/\//, "")); back(); } });
+        buttons.push({ label: T("Later"), run: back });
+        TV.alert({ title: T("Become a Supporter"), message: msg, node: node, buttons: buttons, onCancel: back });
+    };
+    // a kids profile's ages, each one asking for Supporter when it isn't on (Off always works)
+    TV.kidChoices = function (cur, set, back) {
+        var KID = [[0, T("Off")], [7, T("Up to 7 years")], [12, T("Up to 12 years")], [15, T("Up to 15 years")]], sup = TV.supporter && TV.supporter();
+        return KID.map(function (k) {
+            var locked = k[0] && !sup && k[0] !== cur;
+            return { label: k[1], check: (cur || 0) === k[0], icon: locked ? "lock" : undefined,
+                run: function () { if (locked) TV.becomeSupporter(T("A kids profile"), back); else set(k[0]); } };
+        });
+    };
+
+    /* ---------- (2.0) Who's Watching: the profiles in a row, as on Apple TV; a profile with a code asks it ----------
+       o.onPick(profile); o.canCancel: Back closes it */
+    TV.profileBadge = function (p, size) {
+        var name = p.name || T("Me"), n = String(name).trim().charAt(0).toUpperCase() || "?";
+        return "<span class='pbadge' style='width:" + size + "px;height:" + size + "px;font-size:" + Math.round(size * 0.44) + "px;background:" + esc(p.color || "#0a84ff") + "'>" + esc(n) + "</span>";
+    };
+    /* (2.0, #82) A title's menu, for a grown-up when a kids profile exists: chosen for the kids profiles, or hidden from them */
+    TV.kidsItems = function (it, after) {
+        if (!it || !it.kind || TV.profiles.isKid() || !TV.profiles.list().some(function (p) { return p.kid; })) return [];
+        var v = TV.data.kidsPick(it), name = it.title || it.name || "";
+        function set(n, msg) { TV.data.setKidsPick(it, n); TV.toast(msg); if (after) after(); }
+        return [
+            { label: v === 1 ? T("No Longer Chosen for Kids") : T("Choose for Kids Profiles"), icon: "check",
+              run: function () { set(v === 1 ? 0 : 1, v === 1 ? T("“{name}” is no longer chosen for kids", { name: name }) : T("“{name}” is chosen for kids profiles", { name: name })); } },
+            { label: v === -1 ? T("Show to Kids Profiles") : T("Hide from Kids Profiles"), icon: "eyeOff",
+              run: function () { set(v === -1 ? 0 : -1, v === -1 ? T("“{name}” is shown to kids profiles again", { name: name }) : T("“{name}” is hidden from kids profiles", { name: name })); } }
+        ];
+    };
+
+    /* As on Netflix: + Add a Profile after the profiles, and Manage Profiles under them (each one's name, color, kids
+       setting, or deleted). A kids profile in use sees neither; a code on the Settings is asked first. */
+    TV.whoIsWatching = function (o) {
+        var root = TV.$("alert"), editing = !!o._edit, list = editing ? TV.profiles.list() : TV.profiles.visible(), at = 0, curId = TV.profiles.current().id;
+        var grownUp = !TV.profiles.isKid(), canAdd = grownUp && TV.profiles.list().length < 6;
+        root.innerHTML = "";
+        var box = el("div", "who" + (editing ? " who--edit" : ""));
+        box.appendChild(el("div", "who__title", esc(editing ? T("Manage Profiles") : T("Who's Watching?"))));
+        var row = el("div", "who__row"), btns = [];
+        list.forEach(function (p, i) {
+            var b = el("div", "who__p" + (p.id === curId ? " is-current" : ""), TV.profileBadge(p, 170) + "<div class='who__name'>" + esc(p.name || T("Me")) + "</div>" +
+                (p.kid ? "<div class='who__kid'>" + esc(T("Kids")) + "</div>" : "") + (p.pin && !editing ? "<div class='who__lock'>" + TV.icon("lock", 22) + "</div>" : "") +
+                (editing && TV.profiles.hidden(p.id) ? "<div class='who__kid who__sup'>" + TV.icon("lock", 18) + " " + esc(T("Supporter")) + "</div>" : "") +
+                (editing ? "<div class='who__pen'>" + TV.icon("pencil", 54) + "</div>" : ""));
+            row.appendChild(b); btns.push(b);
+            if (p.id === (o._focus || curId)) at = i;
+        });
+        if (canAdd && !editing) {
+            var add = el("div", "who__p who__add", "<span class='who__plus'>" + TV.icon("plus", 76) + "</span><div class='who__name'>" + esc(T("Add a Profile")) + "</div>");
+            row.appendChild(add); btns.push(add);
+            if (o._focus === "add") at = btns.length - 1;
+        }
+        box.appendChild(row);
+        var manage = grownUp ? el("div", "who__manage", esc(editing ? T("Done") : T("Manage Profiles"))) : null;
+        if (manage) { box.appendChild(manage); btns.push(manage); if (o._focus === "manage") at = btns.length - 1; }
+        root.appendChild(box);
+        var nRow = btns.length - (manage ? 1 : 0);
+        // is-focused too: a finger or the mouse finds the profiles (js/touch.js)
+        function paint() { btns.forEach(function (b, i) { b.classList.toggle("is-on", i === at); b.classList.toggle("is-focused", i === at); }); }
+        function close() { root.classList.remove("is-open"); TV.popNav(scr); }
+        function again(focus, edit) { TV.whoIsWatching(Object.assign({}, o, { _edit: edit === undefined ? editing : edit, _focus: focus })); }
+        // a code on the Settings: asked before profiles are added or changed (then open 10 minutes, as the Settings)
+        function grown(fn, back) {
+            var pin = TV.pref("settingsPin");
+            if (!pin || TV.settingsOpenUntil > Date.now()) { fn(); return; }
+            close();
+            TV.askPin({ title: T("Settings Are Locked"), message: T("Type the code to open them."), check: function (c) { return TV.pinHash(c) === pin; },
+                onDone: function () { TV.settingsOpenUntil = Date.now() + 10 * 60000; fn(); }, onCancel: function () { again(back); } });
+        }
+        function addProfile() {
+            close();
+            // (2.0) a fourth profile and more: Supporter
+            if (!TV.profiles.canAdd()) { TV.becomeSupporter(T("A fourth profile"), function () { again("add"); }); return; }
+            TV.prompt({ title: T("Add a Profile"), placeholder: T("Name"), onCancel: function () { again("add"); }, onDone: function (v) {
+                v = String(v).trim().slice(0, 30);
+                // back from Become a Supporter (an age with a lock): the ages again, the name typed is kept
+                (function ages() {
+                    TV.menu(T("Kids Profile"), TV.kidChoices(0, function (age) {
+                        var np = TV.profiles.add({ name: v, kid: age || null });
+                        TV.toast(T("Profile “{name}” added", { name: v }));
+                        if (TV.paintProfile) TV.paintProfile();
+                        again(np.id, false);
+                    }, ages), { onCancel: function () { again("add"); } });
+                })();
+            } });
+        }
+        function editProfile(p) {
+            close();
+            function upd(f) { TV.profiles.update(p.id, f); if (TV.paintProfile) TV.paintProfile(); again(p.id, true); }
+            var items = [
+                { label: T("Rename"), icon: "pencil", run: function () {
+                    TV.prompt({ title: T("Rename"), value: p.name || "", placeholder: T("Name"), onCancel: function () { again(p.id, true); },
+                        onDone: function (v) { upd({ name: String(v).trim().slice(0, 30) }); } });
+                } },
+                { label: T("Color"), run: function () {
+                    TV.menu(T("Color"), TV.profiles.COLORS.map(function (c, i) { return { label: [T("Blue"), T("Pink"), T("Green"), T("Orange"), T("Purple"), T("Light Blue")][i], check: p.color === c, run: function () { upd({ color: c }); } }; }),
+                        { onCancel: function () { again(p.id, true); } });
+                } },
+                { label: T("Kids Profile"), run: function () {
+                    TV.menu(T("Kids Profile"), TV.kidChoices(p.kid || 0, function (age) { upd({ kid: age || null }); }, function () { again(p.id, true); }),
+                        { onCancel: function () { again(p.id, true); } });
+                } }
+            ];
+            if (p.id !== "main" && p.id !== curId) items.push({ label: T("Delete This Profile"), icon: "trash", danger: true, run: function () {
+                TV.alert({ title: T("Delete “{name}”?", { name: p.name || T("Me") }), message: T("Its Continue Watching, My List, likes, favorites and reminders go with it."),
+                    buttons: [{ label: T("Cancel"), run: function () { again(p.id, true); } },
+                              { label: T("Delete"), danger: true, run: function () { TV.profiles.remove(p.id); if (TV.paintProfile) TV.paintProfile(); again(curId, true); } }],
+                    onCancel: function () { again(p.id, true); } });
+            } });
+            TV.menu(p.name || T("Me"), items, { onCancel: function () { again(p.id, true); } });
+        }
+        var scr = {
+            // (2.0) at the start, Back does nothing here: no Back button at the top left (js/touch.js)
+            noBack: function () { return !editing && !o.canCancel; },
+            key: function (code) {
+                var K = TV.KEY;
+                if (code === K.LEFT || code === K.RIGHT) {
+                    if (at >= nRow) { TV.sound.edge(); return; }
+                    var n = at + (code === K.LEFT ? -1 : 1); if (n < 0 || n >= nRow) { TV.sound.edge(); return; } at = n; TV.sound.tick(); paint(); return;
+                }
+                if (code === K.DOWN && manage && at < nRow) { at = btns.length - 1; TV.sound.tick(); paint(); return; }
+                if (code === K.UP && at >= nRow) { at = 0; list.forEach(function (p, i) { if (p.id === curId) at = i; }); TV.sound.tick(); paint(); return; }
+                if (TV.isBack(code)) {
+                    if (editing) { close(); again(curId, false); return; }
+                    if (o.canCancel) { close(); if (o.onCancel) o.onCancel(); }
+                }
+            },
+            ok: function () {
+                if (manage && at === btns.length - 1) { if (editing) { close(); again("manage", false); } else grown(function () { close(); again("manage", true); }, "manage"); return; }
+                if (at >= list.length) { grown(addProfile, "add"); return; }
+                var p = list[at];
+                if (editing) { editProfile(p); return; }
+                // a code on the profile, or, leaving a kids profile for a grown-up one, the code of the Settings
+                var need = p.pin || (TV.profiles.isKid() && !p.kid && p.id !== curId ? TV.pref("settingsPin") : "");
+                if (!need) { close(); o.onPick(p); return; }
+                close();
+                TV.askPin({ title: p.name || T("Me"), message: T("Type this profile's code."), check: function (c) { return TV.pinHash(c) === need; },
+                    onDone: function () { o.onPick(p); }, onCancel: function () { TV.whoIsWatching(o); } });
+            }
+        };
+        root.classList.add("is-open");
+        TV.pushNav(scr);
+        paint();
+    };
+
+    /* ---------- (2.0) rate a title like Netflix: three thumbs in a row, the words of the one in focus above it ----------
+       OK picks; the same one again takes the rating off. o.onPick(-1 | 1 | 2 | 0) */
+    TV.rate = function (o) {
+        var root = TV.$("alert");
+        root.innerHTML = "";
+        var CH = [[-1, "thumbDown", T("I Don't Like It")], [1, "thumbUp", T("I Like It")], [2, "thumbsUp", T("I Love It")]];
+        var box = el("div", "rate");
+        if (o.title) box.appendChild(el("div", "rate__title", esc(o.title)));
+        var row = el("div", "rate__row"), btns = [], at = 1;
+        CH.forEach(function (c, i) {
+            var b = el("div", "rate__b" + (c[0] === o.value ? " is-chosen" : ""), "<div class='rate__tip'>" + esc(c[2]) + "</div><div class='rate__c'>" + TV.icon(c[1], 58) + "</div>");
+            row.appendChild(b); btns.push(b);
+            if (c[0] === o.value) at = i;
+        });
+        box.appendChild(row);
+        if (o.value) box.appendChild(el("div", "rate__hint", esc(T("OK on your rating again takes it off."))));
+        root.appendChild(box);
+        function paint() { scr.index = at; btns.forEach(function (b, i) { b.classList.toggle("is-on", i === at); }); }
+        var scr = {
+            key: function (code) {
+                var K = TV.KEY;
+                if (code === K.LEFT || code === K.RIGHT) {
+                    var n = at + (code === K.LEFT ? -1 : 1);
+                    if (n < 0 || n >= CH.length) { TV.sound.edge(); return; }
+                    at = n; TV.sound.tick(); paint(); return;
+                }
+                if (TV.isBack(code)) close();
+            },
+            ok: function () { var v = CH[at][0]; close(); if (o.onPick) o.onPick(v === o.value ? 0 : v); },
+            // a click or a finger on a thumb picks it (js/touch.js)
+            tiles: btns, index: at, focus: function (i) { at = i; paint(); }
+        };
+        function close() { root.classList.remove("is-open"); TV.popNav(scr); }
+        root.classList.add("is-open");
+        TV.pushNav(scr);
+        paint();
+    };
+
+    /* ---------- (2.0) a four-digit code: the remote's digits, or ▲ ▼ to change a digit and ◀ ▶ to move ----------
+       o.check(code) -> false: wrong, typed again; then o.onDone(code). Back: o.onCancel. */
+    TV.askPin = function (o) {
+        var root = TV.$("alert");
+        root.innerHTML = "";
+        var box = el("div", "alert__box");
+        box.appendChild(el("h2", "alert__title", esc(o.title || "")));
+        if (o.message) box.appendChild(el("p", "alert__msg", esc(o.message)));
+        var row = el("div", "pin"), cells = [], digits = [null, null, null, null], at = 0;
+        for (var i = 0; i < 4; i++) { var c = el("div", "pin__d"); row.appendChild(c); cells.push(c); }
+        box.appendChild(row);
+        var err = el("p", "pin__err");
+        box.appendChild(err);
+        // a phone, a tablet or a mouse: digits to press on the screen (a finger had no way to type the code)
+        var pad = TV.DESKTOP || TV.TOUCH ? el("div", "pin__pad") : null, keys = [], padAt = -1;
+        if (pad) ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"].forEach(function (k) {
+            var b = el("div", "pin__k" + (k === "ok" ? " pin__k--ok" : ""), k === "del" ? "⌫" : k === "ok" ? esc(T("OK")) : k);
+            b._k = k; pad.appendChild(b); keys.push(b);
+        });
+        if (pad) box.appendChild(pad);
+        if (!TV.TOUCH) box.appendChild(el("p", "pin__hint", esc(T("The remote's digits, or ▲ ▼ and ◀ ▶. OK when the four are there."))));
+        root.appendChild(box);
+        function paint() {
+            cells.forEach(function (c, i) {
+                c.textContent = digits[i] === null ? "" : (i === at ? String(digits[i]) : "•");
+                c.classList.toggle("is-on", i === at);
+            });
+        }
+        function full() { return digits.every(function (x) { return x !== null; }); }
+        function finish() {
+            var code = digits.join("");
+            if (o.check && !o.check(code)) {
+                digits = [null, null, null, null]; at = 0;
+                err.textContent = o.wrong || T("Wrong code");
+                TV.sound.edge(); paint();
+                return;
+            }
+            close();
+            if (o.onDone) o.onDone(code);
+        }
+        var scr = {
+            key: function (code) {
+                var K = TV.KEY, d = TV.digit(code);
+                if (d >= 0) { digits[at] = d; err.textContent = ""; if (at < 3) { at++; TV.sound.tick(); paint(); } else if (full()) finish(); else paint(); return; }
+                if (code === K.UP || code === K.DOWN) {
+                    var cur = digits[at] === null ? -1 : digits[at];
+                    digits[at] = code === K.UP ? (cur + 1) % 10 : (cur <= 0 ? 9 : cur - 1);
+                    err.textContent = ""; TV.sound.tick(); paint(); return;
+                }
+                if (code === K.LEFT) { if (at > 0) { at--; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
+                if (code === K.RIGHT) { if (at < 3 && digits[at] !== null) { at++; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
+                if (TV.isBack(code)) { close(); if (o.onCancel) o.onCancel(); }
+            },
+            ok: function () {
+                if (padAt >= 0) { var k = keys[padAt]._k; padAt = -1; press(k); return; }
+                if (full()) finish(); else if (digits[at] !== null && at < 3) { at++; TV.sound.tick(); paint(); } else TV.sound.edge();
+            },
+            // a key of the pad pressed by a finger or the mouse (js/touch.js): chosen, then OK
+            tiles: keys, index: -1, focus: function (i) { padAt = i; }
+        };
+        function press(k) {
+            if (k === "ok") { if (full()) finish(); else TV.sound.edge(); return; }
+            if (k === "del") {
+                if (digits[at] === null && at > 0) at--;
+                digits[at] = null; err.textContent = ""; TV.sound.tick(); paint(); return;
+            }
+            scr.key(48 + parseInt(k, 10));
+        }
+        function close() { root.classList.remove("is-open"); TV.popNav(scr); }
+        root.classList.add("is-open");
+        TV.pushNav(scr);
+        paint();
         return close;
     };
 
@@ -739,9 +1303,9 @@
         box.appendChild(el("p", "alert__msg", esc(T("Type it with the keyboard, then OK."))));
         root.appendChild(box);
         root.classList.add("is-open");
-        TV.editText({ value: o.value || "", onInput: show,
-            onDone: function (v) { root.classList.remove("is-open"); v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); },
-            onCancel: function () { root.classList.remove("is-open"); } });
+        TV.editText({ value: o.value || "", url: o.url, onInput: show,
+            onDone: function (v) { root.classList.remove("is-open"); v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); else if (o.onCancel) o.onCancel(); },
+            onCancel: function () { root.classList.remove("is-open"); if (o.onCancel) o.onCancel(); } });
     };
 
     /* ---------- the network, next to the clock (asked on Reddit: some screens lose their connection) ----------

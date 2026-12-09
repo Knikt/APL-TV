@@ -24,3 +24,4 @@ android/app/src/main/res/drawable/banner.png
 *.apk
 *.jks
 *.keystore
+tools/guides/out/

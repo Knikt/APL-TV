@@ -22,6 +22,7 @@
     var BRANCH = "main";
     var BUILD = global.TV_BUILD || { version: "0", scripts: [], styles: [] };
     var RAW = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/app/";
+    var BETA = "https://raw.githubusercontent.com/" + REPO + "/beta/app/";     // (2.0) Settings > Update Channel > Beta: the "beta" branch
     var KEY = "apltv.bundle";
 
     function cmp(a, b) {
@@ -47,10 +48,11 @@
                        cmp(bundle.version, BUILD.version) > 0);
 
     global.TV_UPDATE = {
-        LOADER: LOADER, REPO: REPO, BRANCH: BRANCH, RAW: RAW, KEY: KEY, cmp: cmp,
+        LOADER: LOADER, REPO: REPO, BRANCH: BRANCH, RAW: RAW, BETA: BETA, KEY: KEY, cmp: cmp,
         installed: BUILD.version,
         running: useBundle ? bundle.version : BUILD.version,
-        fromBundle: useBundle
+        fromBundle: useBundle,
+        channel: useBundle && bundle.channel === "beta" ? "beta" : "stable"
     };
 
     var failed = false;

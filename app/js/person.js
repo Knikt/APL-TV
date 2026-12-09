@@ -79,6 +79,77 @@
             });
         });
     }
+    /* (2.0, #76) A streaming service's page: its series and movies that your catalog has (home.js), the most popular
+       first, then the newest of both */
+    function openPlatform(p) {
+        root = root || TV.$("person");
+        cur = p; from = null; strips = []; zone = 0;
+        var my = ++token;
+        isOpen = true;
+        root.innerHTML = "";
+        inner = el("div", "person__in");
+        var head = el("div", "person__head"), logo = el("div", "person__photo person__photo--platform"), txt = el("div", "person__txt");
+        logo.style.background = p.bg;
+        logo.innerHTML = "<span style='color:" + p.fg + "'>" + esc(p.name) + "</span>";
+        txt.innerHTML = "<div class='person__name'>" + esc(p.name) + "</div><div class='person__meta'>" + esc(T("Its series and movies that your playlists have")) + "</div>";
+        head.appendChild(logo); head.appendChild(txt);
+        inner.appendChild(head);
+        var rows = el("div", "person__rows");
+        rows.appendChild(el("div", "person__empty", "<div class='osd__spin' style='width:44px;height:44px;border-width:5px'></div>"));
+        inner.appendChild(rows);
+        root.appendChild(inner);
+        root.classList.add("is-open");
+        TV.pushNav(screen);
+        Promise.all([D.genreItems("series", "x:" + p.id, true), D.genreItems("movies", "x:" + p.id, true)]).then(function (r) {
+            if (my !== token) return;
+            r = r.map(function (l) { return (l || []).filter(function (x) { return !D.isHidden(x); }); });
+            rows.innerHTML = "";
+            strips = [];
+            function add(title, items) {
+                if (!items.length) return;
+                var s = new TV.Strip({ title: title, sub: String(items.length), items: items, height: 440, make: function (it) { return TV.card.poster(it); } });
+                strips.push(s); rows.appendChild(s.root);
+            }
+            add(T("Popular Series"), r[0]);
+            add(T("Popular Movies"), r[1]);
+            var newest = r[0].concat(r[1]).filter(function (x) { return +x.year; }).sort(function (a, b) { return (+b.year || 0) - (+a.year || 0); }).slice(0, 30);
+            add(T("Newest"), newest);
+            if (!strips.length) rows.appendChild(el("div", "person__empty", esc(T("None of {name}'s movies or series are in your catalog.", { name: p.name }))));
+            zone = 0;
+            paint();
+        });
+    }
+    /* (2.0, n°5) A collection's page: its cover and name, then its titles (movies and series apart when it has both) */
+    function openCollection(c) {
+        root = root || TV.$("person");
+        cur = c; from = null; strips = []; zone = 0;
+        ++token;
+        isOpen = true;
+        root.innerHTML = "";
+        inner = el("div", "person__in");
+        var items = TV.collections.items(c, true);
+        var head = el("div", "person__head"), pic = el("div", "person__photo person__photo--coll"), txt = el("div", "person__txt");
+        var cov = c.cover && D.fromRef(c.cover) || items[0];
+        if (cov && TV.meta.enabled()) TV.meta.lookup(cov).then(function (m) { if (m && (m.backdrop || m.poster)) pic.style.backgroundImage = "url('" + TV.sized(m.backdrop || m.poster, "w780") + "')"; });
+        else if (cov && cov.poster) pic.style.backgroundImage = "url('" + TV.sized(cov.poster, "w342") + "')";
+        txt.innerHTML = "<div class='person__name'>" + esc(c.name) + "</div><div class='person__meta'>" + esc(items.length === 1 ? T("1 title") : T("{n} titles", { n: items.length })) + "</div>";
+        head.appendChild(pic); head.appendChild(txt);
+        inner.appendChild(head);
+        var rows = el("div", "person__rows");
+        inner.appendChild(rows);
+        root.appendChild(inner);
+        root.classList.add("is-open");
+        TV.pushNav(screen);
+        function add(title, list) {
+            if (!list.length) return;
+            var s = new TV.Strip({ title: title, sub: String(list.length), items: list, height: 440, make: function (it) { return TV.card.poster(it); } });
+            strips.push(s); rows.appendChild(s.root);
+        }
+        var mv = items.filter(function (x) { return x.kind !== "series"; }), sr = items.filter(function (x) { return x.kind === "series"; });
+        if (mv.length && sr.length) { add(T("Movies"), mv); add(T("Series"), sr); } else add(T("All Titles"), items);
+        if (!strips.length) rows.appendChild(el("div", "person__empty", esc(T("Nothing in this collection yet: hold OK on a movie or a series, then Add to a Collection."))));
+        paint();
+    }
     /* The same title in several versions shows once */
     function groupSame(items) {
         var seen = {}, out = [];
@@ -120,5 +191,5 @@
         }
     };
 
-    TV.person = { open: open, close: close, isOpen: function () { return isOpen; } };
+    TV.person = { open: open, openPlatform: openPlatform, openCollection: openCollection, close: close, isOpen: function () { return isOpen; } };
 })(window);

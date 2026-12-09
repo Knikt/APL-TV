@@ -1,0 +1,25 @@
+// node tools/sign-update.js [--base <url>] : the signed list of what an update installs by itself, made at each release.
+//   app/update.json : the version, and for each installed part its file, size and SHA-256
+//                     (service: Samsung's helper service; android: the .apk; webos: the .ipk, from dist/ when built)
+//   app/update.sig  : the ECDSA P-256 signature of update.json's exact bytes (base64, DER), with the key of
+//                     tools/update-key.js (%APPDATA%\APL-Update). The TVs refuse anything it does not sign.
+// --base: where the .apk and .ipk are downloaded from (default: this version's GitHub release); a test points it to the PC.
+const crypto = require("crypto"), fs = require("fs"), path = require("path");
+const root = path.join(__dirname, ".."), app = path.join(root, "app"), dist = path.join(root, "dist");
+const keyFile = path.join(process.env.APPDATA || ".", "APL-Update", "update-signing-key.pem");
+if (!fs.existsSync(keyFile)) { console.error("no signing key: run node tools/update-key.js once (and keep a copy of the key)"); process.exit(1); }
+const ver = JSON.parse(fs.readFileSync(path.join(app, "version.json"), "utf8")).version;
+const ai = process.argv.indexOf("--base"), base = ai > 0 ? process.argv[ai + 1].replace(/\/$/, "") : "https://github.com/Knikt/APL-TV/releases/download/v" + ver;
+function part(file) { const b = fs.readFileSync(file); return { size: b.length, sha256: crypto.createHash("sha256").update(b).digest("hex") }; }
+const parts = ver.split(".").map(Number), code = parts[0] * 10000 + parts[1] * 100 + parts[2];
+const m = { version: ver, made: new Date().toISOString() };
+m.service = Object.assign({ version: ver, file: "service/service.js" }, part(path.join(app, "service", "service.js")));
+const apk = ["apl-tv-v" + ver + "-android.apk", "apl-tv-v" + ver + "-dev.apk"].map(n => path.join(dist, n)).filter(fs.existsSync)[0];
+if (apk) m.android = Object.assign({ version: ver, code: code, url: base + "/apl-tv-v" + ver + "-android.apk" }, part(apk));
+const ipk = path.join(dist, "apl-tv-v" + ver + "-lg-webos.ipk");
+if (fs.existsSync(ipk)) m.webos = Object.assign({ version: ver, url: base + "/apl-tv-v" + ver + "-lg-webos.ipk" }, part(ipk));
+const text = JSON.stringify(m, null, 1) + "\n";
+const sig = crypto.sign("sha256", Buffer.from(text, "utf8"), { key: fs.readFileSync(keyFile), dsaEncoding: "der" }).toString("base64");
+fs.writeFileSync(path.join(app, "update.json"), text);
+fs.writeFileSync(path.join(app, "update.sig"), sig + "\n");
+console.log("update.json signed: " + ver + " (service" + (m.android ? ", android" : "") + (m.webos ? ", webos" : "") + ")");

@@ -1,8 +1,8 @@
 {
- "version": "1.4.17",
+ "version": "2.0.0",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Replay that plays and goes back days in the guide, TMDB in your language, 1080p for streams with separate sound, titles and remakes told apart, and more.",
+ "notes": "APL TV 2.0: on phones, tablets and computers too, Who's Watching profiles, an APL TV account for all your screens, Watch Together, Trakt, recordings, multiview, and more.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -19,12 +19,15 @@
   "js/lang-es.js",
   "js/lang-pl.js",
   "js/lang-it.js",
+  "js/lang-pt.js",
+  "js/lang-de.js",
   "js/i18n.js",
   "js/keys.local.js",
   "js/dev.local.js",
   "js/core.js",
   "js/android.js",
   "js/nav.js",
+  "js/touch.js",
   "js/qr.js",
   "js/helper.js",
   "js/smart.js",
@@ -38,6 +41,7 @@
   "js/mkv.js",
   "js/player.js",
   "js/ui.js",
+  "js/look.js",
   "js/home.js",
   "js/live.js",
   "js/guide.js",
@@ -50,10 +54,14 @@
   "js/settings.js",
   "js/multiview.js",
   "js/osd.js",
+  "js/party.js",
+  "js/recordings.js",
   "js/voice.js",
   "js/saver.js",
   "js/updater.js",
   "js/crash.js",
+  "js/trakt.js",
+  "js/account.js",
   "js/app.js"
  ],
  "styles": [

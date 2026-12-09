@@ -26,11 +26,21 @@
         root.appendChild(inner);
     }
 
+    /* (2.0) A phone: the picture at 780 px (as the page's own, ui.js TV.bg), decoded in 270 ms on a Galaxy S7 at 1280.
+       Only the last one asked is put: the playlist's picture then TMDB's a moment later were both decoded and drawn. */
+    var bgTok = 0, bgUrl = "";
     function setBg(url) {
-        url = TV.sized(url, "w1280");
-        if (!url) return;
+        url = TV.sized(url, TV.PHONE ? "w780" : "w1280");
+        var mine = ++bgTok;
+        if (!url || url === bgUrl) return;
         var im = new Image();
-        im.onload = function () { bgEl.style.backgroundImage = TV.cssUrl(url); var c = bgEl.querySelector("canvas"); if (c) bgEl.removeChild(c); };
+        im.onload = function () {
+            if (mine !== bgTok) return;
+            bgUrl = url;
+            bgEl.style.backgroundImage = TV.cssUrl(url); var c = bgEl.querySelector("canvas"); if (c) bgEl.removeChild(c);
+            // (iPhone 08/12) upright, the picture is a banner at the top of the page that scrolls with it (css/tv2.css .detail__in::before)
+            root.style.setProperty("--dbg", TV.cssUrl(url));
+        };
         im.src = url;
     }
     /* No backdrop (#49: a portal's series without TMDB, the page was all black): its poster behind, drawn small and
@@ -57,11 +67,14 @@
         if (opts.push && item && isOpen) history.push(item);
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
         else if (!opts.push && !opts.back) history = [];
-        item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
+        // a new title starts on its first button (Play): the button kept from the title before made OK play its trailer
+        item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0; btnNav = null;
         var my = ++token;
+        // its Stremio versions asked again at each opening (from the cache, at once): Stream Filters changed since are applied
+        it._sUrl = "";
         isOpen = true;
         root.classList.add("is-open");
-        bgEl.style.backgroundImage = "";
+        bgEl.style.backgroundImage = ""; bgUrl = ""; root.style.removeProperty("--dbg");
         setBg(it.backdrop || "");
         var oldC = bgEl.querySelector("canvas"); if (oldC) bgEl.removeChild(oldC);
         if (!it.backdrop && it.poster) posterBg(it.poster, my);
@@ -72,6 +85,7 @@
         stremioFor(it, null, my);
         // TMDB at once: usually already known from the covers, so the page is complete in its first frame
         TV.meta.lookup(it, (it._ref && it._ref.id) || it.tmdb).then(function (m) {
+            if (my === token && !m && !meta) stremioByName(it, my);
             if (my !== token || !m || meta) return;
             meta = m;
             stremioFor(it, m, my);
@@ -102,7 +116,7 @@
                 // another version chosen during an episode (its sound in your language): the same episode, where it was
                 if (opts.playEp) {
                     var want = opts.playEp, found = null;
-                    seasonKeys.forEach(function (k, i) { (seasons[k] || []).forEach(function (e) { if (!found && +e.season === +want.season && +e.episode === +want.episode) { found = e; seasonIndex = i; } }); });
+                    seasonKeys.forEach(function (k, i) { (seasons[k] || []).forEach(function (e) { if (!found && (want.id != null ? String(e.id) === String(want.id) : +e.season === +want.season && +e.episode === +want.episode)) { found = e; seasonIndex = i; } }); });
                     opts.playEp = null;
                     if (found) setTimeout(function () { if (my === token) playEp(found, want.pos); }, 0);
                     else TV.toast(T("This episode is not in that version."));
@@ -135,6 +149,12 @@
     }
 
     /* ---------- the saga and "More Like This", found in your catalog ---------- */
+    function makeVideo(v) {
+        var c = el("div", "card card--video");
+        c.innerHTML = "<div class='card__art' style=\"background-image:url('https://i.ytimg.com/vi/" + esc(v._yt) + "/mqdefault.jpg')\"><span class='card__play'>" + TV.icon("play", 34) + "</span></div>" +
+            "<div class='card__t'>" + esc(v.title) + "</div><div class='card__s'>" + esc(T(v.type)) + "</div>";
+        return c;
+    }
     function loadExtras(my) {
         if (!meta || !meta.tmdbId) return;
         TV.meta.certs(item.kind === "series" ? "tv" : "movie", meta.tmdbId).then(function (c) { if (my === token && c) { certInfo = c; drawSoon(); } });
@@ -158,8 +178,16 @@
                 drawSoon();
             });
         });
+        // (2.0) the extras: making-of, behind the scenes, bloopers… played in the app's YouTube player
+        TV.meta.extrasOf(kind, meta.tmdbId).then(function (list) {
+            if (my !== token || !list.length) return;
+            extraLists.bonus = { title: T("Extras"), items: list.map(function (v) { return { _yt: v.id, title: v.title, type: v.type }; }), video: true };
+            drawSoon();
+        });
         TV.meta.similar(kind, meta).then(function (list) {
             if (my !== token || !list.length) return null;
+            // (2.0) well rated ones, one per saga, not this title's saga (its own row)
+            list = TV.meta.goodOnes(list, 8, meta.title);
             return D.findTitles(part, list).then(function (found) {
                 var l = oneEach(found).slice(0, 30);
                 if (my !== token || !l.length) return;
@@ -219,6 +247,7 @@
         if (cat.tag) bits.push("<span class='badge'>" + esc(cat.tag) + "</span>");
         if (it.kind === "movie" && D.watched(it)) bits.push("<span class='detail__seen'>" + TV.icon("check", 24) + esc(T("Watched")) + "</span>");
         mainEl.appendChild(el("div", "detail__meta", bits.join("<span class='dot'></span>")));
+        TV.trimDots(mainEl.lastChild);
         if (m.tagline) mainEl.appendChild(el("div", "detail__tagline", esc(m.tagline)));
         mainEl.appendChild(el("div", "detail__desc", esc(m.overview || it._plot || it.plot || (meta === null ? "" : T("No description available.")))));
 
@@ -248,12 +277,19 @@
             }
         }
         var plVers = playlistVersions(it), stVers = it.kind === "movie" ? it._streams || [] : [], stOthers = it.kind === "movie" ? it._others || [] : [];
-        if (plVers.length + stVers.length + stOthers.length > 1) {
+        // (2.0, n°25) or only one, with versions your stream filters left out (Versions shows them)
+        if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl && (it._hidden || []).length)) {
             add("", TV.icon("quality", 28) + esc(T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () { versionsMenu(it, plVers, stVers, stOthers); });
         }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
             TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
+        });
+        // (2.0) every episode's rating in a grid, season by season
+        // (2.0) the map of episode ratings: Supporter
+        if (it.kind === "series" && m.tmdbId && m.seasons) add("", TV.icon(TV.supporter() ? "grid" : "lock", 28) + esc(T("Ratings")), function () {
+            if (!TV.supporter()) { TV.becomeSupporter(T("The map of episode ratings")); return; }
+            ratingsMap(it, m);
         });
         var inl = D.inMyList(it.id);
         add("", TV.icon(inl ? "check" : "plus", 28) + esc(T("My List")), function () {
@@ -261,7 +297,18 @@
             TV.toast(on ? T("Added to My List") : T("Removed from My List"));
             draw();
         });
+        // (2.0) like it or not: liked ones bring "Because You Liked" on Home, the others stay out of the suggestions
+        var lk = TV.likes.of(it.id);
+        add("", TV.icon(lk < 0 ? "thumbDown" : lk > 1 ? "thumbsUp" : "thumbUp", 28) + esc(lk < 0 ? T("I Don't Like It") : lk > 1 ? T("I Love It") : lk > 0 ? T("I Like It") : T("Rate")), function () {
+            TV.rate({ title: m.title || it.title || it.name, value: lk, onPick: function (v) { TV.likes.set(it.id, v, it.kind); draw(); } });
+        });
         mainEl.appendChild(btnsEl);
+        // (2.0) the premium formats this title has, among your playlist's versions and Stremio's
+        var fm = {};
+        plVers.forEach(function (v) { TV.formatsOf(v.name + " " + (D.catOf(v).name || "")).forEach(function (f) { fm[f] = 1; }); });
+        stVers.forEach(function (x) { (x.formats || []).forEach(function (f) { fm[f] = 1; }); });
+        var fl = Object.keys(fm).filter(function (f) { return f !== "HDR" || Object.keys(fm).length === 1; });
+        if (fl.length) mainEl.insertBefore(el("div", "detail__formats", "<span>" + esc(T("Available in")) + "</span>" + fl.map(function (f) { return "<b class='fmt fmt--" + f.replace(/[^a-z0-9]/gi, "").toLowerCase() + "'>" + esc(f) + "</b>"; }).join("")), btnsEl);
         var people = [];
         if (m.director && m.director.length) people.push("<b>" + esc(it.kind === "series" ? T("Created by") : T("Director")) + "</b>  " + esc(m.director.join(", ")));
         if (m.cast && m.cast.length) people.push("<b>" + esc(T("Cast")) + "</b>  " + esc(m.cast.slice(0, 6).map(function (c) { return typeof c === "string" ? c : c.name; }).join(", ")));
@@ -289,10 +336,11 @@
             else if (start) { var si = eps.indexOf(start.ep); if (si >= 0) epStrip.focus(si, true); }
         }
         extras = [];
-        ["saga", "similar", "director"].forEach(function (id) {
+        ["bonus", "saga", "similar", "director"].forEach(function (id) {
             var x = extraLists[id];
             if (!x || !x.items.length) return;
-            var s = new TV.Strip({ title: x.title, items: x.items, height: 440, left: 0, width: 1728, make: function (t) { return TV.card.poster(t); } });
+            var s = new TV.Strip({ title: x.title, items: x.items, height: x.video ? 330 : 440, left: 0, width: 1728, gap: x.video ? 32 : undefined,
+                make: x.video ? makeVideo : function (t) { return TV.card.poster(t); } });
             s.root.classList.add("detail__row");
             sectionEl.appendChild(s.root);
             extras.push({ id: id, strip: s });
@@ -332,6 +380,90 @@
             if (url) { var im = new Image(); im.onload = function () { TV.later(function () { art.style.backgroundImage = TV.cssUrl(url); }); }; im.src = url; }
         };
         return c;
+    }
+    /* (2.0) Episode Ratings: each season's episodes in a grid coloured by their TMDB rating, like the heat maps fans
+       make. ◀ ▲ ▼ ▶ move, the episode's name, rating and date are below, OK plays it when your playlist has it. */
+    function rateText(v) { return v.toLocaleString(TV.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+    function rateColor(v) { return !v ? "#3a3d46" : v >= 9 ? "#146c2e" : v >= 8.5 ? "#1f8a3b" : v >= 8 ? "#3f9d3a" : v >= 7.5 ? "#8bb33a" : v >= 7 ? "#c4b72f" : v >= 6.5 ? "#e0a12b" : v >= 6 ? "#e07b28" : "#c8402e"; }
+    function ratingsMap(it, m) {
+        var host = TV.$("rmap");
+        if (!host) { host = el("div", "rmap"); host.id = "rmap"; document.body.appendChild(host); }
+        host.innerHTML = "<div class='rmap__box'><div class='rmap__title'>" + esc(T("Episode Ratings")) + "  ·  " + esc(m.title || it.title || it.name) + "</div><div class='rmap__wait'>" + TV.spinner(80) + "</div></div>";
+        host.classList.add("is-open");
+        var rows = [], at = { r: 0, c: 0 }, cells = [], info = null;
+        var scr = {
+            key: function (code) {
+                var K = TV.KEY;
+                if (TV.isBack(code)) { close(); return; }
+                if (!rows.length) return;
+                var r = at.r, c = at.c;
+                if (code === K.LEFT) c--; else if (code === K.RIGHT) c++; else if (code === K.UP) r--; else if (code === K.DOWN) r++; else return;
+                if (r < 0 || r >= rows.length) { TV.sound.edge(); return; }
+                c = Math.max(0, Math.min(c, rows[r].eps.length - 1));
+                if (c === at.c && r === at.r) { TV.sound.edge(); return; }
+                at = { r: r, c: c }; TV.sound.tick(); paint();
+            },
+            ok: function () {
+                var row = rows[at.r], e = row && row.eps[at.c];
+                if (!e) return;
+                var ep = null;
+                seasonKeys.forEach(function (k) { (seasons[k] || []).forEach(function (x) { if (+x.season === row.s && +x.episode === e.n) ep = x; }); });
+                if (!ep) { TV.sound.edge(); TV.toast(T("This episode is not in your playlist")); return; }
+                close();
+                var r = D.resumeOf(item.id + "|" + ep.id);
+                playEp(ep, r && !r.done ? r.pos : 0);
+            }
+        };
+        function close() { host.classList.remove("is-open"); host.innerHTML = ""; TV.popNav(scr); }
+        TV.pushNav(scr);
+        var n = Math.min(m.seasons || 0, 40), asks = [];
+        for (var s = 1; s <= n; s++) asks.push(s);
+        Promise.all(asks.map(function (s) { return TV.meta.season(m.tmdbId, s).then(function (x) { return { s: s, eps: x ? x.eps : {} }; }); })).then(function (all) {
+            if (TV.topNav() !== scr) return;
+            var today = new Date().toISOString().slice(0, 10);
+            rows = all.map(function (x) {
+                return { s: x.s, eps: Object.keys(x.eps).map(function (k) { var e = x.eps[k]; return { n: +k, v: e.vote, votes: e.votes, name: e.name, air: e.air }; })
+                    .filter(function (e) { return e.air && e.air <= today; }).sort(function (a, b) { return a.n - b.n; }).slice(0, 60) };
+            }).filter(function (x) { return x.eps.length; });
+            if (!rows.length) { close(); TV.toast(T("No ratings for this series yet")); return; }
+            var maxEp = 0;
+            rows.forEach(function (x) { maxEp = Math.max(maxEp, x.eps.length); });
+            // a phone held upright: the 1080 of its screen (with the TV's 1560 the seasons and the last episodes were cut off)
+            var room = Math.min(1560, window.innerWidth - 150 - 4 * maxEp);
+            var cw = Math.max(26, Math.min(86, Math.floor(room / maxEp))), ch = rows.length > 12 ? Math.max(30, Math.floor(640 / rows.length)) : 56;
+            var h = "<div class='rmap__box'><div class='rmap__title'>" + esc(T("Episode Ratings")) + "  ·  " + esc(m.title || it.title || it.name) + "</div><div class='rmap__grid'>";
+            h += "<div class='rmap__row rmap__head'><span class='rmap__s'></span>";
+            for (var i = 1; i <= maxEp; i++) h += "<span style='width:" + cw + "px'>" + (cw >= 40 || i === 1 || i % 5 === 0 ? i : "") + "</span>";
+            h += "</div>";
+            rows.forEach(function (x, ri) {
+                h += "<div class='rmap__row'><span class='rmap__s' style='height:" + ch + "px'>" + esc(T("S{n}", { n: x.s })) + "</span>";
+                x.eps.forEach(function (e, ci) {
+                    var seen = false;
+                    (seasons[String(x.s)] || []).forEach(function (q) { if (+q.episode === e.n && D.watched(item, q)) seen = true; });
+                    h += "<span class='rmap__c" + (seen ? " is-seen" : "") + "' data-r='" + ri + "' data-c='" + ci + "' style='width:" + cw + "px;height:" + ch + "px;background:" + rateColor(e.v) + "'>" +
+                        (cw >= 52 && ch >= 40 && e.v ? rateText(e.v) : "") + "</span>";
+                });
+                h += "</div>";
+            });
+            h += "</div><div class='rmap__info'></div><div class='rmap__legend'>" +
+                [9, 8, 7, 6, 5].map(function (v) { return "<span><i style='background:" + rateColor(v) + "'></i>" + (v === 5 ? "< 6" : v + "+") + "</span>"; }).join("") +
+                "<span><i class='is-seenkey'></i>" + esc(T("Watched")) + "</span></div></div>";
+            host.innerHTML = h;
+            info = host.querySelector(".rmap__info");
+            cells = [].slice.call(host.querySelectorAll(".rmap__c"));
+            // starts on the best episode
+            var best = -1;
+            rows.forEach(function (x, ri) { x.eps.forEach(function (e, ci) { if (e.v > best) { best = e.v; at = { r: ri, c: ci }; } }); });
+            paint();
+        });
+        function paint() {
+            cells.forEach(function (c) { c.classList.toggle("is-on", +c.getAttribute("data-r") === at.r && +c.getAttribute("data-c") === at.c); });
+            var x = rows[at.r], e = x && x.eps[at.c];
+            if (!e || !info) return;
+            var d = e.air ? new Date(e.air + "T12:00:00").toLocaleDateString(TV.locale, { day: "numeric", month: "long", year: "numeric" }) : "";
+            info.innerHTML = "<b>" + esc(T("S{s} E{e}", { s: x.s, e: e.n })) + "  ·  " + esc(e.name || "") + "</b><span>" +
+                esc([e.v ? "★ " + rateText(e.v) + " · " + T("{n} votes", { n: e.votes.toLocaleString(TV.locale) }) : T("Not rated yet"), d].filter(Boolean).join("  ·  ")) + "</span>";
+        }
     }
     var drawFrame = 0;
     function drawSoon() {
@@ -378,7 +510,7 @@
            view no more, and changing season seemed to change nothing */
         var sc = seasonEls[seasonIndex];
         if (seasonRow && sc) {
-            var vw = 1728, x = Math.max(0, Math.min(sc.offsetLeft + sc.offsetWidth / 2 - vw / 2, seasonRow.scrollWidth - vw));
+            var vw = TV.PORTRAIT ? TV.PW - 60 - TV.safe.left - TV.safe.right : 1728, x = Math.max(0, Math.min(sc.offsetLeft + sc.offsetWidth / 2 - vw / 2, seasonRow.scrollWidth - vw));
             seasonRow.style.transform = x > 0 ? "translateX(" + (-Math.round(x)) + "px)" : "";
         }
         if (epStrip) epStrip.setActive(zone === "eps");
@@ -386,7 +518,10 @@
         if (castStrip) castStrip.setActive(zone === "cast");
         // the row in use comes up under the top of the screen; the first screen when on the buttons
         var target = zone === "seasons" || zone === "eps" ? seasonRow : zone === "cast" ? castEl : (extraOf(zone) ? extraOf(zone).strip.root : null);
-        var y = target ? topIn(target) - 110 : 0;
+        var y = target ? topIn(target) - (TV.PORTRAIT ? TV.safe.top + 110 : 110) : 0;
+        /* (iPhone) a page that fits the screen no longer moves, and a long one stops at its end: back from an episode,
+           the episodes went up under the Back button, over an empty screen */
+        if (TV.PORTRAIT && y > 0) y = Math.min(y, Math.max(0, inner.offsetHeight - root.clientHeight));
         inner.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
     }
 
@@ -404,6 +539,7 @@
             var all = allEps(), allDone = all.every(function (e) { return D.watched(it, e); });
             items.push({ label: allDone ? T("Mark Series as Unwatched") : T("Mark Series as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, all, !allDone); draw(); } });
         }
+        items = items.concat(TV.kidsItems ? TV.kidsItems(it, null) : []);
         items.push({ label: T("Hide This Title"), icon: "eyeOff", run: function () { hide(it); } });
         TV.menu(it.title || it.name, items);
     }
@@ -416,13 +552,34 @@
         ];
         // its versions: the playlist's, then the streams of your Stremio addons (the next episodes then take the same)
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
+        // (2.0) shown as soon as one addon found something (3 s at most), then completed as the others answer: a slow
+        // addon (WebStreamrMBG on the M8) kept the list closed 15 s
         if (sUrl) items.unshift({ label: T("Versions"), icon: "quality", run: function () {
-            TV.stremio.versions(sUrl).then(function (r) { epVersions(ep, sUrl, r.playable, r.others || []); }, function (e) { TV.toast(e.message); });
+            var shown = false, latest = null, timer;
+            function open(r, pending) {
+                if (!r || (pending && !r.playable.length && !(r.others || []).length)) return;
+                epVersions(ep, sUrl, r.playable, r.others || [], shown, pending);
+                shown = true;
+            }
+            TV.toast(T("Asking your addons…"));
+            timer = setTimeout(function () { if (!shown) open(latest, true); }, 3000);
+            TV.stremio.versions(sUrl, function (part) { latest = part; if (shown || part.playable.length) { clearTimeout(timer); open(part, true); } })
+                .then(function (r) { clearTimeout(timer); open(r, false); }, function (e) { clearTimeout(timer); TV.toast(e.message); });
         } });
         TV.menu(T("S{s} E{e}", { s: ep.season, e: ep.episode }) + " · " + (ep._name || ep.title || ""), items);
     }
-    function epVersions(ep, sUrl, st, others) {
+    var verMenu = null;          // the episode's Versions on screen: { url, close, keys } (filled as the addons answer)
+    function epVersions(ep, sUrl, st, others, refresh, pending) {
         others = others || [];
+        var keep = null;
+        if (refresh) {
+            // drawn again only while it is still open, on the line you are on
+            var root = TV.$("menu");
+            if (!verMenu || verMenu.url !== sUrl || !root.classList.contains("is-open") || root.querySelector(".menu__list") !== verMenu.list) return;
+            var all = [].slice.call(root.querySelectorAll(".menu__item")), fi = all.indexOf(root.querySelector(".menu__item.is-focused"));
+            keep = fi >= 0 ? verMenu.keys[fi] : null;
+            verMenu.close();
+        }
         var it = item, fromPl = !ep.fromStremio && !isStremio(ep), pref = !fromPl || seriesPrefers(it), items = [];
         if (fromPl) {
             items.push({ header: srcName(it) });
@@ -431,7 +588,7 @@
                 TV.toast(T("Version changed: {name}", { name: srcName(it) })); draw();
             } });
         }
-        if (!st.length && !others.length && !fromPl) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
+        if (!st.length && !others.length && !fromPl) { if (!pending) TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
         if (st.length || others.length) items.push({ header: "Stremio" });
         if (st.length) {
             var cur = TV.stremio.chosen(sUrl);
@@ -446,7 +603,10 @@
             });
         }
         items = items.concat(othersItems(others));
-        TV.menu(T("Versions"), items);
+        if (pending) items.push({ header: T("Other addons are still searching…") });
+        var keys = [];
+        items.forEach(function (x) { if (x.header) return; var k = x._key || x.label; keys.push(k); if (keep) x.focus = k === keep; });
+        verMenu = { url: sUrl, close: TV.menu(T("Versions"), items), keys: keys, list: TV.$("menu").querySelector(".menu__list") };
     }
     function hide(it) {
         TV.alert({ title: T("Hide “{name}”?", { name: it.title || it.name }), message: T("It will no longer appear anywhere in APL TV. You can bring it back in Settings, Hidden Titles."), buttons: [
@@ -460,6 +620,11 @@
     function isStremio(v) { return /^stremio:/.test(String((v && v.url) || "")); }
     /* The playlist's versions of a title (not the Stremio catalog's copy of it, whose streams come below) */
     function playlistVersions(it) {
+        // (2.0) shown by a row that kept only this one: the others found in the playlists (D.versionsOf)
+        if (!(it.versions && it.versions.length > 1) && !isStremio(it) && D.versionsOf) {
+            var all = D.versionsOf(it);
+            if (all.length > 1) { if (all.indexOf(it) < 0) all = [it].concat(all); it.versions = all; }
+        }
         var vs = it.versions && it.versions.length ? it.versions : [it];
         return vs.filter(function (v) { return !isStremio(v); });
     }
@@ -467,6 +632,7 @@
        IMDb id from TMDB. A series: kept for its episodes (the IMDb id of the show). */
     function stremioFor(it, m, my) {
         if (!TV.stremio || !TV.stremio.account() || it !== item) return;
+        if (m && m.imdbId && m.lang && TV.stremio.origLang) TV.stremio.origLang(m.imdbId, m.lang);       // (2.0) "Original Version" knows it
         if (it.kind === "series") {
             var sid = it.seriesId && /^tt\d+$/.test(it.seriesId) && isStremioSrc(it) ? it.seriesId : (m && m.imdbId) || "";
             if (sid && it._imdb !== sid) { it._imdb = sid; if (Object.keys(seasons).length) addStremioEps(it, my); }
@@ -477,9 +643,18 @@
         if (!url || it._sUrl === url) return;
         it._sUrl = url; it._streams = null; it._others = null;
         // as each addon answers: the slowest one does not hold the others back
-        function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; drawSoon(); }
+        function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || []; drawSoon(); }
         TV.stremio.versions(url, got).then(got,
             function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; });
+    }
+    /* TMDB gave nothing (no answer from this TV, no key, or no sure match): the title's IMDb id from Stremio's own
+       catalog, by its name and year, so its Stremio versions still come (#58) */
+    function stremioByName(it, my) {
+        if (!TV.stremio || !TV.stremio.account() || !TV.stremio.imdbByName || it !== item || isStremio(it)) return;
+        var t = TV.smart.title(it.name || it.title);
+        TV.stremio.imdbByName(it.kind === "series" ? "series" : "movie", t.title || it.title, t.year || it.year).then(function (id) {
+            if (id && my === token && !meta) stremioFor(it, { imdbId: id }, my);
+        });
     }
     function isStremioSrc(it) { var s = D.sourceOf(it); return !!s && s.type === "stremio"; }
     function srcName(v) { var s = D.sourceOf(v); return (s && s.name) || T("Playlist"); }
@@ -501,7 +676,7 @@
         order.forEach(function (n) {
             if (st.length || order.length > 1) items.push({ header: n });
             groups[n].forEach(function (v) {
-                var c = D.catOf(v), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO|HDR)\b/gi) || []).join(" ");
+                var c = D.catOf(v), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO)\b/gi) || []).concat(TV.formatsOf(v.name + " " + (c.name || ""))).join(" ");
                 items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref, run: function () {
                     if (url) TV.stremio.forget(url);
                     if (v === item) { if (pref) { TV.toast(T("Version changed: {name}", { name: n })); draw(); } return; }
@@ -527,6 +702,14 @@
             });
         }
         items = items.concat(othersItems(others));
+        // (2.0, n°25) what your stream filters left out: there all the same, to play one anyway
+        var hid = it._hidden || [];
+        if (hid.length && url) items.push({ label: T("Left Out by Your Filters ({n})", { n: hid.length }), icon: "eyeOff", run: function () {
+            TV.menu(T("Left Out by Your Filters ({n})", { n: hid.length }), hid.map(function (x) {
+                return x.link ? { label: x.label, run: function () { TV.stremio.choose(url, x); TV.toast(T("Version changed: {name}", { name: x.label })); draw(); } }
+                              : othersItems([x])[0];
+            }));
+        } });
         TV.menu(T("Versions"), items);
     }
     /* Play: the playlist's version, unless a Stremio one was chosen for this title, or the playlist has none */
@@ -570,8 +753,12 @@
 
     /* ---------- playing ---------- */
     function play(it, start) {
-        var title = (meta && meta.title) || it.title || it.name;
-        TV.osd.vod({ url: playUrl(it), item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0,
+        var title = (meta && meta.title) || it.title || it.name, url = playUrl(it);
+        /* (2.0) a version that doesn't play: the other copies of your playlists tried by themselves, at once */
+        var alts = playlistVersions(it).map(function (v) { return { url: D.vodUrl(v), label: v.name || srcName(v) }; })
+            .filter(function (a, i, l) { return a.url && a.url !== url && l.map(function (x) { return x.url; }).indexOf(a.url) === i; }).slice(0, 4);
+        TV.osd.vod({ url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts.length ? alts : null,
+                     onAlt: function (a) { TV.toast(T("This version doesn't play: trying another one ({name})", { name: a.label })); TV.log("version fallback: " + a.label); },
                      onClose: function () { if (isOpen) draw(); } });
     }
     function playEp(ep, start, via) {
@@ -579,20 +766,37 @@
         var sub = T("S{s} E{e}", { s: ep.season, e: ep.episode }) + ((ep._name || ep.title) ? " · " + (ep._name || ep.title) : "");
         var key = it.id + "|" + ep.id, n = nextEp(ep), all = allEps(), p = all[all.indexOf(ep) - 1] || null;
         function label(e) { return T("S{s} E{e}", { s: e.season, e: e.episode }) + ((e._name || e.title) ? " · " + (e._name || e.title) : ""); }
-        if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > 60) start = r.pos; }
+        // -1: from the very beginning, whatever the resume point says (Continue Watching, Start Over)
+        if (start === -1) start = 0;
+        else if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > 60) start = r.pos; }
         // Stremio chosen for this series (or an episode only Stremio has): from Stremio
         var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep);
         TV.osd.vod({ url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
+            imdb: (meta && meta.imdbId) || it._imdb || (/^tt\d+$/.test(it.seriesId || "") ? it.seriesId : ""),
             next: n ? { ep: n, label: label(n) } : null,
             prev: p ? { ep: p, label: label(p) } : null,
             onEpisode: function (e) { playEp(e, 0); },
+            // (2.0) 2 minutes before the end: the next episode's Stremio versions asked, and its file's start fetched by
+            // the torrent engine, so it starts at once (it waited for every addon, 15 s for a slow one)
+            onNearEnd: n ? function () { prepareEp(it, n); } : null,
             onClose: function () { if (isOpen) draw(); } });
+    }
+    function prepareEp(it, ep) {
+        var url = ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep);
+        if (!url || !TV.stremio) return;
+        TV.log("next episode prepared: S" + ep.season + "E" + ep.episode);
+        TV.stremio.resolve(url).then(function (link) { if (TV.mkv && TV.mkv.wanted(link, {})) TV.mkv.read(link); }, function () {});
     }
 
     var screen = {
+        // the Back arrow on the screen (js/touch.js): the page closes at once; a finger that touched a card lower down
+        // doesn't walk back to the buttons first as the remote does (that took two presses)
+        backPress: function () { close(); },
         key: function (code) {
             var K = TV.KEY, zi = zones.indexOf(zone);
             if (TV.isBack(code)) { if (zone !== "btns") { zone = "btns"; paint(); return; } close(); return; }
+            // the buttons on two lines (a phone held upright): up and down go between their lines first
+            if (zone === "btns" && btnNav && (code === K.UP || code === K.DOWN) && btnNav.neighbour(code === K.UP ? "up" : "down") !== -1) { btnNav.key(code); return; }
             if (code === K.DOWN) { if (zi < zones.length - 1) { zone = zones[zi + 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
             if (code === K.UP) { if (zi > 0) { zone = zones[zi - 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
             if (zone === "btns") { btnNav.key(code); return; }
@@ -616,9 +820,10 @@
             if (zone === "cast") { var who = castStrip && castStrip.current(); if (who) TV.person.open(who, item); return; }
             if (zone === "eps") { var ep = epStrip && epStrip.current(); if (ep) playEp(ep, 0); return; }
             var x = extraOf(zone), t = x && x.strip.current();
+            if (t && t._yt) { TV.video.play({ id: t._yt, title: t.title, channel: T(t.type), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") }); return; }
             if (t) open(t, { push: true });
         },
-        canHold: function () { return zone === "btns" || zone === "eps" || !!extraOf(zone); },
+        canHold: function () { var x = extraOf(zone), t = x && x.strip.current(); return zone === "btns" || zone === "eps" || (!!x && !(t && t._yt)); },
         longOk: function () {
             if (zone === "eps") { epMenu(epStrip && epStrip.current()); return; }
             var x = extraOf(zone);

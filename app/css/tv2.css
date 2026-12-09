@@ -24,7 +24,7 @@
 /* ---------- 2. brighter ---------- */
 :root { --dim: rgba(255,255,255,0.80); --faint: rgba(255,255,255,0.62); }
 .bg { background: radial-gradient(120% 100% at 20% 0%, #2a3550 0%, #161c2b 48%, #0d1018 100%); }
-.bg.is-dark .bg__scrim { background: linear-gradient(180deg, rgba(10,13,20,0.55) 0%, rgba(10,13,20,0.72) 50%, rgba(10,13,20,0.86) 100%); }
+.bg.is-dark .bg__scrim { background: 0 0 / 100% 100% no-repeat url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAABICAYAAADRa1RpAAAA10lEQVR42k3ISVMBAABAYWczbv62GGLERKYwJYOaLFkqe1FEi+XP1Lu9w/cOLxAMhSMW+M+JMaLGiBkjboyEMU6NkTRGyhhpY5wZI2OMrDHOjZEzRt4YF8YoGOPSGFfGKBqjZIyyMa6NcWOMijFujVE1Rs0YdWM0jHFnjHtjPBijaYyWMdrG6Bjj0RhdY/SM0TfGwBhPxng2xosxhsYYGWNsjIkxpsaYGWNujFdjvBljYYylMd6N8WGMlTHWxvg0xsYYW2N8GePbGD/G+DXGzhh7YxyMcbQ/4oH80V7BUqMAAAAASUVORK5CYII=); } /* top to bottom 0.55 / 0.72 at 50% / 0.86 in #0a0d14 (tools/make-scrim.py) */
 .sheet, .person { background: radial-gradient(120% 100% at 15% 0%, #33405c 0%, #1c2333 50%, #11141c 100%); }
 .detail { background: #10131b; }
 .srow { background: rgba(255,255,255,0.16); }
@@ -56,7 +56,7 @@
 .lv__chipstrip { position: absolute; left: 96px; top: 10px; display: flex; gap: 14px; transition: transform 220ms var(--ease); will-change: transform; }
 .lv__chips .chip { background: rgba(255,255,255,0.18); color: #fff; }
 .lv__chips .chip.is-current { background: rgba(255,255,255,0.34); }
-.lv__chips .chip.is-focused { background: #fff; color: #1c1c1e; }
+.lv__chips .chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); }
 .lv__cards { position: absolute; left: 0; right: 0; top: 660px; height: 300px; }
 .lv__cardin { position: absolute; left: 96px; top: 0; height: 300px; transition: transform 220ms var(--ease); will-change: transform; }
 .lcard { position: absolute; top: 14px; width: 300px; transition: transform 170ms cubic-bezier(0.3, 1.25, 0.6, 1); }
@@ -100,12 +100,12 @@
 .in-live.has-video .bg, .in-guide.has-video .bg { opacity: 0; }
 
 /* The focused programme stays white even when it is the one on now */
-.gcell.is-focused, .gcell.is-now.is-focused, .gcell.is-empty.is-focused { background: #f5f5f7; color: #1c1c1e; opacity: 1; box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
+.gcell.is-focused, .gcell.is-now.is-focused, .gcell.is-empty.is-focused { background: var(--focus-bg); color: var(--focus-fg); opacity: 1; box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
 .lv__hint { display: none; }
 .is-preview #av { display: none; }
 
 /* A focused chip is white even when it is the current one */
-.chip.is-focused, .chip.is-current.is-focused, .lv__chips .chip.is-focused { background: #fff; color: #1c1c1e; }
+.chip.is-focused, .chip.is-current.is-focused, .lv__chips .chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); }
 
 /* ---------- 4. Motion, Apple TV style, moved by the graphics chip ----------
    Measured on the M8: a card that grows while it is part of its row makes the whole row be drawn again
@@ -127,6 +127,13 @@
 .live__list, .row__strip, .vod__gridin, .guide__rows, .home, .detail__in, .person__in, .sheet__list, .vod__chipstrip,
 .lv__cardin, .lv__chipstrip, .search__in, .detail__epstrip { transition: transform 360ms var(--glide); will-change: transform; }
 .is-pressed { transform: scale(0.94) !important; transition: transform 90ms ease-out !important; }
+/* (M8, 06/12) The card that loses the focus stays above the others while it shrinks: under them, the screen drew all
+   the cards after it again at each move (Movies grid 140 ms a frame, 17 to 33 ms like this; Home rows 67 to 133 ms
+   going up or down, 17 ms like this). The focused one (z-index 3, tv.css) stays above it. */
+.card.is-lift { z-index: 2; }
+/* Movies and Series grid: every cover is its own layer, made once, so scrolling only slides layers (a row to the next
+   100 to 180 ms a frame, 17 ms like this; no memory difference measured on the M8) */
+.vod__gridin .card { will-change: transform; }
 
 /* Layers prepared in advance: the cards near the focus (TV.lift), and the small items that are few */
 .is-lift, .btn, .tab { will-change: transform; }
@@ -191,8 +198,10 @@
     background: rgba(0,0,0,0.62); color: #30d158; font-size: 18px; font-weight: 700; }
 .ep.is-seen .ep__art { opacity: 0.75; }
 .ep.is-seen.is-focused .ep__art { opacity: 1; }
-.card__seen { position: absolute; left: 12px; top: 12px; width: 38px; height: 38px; border-radius: 19px; background: rgba(0,0,0,0.62); color: #30d158;
-    display: flex; align-items: center; justify-content: center; }
+.card__seen { position: absolute; right: 10px; bottom: 10px; height: 34px; padding: 0 13px 0 9px; border-radius: 17px; background: rgba(0,0,0,0.74); color: #30d158;
+    display: flex; align-items: center; gap: 5px; font-size: 18px; font-weight: 700; line-height: 1; }
+.card__seen span { color: #fff; }
+.card__seen--ep { color: #fff; }
 
 /* Cast photos: the face in the circle (TMDB portraits have the head in the top third) */
 .pcard__photo { background-size: cover; background-position: 50% 16%; background-repeat: no-repeat; }
@@ -200,7 +209,10 @@
 
 /* ---------- 6. Player: subtitles drawn by APL TV, the Netflix-style timeline ---------- */
 .osd__subs { position: absolute; left: 140px; right: 140px; bottom: 80px; text-align: center; pointer-events: none; transition: bottom 260ms var(--glide); }
+.osd.subPos-mid .osd__subs { bottom: 135px; }
 .osd.subPos-high .osd__subs { bottom: 190px; }
+.osd.subPos-higher .osd__subs { bottom: 260px; }
+.osd.subPos-top .osd__subs { bottom: 340px; }
 .osd.is-shown .osd__subs { bottom: 330px; }
 .osd__subs span { line-height: 1.34; font-weight: 600; color: #fff; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .subSize-s .osd__subs span { font-size: 38px; }
@@ -217,7 +229,10 @@
 .subprev { position: relative; width: 400px; height: 400px; border-radius: 96px; overflow: hidden;
     background: linear-gradient(160deg, #58708f 0%, #2c3a50 45%, #121722 100%); box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
 .subprev .osd__subs { left: 26px; right: 26px; bottom: 54px; }
+.subprev.subPos-mid .osd__subs { bottom: 82px; }
 .subprev.subPos-high .osd__subs { bottom: 110px; }
+.subprev.subPos-higher .osd__subs { bottom: 145px; }
+.subprev.subPos-top .osd__subs { bottom: 185px; }
 .subprev.subSize-s .osd__subs span { font-size: 20px; }
 .subprev.subSize-m .osd__subs span { font-size: 25px; }
 .subprev.subSize-l .osd__subs span { font-size: 31px; }
@@ -232,7 +247,9 @@
 /* ---------- 7. Search: the list moves inside a full-screen frame ---------- */
 .search__results { top: 0; padding-top: 290px; box-sizing: border-box; }
 .search__in { will-change: transform; }
-.search__field { transition: transform 360ms var(--glide), opacity 240ms ease, box-shadow 200ms ease; }
+/* z-index: above the list's frame, which starts at the top of the screen: a finger or the mouse on the field reached
+   the frame, and the keyboard never opened (Search could not be used with a finger) */
+.search__field { z-index: 2; transition: transform 360ms var(--glide), opacity 240ms ease, box-shadow 200ms ease; }
 .search__field.is-focused { box-shadow: 0 0 0 4px #fff, 0 20px 44px rgba(0,0,0,0.5); transform: scale(1.015); }
 .is-results .search__field { transform: translateY(-110px) scale(0.9); transform-origin: left center; opacity: 0.85; }
 .in-results .top { opacity: 0; transform: translateY(-40px); }
@@ -265,7 +282,7 @@
 .pv__icons { display: flex; gap: 22px; flex: none; }
 .pv__btn { width: 68px; height: 68px; border-radius: 34px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.16); color: #fff;
     transition: transform 220ms var(--zoom); will-change: transform; }
-.pv__btn.is-focused { background: #f5f5f7; color: #1c1c1e; transform: scale(1.14); }
+.pv__btn.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.14); }
 .osd--vod .osd__seek { display: block; }
 .osd--vod .osd__seek .bar { height: 10px; }
 .osd__bar.is-scrubbing .pv__titles { visibility: hidden; }
@@ -275,7 +292,7 @@
 .pv__tabs { display: flex; gap: 16px; margin-top: 20px; }
 .pv__tab { height: 56px; padding: 0 28px; border-radius: 28px; display: flex; align-items: center; font-size: 24px; font-weight: 600; background: rgba(255,255,255,0.12);
     transition: transform 220ms var(--zoom); will-change: transform; }
-.pv__tab.is-focused { background: #f5f5f7; color: #1c1c1e; transform: scale(1.07); }
+.pv__tab.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.07); }
 .osd--vod.is-shown .osd__subs { bottom: 400px; }
 .osd__liveicons { margin-left: auto; align-self: center; }
 /* the menus above the buttons */
@@ -287,7 +304,7 @@
 .osd__poplist { max-height: 560px; overflow: hidden; position: relative; }
 .osd__popsec { padding: 16px 30px 6px; font-size: 18px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: rgba(255,255,255,0.48); }
 .osd__popitem { display: flex; align-items: center; gap: 12px; margin: 0 12px; padding: 11px 18px; border-radius: 18px; font-size: 26px; }
-.osd__popitem.is-focused { background: #f5f5f7; color: #1c1c1e; }
+.osd__popitem.is-focused { background: var(--focus-bg); color: var(--focus-fg); }
 .osd__popcheck { width: 28px; flex: none; display: flex; color: #0a84ff; }
 .osd__poptxt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .osd__poptxt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -338,6 +355,838 @@
 .pv__subline { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
 .pv__subline .pv__sub { margin-bottom: 0; }
 .pv__age:empty { display: none; }
+
+/* "Skip Intro" (IntroDB): a pill at the bottom right, lit when it has the focus */
+.osd__skip { position: absolute; right: 96px; bottom: 200px; display: none; align-items: center; height: 76px; padding: 0 34px 0 28px;
+    border-radius: 38px; background: rgba(30,32,40,0.88); color: #fff; font-size: 28px; font-weight: 600;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.5), inset 0 0 0 1.5px rgba(255,255,255,0.14); }
+.osd__skip.is-on { display: flex; }
+.osd__skip span { margin-left: 14px; }          /* not gap: older TVs' browsers have no gap in flex */
+.osd__skip.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); }
+
+/* What is playing: 4K, Dolby Vision, Dolby Atmos… next to the title (osd.js badgesOf) */
+.pv__badges { display: flex; align-items: center; }
+.pv__badges:empty { display: none; }
+.pv__badges span { margin-right: 10px; padding: 1px 9px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,0.6); font-size: 17px; font-weight: 700; letter-spacing: 0.3px; color: rgba(255,255,255,0.9); line-height: 1.5; }
+
+/* Paused for a while: "You're watching" over the picture darkened on the left (osd.js showPause) */
+.osd__pausing { position: absolute; inset: 0; display: none; background: linear-gradient(90deg, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.72) 38%, rgba(0,0,0,0) 72%); }
+.osd.is-pausing .osd__pausing { display: block; }
+.osd.is-pausing .osd__shade, .osd.is-pausing .osd__bar { opacity: 0; }
+.pz__in { position: absolute; left: 110px; bottom: 120px; width: 820px; color: #fff; }
+.pz__in small { display: block; font-size: 22px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: rgba(255,255,255,0.6); margin-bottom: 18px; }
+.pz__logo { display: block; max-width: 520px; max-height: 190px; margin-bottom: 18px; }
+.pz__title { font-size: 62px; font-weight: 800; line-height: 1.1; margin-bottom: 12px; }
+.pz__sub { font-size: 30px; font-weight: 600; color: rgba(255,255,255,0.85); margin-bottom: 10px; }
+.pz__meta { font-size: 24px; font-weight: 600; color: rgba(255,255,255,0.72); margin-bottom: 18px; display: flex; align-items: center; }
+.pz__meta .imdb { margin-left: 16px; }
+.pz__plot { font-size: 25px; line-height: 1.45; color: rgba(255,255,255,0.86); margin: 0 0 26px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pz__cast { display: flex; margin-bottom: 26px; }
+.pz__cast div { width: 112px; margin-right: 18px; text-align: center; }
+.pz__cast i { display: block; width: 96px; height: 96px; margin: 0 auto 8px; border-radius: 50%; background: #333 center / cover no-repeat; }
+.pz__cast span { display: block; font-size: 17px; color: rgba(255,255,255,0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pz__end { font-size: 24px; font-weight: 600; color: rgba(255,255,255,0.7); }
+
+/* a programme you asked to be reminded of (guide.js reminders) */
+.gcell__bell { display: inline-block; vertical-align: -3px; margin-right: 6px; color: #ffd54a; }
+
+/* a menu line's second line (Search the Guide: the channel and when) */
+.menu__sub { display: block; margin-top: 4px; font-size: 21px; font-weight: 500; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Top 10 Today (home.js), as Apple TV's charts: the cover alone, and under it the rank, big and white, beside the
+   title and the year. Nothing over the picture, nothing to cut */
+.card__line { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+.card__linetxt { flex: 1; min-width: 0; }
+.card__line .card__cap { margin-top: 0; }
+.card__rank { flex: none; font-size: 58px; font-weight: 800; line-height: 1; letter-spacing: -0.03em; color: #fff; }
+.card__rank.is-two { font-size: 50px; letter-spacing: -0.06em; }
+/* Top 100 (vod.js): the rank in a corner of the cover; gold, silver and bronze for the first three */
+.card__no { position: absolute; left: 10px; top: 10px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: 22px; background: rgba(0,0,0,0.78); color: #fff;
+    font-size: 24px; font-weight: 800; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.card__no.is-p1 { background: #e9c46a; color: #111; }
+.card__no.is-p2 { background: #d5dbe3; color: #111; }
+.card__no.is-p3 { background: #d49a6a; color: #111; }
+
+/* Hide Scores (sports.js): scores, results and scorers blurred, a match's own shown on its page when you ask */
+body.no-spoil .mc__board b, body.no-spoil .sh__score, body.no-spoil .sh__team b, body.no-spoil .mfo__g,
+body.no-spoil .match:not(.is-revealed) .match__score, body.no-spoil .match:not(.is-revealed) .match__goals { filter: blur(16px); }
+body.no-spoil .mc__board b.is-lose, body.no-spoil .sh__team b.is-lose { color: inherit; }
+
+/* Reduce Motion (Settings > Display): nothing moves by itself, solid panels instead of glass */
+body.reduce *, body.reduce *::before, body.reduce *::after { transition: none !important; animation: none !important; }
+body.reduce .glass, body.reduce .menu, body.reduce .alert { background-color: rgb(30,32,38) !important; }
+
+/* A title's extras (detail.js makeVideo): YouTube's picture at 16:9 */
+.card--video { width: 384px; }
+.card--video .card__art { width: 384px; height: 216px; border-radius: 18px; background: #222 center / cover no-repeat; position: relative; }
+.card--video .card__play { position: absolute; right: 14px; bottom: 12px; width: 52px; height: 52px; border-radius: 50%; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; color: #fff; }
+.card--video .card__t { margin-top: 14px; font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card--video .card__s { font-size: 19px; opacity: 0.6; }
+
+/* A four-digit code (ui.js TV.askPin): Settings locked */
+.pin { display: flex; gap: 26px; justify-content: center; margin: 34px 0 8px; }
+.pin__d { width: 100px; height: 124px; border-radius: 24px; background: rgb(52,54,62); font-size: 64px; font-weight: 700; display: flex; align-items: center; justify-content: center; color: #fff; }
+.pin__d.is-on { background: rgba(255,255,255,0.92); color: #111; }
+.pin__err { color: #ff7b72; min-height: 34px; margin: 10px 0 0; text-align: center; font-size: 26px; }
+.pin__hint { opacity: 0.6; text-align: center; font-size: 22px; margin: 6px 0 24px; }
+.pin__pad { display: flex; flex-wrap: wrap; justify-content: center; width: 348px; margin: 4px auto 24px; }
+.pin__k { width: 100px; height: 76px; margin: 8px; border-radius: 18px; background: rgba(255,255,255,0.1); color: #fff; font-size: 34px; font-weight: 600;
+          display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.pin__k:active, .pin__k:hover { background: rgba(255,255,255,0.24); }
+.pin__k--ok { background: var(--blue); font-size: 28px; }
+
+/* Rate a title like Netflix (ui.js TV.rate): three round thumbs, the words of the one in focus above it */
+.rate { text-align: center; }
+.rate__title { font-size: 38px; font-weight: 700; color: #fff; margin-bottom: 96px; }
+.rate__row { display: flex; gap: 64px; justify-content: center; align-items: center; }
+.rate__b { position: relative; display: flex; flex-direction: column; align-items: center; }
+.rate__c { width: 128px; height: 128px; border-radius: 64px; border: 3px solid rgba(255,255,255,0.5); color: #fff; display: flex; align-items: center; justify-content: center;
+    transition: transform 160ms ease, background-color 160ms ease; }
+.rate__b.is-chosen .rate__c { border-color: #30d158; color: #30d158; }
+.rate__b.is-on .rate__c { background: #fff; color: #111; border-color: #fff; transform: scale(1.2); }
+.rate__tip { position: absolute; bottom: 168px; white-space: nowrap; background: #fff; color: #111; font-size: 27px; font-weight: 700; padding: 12px 24px; border-radius: 12px; opacity: 0; transition: opacity 140ms ease; }
+.rate__tip::after { content: ""; position: absolute; left: 50%; bottom: -11px; margin-left: -11px; border-left: 11px solid transparent; border-right: 11px solid transparent; border-top: 11px solid #fff; }
+.rate__b.is-on .rate__tip { opacity: 1; }
+.rate__hint { margin-top: 70px; font-size: 22px; opacity: 0.55; }
+/* A channel's last picture (Recently Watched Channels, live.js TV.shots): the picture, darker at the bottom, the logo small */
+.card--channel .card__art.has-shot { background-size: cover; background-position: center; background-repeat: no-repeat; }
+.card__art.has-shot::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit;
+    background: linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.12) 100%); }
+.card__art.has-shot .card__logo { left: auto; right: 12px; top: 10px; bottom: auto; width: 92px; height: 46px; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.8)); }
+.card__art.has-shot .card__logo--txt { display: none; }
+.card__art.has-shot .card__now { color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.8); }
+
+/* New Episodes (home.js): when the episode came or comes, at the bottom of the cover */
+.card__air { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); height: 34px; padding: 0 12px; border-radius: 17px; background: rgba(0,0,0,0.76); color: #fff;
+    display: flex; align-items: center; font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card__air.is-new { background: #e50914; }
+/* Episode Ratings (detail.js ratingsMap): the seasons' grid coloured by rating */
+.rmap { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 44; background: #0a0b0f; display: none; align-items: center; justify-content: center; }
+.rmap.is-open { display: flex; }
+.rmap__box { max-width: 1760px; }
+.rmap__title { font-size: 40px; font-weight: 700; margin-bottom: 34px; color: #fff; }
+.rmap__wait { display: flex; justify-content: center; padding: 120px; }
+.rmap__grid { max-height: 720px; overflow: hidden; }
+.rmap__row { display: flex; gap: 4px; margin-bottom: 4px; align-items: center; }
+.rmap__head span { font-size: 18px; opacity: 0.55; text-align: center; }
+.rmap__s { width: 70px; flex: none; font-size: 21px; font-weight: 700; opacity: 0.8; display: flex; align-items: center; }
+.rmap__c { flex: none; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; color: #fff; position: relative; }
+.rmap__c.is-seen::after { content: ""; position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; border-radius: 4px; background: #fff; }
+.rmap__c.is-on { outline: 4px solid #fff; outline-offset: 2px; z-index: 1; }
+.rmap__info { margin-top: 30px; min-height: 76px; font-size: 26px; }
+.rmap__info b { display: block; color: #fff; font-size: 30px; margin-bottom: 6px; }
+.rmap__info span { opacity: 0.7; }
+.rmap__legend { display: flex; gap: 26px; margin-top: 18px; font-size: 20px; opacity: 0.7; }
+.rmap__legend i { display: inline-block; width: 22px; height: 22px; border-radius: 6px; margin-right: 8px; vertical-align: -4px; }
+.rmap__legend i.is-seenkey { width: 10px; height: 10px; border-radius: 5px; background: #fff; vertical-align: 1px; }
+
+/* A title's premium formats (detail.js): IMAX, Dolby Vision, Atmos… above its buttons */
+.detail__formats { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 4px 0 22px; font-size: 20px; }
+.detail__formats span { opacity: 0.65; margin-right: 4px; }
+.fmt { font-size: 18px; font-weight: 800; letter-spacing: 0.04em; padding: 5px 12px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.75); color: #fff; text-transform: uppercase; }
+.fmt--imax, .fmt--imaxenhanced { background: #0067b1; border-color: #0067b1; }
+.fmt--70mm { background: #b8860b; border-color: #b8860b; }
+.fmt--dolbyvision, .fmt--dolbyatmos { background: #000; border-color: rgba(255,255,255,0.9); }
+
+/* Profiles (ui.js): Who's Watching, a profile's badge, the one beside the clock */
+.pbadge { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 800; flex: none;
+    background-image: radial-gradient(circle at 35% 28%, rgba(255,255,255,0.4), rgba(255,255,255,0) 55%); }
+.who { text-align: center; }
+.who__title { font-size: 56px; font-weight: 700; color: #fff; margin-bottom: 80px; }
+.who__row { display: flex; gap: 70px; justify-content: center; }
+.who__p { position: relative; display: flex; flex-direction: column; align-items: center; gap: 22px; opacity: 0.6; transition: transform 160ms ease, opacity 160ms ease; }
+.who__p.is-on { opacity: 1; transform: scale(1.12); }
+.who__p.is-on .pbadge { box-shadow: 0 0 0 6px #fff; }
+.who__name { font-size: 30px; font-weight: 600; color: #fff; }
+/* (2.0) + Add a Profile and Manage Profiles, as on Netflix */
+.who__plus { width: 170px; height: 170px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.10); box-shadow: inset 0 0 0 3px rgba(255,255,255,0.32); color: rgba(255,255,255,0.85); }
+.who__p.is-on .who__plus { background: rgba(255,255,255,0.20); box-shadow: 0 0 0 6px #fff; color: #fff; }
+.who__pen { position: absolute; left: 0; top: 0; width: 170px; height: 170px; border-radius: 50%; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; color: #fff; }
+.who--edit .who__p { opacity: 0.8; }
+.who__manage { display: inline-flex; align-items: center; margin-top: 76px; height: 64px; padding: 0 40px; border-radius: 32px; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.45);
+    font-size: 26px; font-weight: 600; color: rgba(255,255,255,0.78); transition: transform 160ms ease, background 160ms ease; }
+.who__manage.is-on { background: #fff; color: #111; box-shadow: none; transform: scale(1.06); }
+.is-portrait .who__title { margin-bottom: 64px; }
+.who__kid { font-size: 18px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #111; background: #ffd60a; border-radius: 8px; padding: 3px 10px; }
+.who__lock { position: absolute; right: 0; top: 120px; width: 44px; height: 44px; border-radius: 22px; background: rgba(0,0,0,0.75); display: flex; align-items: center; justify-content: center; color: #fff; }
+.status__profile { display: inline-flex; margin-right: 14px; vertical-align: middle; }
+
+.osd__bt { position: absolute; left: 50%; top: calc(50% + 92px); transform: translateX(-50%); max-width: 900px; padding: 10px 22px; border-radius: 22px; background: rgba(0,0,0,0.55); color: rgba(255,255,255,0.92); font-size: 26px; font-weight: 600; text-align: center; display: none; }
+.osd__bt.is-on { display: block; }
+
+/* (2.0) OLED Mode: true black (js/saver.js) */
+html.is-oled, html.is-oled body { background: #000; }
+html.is-oled .bg { background: #000; }
+html.is-oled .tabs, html.is-oled .status, html.is-oled .menu__panel, html.is-oled .alert__box { background-color: rgba(0,0,0,0.72); }
+
+/* (2.0) A touch screen or a mouse in the movie player (js/osd.js), as YouTube's app: two taps on a side for 10 s,
+   the timeline under the finger, −10 s / play-pause / +10 s in the middle, held for 2× */
+.osd[data-own-touch] { pointer-events: auto; }
+.osd[data-own-touch]:not(.is-shown) .osd__bar { pointer-events: none; }
+.osd__tz { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: none; overflow: hidden; }
+.osd[data-own-touch] .osd__tz { display: block; }
+.osd__rip { position: absolute; top: -10%; bottom: -10%; width: 40%; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.14); opacity: 0; transition: opacity 220ms ease; pointer-events: none; }
+.osd__rip.is-left { left: 0; border-radius: 0 50% 50% 0; }
+.osd__rip.is-right { right: 0; border-radius: 50% 0 0 50%; }
+.osd__rip.is-on { opacity: 1; }
+.osd__ripin { display: flex; flex-direction: column; align-items: center; gap: 14px; color: #fff; font-size: 30px; font-weight: 700; text-shadow: 0 2px 12px rgba(0,0,0,0.5); }
+.osd__ripin i { display: flex; }
+.osd__rip.is-left .osd__ripin i { transform: scaleX(-1); }
+.osd__tc, .osd__tclose, .osd__fast { display: none; }
+.osd[data-own-touch] .osd__tc { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 150px; opacity: 0; pointer-events: none; transition: opacity 260ms ease; }
+.osd[data-own-touch].is-shown .osd__tc { opacity: 1; pointer-events: auto; }
+/* (08/12) with the bar shown, the subtitles stay just above the title and its timeline, under the play and 10 s buttons
+   (at 400 two lines ran over them) */
+.osd--vod[data-own-touch].is-shown .osd__subs { bottom: 300px; }
+.osd__tbtn { width: 128px; height: 128px; border-radius: 64px; background: rgba(0,0,0,0.42); display: flex; align-items: center; justify-content: center; color: #fff; }
+.osd__tbtn.is-pp { width: 168px; height: 168px; border-radius: 84px; }
+.osd[data-own-touch] .osd__pop.is-on ~ .osd__tc, .osd[data-own-touch].is-pausing .osd__tc { display: none; }
+/* (2.0) a video that cannot play: its message, not the play and 10 s buttons drawn over it */
+.osd[data-own-touch] .osd__err.is-on ~ .osd__tc { display: none; }
+.osd[data-own-touch].is-rippling .osd__tc { opacity: 0; pointer-events: none; }
+.osd[data-own-touch] .osd__tclose { position: absolute; left: 60px; top: 50px; width: 96px; height: 96px; border-radius: 48px; background: rgba(0,0,0,0.42); display: flex; align-items: center; justify-content: center; color: #fff; opacity: 0; pointer-events: none; transition: opacity 260ms ease; }
+.osd[data-own-touch].is-shown .osd__tclose { opacity: 1; pointer-events: auto; }
+.osd__tclose svg { transform: rotate(180deg); }
+/* (2.0) the Back button at the top left, with a mouse or a finger, on every screen where Back does something (js/touch.js) */
+.tback { position: fixed; left: 20px; top: 18px; z-index: 55; width: 78px; height: 78px; box-sizing: border-box; border-radius: 39px; background: rgba(44,47,58,0.82); border: 2px solid rgba(255,255,255,0.18); box-shadow: 0 8px 24px rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; color: #fff; opacity: 0; pointer-events: none; transition: opacity 260ms ease, background 150ms ease, transform 200ms ease; cursor: pointer; }
+.tback.is-on { opacity: 1; pointer-events: auto; }
+/* in the corner, beside every screen's own title (Settings, the calendar, the steps of Sports favourites); a finger needs it bigger */
+.is-touch .tback { width: 92px; height: 92px; border-radius: 46px; left: 14px; top: 12px; }
+.tback.is-on.is-aside { left: 784px; top: 40px; }
+.tback:hover { background: rgba(255,255,255,0.26); transform: scale(1.06); }
+.tback svg { transform: rotate(180deg); width: 38px; height: 38px; }
+.osd__fast.is-on { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); display: flex; align-items: center; padding: 14px 30px; border-radius: 40px; background: rgba(0,0,0,0.6); color: #fff; font-size: 30px; }
+.osd__fast b { margin-right: 12px; }
+
+/* (2.0) A phone or a tablet (js/core.js TV.PHONE): the same look with less for its graphics chip to draw at every
+   frame. The backdrop's shade is baked into its picture (js/ui.js TV.bg) and the screen's own backdrop steps aside
+   under a picture; the covers' soft shadows are kept for the focused one only. */
+.is-phone .bg__scrim { display: none; }
+.is-phone .bg { background: linear-gradient(90deg, rgba(6,7,11,0.92) 0%, rgba(6,7,11,0.70) 35%, rgba(6,7,11,0.15) 70%, rgba(6,7,11,0.05) 100%),
+                            linear-gradient(180deg, rgba(6,7,11,0.35) 0%, rgba(6,7,11,0) 22%, rgba(6,7,11,0) 50%, rgba(6,7,11,0.85) 78%, #06070b 100%),
+                            radial-gradient(120% 100% at 20% 0%, #2a3550 0%, #161c2b 48%, #0d1018 100%); }
+.is-phone .bg.has-img { background: none; }
+.is-phone .card__art { box-shadow: none; }
+.is-phone .card.is-focused .card__art { box-shadow: 0 16px 26px -8px rgba(0,0,0,0.65); }
+
+/* (2.0) A phone: the pages of the tabs left keep their layout (hidden and inert, not taken out of the page): coming back
+   to a tab no longer lays out its thousands of covers again (150 to 300 ms on a 2016 phone at each swipe) */
+.is-phone .view { display: block; visibility: hidden; pointer-events: none; content-visibility: hidden; }
+.is-phone .view.is-on { visibility: visible; pointer-events: auto; content-visibility: visible; }
+
+/* (2.0) A touch screen or a mouse: the tabs answer a finger (the bar lets touches through to the page under it) */
+.is-touch .top:not(.is-hidden) .tab { pointer-events: auto; }
+
+/* (2.0) Live TV's player on a touch screen or with a mouse: its bar, its channel list and its menus answer a finger
+   where they show (js/osd.js liveTap); the rest of the screen, the picture, lets it through */
+.is-touch .osd.is-on.is-shown:not(.osd--vod) .osd__bar, .is-touch .osd.has-list .osd__list, .is-touch .osd.is-on .osd__pop.is-on { pointer-events: auto; }
+
+/* (2.0) A touch screen: Home's featured title stays and scrolls with the page (its fading follows the remote's focus,
+   which a finger leaves in the rows); the tab bar shows near the top of a page and as soon as you scroll back up, and
+   steps aside while you scroll down (js/touch.js: body.touch-bar), as in a phone's apps */
+.is-touch .home.is-rows .hero { opacity: 1; }
+.is-touch body.in-rows.touch-bar .top { opacity: 1; transform: none; }
+
+/* (2.0, #76) the streaming services on Home and their page: the service's name on its colours */
+.card--platform .card__art { display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.09), 0 8px 20px rgba(0,0,0,0.35); }
+.card__pname { font-size: 52px; font-weight: 800; letter-spacing: -1px; text-align: center; padding: 0 20px; line-height: 1.05; }
+.person__photo--platform { display: flex; align-items: center; justify-content: center; border-radius: 28px; }
+.person__photo--platform span { font-size: 40px; font-weight: 800; letter-spacing: -1px; text-align: center; padding: 0 12px; line-height: 1.05; }
+/* (2.0, n°5) a collection's cover: the first four covers side by side, or the backdrop of the title you chose */
+.card--coll .card__art { overflow: hidden; }
+.coll__mosaic { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; background: #1b1f2a center / cover no-repeat; }
+.coll__mosaic i { flex: 1; background: #1b1f2a center / cover no-repeat; }
+.coll__mosaic i + i { box-shadow: -2px 0 0 rgba(0,0,0,0.5); }
+.coll__mosaic.is-cover i { display: none; }
+.coll__shade { position: absolute; left: 0; right: 0; bottom: 0; height: 62%; background: linear-gradient(to top, rgba(0,0,0,0.85), rgba(0,0,0,0)); }
+.coll__name { position: absolute; left: 22px; right: 22px; bottom: 18px; display: flex; flex-direction: column; }
+.coll__name b { font-size: 30px; font-weight: 800; letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.coll__name span { font-size: 20px; color: rgba(255,255,255,0.72); margin-top: 4px; }
+.person__photo--coll { border-radius: 28px; width: 568px; background-position: center; }
+
+/* (2.0, #74) two subtitles at once: the video's own above, a little smaller */
+.osd__sub2 { margin-bottom: 14px; }
+.osd__sub2 span { opacity: .94; }
+.subSize-s .osd__sub2 span { font-size: 33px; }
+.subSize-m .osd__sub2 span { font-size: 41px; }
+.subSize-l .osd__sub2 span { font-size: 52px; }
+.subSize-xl .osd__sub2 span { font-size: 64px; }
+
+/* ---------- (2.0) A phone held upright (js/core.js TV.PORTRAIT): the page TV.PW (760) wide, as tall as the screen ----------
+   (iPhone 08/12) 760, not 1080: a 402-point iPhone showed the TV's words at 7 to 11 points; now at 12 to 17, as phone
+   apps have them. The page fills the screen: the status bar (--safe-top, js/core.js) above the pages, the tabs at the
+   bottom in a floating glass bar over the home bar (--safe-bottom); the pages lose the room the tabs had at the top (96).
+   --pad: the page's side margin. */
+html.is-portrait, html.is-portrait body { width: var(--pw, 760px); height: 100vh; }
+html.is-portrait { --pad: calc(30px + var(--safe-left, 0px)); --pad-r: calc(30px + var(--safe-right, 0px)); --cw: calc(var(--pw, 760px) - var(--pad) - var(--pad-r));
+                   --bar-room: calc(max(12px, var(--safe-bottom, 0px) - 30px) + 120px); }   /* js/core.js TV.barRoom() */
+.is-portrait .top { top: auto; bottom: 0; height: calc(170px + var(--safe-bottom, 0px)); }
+.is-portrait .views { top: var(--safe-top, 0px); bottom: 0; }
+/* (08/12) the pages go down to the screen's edge, under the glass bar, as a phone's apps (they ended behind the middle of
+   the tabs, and a black band cut the covers under them) */
+.is-portrait .view { top: -96px; }
+/* (08/12) the end of Home and of the libraries' rows: just above the tabs (the TV's 300 left a third of the screen empty) */
+.is-portrait .rows { padding-bottom: calc(var(--bar-room) - 40px); }
+html.is-portrait body.in-rows .top { opacity: 1; transform: none; }
+html.is-portrait.is-touch body.in-rows:not(.touch-bar) .top { opacity: 0; transform: translateY(60px); }
+.is-portrait .tback { top: calc(var(--safe-top, 0px) + 10px); }
+.is-portrait .toast { bottom: calc(var(--bar-room) + 30px); max-width: 680px; box-sizing: border-box; }
+.is-portrait .sfav__in { left: var(--pad); right: var(--pad-r); top: calc(40px + var(--safe-top, 0px)); bottom: calc(30px + var(--safe-bottom, 0px)); }
+.is-portrait .sfav__tile { width: calc((100% - 44px) / 3); }      /* the tiles fill the line (2 of 262 left a hole at the right) */
+.is-wide .sfav__tile { width: calc((100% - 88px) / 5); }
+.is-portrait .sfav__steps { gap: 22px; padding-left: 86px; min-height: 50px; white-space: nowrap; }     /* after the Back button (it sat on step 1) */
+.is-portrait .status { display: none; }
+/* a page's message when it has nothing (Series > Calendar): in the 760 of the screen */
+.is-portrait .empty { left: var(--pad); right: auto; width: var(--cw); }
+.is-portrait .empty .btn { margin: 8px 12px; }
+.is-portrait .vod__gridin .empty { left: 0; width: var(--cw) !important; }
+.is-portrait .btn { height: 72px; padding: 0 32px; font-size: 26px; }
+
+/* The background picture: a banner at the top at its own shape (js/ui.js SHADE_TALL), its foot melting into the page.
+   It moves a little while it is shown (a slow zoom), as the Apple TV app's banners do. */
+.is-portrait .bg__img { bottom: auto; height: calc(var(--safe-top, 0px) + 470px); background-position: center 30%;
+                        -webkit-mask-image: linear-gradient(180deg, #000 0, #000 58%, transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 58%, transparent 100%); }
+.is-portrait .bg__img.is-on { animation: bannerDrift 16s ease-out both; }
+@keyframes bannerDrift { from { transform: scale(1.07); } to { transform: scale(1); } }
+html.is-portrait body.in-rows .bg__img { opacity: 0.4; }
+
+/* The tabs in Liquid Glass, as iOS 26's (the Apple TV app's): a capsule of clear glass floating over the page, its rim
+   catching the light; each tab its icon over its name; the page you are on in the accent colour, on a lens of lighter
+   glass that glides from tab to tab (js/app.js paintLens). Past 8 tabs (a media server's): the icons alone. */
+.is-portrait .tabs { top: auto; left: 22px; right: 22px; bottom: max(12px, calc(var(--safe-bottom, 0px) - 30px)); height: 120px; box-sizing: border-box;
+                     transform: none; justify-content: space-between; gap: 0; padding: 7px; border-radius: 60px; pointer-events: auto; }
+html.is-portrait #tabs { background: linear-gradient(180deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.04) 55%, rgba(255,255,255,0.07) 100%), rgba(24, 26, 34, 0.34);
+                         -webkit-backdrop-filter: blur(16px) saturate(2.1) brightness(1.06); backdrop-filter: blur(16px) saturate(2.1) brightness(1.06);
+                         box-shadow: 0 18px 46px rgba(0,0,0,0.42), inset 0 1.5px 0 rgba(255,255,255,0.32), inset 0 -1px 0 rgba(255,255,255,0.1),
+                                     inset 1px 0 0 rgba(255,255,255,0.1), inset -1px 0 0 rgba(255,255,255,0.1); }
+.tabs__lens { display: none; }
+html.is-portrait .tabs__lens { display: block; position: absolute; left: 0; top: 7px; bottom: 7px; width: 0; border-radius: 53px; opacity: 0; pointer-events: none;
+                               background: linear-gradient(180deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.08) 100%);
+                               box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 0 0 1px rgba(255,255,255,0.08), 0 6px 16px rgba(0,0,0,0.22);
+                               transition: transform 480ms cubic-bezier(0.25, 1.3, 0.4, 1), width 480ms cubic-bezier(0.25, 1.3, 0.4, 1), opacity 200ms ease; }
+.is-portrait .tab { position: relative; z-index: 1; flex: 1 1 0; min-width: 0; height: 106px; padding: 0 2px; flex-direction: column; justify-content: center; align-items: center; gap: 5px;
+                    font-size: 17px; border-radius: 53px; color: rgba(255,255,255,0.9); background: none; transition: color 260ms ease; }
+.is-portrait .tab svg { width: 44px; height: 44px; flex: none; transition: transform 300ms cubic-bezier(0.3, 1.4, 0.5, 1); }
+.is-portrait .tab.is-current { background: none; color: var(--blue, #0a84ff); }
+/* (08/12) the lens held under the finger (js/app.js lensGrab): lighter, and the blue goes with it to the tab it is on */
+html.is-portrait #tabs.is-held .tabs__lens { background: linear-gradient(180deg, rgba(255,255,255,0.3) 0%, rgba(255,255,255,0.14) 100%);
+                                            box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.45), inset 0 0 0 1px rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.3); }
+.is-portrait #tabs.is-held .tab.is-current:not(.is-under) { color: rgba(255,255,255,0.9); }
+.is-portrait #tabs.is-held .tab.is-under { color: var(--blue, #0a84ff); }
+.is-portrait .tab.is-focused { transform: none; box-shadow: none; }
+.is-touch.is-portrait .tab:active svg { transform: scale(0.84); }
+html.is-portrait #tabs .tab .tab__name, html.is-portrait #tabs .tab.is-current .tab__name {
+    display: block; position: static; transform: none; max-width: 100%; opacity: 1; margin: 0; box-sizing: border-box;
+    font-size: 17px; font-weight: 600; letter-spacing: -0.1px; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: none; }
+html.is-portrait #tabs.is-many .tab .tab__name { display: none; }
+.is-portrait .tab--pip { flex: 0 0 auto; padding: 0 20px; }
+/* (08/12) no layer of its own for the bar on a phone: iOS drew it once at the page's first size (1920 wide) and kept
+   enlarging that picture, the icons and names blurred */
+.is-phone .top, .is-phone .tabs, .is-phone .tab, .is-phone .btn { will-change: auto; }
+.is-portrait .tab--pip span { max-width: 120px; }
+
+/* Home: the featured title under its banner, the rows in the page's margin */
+.is-portrait .home { width: var(--pw, 760px); }
+.is-portrait .hero { height: auto; box-sizing: border-box; padding: calc(96px + 250px) var(--pad) 40px; }
+.is-portrait .hero__logo { max-width: 500px; max-height: 140px; margin-bottom: 20px; }
+.is-portrait .hero__title { font-size: 58px; letter-spacing: -1px; max-width: min(var(--cw), 900px); margin-bottom: 16px; }
+.is-portrait .hero__kicker { font-size: 20px; margin-bottom: 10px; }
+.is-portrait .hero__meta { font-size: 22px; flex-wrap: wrap; row-gap: 0; margin-bottom: 16px; }
+/* the lines of facts on a phone: a dot where the line breaks is the break (js/ui.js TV.trimDots); the space between
+   the lines in the items' margins, so the break's empty line adds none */
+.is-portrait .hero__meta > *, .is-portrait .detail__meta > * { margin-top: 4px; margin-bottom: 4px; }
+.is-portrait .hero__meta > .dot.is-br, .is-portrait .detail__meta > .dot.is-br { flex-basis: 100%; height: 0; margin: 0; visibility: hidden; }
+.is-portrait .hero__desc { width: auto; font-size: 25px; line-height: 1.4; -webkit-line-clamp: 3; margin-bottom: 26px; }
+.is-portrait .hero__btns { gap: 14px; flex-wrap: wrap; }
+.is-portrait .hero__dots { left: var(--pad); right: auto; bottom: 8px; }
+/* (iPhone 08/12) Home's top on a phone: APL TV's name at the left, your profile at the right, over the banner (as the
+   Apple TV app's), going up with the page (js/home.js). A TV or a computer has the clock's corner instead */
+.home__head { display: none; }
+.is-portrait .home__head { display: flex; position: absolute; z-index: 2; top: calc(96px + 10px); left: var(--pad); right: var(--pad-r); height: 92px;
+                           align-items: center; justify-content: space-between; transition: opacity 320ms ease; }
+.is-portrait .home.is-rows .home__head { opacity: 0; }
+.home__title { font-size: 66px; font-weight: 800; letter-spacing: -1.4px; color: #fff; text-shadow: 0 2px 16px rgba(0,0,0,0.4); }
+.home__right { display: flex; align-items: center; }
+/* the trailer's sound, while one plays (js/home.js): a round of glass, as the Apple TV app's */
+.home__sound { display: none; width: 84px; height: 84px; border-radius: 42px; margin-right: 18px; align-items: center; justify-content: center; color: #fff;
+               background: rgba(30,32,40,0.5); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
+               box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.24), inset 0 0 0 1px rgba(255,255,255,0.08); transition: transform 200ms ease; }
+.home__sound.is-on { display: flex; }
+.home__sound svg { width: 40px; height: 40px; }
+.is-touch .home__sound:active { transform: scale(0.88); }
+.home__me { display: flex; border-radius: 50%; box-shadow: 0 4px 18px rgba(0,0,0,0.45); transition: transform 200ms ease; }
+.is-touch .home__me:active { transform: scale(0.9); }
+/* (iPhone 08/12) Home held upright, as the Apple TV app's: the featured title's picture tall at the top of the page, under
+   the status bar and going up with the page (js/home.js showPic: its poster without words, else its backdrop's middle),
+   darker at its top for the status bar and at its foot for the words; its logo, facts, two lines of story, a white Play
+   and a round More Info centred over that foot. The page starts under the status bar (the view goes up by its height,
+   the page down by as much: nothing else moves). A phone on its side keeps the banner behind the page. */
+.home__pics { display: none; }
+html.is-portrait:not(.is-wide) .view--home { top: calc(-96px - var(--safe-top, 0px)); }
+html.is-portrait:not(.is-wide) .home { top: var(--safe-top, 0px); }
+html.is-portrait:not(.is-wide) .home__pics { display: block; position: absolute; left: 0; right: 0; top: calc(96px - var(--safe-top, 0px));
+    height: min(74vh, calc(var(--pw, 760px) * 1.62)); pointer-events: none;
+    -webkit-mask-image: linear-gradient(180deg, #000 0, #000 80%, transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 80%, transparent 100%); }
+.home__pic { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: center 22% / cover no-repeat; opacity: 0; transition: opacity 700ms ease; }
+.home__pic.is-on { opacity: 1; }
+/* the trailer (js/home.js): the whole picture, as the poster is, upright and sideways; cut to its shape and made a
+   little bigger than it (js/home.js trFit), so that the edges where YouTube writes its title and puts its logo are
+   off the screen. The still picture goes while it plays. Home is black on a phone, as the Apple TV app */
+html.is-portrait:not(.is-wide) .view--home { background: #000; }
+.home__vidbox { display: none; }
+html.is-portrait .home__vidbox { display: block; position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; }
+.home__vid { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; transform: translate(-50%, -50%); border: 0; opacity: 0;
+             transition: opacity 900ms ease; pointer-events: none; }
+.home__vid.is-on { opacity: 1; }
+html.is-portrait .home__pics.is-video .home__pic { opacity: 0; }
+/* sideways (a phone on its side): the whole screen behind the words, as the backdrop is, darker at the left where the
+   words are and at the foot */
+html.is-wide .home__pics { display: block; position: absolute; left: 0; right: 0; top: 0; height: 100vh; pointer-events: none; overflow: hidden; }
+html.is-wide .home__pic { display: none; }
+html.is-wide .home__pics::after { opacity: 0; transition: opacity 900ms ease;
+    background: linear-gradient(90deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.45) 42%, rgba(0,0,0,0) 70%), linear-gradient(180deg, rgba(0,0,0,0) 55%, rgba(0,0,0,0.85) 100%); }
+html.is-wide .home__pics.is-video::after { opacity: 1; }
+.home__pics::after { content: ""; z-index: 1; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0) 17%, rgba(0,0,0,0) 44%, rgba(0,0,0,0.5) 64%, rgba(0,0,0,0.82) 100%); }
+html.is-portrait:not(.is-wide) .hero { height: calc(min(74vh, calc(var(--pw, 760px) * 1.62)) - var(--safe-top, 0px) + 96px); box-sizing: border-box;
+    padding: 0 var(--pad) 78px var(--pad); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; text-align: center; }
+html.is-portrait:not(.is-wide) .home.is-rows .hero, html.is-portrait:not(.is-wide) .home.is-rows .home__head { opacity: 1; }
+html.is-portrait:not(.is-wide) .hero__kicker { font-size: 19px; margin-bottom: 12px; color: rgba(255,255,255,0.8); }
+html.is-portrait:not(.is-wide) .hero__logo { max-width: 560px; max-height: 190px; margin: 0 auto 22px; object-position: center bottom; }
+html.is-portrait:not(.is-wide) .hero__title { font-size: 66px; margin-bottom: 18px; max-width: var(--cw); }
+html.is-portrait:not(.is-wide) .hero__meta { justify-content: center; font-size: 22px; margin-bottom: 12px; }
+html.is-portrait:not(.is-wide) .hero__desc { max-width: 640px; font-size: 24px; line-height: 1.38; color: rgba(255,255,255,0.8); -webkit-line-clamp: 2; margin-bottom: 30px; }
+html.is-portrait:not(.is-wide) .hero__btns { flex-wrap: nowrap; justify-content: center; align-items: center; }
+html.is-portrait:not(.is-wide) .hero__btns .btn { height: 86px; font-size: 29px; font-weight: 700; box-shadow: none; }
+html.is-portrait:not(.is-wide) .hero__btns .btn--primary { min-width: 340px; padding: 0 40px; background: #fff; color: #000; }
+html.is-portrait:not(.is-wide) .hero__btns .btn:not(.btn--primary) { width: 86px; padding: 0; font-size: 0; gap: 0; border-radius: 50%;
+    background: rgba(255,255,255,0.2); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+html.is-portrait:not(.is-wide) .hero__btns .btn:not(.btn--primary) svg { width: 36px; height: 36px; }
+html.is-portrait:not(.is-wide) .hero__btns .btn.is-focused { transform: none; }
+html.is-portrait:not(.is-wide) .hero__dots { left: 0; right: 0; bottom: 30px; justify-content: center; }
+html.is-portrait:not(.is-wide) .hero__dots i { width: 12px; height: 12px; border-radius: 6px; }
+html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
+.is-portrait .row { margin-bottom: 18px; }
+.is-portrait .row__title { padding-left: var(--pad); font-size: 32px; height: 50px; }
+.is-portrait .row__strip { left: var(--pad); gap: 22px; }
+/* the featured title's words come in one after the other when it changes */
+.is-phone .hero__kicker, .is-phone .hero__logo, .is-phone .hero__title, .is-phone .hero__meta, .is-phone .hero__desc, .is-phone .hero__btns { animation: riseIn 560ms cubic-bezier(0.2, 0.85, 0.25, 1) both; }
+.is-phone .hero__title, .is-phone .hero__logo { animation-delay: 50ms; }
+.is-phone .hero__meta { animation-delay: 100ms; }
+.is-phone .hero__desc { animation-delay: 150ms; }
+.is-phone .hero__btns { animation-delay: 200ms; }
+@keyframes riseIn { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+
+/* Films and Series: 3 posters a row (2 wide pictures), js/vod.js places them 240 (360) apart; the categories in the same margin */
+.is-portrait .vod__gridin, .is-portrait .vod__gridin.is-land { left: 29px; }
+.is-portrait .vod__gridin .card--poster, .is-portrait .vod__gridin .card--poster .card__art { width: 222px; }
+.is-portrait .vod__gridin .card--poster .card__art { height: 333px; }
+.is-portrait .vod__gridin .card--wide, .is-portrait .vod__gridin .card--wide .card__art { width: 342px; }
+.is-portrait .vod__gridin .card--wide .card__art { height: 192px; }
+.is-portrait .vod__chipstrip { left: var(--pad); }
+.is-portrait .vod__count { display: none; }
+.is-portrait .lv__empty { left: var(--pad); white-space: normal; width: var(--cw); }
+.is-portrait .steps--wide { left: var(--pad); width: var(--cw); }       /* Settings > Addons' help */
+/* (iPhone 08/12) upright, its first step touched the Back button: under it (the page starts at --safe-top - 96px, the button ends at --safe-top + 94px) */
+.is-portrait:not(.is-wide) .steps--wide { top: 216px; }
+/* a small iPhone (SE): the help went on under the tab bar, out of reach; it scrolls under the finger (js/touch.js) */
+.is-portrait .steps--wide { bottom: calc(var(--bar-room) - 60px); overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 20px; box-sizing: border-box; }
+.is-portrait:not(.is-wide) .steps--wide .step { margin-bottom: 24px; }
+
+/* Sports upright: its banner's words one under the other in the page's margin (the crests and score at the right were
+   past the screen), its chips and rows in the margin */
+.is-portrait .sports { padding-top: 120px; }
+.is-portrait .sports__bar { padding: 0 var(--pad); gap: 12px; }
+.is-portrait .sports .row__title { padding-left: var(--pad); height: 54px; font-size: 32px; }
+.is-portrait .sports .row__title small { font-size: 22px; }
+.is-portrait .sh { height: 700px; margin: -230px 0 20px; }
+.is-portrait .sh__board { display: none; }
+.is-portrait .sh__txt { left: var(--pad); right: var(--pad); width: auto; bottom: 64px; }
+.is-portrait .sh__cap { font-size: 22px; gap: 12px; }
+.is-portrait .sh__pill { font-size: 21px; height: 38px; }
+.is-portrait .sh__team { font-size: 46px; gap: 16px; letter-spacing: -0.8px; }
+.is-portrait .sh__cap + .sh__team { margin-top: 18px; }
+.is-portrait .sh__team i { width: 56px; height: 56px; }
+.is-portrait .sh__team span { max-width: 520px; }
+.is-portrait .sh__kicker { font-size: 20px; }
+.is-portrait .sh__title { font-size: 50px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.is-portrait .sh__when { font-size: 30px; }
+.is-portrait .sh__meta { font-size: 23px; margin-top: 12px; }
+.is-portrait .sh__tv { font-size: 22px; }
+.is-portrait .sh__btns { margin-top: 24px; gap: 14px; flex-wrap: wrap; }
+.is-portrait .sh__credit { right: var(--pad); bottom: 22px; font-size: 16px; }
+.is-portrait .sh__dots { bottom: 26px; }
+.is-portrait .sheet__list { padding-bottom: calc(var(--bar-room) + 20px); }
+/* a match's page (Sports): in the 760 of the screen */
+.is-portrait .match__in { width: var(--pw, 760px); padding-top: calc(90px + var(--safe-top, 0px)); }
+.is-portrait .match__board { gap: 10px; }
+.is-portrait .match__side { width: 220px; }
+.is-portrait .match__logo { width: 110px; height: 110px; }
+.is-portrait .match__team { font-size: 28px; }
+.is-portrait .match__mid { width: 260px; }
+.is-portrait .match__score { font-size: 78px; gap: 12px; }
+.is-portrait .match__time { font-size: 64px; }
+.is-portrait .match__btns { flex-wrap: wrap; padding: 0 24px; gap: 14px; }
+.is-portrait .match__note { max-width: var(--cw); padding: 0 24px; }
+.is-portrait .match__body { width: calc(var(--cw) + 20px); max-width: 1100px; }
+.is-portrait .match__body--where { width: var(--pw, 760px); max-width: none; }
+.is-portrait .match__mini { top: calc(26px + var(--safe-top, 0px)); padding: 0 100px; }
+/* a league's table on a phone: narrower figures, the club's name gets the room (it was cut to one letter) */
+.is-portrait .mtb { padding: 0 0 40px; }
+.is-portrait .mtb__row { padding: 0 12px; font-size: 22px; }
+.is-portrait .mtb__row b { width: 38px; margin-right: 10px; }
+.is-portrait .mtb__row span i { width: 32px; height: 32px; margin-right: 10px; }
+.is-portrait .mtb__row em { width: 44px; }
+.is-portrait .mtb__row em.mtb__pts { width: 54px; }
+.is-portrait .mtb__row--head, .is-portrait .mtb__row--head em, .is-portrait .mtb__row--head em.mtb__pts, .is-portrait .mtb__row--head b { font-size: 15px; letter-spacing: 0; }
+.is-portrait .match__tabs.seg { max-width: var(--cw); box-sizing: border-box; overflow-x: auto; scrollbar-width: none; }
+.is-portrait .match__tabs.seg .chip { height: 56px; padding: 0 20px; font-size: 23px; flex: none; }
+/* the tab's text to the bottom of the screen (it stopped at the TV's 860, half way down a phone) */
+.is-portrait .match__body { height: calc(100vh - 220px - var(--safe-top, 0px) - var(--safe-bottom, 0px)); }
+.is-portrait .search__field { left: var(--pad); width: var(--cw); height: 84px; box-sizing: border-box; }
+/* in the results, the field makes room for the Back button at its left (js/touch.js) and stays in its place */
+.is-portrait .is-results .search__field { top: 106px; left: calc(var(--pad) + 92px); width: calc(var(--cw) - 92px); transform: none; opacity: 1; }    /* 106: level with the Back button */
+/* a page with a QR code and its steps beside it (Trakt, Connect another TV, Edit on your phone...): one under the other */
+.is-portrait .qr { left: calc((var(--pw, 760px) - 640px) / 2); width: 640px; top: 120px; }
+.is-portrait .steps:not(.steps--wide) { left: var(--pad); top: 760px; width: var(--cw); max-width: 900px; }
+/* (2.0) a phone held upright: the code, then its steps under it (a code's page grows with its state line: the steps
+   sat over it); a phone that opens the page itself shows no QR code (qr--here: Trakt, Plex, Stremio) */
+.is-portrait:not(.is-wide) .view--settings > .qr { position: relative; left: auto; top: auto; margin: 216px auto 0; }
+.is-portrait:not(.is-wide) .view--settings > .steps:not(.steps--wide) { position: relative; left: auto; top: auto; margin: 40px auto 0; }
+.is-portrait .qr--here .qr__box { display: none; }
+.is-portrait .qr--here .qr__url { margin-top: 0; }
+.is-portrait .who__row { flex-wrap: wrap; gap: 48px 40px; max-width: 700px; margin: 0 auto; }
+.is-portrait .alert > .who { margin: auto; }       /* (2.0) Who's Watching in the middle of a phone, as the dialogs are */
+/* (S7 Edge 08/12) a phone on its side: the profiles on one row and less space around, so Manage Profiles shows without scrolling */
+.is-wide .who__row { max-width: none; }
+.is-wide .who__title { margin-bottom: 40px; }
+.is-wide .who__manage { margin-top: 40px; }
+
+/* Live TV upright: the channel at the top (js/live.js rectNow: 760 x 428 under the status bar), its programme, the
+   categories and the channels one under the other */
+html.is-portrait { --lvh: calc(var(--pw, 760px) * 0.5625); }            /* the channel's picture upright: 16:9 across the page */
+.is-portrait .lv__scrim { background: linear-gradient(180deg, rgba(0,0,0,0) 0, rgba(0,0,0,0) calc(92px + var(--lvh)), rgba(6,7,11,0.97) calc(132px + var(--lvh))); }
+.is-portrait .lv__wait { top: 270px; }
+.is-portrait .lv__hero { left: var(--pad); top: calc(120px + var(--pw, 760px) * 0.5625); width: var(--cw); }
+.is-portrait .lv__brand { height: 56px; margin-bottom: 10px; gap: 16px; }
+.is-portrait .lv__logo { height: 54px; width: 200px; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 54px; }
+.is-portrait .lv__logo[style*="url"] { font-size: 0; }
+.is-portrait .lv__title { font-size: 40px; margin-bottom: 10px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.is-portrait .lv__meta { font-size: 22px; gap: 14px; margin-bottom: 10px; }
+.is-portrait .lv__meta .bar { width: 160px; }
+.is-portrait .lv__desc { width: auto; font-size: 22px; -webkit-line-clamp: 2; }
+.is-portrait .lv__chips { top: calc(372px + var(--lvh)); height: 76px; }
+.is-portrait .lv__chipstrip, .is-portrait .lv__cardin { left: var(--pad); }
+.is-portrait .lv__cards { top: calc(448px + var(--lvh)); }
+/* the channels one under the other down to the tabs (js/live.js shapeCards): the logo, then the name and what is on,
+   each row 128 high */
+.is-portrait .lv__cards.is-down { height: auto; bottom: 0; overflow: hidden; }
+.is-portrait .lv__cards.is-down .lv__cardin { left: 0; right: 0; height: auto; }
+.lv__cards.is-down .lcard { left: 18px; right: 18px; width: auto; top: 0; height: 116px; box-sizing: border-box; padding: 0 18px 0 10px; border-radius: 24px;
+                            display: grid; grid-template-columns: 168px 1fr; grid-template-rows: auto auto; column-gap: 22px; align-content: center; transition: background 160ms ease, transform 160ms ease; }
+.lv__cards.is-down .lcard__art { grid-row: 1 / 3; width: 168px; height: 96px; border-radius: 16px; }
+.lv__cards.is-down .lcard__logo { left: 18px; right: 18px; top: 30px; bottom: 15px; }    /* (08/12) under the quality badge, not over it */
+.lv__cards.is-down .lcard__t { margin-top: 0; align-self: end; font-size: 28px; }
+.lv__cards.is-down .lcard__p { margin-top: 4px; align-self: start; font-size: 22px; }
+.lv__cards.is-down .lcard.is-focused { transform: none; background: rgba(255,255,255,0.1); }
+.is-touch .lv__cards.is-down .lcard:active { transform: scale(0.98); background: rgba(255,255,255,0.12); }
+.lv__cards.is-down .lcard.is-playing .lcard__t { color: #4cc2ff; }
+.is-portrait .lv__cards.is-down ~ .lv__next { display: none; }
+.lv__stage { display: none; }
+.is-portrait .lv__stage { display: flex; position: absolute; left: 0; right: 0; top: 96px; height: var(--lvh); flex-direction: column; align-items: center; justify-content: center; gap: 24px;
+                          background: radial-gradient(70% 80% at 50% 40%, rgba(70,78,104,0.45), rgba(10,12,18,0) 100%); }
+.is-portrait .has-play > .lv__stage { display: none; }
+.lv__stagelogo { width: 300px; height: 150px; background: center / contain no-repeat; display: flex; align-items: center; justify-content: center;
+                 font-size: 46px; font-weight: 800; text-align: center; line-height: 1.1; color: #fff; }
+.lv__stageplay { width: 92px; height: 92px; border-radius: 46px; display: flex; align-items: center; justify-content: center; color: #fff;
+                 background: rgba(255,255,255,0.16); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.28); }
+.lv__stageplay svg { margin-left: 6px; }
+.is-portrait .lv__next { display: none; }
+.is-portrait .live__info { left: var(--pad); width: var(--cw); top: auto; bottom: 40px; height: auto; max-height: 520px; }
+
+/* The Guide upright: the programme you are on at the top, the grid under it down to the tabs (js/guide.js: 176 for the
+   channels, the rest for 88 minutes) */
+.is-portrait .guide__top { left: var(--pad); top: 120px; width: var(--cw); height: 240px; }
+.is-portrait .guide__title { font-size: 38px; }
+.is-portrait .guide__meta { font-size: 21px; flex-wrap: wrap; }
+.is-portrait .guide__desc { font-size: 21px; -webkit-line-clamp: 2; }
+.is-portrait .guide__grid { left: calc(20px + var(--safe-left, 0px)); top: 380px; width: calc(var(--pw, 760px) - 40px - var(--safe-left, 0px) - var(--safe-right, 0px)); height: calc(100vh - 284px - var(--safe-top, 0px) - var(--bar-room)); }
+.is-portrait .guide__ruler, .is-portrait .grow__progs { left: 176px; }
+.is-portrait .grow__ch { width: 166px; padding: 0 10px; justify-content: center; }
+.is-portrait .grow__num, .is-portrait .grow__name { display: none; }
+.is-portrait .grow__logo { width: 130px; height: 60px; font-size: 19px; }
+.is-portrait .gcell { padding: 0 14px; }
+.is-portrait .gcell__t { font-size: 21px; }
+.is-portrait .gcell__h { font-size: 17px; }
+
+/* Settings and the other full pages: the picture, the title and the list one under the other */
+.is-portrait .sheet__title { top: calc(30px + var(--safe-top, 0px)); font-size: 40px; padding: 0 var(--pad); }
+.is-portrait .sheet__hero { left: var(--pad); right: var(--pad); top: calc(100px + var(--safe-top, 0px)); width: auto; }
+.is-portrait .sheet__icon { width: 150px; height: 150px; border-radius: 36px; }
+.is-portrait .sheet__icon > svg { width: 76px; height: 76px; }
+.is-portrait .sheet__icon > .lookprev { flex: none; transform: scale(0.36); }
+.is-portrait .sheet__desc { width: auto; margin-top: 18px; font-size: 23px; min-height: 0; }
+.is-portrait .sheet__listwrap { left: 14px; right: 14px; width: auto; top: calc(400px + var(--safe-top, 0px)); height: auto; bottom: var(--safe-bottom, 0px); }
+.is-portrait .srow__value { max-width: 280px; min-width: 0; }
+/* (S7 08/12) the label whole and the value shortened ("Sync Now" lost its icon and its last letter: the label is centred) */
+.is-portrait .srow__label { flex: 1 0 auto; max-width: 100%; }
+
+/* A title's page: its picture a banner at the top that scrolls with the page (js/detail.js --dbg), the title under it */
+.is-portrait .detail__in, .is-portrait .person__in { width: var(--pw, 760px); }
+.is-portrait .detail__in { z-index: 1; }
+.is-portrait .detail__in::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; top: 0; height: calc(var(--safe-top, 0px) + 520px);
+                                   background: linear-gradient(180deg, rgba(16,19,27,0.5) 0%, rgba(16,19,27,0) 26%, rgba(16,19,27,0) 50%, rgba(16,19,27,0.7) 84%, #10131b 100%), var(--dbg, none) center 30% / cover no-repeat;
+                                   animation: bannerDrift 16s ease-out both; }
+.is-portrait .detail__bg[style*="url"] { display: none; }
+.is-portrait .detail__scrim { background: linear-gradient(180deg, rgba(16,19,27,0.3) 0%, rgba(16,19,27,0.85) 60%, #10131b 100%); }
+.is-portrait .detail__main { padding: calc(330px + var(--safe-top, 0px)) var(--pad) 24px; min-height: 0; }
+.is-portrait .detail__title { font-size: 56px; max-width: min(var(--cw), 900px); }
+.is-portrait .detail__logo { max-width: 480px; max-height: 140px; }
+.is-portrait .detail__meta { font-size: 22px; row-gap: 0; }
+.is-portrait .detail__tagline { font-size: 23px; }
+.is-portrait .detail__desc { width: auto; max-width: min(var(--cw), 1000px); font-size: 25px; -webkit-line-clamp: 6; margin-bottom: 30px; }
+.is-portrait .detail__btns { flex-wrap: wrap; gap: 14px; margin-bottom: 28px; }
+.is-portrait .detail__people { width: auto; max-width: min(var(--cw), 1000px); font-size: 21px; }
+.is-portrait .detail__section { padding: 0 var(--pad); margin-top: 0; }
+.is-portrait .detail__h { font-size: 30px; }
+.is-portrait .detail__section .row__title { padding-left: 0; }
+.is-portrait .tback { left: 18px; width: 84px; height: 84px; border-radius: 42px; background: rgba(30,33,44,0.66); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+.is-portrait .person__head { flex-direction: column; align-items: flex-start; padding: calc(100px + var(--safe-top, 0px)) var(--pad) 0; gap: 30px; height: auto; }
+.is-portrait .person__photo { width: 220px; height: 220px; }
+.is-portrait .person__name { font-size: 52px; }
+.is-portrait .person__bio { max-width: min(var(--cw), 1000px); font-size: 24px; }
+
+/* Phone motion: a page comes up a little as it shows, a title's page slides in from the side, what you touch gives way */
+.is-phone .view.is-on { animation: pageIn 360ms cubic-bezier(0.2, 0.85, 0.25, 1) both; }
+@keyframes pageIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.is-phone .detail.is-open, .is-phone .person.is-open { animation: pushIn 380ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+@keyframes pushIn { from { opacity: 0; transform: translateX(70px); } to { opacity: 1; transform: none; } }
+.is-touch .card .card__art, .is-touch .btn, .is-touch .chip, .is-touch .srow, .is-touch .pcard__photo { transition: transform 180ms cubic-bezier(0.3, 1.3, 0.5, 1), background-color 200ms ease, box-shadow 200ms ease; }
+.is-touch .card:active .card__art, .is-touch .pcard:active .pcard__photo { transform: scale(0.95); }
+.is-touch .btn:active, .is-touch .chip:active { transform: scale(0.94); }
+.is-touch .srow:active { transform: scale(0.98); }
+/* (08/12) A phone in the hand has no remote: the TV's "selected" look (bigger, white edge, lifted) stays off the covers,
+   the episodes, the people and Settings' rows. It made the first cover of a grid bigger than the others, an episode run
+   into the next one and a Settings row white after a tap. A tap answers with its own press (:active above). Live TV's
+   channel and the Guide's programme keep theirs: they say what is playing or shown. */
+html.is-phone.is-touch .card.is-focused, html.is-phone.is-touch .ep.is-focused, html.is-phone.is-touch .pcard.is-focused { transform: none; }
+html.is-phone.is-touch .card.is-focused .card__art, html.is-phone.is-touch .ep.is-focused .ep__art, html.is-phone.is-touch .pcard.is-focused .pcard__photo { box-shadow: none; }
+html.is-phone.is-touch .card.is-focused .card__art::after { opacity: 0; }
+html.is-phone.is-touch .srow.is-focused { background: rgba(255,255,255,0.16); color: inherit; box-shadow: inset 0 1px 0 rgba(255,255,255,0.14); }
+html.is-phone.is-touch .srow.is-focused:not(:active) { transform: none; }
+html.is-phone.is-touch .srow.is-focused .srow__value { color: var(--dim); }
+html.is-phone.is-touch .srow.is-focused .srow__acc { color: rgba(255,255,255,0.5); }
+html.is-phone.is-touch .srow.is-focused.srow--danger { color: #ff453a; }
+html.is-phone.is-touch .srow.is-editing .srow__value { color: #fff; }
+/* the Back button steps aside while a title's page scrolls down, and comes back as soon as it scrolls up (js/touch.js
+   is-away), as the tab bar does: it sat over the Play button and the cast */
+.is-phone .tback.is-on.is-away { opacity: 0; pointer-events: none; transform: translateY(-30px); }
+
+/* ---------- (iPhone 08/12) The phone layout held sideways (js/core.js TV.WIDE): the same words, the page as wide as the
+   screen (about 1650 on an iPhone), the island's side and the home bar kept clear (--safe-left/right/bottom) ---------- */
+html.is-wide { --bar-room: calc(max(8px, var(--safe-bottom, 0px) - 24px) + 96px); }
+/* the tabs: a lower bar, centred */
+.is-wide .tabs { left: calc((var(--pw) - min(1000px, var(--cw))) / 2); right: auto; width: min(1000px, var(--cw)); height: 96px; padding: 7px; border-radius: 48px;
+                 bottom: max(8px, calc(var(--safe-bottom, 0px) - 24px)); }
+.is-wide .tab { height: 82px; border-radius: 41px; gap: 2px; }
+.is-wide .tab svg { width: 34px; height: 34px; }
+html.is-wide #tabs .tab .tab__name, html.is-wide #tabs .tab.is-current .tab__name { font-size: 15px; }
+html.is-wide .tabs__lens { border-radius: 41px; }
+.is-wide .top { height: calc(130px + var(--safe-bottom, 0px)); }
+/* the background picture over the whole page, darker at the left where the words are (js/ui.js: the TV's shade) */
+.is-wide .bg__img { height: auto; bottom: 0; -webkit-mask-image: linear-gradient(180deg, #000 0, #000 70%, transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 70%, transparent 100%); }
+/* (08/12) under Home's name and your profile (.home__head: 96 + 10 + 92), with a little room: "Featured" no longer
+   runs into "Home". The logo a little lower, so the banner takes no more height than before */
+.is-wide .hero { padding-top: calc(96px + 112px); padding-right: var(--pad-r); padding-left: var(--pad); }
+.is-wide .hero__title { font-size: 54px; max-width: 900px; }
+.is-wide .hero__logo { max-width: 460px; max-height: 100px; }
+.is-wide .hero__desc { max-width: 820px; }
+/* a title's page: its picture behind the whole first screen, the words at the left */
+.is-wide .detail__in::before { height: 100vh; background: linear-gradient(90deg, rgba(16,19,27,0.95) 0%, rgba(16,19,27,0.78) 38%, rgba(16,19,27,0.2) 72%, rgba(16,19,27,0.1) 100%),
+                                 linear-gradient(180deg, rgba(16,19,27,0) 55%, #10131b 100%), var(--dbg, none) center 30% / cover no-repeat; }
+.is-wide .detail__main { padding: calc(110px + var(--safe-top, 0px)) var(--pad-r) 24px var(--pad); }
+.is-wide .detail__desc { -webkit-line-clamp: 3; max-width: 900px; }
+.is-wide .detail__title, .is-wide .detail__logo { max-width: 800px; }
+.is-wide .person__head { flex-direction: row; align-items: center; padding-top: 70px; }
+/* Live TV sideways: the channel at the left (js/live.js rectNow: 56 % of the room), what is on under it, the categories and
+   the channels in a column at the right */
+html.is-wide { --lvw: calc((var(--pw) - var(--safe-left, 0px) - var(--safe-right, 0px)) * 0.56); --lvh: calc(var(--lvw) * 0.5625); --lcol: calc(var(--safe-left, 0px) + var(--lvw) + 20px); }
+.is-wide .lv__stage { left: var(--safe-left, 0px); right: auto; width: var(--lvw); }
+.is-wide .lv__scrim { background: linear-gradient(90deg, rgba(6,7,11,0) 0, rgba(6,7,11,0) calc(var(--lcol) - 20px), #06070b calc(var(--lcol) - 20px)) 0 0 / 100% calc(96px + var(--lvh)) no-repeat,
+                                  linear-gradient(#06070b, #06070b) 0 calc(95px + var(--lvh)) / 100% 100% no-repeat; }
+.is-wide .lv__hero { left: var(--pad); top: calc(112px + var(--lvh)); width: calc(var(--lvw) - 40px); }
+.is-wide .lv__brand { display: none; }
+.is-wide .lv__title { font-size: 34px; }
+.is-wide .lv__desc { -webkit-line-clamp: 2; }
+.is-wide .lv__chips { left: var(--lcol); right: 0; top: 104px; }
+.is-wide .lv__chipstrip { left: 0; }
+.is-wide .lv__cards { left: var(--lcol); right: var(--safe-right, 0px); top: 180px; }
+.is-wide .lv__cards.is-down .lcard { left: 0; right: 10px; }
+.is-wide .lv__wait { left: var(--safe-left, 0px); right: auto; width: var(--lvw); top: calc(60px + var(--lvh) / 2); }
+.is-wide .live__info { left: var(--pad); width: calc(var(--lvw) - 40px); }
+/* the Guide sideways: the programme in two lines, the grid under it */
+.is-wide .guide__top { height: 150px; top: 106px; }
+.is-wide .guide__title { font-size: 32px; margin-bottom: 6px; }
+.is-wide .guide__desc { display: none; }
+.is-wide .guide__grid { top: 266px; height: calc(100vh - 170px - var(--safe-top, 0px) - var(--bar-room)); }
+/* Films and Series: the categories and the grid sit higher */
+.is-wide .vod__chips { top: 106px; }
+.is-wide .vod__grid { top: 196px; }
+/* Settings and the other full pages: the picture and its words at the left, the list at the right, as on the TV */
+.is-wide .sheet__title { top: 26px; font-size: 36px; }
+.is-wide .sheet__hero { left: var(--pad); right: auto; width: 480px; top: 110px; }
+.is-wide .sheet__icon { width: 130px; height: 130px; border-radius: 32px; }
+.is-wide .sheet__listwrap { left: calc(var(--pad) + 520px); right: var(--pad-r); top: 90px; bottom: 0; }
+.is-wide .qr { left: var(--pad); top: 40px; width: 560px; }
+.is-wide .steps:not(.steps--wide) { left: calc(var(--pad) + 600px); top: 80px; width: calc(var(--cw) - 600px); }
+/* Sports: a lower banner, the crests and the score back at its right */
+.is-wide .sports { padding-top: 110px; }
+.is-wide .sh { height: 630px; }     /* the match's lines start under the bar of days (at 560 they ran under it) */
+.is-wide .sh__txt { right: auto; width: min(900px, calc(var(--cw) - 560px)); bottom: 36px; }
+.is-wide .sh__dots { bottom: 14px; }
+.is-wide .sh__board { display: flex; left: auto; right: var(--pad-r); width: 500px; top: 220px; height: 220px; }
+.is-wide .sh__crest { width: 140px; height: 140px; }
+.is-wide .sh__score { font-size: 72px; }
+.is-wide .match__in { padding-top: calc(60px + var(--safe-top, 0px)); }
+.is-wide .tback { left: calc(var(--safe-left, 0px) + 4px); top: 14px; }
+/* the in-app YouTube player (js/sports.js): the frame fills a phone's page while it turns sideways (it was the TV's 1920) */
+.is-portrait .ytp__f { width: 100%; height: 100%; }
+.is-wide .sfav__in { top: 22px; }
+.is-wide .sfav__title { margin-top: 8px; font-size: 44px; }
+/* A choice window (TV.alert) on a phone: as wide as the page lets it (it was 820 on a page of 760), and it scrolls
+   when it is taller than the screen (sideways, the screen is about 760 high: the playlist's first questions ran off) */
+.is-portrait .alert { overflow-y: auto; align-items: flex-start; padding: calc(24px + var(--safe-top, 0px)) var(--pad-r) calc(24px + var(--safe-bottom, 0px)) var(--pad); background: rgba(8, 9, 12, 0.95); }
+.is-portrait .alert__box { width: 100%; max-width: 820px; margin: auto; }
+.is-portrait .alert__box.setup { max-width: 1000px; }
+.is-portrait .alert__btn { width: 100%; max-width: 620px; }
+.is-wide .alert__title { margin-bottom: 10px; font-size: 40px; }
+.is-wide .alert__msg { margin-bottom: 26px; }
+.is-wide .alert__buttons { gap: 12px; }
+.is-wide .alert__btn { height: 74px; line-height: 74px; }
+.is-wide .setup__row { padding: 14px 26px; margin-bottom: 10px; }
+
+/* (2.0) Picture in picture (n°143, js/osd.js): the pages come back over the video, with a hole where it plays (a
+   clip-path osd.js sets on each layer), a frame round the hole and the video's pill at the end of the tabs */
+.has-pip.has-video:not(.in-live):not(.in-guide) .bg { opacity: 1; }
+.has-pip.has-video:not(.in-live) .views { opacity: 1; pointer-events: auto; }
+.has-pip.has-video .top { opacity: 1; }
+.osd.is-on.is-pip { display: none; }
+.has-pip .live__hole { background: #0c0f16; }      /* (no preview in Live TV while the corner plays) */
+.pip { position: fixed; z-index: 38; display: none; border-radius: 14px; pointer-events: auto;
+       box-shadow: 0 0 0 7px #07080c, 0 0 0 9px rgba(255,255,255,0.26), 0 26px 70px rgba(0,0,0,0.65); }
+.pip.is-on { display: block; }
+.pip__bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 22px 16px; border-radius: 0 0 14px 14px;
+            background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.8)); opacity: 0; transition: opacity 300ms ease; }
+.pip.is-told .pip__bar, .pip.is-paused .pip__bar { opacity: 1; }
+.pip__t { display: block; font-size: 24px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pip__keys { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 19px; color: rgba(255,255,255,0.75); }
+.pip__keys svg { display: block; flex: none; }
+.pip__keys b { margin: 0 5px; font-weight: 400; }
+.pip__state { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -60%); color: #fff; filter: drop-shadow(0 4px 14px rgba(0,0,0,0.6)); }
+.pip__state svg { display: block; }
+.pip__x { position: absolute; right: 10px; top: 10px; width: 46px; height: 46px; border-radius: 23px; display: none; align-items: center; justify-content: center;
+          background: rgba(0,0,0,0.6); color: #fff; }
+.is-touch .pip__x, .is-desktop .pip__x { display: flex; }
+.tab--pip { gap: 12px; margin-left: 12px; padding: 0 26px 0 20px; color: #fff; background: rgba(255,255,255,0.1); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.32); }
+.tab--pip span { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab--pip.is-focused { background: var(--focus-bg); color: var(--focus-fg); box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
+
+/* ===================== (2.0) APPEARANCE (js/look.js) ===================== */
+/* Theme: the background behind the pages (OLED Mode keeps its black) */
+html:not(.is-oled)[class*="theme-"] .bg { background: radial-gradient(120% 100% at 20% 0%, var(--theme-a) 0%, var(--theme-b) 48%, var(--theme-c) 100%); }
+/* Accent colour: the progress bars (white with the default blue, as before) */
+html.has-accent .bar i, html.has-accent .card__bar i, html.has-accent .lcard__bar i, html.has-accent .ytp__track i { background: var(--blue); }
+html.has-accent .osd__ts .bar i { background: #ff9f0a; }
+html.has-accent .crow.is-focused .bar i { background: var(--focus-fg); }
+/* The selection in the accent colour: its grey words in the colour of the selection */
+html.focus-accent { --focus-bg: var(--blue); --focus-fg: var(--accent-fg); }
+html.focus-accent .srow.is-focused .srow__value, html.focus-accent .srow.is-focused .srow__acc, html.focus-accent .lrow.is-focused .lrow__n,
+html.focus-accent .crow.is-focused .crow__num, html.focus-accent .crow.is-focused .crow__prog, html.focus-accent .gcell.is-focused .gcell__h,
+html.focus-accent .gcell.is-empty.is-focused .gcell__t, html.focus-accent .osd__popitem.is-focused small, html.focus-accent .osd__popitem.is-focused em { color: inherit; opacity: 0.74; }
+html.focus-accent .menu__item.is-focused .menu__check, html.focus-accent .osd__popitem.is-focused .osd__popcheck { color: inherit; }
+html.focus-accent .card.is-focused .card__art { box-shadow: 0 0 0 5px var(--blue), 0 30px 46px -14px rgba(0,0,0,0.85); }
+/* Glass: clear, frosted or solid panels (Normal is the glass above) */
+html.glass-clear .glass, html.glass-clear .tabs, html.glass-clear .status, html.glass-clear .osd__bar, html.glass-clear .osd__list, html.glass-clear .menu__panel { background: var(--glass), rgba(26, 28, 36, 0.42); }
+html.glass-clear .srow:not(.is-focused):not(.is-editing) { background: rgba(255,255,255,0.09); }
+html.glass-clear .btn:not(.is-focused), html.glass-clear .chip:not(.is-focused):not(.is-current) { background: var(--glass), rgba(60, 64, 78, 0.36); }
+html.glass-frosted .glass, html.glass-frosted .tabs, html.glass-frosted .status, html.glass-frosted .osd__bar, html.glass-frosted .osd__list, html.glass-frosted .menu__panel { background: var(--glass), rgba(30, 32, 41, 0.9); }
+html.glass-frosted .srow:not(.is-focused):not(.is-editing) { background: rgba(255,255,255,0.2); }
+html.glass-frosted .btn:not(.is-focused), html.glass-frosted .chip:not(.is-focused):not(.is-current) { background: var(--glass), rgba(66, 70, 84, 0.88); }
+html.glass-solid .glass, html.glass-solid .tabs, html.glass-solid .status, html.glass-solid .osd__bar, html.glass-solid .osd__list, html.glass-solid .menu__panel { background: rgb(29, 31, 39); box-shadow: 0 12px 32px rgba(0,0,0,0.3); }
+html.glass-solid .srow:not(.is-focused):not(.is-editing) { background: rgb(50, 52, 61); box-shadow: none; }
+html.glass-solid .btn:not(.is-focused), html.glass-solid .chip:not(.is-focused):not(.is-current) { background: rgb(58, 61, 72); box-shadow: none; }
+html.glass-solid .glass::before, html.glass-solid .tabs::before, html.glass-solid .status::before, html.glass-solid .osd__bar::before,
+html.glass-solid .osd__list::before, html.glass-solid .menu__panel::before, html.glass-solid .btn::before, html.glass-solid .chip::before { display: none; }
+/* Top bar in icons: the name of the tab you are on under it; or icons and words */
+html.bar-icons .tab, html.bar-both .tab { padding: 0 24px; }
+html.bar-icons .tab svg, html.bar-both .tab svg { flex: none; }
+html.bar-icons .tab__name { display: none; }
+html.bar-icons .tab.is-focused .tab__name { display: block; position: absolute; left: 50%; top: 74px; transform: translateX(-50%) scale(0.926); font-size: 23px; color: #fff;
+    white-space: nowrap; text-shadow: 0 2px 10px rgba(0,0,0,0.8); pointer-events: none; }
+/* Cards: the wide pictures of movies and series ("Watched" at the top, the title at the bottom) */
+.card--land .card__seen { top: 12px; left: 12px; right: auto; bottom: auto; }
+/* Animated background: under the pictures, never under a video (stops when hidden: nothing moves for nothing) */
+.bg__anim { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.bg__img.is-on ~ .bg__anim, .has-video .bg__anim, .in-live .bg__anim, .in-guide .bg__anim, body.reduce .bg__anim { display: none; }
+.bg__anim i { position: absolute; display: block; will-change: transform; }
+.bg__anim--aurora i { width: 1200px; height: 1200px; border-radius: 50%; }
+.bg__anim--aurora i:nth-child(1) { left: -260px; top: -420px; opacity: 0.42; background: radial-gradient(closest-side, var(--blue), rgba(0,0,0,0)); animation: aplAur1 38s ease-in-out infinite alternate; }
+.bg__anim--aurora i:nth-child(2) { right: -320px; top: 60px; opacity: 0.3; background: radial-gradient(closest-side, #5e5ce6, rgba(0,0,0,0)); animation: aplAur2 47s ease-in-out infinite alternate; }
+.bg__anim--aurora i:nth-child(3) { left: 420px; bottom: -640px; opacity: 0.22; background: radial-gradient(closest-side, #64d2ff, rgba(0,0,0,0)); animation: aplAur3 56s ease-in-out infinite alternate; }
+@keyframes aplAur1 { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(460px, 180px, 0) scale(1.22); } }
+@keyframes aplAur2 { from { transform: translate3d(0, 0, 0) scale(1.1); } to { transform: translate3d(-420px, 140px, 0) scale(0.9); } }
+@keyframes aplAur3 { from { transform: translate3d(0, 0, 0) scale(0.9); } to { transform: translate3d(-300px, -260px, 0) scale(1.15); } }
+.bg__anim--stars i { left: 0; top: 0; width: 1920px; height: 2160px; animation: aplStars 150s linear infinite; }
+.bg__anim--stars i:nth-child(1) { background-image: radial-gradient(1.6px 1.6px at 30px 40px, #fff, rgba(255,255,255,0)), radial-gradient(1.3px 1.3px at 170px 210px, rgba(255,255,255,0.85), rgba(255,255,255,0)); background-size: 270px 270px; opacity: 0.75; }
+.bg__anim--stars i:nth-child(2) { background-image: radial-gradient(2px 2px at 90px 120px, #fff, rgba(255,255,255,0)), radial-gradient(1.4px 1.4px at 260px 300px, rgba(255,255,255,0.8), rgba(255,255,255,0)); background-size: 360px 360px; opacity: 0.55; animation-duration: 210s; }
+.bg__anim--stars i:nth-child(3) { background-image: radial-gradient(2.6px 2.6px at 200px 80px, rgba(255,255,255,0.95), rgba(255,255,255,0)); background-size: 540px 540px; opacity: 0.45; animation-duration: 300s; }
+@keyframes aplStars { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, -1080px, 0); } }
+/* The preview of Settings > Display > Appearance */
+.lookprev { position: relative; width: 400px; height: 400px; border-radius: 96px; overflow: hidden; box-shadow: var(--glass-shadow); }
+.lookprev .bg__anim { z-index: 0; display: block; }
+.lookprev .bg__anim--stars i { width: 400px; height: 800px; }
+.lookprev__bar { position: absolute; top: 36px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-radius: 24px; white-space: nowrap; }
+.lookprev__w { display: block; width: 46px; height: 10px; border-radius: 5px; background: rgba(255,255,255,0.72); }
+.lookprev__w--s { width: 22px; }
+.lookprev__row { position: absolute; left: 44px; right: 44px; top: 112px; height: 56px; border-radius: 28px; padding: 0 24px; display: flex; align-items: center;
+    background: var(--focus-bg); color: var(--focus-fg); font-size: 22px; font-weight: 600; }
+.lookprev__cards { position: absolute; left: 44px; right: 44px; top: 196px; display: flex; gap: 14px; }
+.lookprev__card { display: block; flex: none; width: 92px; height: 132px; border-radius: 14px; background: linear-gradient(160deg, rgba(255,255,255,0.3), rgba(255,255,255,0.08)); }
+.lookprev__card.is-land { width: 149px; height: 84px; }
+.lookprev__card.is-focused { box-shadow: 0 0 0 3px rgba(255,255,255,0.9); }
+html.focus-accent .lookprev__card.is-focused { box-shadow: 0 0 0 3px var(--blue); }
+.lookprev__prog { position: absolute; left: 44px; right: 44px; bottom: 44px; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.25); overflow: hidden; }
+.lookprev__prog i { display: block; width: 62%; height: 100%; border-radius: 4px; background: #fff; }
+html.has-accent .lookprev__prog i { background: var(--blue); }
+
+/* ===================== (2.0, n°7) WATCH TOGETHER (js/party.js) ===================== */
+.party { margin: 6px 0 34px; text-align: center; }
+.party__code { font-size: 96px; font-weight: 700; letter-spacing: 12px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.party__who { margin-top: 12px; font-size: 26px; color: var(--dim); }
+
+/* (2.0, n°79) the badges of a cover: a new episode, 4K, your language (js/ui.js TV.card.tags) */
+.card__tags { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none; }
+.card__tags > * + * { margin-top: 6px; }
+.card__tag { display: block; height: 30px; line-height: 30px; padding: 0 10px; border-radius: 8px; background: rgba(0,0,0,0.66); color: #fff; font-size: 17px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+.card__tag--new { background: var(--blue); color: var(--accent-fg, #fff); }
+/* a poster is too narrow for "New Episode" and the IMDb mark side by side: the mark goes one line down */
+.card:not(.card--land) .card__tags.has-new ~ .card__rate { top: 48px; }
+.card--land .card__tags { flex-direction: row; align-items: center; }
+.card--land .card__tags > * + * { margin-top: 0; margin-left: 6px; }
+.card__tags .card__seen { position: static; }
+
+/* (2.0, n°80) Series > Calendar: the day of the episode under each cover */
+.card__sub.is-cal { color: rgba(255,255,255,0.78); }
+.card__sub.is-new { color: var(--blue); }
+
+/* (2.0, n°128) the code to type on the new screen */
+.move__code { font-size: 72px; letter-spacing: 6px; white-space: nowrap; }
+
+/* (2.0) Supporter: its screen (ui.js TV.becomeSupporter), a profile kept hidden in Manage Profiles */
+.sup { display: flex; flex-direction: column; align-items: center; margin: 6px 0 4px; }
+.sup canvas { border-radius: 18px; background: #fff; padding: 12px; }
+.sup__url { margin-top: 14px; font-size: 24px; font-weight: 600; color: rgba(255, 255, 255, 0.75); letter-spacing: 0.01em; }
+.who__sup { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.85); }
 
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }
@@ -492,6 +1341,8 @@
 .no-gap .detail__seen > .dot { margin-left: calc(14px + 6px); }
 .no-gap .ep__seen > * + * { margin-left: 6px; }
 .no-gap .ep__seen > .dot { margin-left: calc(14px + 6px); }
+.no-gap .card__seen > * + * { margin-left: 5px; }
+.no-gap .card__seen > .dot { margin-left: calc(14px + 5px); }
 .no-gap .pv__top > * + * { margin-left: 40px; }
 .no-gap .pv__top > .dot { margin-left: calc(14px + 40px); }
 .no-gap .pv__icons > * + * { margin-left: 22px; }
@@ -514,5 +1365,32 @@
 .no-gap .age > .dot { margin-left: calc(14px + 6px); }
 .no-gap .pv__subline > * + * { margin-left: 14px; }
 .no-gap .pv__subline > .dot { margin-left: calc(14px + 14px); }
+.no-gap .card__line > * + * { margin-left: 14px; }
+.no-gap .card__line > .dot { margin-left: calc(14px + 14px); }
+.no-gap .pin > * + * { margin-left: 26px; }
+.no-gap .pin > .dot { margin-left: calc(14px + 26px); }
+.no-gap .rate__row > * + * { margin-left: 64px; }
+.no-gap .rate__row > .dot { margin-left: calc(14px + 64px); }
+.no-gap .rmap__row > * + * { margin-left: 4px; }
+.no-gap .rmap__row > .dot { margin-left: calc(14px + 4px); }
+.no-gap .rmap__legend > * + * { margin-left: 26px; }
+.no-gap .rmap__legend > .dot { margin-left: calc(14px + 26px); }
+.no-gap .detail__formats > * + * { margin-left: 10px; }
+.no-gap .detail__formats > .dot { margin-left: calc(14px + 10px); }
+.no-gap .who__row > * + * { margin-left: 70px; }
+.no-gap .who__row > .dot { margin-left: calc(14px + 70px); }
+.no-gap .who__p > * + * { margin-top: 22px; }
+.no-gap .osd__ripin > * + * { margin-top: 14px; }
+.no-gap .osd[data-own-touch] .osd__tc > * + * { margin-left: 150px; }
+.no-gap .osd[data-own-touch] .osd__tc > .dot { margin-left: calc(14px + 150px); }
+.no-gap .is-portrait .lv__stage > * + * { margin-top: 24px; }
+.no-gap .pip__keys > * + * { margin-left: 7px; }
+.no-gap .pip__keys > .dot { margin-left: calc(14px + 7px); }
+.no-gap .lookprev__bar > * + * { margin-left: 12px; }
+.no-gap .lookprev__bar > .dot { margin-left: calc(14px + 12px); }
+.no-gap .lookprev__cards > * + * { margin-left: 14px; }
+.no-gap .lookprev__cards > .dot { margin-left: calc(14px + 14px); }
+.no-gap .who__sup > * + * { margin-left: 6px; }
+.no-gap .who__sup > .dot { margin-left: calc(14px + 6px); }
 .no-gap .sfav__count, .no-gap .pv__end, .no-gap .osd__liveicons { margin-left: auto !important; }
 /* ---- end of the generated spacing ---- */

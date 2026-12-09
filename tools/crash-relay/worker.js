@@ -43,8 +43,9 @@ export default {
         if (await count(kv, "ip:" + ip + ":" + hour, 3600) > PER_SCREEN_HOUR) return answer({ error: "too many reports, later" }, 429);
         if (await count(kv, "day:" + day, 86400) > PER_DAY) return answer({ error: "too many reports today" }, 429);
 
-        // a report sent from Settings is about one person's problem: always its own issue
-        const sig = await hash([rep.platform, rep.version, rep.kind, rep.kind === "report" ? rep.id : signature(rep.reason)].join("|"));
+        // a report sent from Settings is about one person's problem: always its own issue. The others come together
+        // by TV model too: a stop with no error of its own ("closed") grouped every TV of a version in one issue before
+        const sig = await hash([rep.platform, rep.version, rep.kind, rep.kind === "report" ? rep.id : signature(rep.reason), rep.model || ""].join("|"));
         const first = await get(kv, "sig:" + sig);
         let res;
         if (first) res = await github(env, "POST", "/issues/" + first + "/comments", { body: commentBody(rep) });

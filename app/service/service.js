@@ -16,13 +16,49 @@
    ============================================================ */
 "use strict";
 
+/* (2.0) This service updates itself on Samsung, without installing APL TV again: a newer copy, signed with APL TV's
+   update key and checked byte for byte (svcUpdate below), waits in the app's data folder and runs instead of the
+   installed one. A copy that does not start (twice in a row) is set aside, and the installed one runs again. */
+var SVC_DIR = process.env.APLTV_SVC_DIR || "/opt/usr/home/owner/apps_rw/APLTVMedia/data/svc";      // (the variable: a test on the PC)
+function vcmp(a, b) {
+    var x = String(a || "0").split("."), y = String(b || "0").split(".");
+    for (var i = 0; i < 3; i++) { var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0); if (d) return d > 0 ? 1 : -1; }
+    return 0;
+}
+var svcCopy = (function () {
+    if (__dirname === SVC_DIR || global.APLTV_PLATFORM) return null;          // this is the copy; LG updates its whole package
+    var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
+    try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
+    try {
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.0.0") <= 0) return null;    // the installed version (VERSION below)
+        if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
+        meta.tries = (meta.tries || 0) + 1;
+        fs0.writeFileSync(mf, JSON.stringify(meta));
+        return require(SVC_DIR + "/service.js");
+    } catch (e) {
+        try { meta.bad = String(e && e.message || e).slice(0, 200); fs0.writeFileSync(mf, JSON.stringify(meta)); } catch (e2) {}
+        return null;
+    }
+})();
+if (svcCopy) { module.exports = svcCopy; return; }
+
 var http = require("http");
 var https = require("https");
 var zlib = require("zlib");
 var os = require("os");
 var crypto = require("crypto");
+/* LG TVs of 2020 and before (webOS 5 and older) run Node 8: no http.get(address, options, callback), only
+   (options, callback), so the options were taken for the callback and every guide failed with '"listener" argument
+   must be a function' (#76); and no global URL. The address is cut into options here, which every Node knows. */
+var URL = global.URL || require("url").URL;
+function reqOpts(target, more) {
+    var u = require("url").parse(target), o = { protocol: u.protocol, hostname: u.hostname, port: u.port, path: u.path };
+    if (u.auth) o.auth = u.auth;
+    Object.keys(more).forEach(function (k) { o[k] = more[k]; });
+    return o;
+}
 
-var PORT = 8765, VERSION = "1.4.17";
+var PORT = 8765, VERSION = "2.0.0";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -36,20 +72,38 @@ var shelf = null;             // what APL Launcher shows from APL TV (Continue W
 
 function stopLater() {
     clearTimeout(idle);
+    /* a computer: the helper lives in the app's own process (desktop/main.js) and nothing starts it again (js/helper.js
+       only wakes Samsung, LG and Android helpers): it stays up as long as APL TV (2.0, a Steam Deck: after 15 minutes
+       without a request, recordings, subtitles and the phone page found "no answer on ports 8765 to 8769") */
+    if (/^Desktop/.test(String(global.APLTV_PLATFORM || ""))) return;
     idle = setTimeout(function () {
+        if (BT.busy()) { stopLater(); return; }          // a film from a torrent is being watched (one long request)
+        if (recBusy()) { stopLater(); return; }          // (#80) a recording is on, or one is to come
         try { server.close(); } catch (e) {}
         server = null;                  // on LG the process can stay: the next "start" opens the port again
         try { tizen.application.getCurrentApplication().exit(); } catch (e) {}
     }, IDLE_MS);
 }
 
+/* The screen's addresses on the home network, the likeliest first: the phone page's QR code shows the first one. A
+   computer also has addresses a phone cannot reach (169.254 when a network gave none, VMware's or VirtualBox's own
+   networks, Tailscale or a VPN): they go last (2.0: a PC showed 169.254.83.107 in its QR code). */
 function lanAddresses() {
     var out = [];
     try {
-        var nets = os.networkInterfaces();
-        Object.keys(nets).forEach(function (n) { nets[n].forEach(function (a) { if (a.family === "IPv4" && !a.internal) out.push(a.address); }); });
+        var nets = os.networkInterfaces(), VIRTUAL = /vmware|virtualbox|vbox|vethernet|hyper-v|docker|wsl|tailscale|zerotier|vpn|^tun|^tap|^utun|^virbr|^br-/i;
+        Object.keys(nets).forEach(function (n) {
+            nets[n].forEach(function (a) {
+                if (a.family !== "IPv4" && a.family !== 4 || a.internal) return;
+                var ip = a.address, rank = /^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3;
+                if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) rank = 6;          // shared address space (Tailscale)
+                if (VIRTUAL.test(n)) rank += 5;
+                if (/^169\.254\./.test(ip)) rank = 9;
+                out.push({ ip: ip, rank: rank, i: out.length });
+            });
+        });
     } catch (e) {}
-    return out;
+    return out.sort(function (x, y) { return x.rank - y.rank || x.i - y.i; }).map(function (x) { return x.ip; });
 }
 function isLocal(req) {
     var a = String(req.socket && req.socket.remoteAddress || "").replace(/^::ffff:/, "");
@@ -96,16 +150,59 @@ function query(u) {
     });
     return q;
 }
+// the screen's own time, as in the app's lines (toISOString gave UTC: an hour behind them in France)
+function hms(t, secs) {
+    var d = t ? new Date(t) : new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + (secs === false ? "" : ":" + p(d.getSeconds()));
+}
 function log(line) {
-    logs.push(new Date().toISOString().slice(11, 19) + " [svc] " + line);
+    logs.push(hms() + " [svc] " + line);
     if (logs.length > 500) logs.shift();
 }
+/* Samsung: what matters at the start told to the app through a message port, not through the network (#62: on a
+   Tizen 10 TV nothing answered on 8765 to 8769, and the service's own log can't be read when nothing answers). The
+   app writes it in its log, so a report says whether the service started, which port it opened, or why it couldn't. */
+var tellPort = null;
+function tellApp(line) {
+    try {
+        if (typeof tizen === "undefined" || !tizen.messageport) return;
+        if (!tellPort) {
+            var pkg = "APLTVMedia";
+            try { pkg = tizen.application.getCurrentApplication().appInfo.packageId || pkg; } catch (e) {}
+            tellPort = tizen.messageport.requestRemoteMessagePort(pkg + ".TV", "apltv-helper");
+        }
+        tellPort.sendMessage([{ key: "line", value: String(line).slice(0, 300) }]);
+    } catch (e) { tellPort = null; }
+}
+// an error nothing caught: told to the app before the service stops, as it would have without this
+process.on("uncaughtException", function (e) {
+    var m = "service error: " + ((e && e.stack) || e).toString().split("\n").slice(0, 3).join(" | ");
+    log(m); tellApp(m);
+    setTimeout(function () { process.exit(1); }, 200);
+});
 function redact(s) {
     return String(s).replace(/(username|password)=([^&\s"]+)/gi, "$1=***").replace(/\/(live|movie|series|timeshift)\/[^\/\s"]+\/[^\/\s"]+\//gi, "/$1/***/***/");
 }
 
 /* ---------- outgoing requests (redirects, gzip) ---------- */
 var TLS_RETRY = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|DEPTH_ZERO/i;
+/* (2.0) A server that showed a valid certificate once never gets the second try without the check: someone on the
+   network could break its certificate on purpose to read a provider's login. Only a server whose own certificate was
+   never valid (many IPTV providers) gets it. Kept in SVC_DIR/tls-ok.json (the servers' names, nothing else). */
+var TLS_OK_FILE = SVC_DIR + "/tls-ok.json", tlsOk = null;
+function tlsOkMap() { if (!tlsOk) { try { tlsOk = JSON.parse(require("fs").readFileSync(TLS_OK_FILE, "utf8")) || {}; } catch (e) { tlsOk = {}; } } return tlsOk; }
+function tlsHost(u) { try { return new URL(u).host.toLowerCase(); } catch (e) { return ""; } }
+function tlsVerified(u) {
+    var h = tlsHost(u), m = tlsOkMap();
+    if (!h || m[h] || !/^https:/i.test(u)) return;
+    m[h] = 1;
+    try { require("fs").writeFile(TLS_OK_FILE, JSON.stringify(m), function () {}); } catch (e) {}
+}
+function tlsMayRelax(u) {
+    if (!tlsOkMap()[tlsHost(u)]) return true;
+    log("certificate not valid for a server that had a valid one: refused (" + tlsHost(u) + ")");
+    return false;
+}
 function get(target, timeoutMs, cb, hops, insecure, extra) {
     hops = hops || 0;
     var lib = /^https:/i.test(target) ? https : http, finished = false;
@@ -115,7 +212,8 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
     try {
         var hd = { "User-Agent": UA, "Accept-Encoding": "gzip", "Accept": "*/*" };
         if (extra) Object.keys(extra).forEach(function (k) { hd[k] = extra[k]; });         // a Stalker portal's own headers
-        rq = lib.get(target, { headers: hd, rejectUnauthorized: !insecure }, function (res) {
+        rq = lib.get(reqOpts(target, { headers: hd, rejectUnauthorized: !insecure }), function (res) {
+            if (!insecure) tlsVerified(target);
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
                 res.resume();
                 clearTimeout(timer); finished = true;
@@ -138,7 +236,7 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
         });
         rq.on("error", function (e) {
             // IPTV providers often have expired or self-made certificates: once more without the check
-            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message))) {
+            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) {
                 if (finished) return;
                 finished = true; clearTimeout(timer);
                 log("certificate not valid (" + (e.code || e.message) + "), retried without the check: " + redact(target).replace(/^(https?:\/\/[^\/]+).*$/, "$1"));
@@ -172,7 +270,7 @@ function pxRewrite(text, base, h) {
 }
 /* One request with those headers, redirects followed: the answer as it comes, and the address it came from (the
    base of a playlist's relative addresses) */
-function pxGet(target, hd, cb, hops) {
+function pxGet(target, hd, cb, hops, insecure) {
     hops = hops || 0;
     var lib = /^https:/i.test(target) ? https : http, done = false, rq;
     function finish(err, res, url) { if (done) return; done = true; clearTimeout(timer); cb(err, res, url); }
@@ -180,23 +278,29 @@ function pxGet(target, hd, cb, hops) {
     try {
         var h = { "User-Agent": UA, "Accept": "*/*" };
         Object.keys(hd || {}).forEach(function (k) { h[k] = hd[k]; });
-        rq = lib.get(target, { headers: h, rejectUnauthorized: false }, function (res) {
+        rq = lib.get(reqOpts(target, { headers: h, rejectUnauthorized: !insecure }), function (res) {
+            if (!insecure) tlsVerified(target);
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
                 res.resume(); done = true; clearTimeout(timer);
-                pxGet(new URL(res.headers.location, target).toString(), hd, cb, hops + 1);
+                pxGet(new URL(res.headers.location, target).toString(), hd, cb, hops + 1, insecure);
                 return;
             }
             finish(null, res, target);
         });
-        rq.on("error", function (e) { finish(e); });
+        rq.on("error", function (e) {
+            if (!insecure && !done && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { done = true; clearTimeout(timer); pxGet(target, hd, cb, hops, true); return; }
+            finish(e);
+        });
     } catch (e) { finish(e); }
 }
 function pxServe(req, res, q) {
     if (!isLocal(req) || !/^https?:\/\//i.test(q.u || "")) { send(res, 400, { error: "bad request" }); return; }
     var hd = {}, saved = pxHeaders[q.h] || {};
     Object.keys(saved).forEach(function (k) { hd[k] = saved[k]; });
-    // "from the start" is the same as no range: the whole answer, its length known (a 206 for it ended ffmpeg with an error)
-    if (req.headers.range && !/^bytes=0-$/.test(req.headers.range)) hd.Range = req.headers.range;
+    /* (2.0) the range as the player asks it, "bytes=0-" too. That one was answered 200 (for ffmpeg on the PC), and
+       Samsung's player then refused every portal movie or episode in .mp4 whose index is at its end ("prepare failed
+       InvalidAccessError" at once, M8 07/12): it reads that index only when its first answer is a 206 */
+    if (req.headers.range) hd.Range = req.headers.range;
     pxGet(q.u, hd, function (err, up, url) {
         if (err) { log("relay failed " + redact(q.u) + ": " + err.message); send(res, 502, { error: err.message }); return; }
         var type = String(up.headers["content-type"] || "");
@@ -267,6 +371,174 @@ function hlsBestServe(req, res, q) {
     });
 }
 
+/* ---------- (2.0, #80) Recordings: a channel written to a USB drive (a computer: its Videos folder) ----------
+   The app asks (local only): POST /rec/add { url, ch, title, start, end } records from start to end (now if start has
+   passed); the list and the files stay on the drive, in "APL TV Recordings" (rec.json + one .ts file each), so another
+   start, or another screen with the same drive, finds them. The service records by itself at the time while it runs:
+   on Samsung and LG the TV must stay on with APL TV open. The player reads a recording back from /rec/file/<id>.ts
+   (seeking with Range), even while it is being written. One channel at a time per recording; the provider sees the
+   service's connection (an account for one screen can't record one channel and watch another). */
+var REC_NAME = "APL TV Recordings", REC_MARGIN_END = 3 * 60000;
+var rec = { dir: null, list: [], timers: {}, live: {}, loaded: false };
+function recCandidates() {
+    var fs = require("fs"), out = [];
+    if (process.env.APLTV_REC_DIR) out.push(process.env.APLTV_REC_DIR);
+    if (/^Desktop/.test(String(global.APLTV_PLATFORM || ""))) {
+        var home = process.env.USERPROFILE || process.env.HOME || os.tmpdir();
+        // (2.0) a Mac keeps its videos in Movies
+        out.push(home + (process.platform === "darwin" ? "/Movies/" : "/Videos/") + REC_NAME);
+        return out;
+    }
+    // Samsung: /opt/media/USBDriveA1…; LG: /tmp/usb/sda/sda1…, /media/…; the drive's own top folder, then ours in it
+    ["/opt/media", "/tmp/usb", "/media", "/mnt/media_rw", "/run/media"].forEach(function (root) {
+        var names = [];
+        try { names = fs.readdirSync(root); } catch (e) { return; }
+        names.forEach(function (d) {
+            var p = root + "/" + d, inner = [];
+            if (!/usb|sd[a-z]|drive|[0-9a-f]{4}-[0-9a-f]{4}/i.test(d)) return;
+            try { inner = fs.readdirSync(p).filter(function (x) { return /^sd[a-z]\d+$/.test(x); }); } catch (e) {}
+            if (inner.length) inner.forEach(function (x) { out.push(p + "/" + x + "/" + REC_NAME); });
+            else out.push(p + "/" + REC_NAME);
+        });
+    });
+    return out;
+}
+// the first place where a file can be written (a drive plugged in, not read-only)
+function recFindDir() {
+    var fs = require("fs"), c = recCandidates();
+    for (var i = 0; i < c.length; i++) {
+        try {
+            try { fs.mkdirSync(c[i], { recursive: true }); } catch (e) { try { fs.mkdirSync(c[i]); } catch (x) {} }
+            var t = c[i] + "/.write-test";
+            fs.writeFileSync(t, "1"); fs.unlinkSync(t);
+            return c[i];
+        } catch (e) {}
+    }
+    return null;
+}
+function recLoad() {
+    var fs = require("fs"), dir = recFindDir();
+    if (dir === rec.dir && rec.loaded) return dir;
+    Object.keys(rec.timers).forEach(function (k) { clearTimeout(rec.timers[k]); });
+    rec.timers = {};
+    rec.dir = dir; rec.loaded = true; rec.list = [];
+    if (!dir) return null;
+    try { rec.list = JSON.parse(fs.readFileSync(dir + "/rec.json", "utf8")).list || []; } catch (e) {}
+    var now = Date.now();
+    rec.list.forEach(function (r) {
+        // the service stopped meanwhile: what the file holds is the recording
+        if (r.state === "recording" && !rec.live[r.id]) { try { r.bytes = fs.statSync(dir + "/" + r.id + ".ts").size; } catch (e) {} r.state = r.bytes ? "done" : "failed"; }
+        if (r.state === "scheduled") recSchedule(r, now);
+    });
+    recSave();
+    return dir;
+}
+function recSave() {
+    if (!rec.dir) return;
+    try { require("fs").writeFileSync(rec.dir + "/rec.json", JSON.stringify({ v: 1, list: rec.list })); } catch (e) { log("recordings: " + e.message); }
+}
+function recFile(r) { return rec.dir + "/" + r.id + ".ts"; }
+function recSchedule(r, now) {
+    if (r.end <= now) { r.state = "failed"; r.err = "missed"; return; }
+    clearTimeout(rec.timers[r.id]);
+    rec.timers[r.id] = setTimeout(function () { delete rec.timers[r.id]; recBegin(r); }, Math.max(0, r.start - now));
+}
+function recBegin(r) {
+    if (!rec.dir || r.state === "done" || r.stopped) return;
+    var fs = require("fs");
+    r.state = "recording"; r.err = ""; r.began = r.began || Date.now();
+    var job = rec.live[r.id] = { r: r, fd: null, rq: null, retries: 0, stopped: false };
+    try { job.fd = fs.openSync(recFile(r), "a"); } catch (e) { r.state = "failed"; r.err = "disk: " + e.message; delete rec.live[r.id]; recSave(); return; }
+    rec.timers[r.id] = setTimeout(function () { recEnd(r, ""); }, Math.max(1000, r.end - Date.now()));
+    recSave();
+    log("recording " + r.id + " (" + String(r.ch || "").slice(0, 40) + ") until " + hms(r.end, false));
+    recOpen(job, r.url, 0, false);
+}
+function recOpen(job, target, hops, insecure) {
+    var r = job.r, lib = /^https:/i.test(target) ? https : http, rq;
+    try {
+        rq = lib.get(reqOpts(target, { headers: { "User-Agent": UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
+            if (!insecure) tlsVerified(target);
+            if (job.stopped) { res.destroy(); return; }
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
+                res.resume();
+                var next = res.headers.location;
+                if (!/^https?:/i.test(next)) next = new URL(next, target).toString();
+                recOpen(job, next, hops + 1, insecure);
+                return;
+            }
+            if (res.statusCode !== 200) { res.resume(); recRetry(job, "HTTP " + res.statusCode); return; }
+            var rest = null, synced = false;
+            res.on("data", function (c) {
+                if (job.stopped) return;
+                if (rest) { c = Buffer.concat([rest, c]); rest = null; }
+                if (!synced) {                                     // start on a packet (0x47 every 188 bytes)
+                    var k = 0;
+                    while (k + 376 < c.length && !(c[k] === 0x47 && c[k + 188] === 0x47 && c[k + 376] === 0x47)) k++;
+                    if (k + 376 >= c.length) { rest = c; return; }
+                    c = c.slice(k); synced = true;
+                }
+                var whole = c.length - (c.length % 188);
+                if (whole < c.length) rest = c.slice(whole);
+                if (!whole) return;
+                try { require("fs").writeSync(job.fd, c, 0, whole); r.bytes = (r.bytes || 0) + whole; }
+                catch (e) { recEnd(r, "disk: " + e.message); return; }
+                if (job.retries && Date.now() - (job.okSince || 0) > 60000) job.retries = 0;
+                job.okSince = job.okSince || Date.now();
+            });
+            res.on("end", function () { if (!job.stopped) recRetry(job, "the channel stopped"); });
+            res.on("error", function (e) { if (!job.stopped) recRetry(job, e.message); });
+        });
+        rq.on("error", function (e) {
+            if (job.stopped) return;
+            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { recOpen(job, target, hops, true); return; }
+            recRetry(job, e.message);
+        });
+        rq.setTimeout(30000, function () { try { rq.destroy(new Error("timeout")); } catch (e) {} });
+        job.rq = rq;
+    } catch (e) { recRetry(job, e.message); }
+}
+// cut while recording: opened again until the end (every 5 s, then 30 s after 10 tries); what was written stays
+function recRetry(job, why) {
+    if (job.stopped) return;
+    job.okSince = 0;
+    job.r.err = why;
+    var wait = ++job.retries > 10 ? 30000 : 5000;
+    if (job.retries === 1 || job.retries % 10 === 0) log("recording " + job.r.id + ": " + why + ", again in " + wait / 1000 + " s");
+    setTimeout(function () { if (!job.stopped && rec.live[job.r.id] === job) recOpen(job, job.r.url, 0, false); }, wait);
+}
+function recEnd(r, why) {
+    var job = rec.live[r.id];
+    clearTimeout(rec.timers[r.id]); delete rec.timers[r.id];
+    if (job) {
+        job.stopped = true;
+        try { if (job.rq) job.rq.destroy(); } catch (e) {}
+        try { if (job.fd !== null) require("fs").closeSync(job.fd); } catch (e) {}
+        delete rec.live[r.id];
+    }
+    r.state = r.bytes ? "done" : "failed";
+    if (why) r.err = why; else if (r.state === "done") r.err = "";
+    r.ended = Date.now();
+    recSave();
+    log("recording " + r.id + " " + r.state + " (" + Math.round((r.bytes || 0) / 1048576) + " MB)" + (why ? ": " + why : ""));
+}
+function recBusy() { return Object.keys(rec.live).length > 0 || Object.keys(rec.timers).length > 0; }
+function recPublic(r) { return { id: r.id, ch: r.ch, title: r.title, start: r.start, end: r.end, state: r.state, bytes: r.bytes || 0, err: r.err || "", logo: r.logo || "" }; }
+// a recording read back: the file as it is now (it may still grow), with Range for seeking
+function recServe(req, res, r) {
+    var fs = require("fs"), f = recFile(r), size = 0;
+    try { size = fs.statSync(f).size; } catch (e) { send(res, 404, { error: "gone" }); return; }
+    var m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || ""), a = m ? +m[1] : 0, b = m && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+    if (a >= size) { res.writeHead(416, { "Content-Range": "bytes */" + size }); res.end(); return; }
+    cors(res);
+    res.writeHead(m ? 206 : 200, Object.assign({ "Content-Type": "video/mp2t", "Accept-Ranges": "bytes", "Content-Length": b - a + 1, "Cache-Control": "no-store" },
+        m ? { "Content-Range": "bytes " + a + "-" + b + "/" + size } : {}));
+    var st = fs.createReadStream(f, { start: a, end: b });
+    st.on("error", function () { try { res.end(); } catch (e) {} });
+    req.on("close", function () { try { st.destroy(); } catch (e) {} });
+    st.pipe(res);
+}
+
 /* ---------- timeshift: the live channel kept in a buffer, to pause it and go back in it ----------
    The app asks for it (POST /ts/start, local only): the service then reads the channel (MPEG-TS) itself, in pieces
    of about 4 s kept in files (60 min or 400 MB at most, the oldest go first), and the player reads it back from
@@ -289,7 +561,8 @@ function tsOpen(r, target, hops, insecure) {
     var lib = /^https:/i.test(target) ? https : http;
     var rq;
     try {
-        rq = lib.get(target, { headers: { "User-Agent": UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }, function (res) {
+        rq = lib.get(reqOpts(target, { headers: { "User-Agent": UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
+            if (!insecure) tlsVerified(target);
             if (r.stopped) { res.destroy(); return; }
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
                 res.resume();
@@ -320,7 +593,7 @@ function tsOpen(r, target, hops, insecure) {
         });
         rq.on("error", function (e) {
             if (r.stopped) return;
-            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message))) { tsOpen(r, target, hops, true); return; }
+            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { tsOpen(r, target, hops, true); return; }
             tsFail(r, e.message);
         });
         rq.setTimeout(20000, function () { try { rq.destroy(new Error("timeout")); } catch (e) {} });
@@ -364,7 +637,7 @@ function tsWrite(r, buf) {
 function tsStart(url, cb) {
     tsStop();
     var fs = require("fs");
-    try { fs.mkdirSync(TS_DIR, { recursive: true }); } catch (e) {}
+    try { fs.mkdirSync(TS_DIR, { recursive: true }); } catch (e) { try { fs.mkdirSync(TS_DIR); } catch (x) {} }   // Node 8: no recursive
     try { fs.readdirSync(TS_DIR).forEach(function (f) { try { fs.unlinkSync(TS_DIR + "/" + f); } catch (e) {} }); } catch (e) {}
     var r = tsRec = { id: newToken(), url: url, segs: [], next: 0, total: 0, max: TS_MAX_BYTES, waiters: [], retries: 0, started: Date.now(), err: "", live: false };
     var done = false;
@@ -503,6 +776,25 @@ function loadImdb(cb) {
 }
 
 /* ---------- XMLTV, read as it arrives ---------- */
+/* A programme's episode, put before its plot (#67): <episode-num system="onscreen"> as written ("S13E06"), else
+   xmltv_ns ("12.5." counts from zero: S13E06), and its <sub-title> ("Birds of Prey") */
+function pad2(n) { return n < 10 ? "0" + n : String(n); }
+function epLine(inner, title) {
+    if (inner.indexOf("<episode-num") < 0 && inner.indexOf("<sub-title") < 0) return "";
+    var sub = decodeXml((inner.match(/<sub-title[^>]*>([\s\S]*?)<\/sub-title>/) || [])[1]).trim(), num = "";
+    var on = decodeXml((inner.match(/<episode-num[^>]*system="onscreen"[^>]*>([\s\S]*?)<\/episode-num>/) || [])[1]).trim();
+    if (on && on.length <= 24) num = on;
+    else {
+        var ns = (inner.match(/<episode-num[^>]*system="xmltv_ns"[^>]*>([\s\S]*?)<\/episode-num>/) || [])[1];
+        var p = ns ? String(ns).replace(/\s/g, "").split(".") : [];
+        var s = parseInt((p[0] || "").split("/")[0], 10), e = parseInt((p[1] || "").split("/")[0], 10);
+        if (e >= 0) num = (s >= 0 ? "S" + pad2(s + 1) : "") + "E" + pad2(e + 1);
+        else if (s >= 0) num = "S" + pad2(s + 1);
+    }
+    if (sub && sub === title) sub = "";
+    return [num, sub].filter(Boolean).join(" · ");
+}
+function withEp(inner, title, desc) { var ep = epLine(inner, title); return (ep ? ep + (desc ? "\n" + desc : "") : desc).slice(0, 320); }
 function decodeXml(s) {
     return String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&(amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi, function (m, n, d, h) {
         if (d) return String.fromCharCode(parseInt(d, 10));
@@ -578,7 +870,8 @@ function loadXmltv(target, cb) {
                 if (!ch || !st || sp < from || st > to) continue;
                 var title = (inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1];
                 var desc = (inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1];
-                (entry.chans[ch] = entry.chans[ch] || []).push([st, sp, decodeXml(title), decodeXml(desc).slice(0, 320)]);
+                var pic = (inner.match(/<icon[^>]*src="([^"]*)"/) || [])[1];                // (2.0) the programme's picture, for the channel cards
+                (entry.chans[ch] = entry.chans[ch] || []).push([st, sp, decodeXml(title), withEp(inner, decodeXml(title), decodeXml(desc))].concat(pic ? [decodeXml(pic)] : []));
                 entry.count++;
             }
             buf = buf.slice(last);
@@ -602,7 +895,7 @@ function compact(s) {
 }
 /* A public guide read as it arrives: only the channels whose names the app asked for are kept */
 function matchXmltv(target, names, from, to, cb) {
-    var want = {}, idTo = {}, out = {}, count = 0;
+    var want = {}, idTo = {}, out = {}, icons = {}, count = 0;
     names.forEach(function (n) { want[n] = 1; });
     log("epg match: " + redact(target) + " for " + names.length + " names");
     getGuide(target, 180000, function (err, res) {
@@ -620,11 +913,14 @@ function matchXmltv(target, names, from, to, cb) {
                     if (!id) continue;
                     // a channel asked by its guide id ("#id:" + its tvg-id, js/epg.js): U.and.GOLD.HD.uk found as it is (#32)
                     var byId = "#id:" + id.toLowerCase();
-                    if (want[byId]) { (idTo[id] = idTo[id] || []).push(byId); delete want[byId]; }
+                    // the channel's logo (<icon src>), kept for each name it answers to: the app shows it for a channel with none of its own
+                    var ic = decodeXml((m[3].match(/<icon[^>]*\ssrc="([^"]*)"/) || [])[1]);
+                    if (!/^https?:\/\//i.test(ic)) ic = "";
+                    if (want[byId]) { (idTo[id] = idTo[id] || []).push(byId); if (ic) icons[byId] = ic; delete want[byId]; }
                     var dn, dre = /<display-name[^>]*>([\s\S]*?)<\/display-name>/g;
                     while ((dn = dre.exec(m[3]))) {
                         var c = compact(decodeXml(dn[1]));
-                        if (c && want[c]) { (idTo[id] = idTo[id] || []).push(c); delete want[c]; }
+                        if (c && want[c]) { (idTo[id] = idTo[id] || []).push(c); if (ic) icons[c] = ic; delete want[c]; }
                     }
                     continue;
                 }
@@ -632,7 +928,9 @@ function matchXmltv(target, names, from, to, cb) {
                 if (!who) continue;
                 var st = xmltvTime((m[2].match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((m[2].match(/stop="([^"]*)"/) || [])[1]);
                 if (!st || sp < from || st > to) continue;
-                var p = [st, sp, decodeXml((m[3].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]), decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]).slice(0, 320)];
+                var pt = decodeXml((m[3].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]);
+                var pp = (m[3].match(/<icon[^>]*src="([^"]*)"/) || [])[1];
+                var p = [st, sp, pt, withEp(m[3], pt, decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]))].concat(pp ? [decodeXml(pp)] : []);
                 who.forEach(function (n) { (out[n] = out[n] || []).push(p); });
                 count++;
             }
@@ -642,11 +940,155 @@ function matchXmltv(target, names, from, to, cb) {
         res.body.on("end", function () {
             if (done) return; done = true;
             Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return a[0] - b[0]; }); });
-            log("epg match: " + Object.keys(out).length + " channels, " + count + " programmes");
-            cb(null, out);
+            log("epg match: " + Object.keys(out).length + " channels, " + count + " programmes, " + Object.keys(icons).length + " logos");
+            cb(null, out, icons);
         });
         res.body.on("error", function (e) { if (!done) { done = true; cb(e); } });
     });
+}
+
+/* ---------- the phone pages' lock (2.0) ----------
+   What the phone and the app say to each other on the Wi-Fi is sealed with a key the app makes for each code. The
+   key travels in the QR code's address after "#", which a browser never sends: this service and anyone listening
+   on the network only see sealed boxes. ChaCha20 (RFC 8439) then HMAC-SHA256 (RFC 2104), written here because a
+   page on http://192.168.x.x has no crypto.subtle. Never run by this service: its text goes into the phone pages.
+   The same text in app/js/helper.js (tools/check.py checks both; tools/lanbox-check.js checks it against OpenSSL). */
+function lanBox() {
+    var KS = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+    function rnd(n) {
+        var c = typeof crypto !== "undefined" && crypto.getRandomValues ? crypto : typeof msCrypto !== "undefined" ? msCrypto : null;
+        if (!c) throw new Error("no random numbers here");
+        return c.getRandomValues(new Uint8Array(n));
+    }
+    function bin(u) {
+        var s = "";
+        for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+        return s;
+    }
+    function bytes(s) { var out = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; }
+    function utf8(s) { return typeof TextEncoder !== "undefined" ? new TextEncoder().encode(s) : bytes(unescape(encodeURIComponent(s))); }
+    function unutf8(u) { return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }).decode(u) : decodeURIComponent(escape(bin(u))); }
+    function b64u(u) { return btoa(bin(u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+    function unb64u(s) {
+        s = String(s).replace(/-/g, "+").replace(/_/g, "/");
+        while (s.length % 4) s += "=";
+        return bytes(atob(s));
+    }
+    function join(parts) {
+        var n = 0, i, out;
+        for (i = 0; i < parts.length; i++) n += parts[i].length;
+        out = new Uint8Array(n); n = 0;
+        for (i = 0; i < parts.length; i++) { out.set(parts[i], n); n += parts[i].length; }
+        return out;
+    }
+    /* SHA-256 (FIPS 180-4), fed in pieces */
+    function sha() {
+        var h = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]),
+            w = new Int32Array(64), buf = new Uint8Array(64), n = 0, len = 0, me;
+        function block(p, o) {
+            var i, a, b, c, d, e, f, g, hh, t1, t2, x, y;
+            for (i = 0; i < 16; i++, o += 4) w[i] = p[o] << 24 | p[o + 1] << 16 | p[o + 2] << 8 | p[o + 3];
+            for (i = 16; i < 64; i++) {
+                x = w[i - 15]; y = w[i - 2];
+                w[i] = ((x >>> 7 | x << 25) ^ (x >>> 18 | x << 14) ^ x >>> 3) + w[i - 7] + ((y >>> 17 | y << 15) ^ (y >>> 19 | y << 13) ^ y >>> 10) + w[i - 16] | 0;
+            }
+            a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+            for (i = 0; i < 64; i++) {
+                t1 = hh + ((e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7)) + (e & f ^ ~e & g) + KS[i] + w[i] | 0;
+                t2 = ((a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10)) + (a & b ^ a & c ^ b & c) | 0;
+                hh = g; g = f; f = e; e = d + t1 | 0; d = c; c = b; b = a; a = t1 + t2 | 0;
+            }
+            h[0] = h[0] + a | 0; h[1] = h[1] + b | 0; h[2] = h[2] + c | 0; h[3] = h[3] + d | 0;
+            h[4] = h[4] + e | 0; h[5] = h[5] + f | 0; h[6] = h[6] + g | 0; h[7] = h[7] + hh | 0;
+        }
+        me = {
+            update: function (p) {
+                var i = 0, L = p.length;
+                len += L;
+                if (n) { while (n < 64 && i < L) buf[n++] = p[i++]; if (n === 64) { block(buf, 0); n = 0; } }
+                for (; i + 64 <= L; i += 64) block(p, i);
+                while (i < L) buf[n++] = p[i++];
+                return me;
+            },
+            digest: function () {
+                var hi = Math.floor(len / 0x20000000), lo = len * 8 >>> 0, out = new Uint8Array(32), i;
+                buf[n++] = 0x80;
+                if (n > 56) { while (n < 64) buf[n++] = 0; block(buf, 0); n = 0; }
+                while (n < 56) buf[n++] = 0;
+                buf[56] = hi >>> 24; buf[57] = hi >>> 16; buf[58] = hi >>> 8; buf[59] = hi;
+                buf[60] = lo >>> 24; buf[61] = lo >>> 16; buf[62] = lo >>> 8; buf[63] = lo;
+                block(buf, 0);
+                for (i = 0; i < 8; i++) { out[4 * i] = h[i] >>> 24; out[4 * i + 1] = h[i] >>> 16; out[4 * i + 2] = h[i] >>> 8; out[4 * i + 3] = h[i]; }
+                return out;
+            }
+        };
+        return me;
+    }
+    /* HMAC-SHA256 (RFC 2104) of the pieces, one after the other */
+    function hmac(key, parts) {
+        var k = key.length > 64 ? sha().update(key).digest() : key, ip = new Uint8Array(64), op = new Uint8Array(64), i, s;
+        for (i = 0; i < 64; i++) { ip[i] = (k[i] || 0) ^ 0x36; op[i] = (k[i] || 0) ^ 0x5c; }
+        s = sha().update(ip);
+        for (i = 0; i < parts.length; i++) s.update(parts[i]);
+        return sha().update(op).update(s.digest()).digest();
+    }
+    /* ChaCha20 (RFC 8439): a 32-byte key, a 12-byte nonce, the first block's counter */
+    function qr(x, a, b, c, d) {
+        var t;
+        x[a] = x[a] + x[b] | 0; t = x[d] ^ x[a]; x[d] = t << 16 | t >>> 16;
+        x[c] = x[c] + x[d] | 0; t = x[b] ^ x[c]; x[b] = t << 12 | t >>> 20;
+        x[a] = x[a] + x[b] | 0; t = x[d] ^ x[a]; x[d] = t << 8 | t >>> 24;
+        x[c] = x[c] + x[d] | 0; t = x[b] ^ x[c]; x[b] = t << 7 | t >>> 25;
+    }
+    function u32(b, o) { return b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24; }
+    function chacha(key, nonce, counter, data) {
+        var L = data.length, out = new Uint8Array(L), s = new Int32Array(16), x = new Int32Array(16), ks = new Uint8Array(64), pos = 0, i, j, n, v;
+        s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
+        for (i = 0; i < 8; i++) s[4 + i] = u32(key, 4 * i);
+        s[12] = counter; s[13] = u32(nonce, 0); s[14] = u32(nonce, 4); s[15] = u32(nonce, 8);
+        while (pos < L) {
+            x.set(s);
+            for (j = 0; j < 10; j++) {
+                qr(x, 0, 4, 8, 12); qr(x, 1, 5, 9, 13); qr(x, 2, 6, 10, 14); qr(x, 3, 7, 11, 15);
+                qr(x, 0, 5, 10, 15); qr(x, 1, 6, 11, 12); qr(x, 2, 7, 8, 13); qr(x, 3, 4, 9, 14);
+            }
+            for (i = 0; i < 16; i++) { v = x[i] + s[i] | 0; ks[4 * i] = v; ks[4 * i + 1] = v >>> 8; ks[4 * i + 2] = v >>> 16; ks[4 * i + 3] = v >>> 24; }
+            n = L - pos < 64 ? L - pos : 64;
+            for (i = 0; i < n; i++) out[pos + i] = data[pos + i] ^ ks[i];
+            pos += n;
+            s[12] = s[12] + 1 | 0;
+        }
+        return out;
+    }
+    /* The box: 1 | nonce (12) | ChaCha20 of the text | HMAC-SHA256 (32) of the label, 0, and all before it.
+       Two keys made from the one in the QR code: one to hide, one to check. */
+    function keyOf(k) {
+        var b = typeof k === "string" ? unb64u(k.replace(/^#/, "")) : k;
+        if (!b || b.length !== 32) throw new Error("not a key");
+        return { e: hmac(b, [utf8("apl-tv lan box: hide")]), m: hmac(b, [utf8("apl-tv lan box: check")]) };
+    }
+    function seal(key, label, text) {
+        var k = keyOf(key), head = new Uint8Array([1]), nonce = rnd(12), ct = chacha(k.e, nonce, 1, utf8(text));
+        return b64u(join([head, nonce, ct, hmac(k.m, [utf8(label), new Uint8Array(1), head, nonce, ct])]));
+    }
+    function open(key, label, box) {
+        try {
+            var k = keyOf(key), b = unb64u(box), d = 0, i, want, tag;
+            if (b.length < 45 || b[0] !== 1) return null;
+            tag = b.subarray(b.length - 32);
+            want = hmac(k.m, [utf8(label), new Uint8Array(1), b.subarray(0, 1), b.subarray(1, 13), b.subarray(13, b.length - 32)]);
+            for (i = 0; i < 32; i++) d |= want[i] ^ tag[i];
+            if (d) return null;
+            return unutf8(chacha(k.e, b.subarray(1, 13), 1, b.subarray(13, b.length - 32)));
+        } catch (e) { return null; }
+    }
+    function isKey(k) { try { keyOf(k); return true; } catch (e) { return false; } }
+    return { newKey: function () { return b64u(rnd(32)); }, isKey: isKey, seal: seal, open: open, sha256: function (u) { return sha().update(u).digest(); }, hmac: hmac, chacha: chacha };
 }
 
 /* ---------- the phone page ---------- */
@@ -697,7 +1139,10 @@ var PHONE_PL = {
     "The screen did not answer. Is the phone on the same Wi-Fi?": "Ekran nie odpowiedział. Czy telefon jest w tej samej sieci Wi-Fi?",
     "TMDB key (optional)": "Klucz TMDB (opcjonalnie)",
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Do plakatów, opisów i ocen: Twój darmowy klucz z themoviedb.org (Ustawienia › API). Możesz wysłać sam klucz.",
-    "Look at your screen: APL TV is checking your TMDB key.": "Spójrz na ekran: APL TV sprawdza Twój klucz TMDB."
+    "Look at your screen: APL TV is checking your TMDB key.": "Spójrz na ekran: APL TV sprawdza Twój klucz TMDB.",
+    "Sent locked, with a key only your screen knows.": "Wysyłane w zabezpieczonej formie, z kluczem, który zna tylko Twój ekran.",
+    "Scan the code on the screen": "Zeskanuj kod z ekranu",
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Otwórz tę stronę aparatem telefonu skierowanym na kod na ekranie: kod zawiera klucz, który zabezpiecza to, co wysyłasz."
 };
 /* The phone page in Italian, keyed by its English texts */
 var PHONE_IT = {
@@ -735,11 +1180,93 @@ var PHONE_IT = {
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Il portale (MAG, Ministra) e l'indirizzo MAC registrato dal fornitore. Il numero di serie e i Device ID solo se li richiede.",
     "Serial number (optional)": "Numero di serie (facoltativo)",
     "Device ID 1 (optional)": "Device ID 1 (facoltativo)",
-    "Device ID 2 (optional)": "Device ID 2 (facoltativo)"
+    "Device ID 2 (optional)": "Device ID 2 (facoltativo)",
+    "Sent locked, with a key only your screen knows.": "Inviato protetto, con una chiave che conosce solo il tuo schermo.",
+    "Scan the code on the screen": "Inquadra il codice sullo schermo",
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Apri questa pagina con la fotocamera del telefono puntata sul codice sullo schermo: il codice contiene la chiave che protegge ciò che invii."
 };
-function phonePage(lang, token, ok) {
-    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || "");
-    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || en; }
+/* The phone page in Portuguese (Brazil), keyed by its English texts */
+var PHONE_PT = {
+    "This code has expired": "Este código expirou",
+    "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Na tela, abra APL TV › Configurações › Adicionar uma playlist › Pelo celular e escaneie o novo código.",
+    "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Envie sua playlist para a tela. Ela vai direto pelo seu Wi-Fi, sem passar por nenhum outro site.",
+    "Server": "Servidor",
+    "Username": "Usuário",
+    "Password": "Senha",
+    "The three details your provider gave you. A get.php link pasted in Server works too.": "Os três dados que seu provedor passou. Um link get.php colado em Servidor também funciona.",
+    "Playlist address (M3U)": "Endereço da playlist (M3U)",
+    "Paste the link of your M3U playlist.": "Cole o link da sua playlist M3U.",
+    "Portal address": "Endereço do portal",
+    "MAC address": "Endereço MAC",
+    "The portal (MAG, Ministra) and the MAC address your provider registered.": "O portal (MAG, Ministra) e o endereço MAC que seu provedor cadastrou.",
+    "Your Jellyfin or Emby server: its address, your user name and your password.": "Seu servidor Jellyfin ou Emby: o endereço, seu nome de usuário e sua senha.",
+    "Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.": "O Plex conecta com um código: toque no botão abaixo, um código aparece na TV, depois digite-o em plex.tv/link com este celular.",
+    "Name (optional)": "Nome (opcional)",
+    "My TV": "Minha TV",
+    "TV guide address, XMLTV (optional)": "Endereço do guia de TV, XMLTV (opcional)",
+    "Send to the screen": "Enviar para a tela",
+    "Sent!": "Enviado!",
+    "Look at your screen: APL TV is loading your playlist.": "Olhe para a tela: o APL TV está carregando sua playlist.",
+    "Show the Plex code on the TV": "Mostrar o código do Plex na TV",
+    "Fill in the server, the username and the password.": "Preencha o servidor, o usuário e a senha.",
+    "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "Preencha o portal e um endereço MAC como 00:1A:79:12:34:56.",
+    "Fill in the server's address and your user name.": "Preencha o endereço do servidor e seu nome de usuário.",
+    "Paste the playlist's link.": "Cole o link da playlist.",
+    "Look at your TV: the Plex code is there. Type it on plex.tv/link.": "Olhe para a TV: o código do Plex está lá. Digite-o em plex.tv/link.",
+    "This code has expired: scan the new one on the screen.": "Este código expirou: escaneie o novo na tela.",
+    "The screen did not answer. Is the phone on the same Wi-Fi?": "A tela não respondeu. O celular está no mesmo Wi-Fi?",
+    "TMDB key (optional)": "Chave do TMDB (opcional)",
+    "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Para pôsteres, sinopses e notas: sua chave gratuita do themoviedb.org (Configurações › API). Você pode enviá-la sozinha.",
+    "Look at your screen: APL TV is checking your TMDB key.": "Olhe para a tela: o APL TV está verificando sua chave do TMDB.",
+    "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "O portal (MAG, Ministra) e o endereço MAC que seu provedor cadastrou. O número de série e os IDs do aparelho só se ele pedir.",
+    "Serial number (optional)": "Número de série (opcional)",
+    "Device ID 1 (optional)": "ID do aparelho 1 (opcional)",
+    "Device ID 2 (optional)": "ID do aparelho 2 (opcional)",
+    "Sent locked, with a key only your screen knows.": "Enviado protegido, com uma chave que só a sua tela conhece.",
+    "Scan the code on the screen": "Escaneie o código na tela",
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Abra esta página com a câmera do celular apontada para o código na tela: o código traz a chave que protege o que você envia."
+};
+/* The phone page in German, keyed by its English texts */
+var PHONE_DE = {
+    "This code has expired": "Dieser Code ist abgelaufen",
+    "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Öffne auf dem Bildschirm APL TV › Einstellungen › Playlist hinzufügen › Vom Handy und scann dann den neuen Code.",
+    "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Schick deine Playlist an den Bildschirm. Sie geht direkt über dein WLAN dorthin und nicht über eine andere Website.",
+    "Server": "Server",
+    "Username": "Benutzername",
+    "Password": "Passwort",
+    "The three details your provider gave you. A get.php link pasted in Server works too.": "Die drei Angaben von deinem Anbieter. Ein get.php-Link im Feld „Server“ funktioniert auch.",
+    "Playlist address (M3U)": "Adresse der Playlist (M3U)",
+    "Paste the link of your M3U playlist.": "Füg den Link deiner M3U-Playlist ein.",
+    "Portal address": "Portal-Adresse",
+    "MAC address": "MAC-Adresse",
+    "The portal (MAG, Ministra) and the MAC address your provider registered.": "Das Portal (MAG, Ministra) und die MAC-Adresse, die dein Anbieter registriert hat.",
+    "Your Jellyfin or Emby server: its address, your user name and your password.": "Dein Jellyfin- oder Emby-Server: seine Adresse, dein Benutzername und dein Passwort.",
+    "Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.": "Plex verknüpft sich über einen Code: Tipp auf die Schaltfläche unten, dann erscheint auf dem Fernseher ein Code, den du mit diesem Handy auf plex.tv/link eingibst.",
+    "Name (optional)": "Name (optional)",
+    "My TV": "Mein Fernseher",
+    "TV guide address, XMLTV (optional)": "Adresse des TV-Programms, XMLTV (optional)",
+    "Send to the screen": "An den Bildschirm senden",
+    "Sent!": "Gesendet!",
+    "Look at your screen: APL TV is loading your playlist.": "Schau auf deinen Bildschirm: APL TV lädt deine Playlist.",
+    "Show the Plex code on the TV": "Plex-Code auf dem Fernseher anzeigen",
+    "Fill in the server, the username and the password.": "Gib den Server, den Benutzernamen und das Passwort ein.",
+    "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "Gib das Portal und eine MAC-Adresse wie 00:1A:79:12:34:56 ein.",
+    "Fill in the server's address and your user name.": "Gib die Adresse des Servers und deinen Benutzernamen ein.",
+    "Paste the playlist's link.": "Füg den Link der Playlist ein.",
+    "Look at your TV: the Plex code is there. Type it on plex.tv/link.": "Schau auf deinen Fernseher: Dort steht der Plex-Code. Gib ihn auf plex.tv/link ein.",
+    "This code has expired: scan the new one on the screen.": "Dieser Code ist abgelaufen: Scann den neuen auf dem Bildschirm.",
+    "The screen did not answer. Is the phone on the same Wi-Fi?": "Der Bildschirm hat nicht geantwortet. Ist das Handy im selben WLAN?",
+    "TMDB key (optional)": "TMDB-Schlüssel (optional)",
+    "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Für Poster, Zusammenfassungen und Bewertungen: dein kostenloser Schlüssel von themoviedb.org (Einstellungen › API). Du kannst ihn auch allein senden.",
+    "Look at your screen: APL TV is checking your TMDB key.": "Schau auf deinen Bildschirm: APL TV prüft deinen TMDB-Schlüssel.",
+    "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Das Portal (MAG, Ministra) und die MAC-Adresse, die dein Anbieter registriert hat. Seriennummer und Geräte-IDs nur, wenn er sie verlangt.",
+    "Serial number (optional)": "Seriennummer (optional)",
+    "Device ID 1 (optional)": "Geräte-ID 1 (optional)",
+    "Device ID 2 (optional)": "Geräte-ID 2 (optional)"
+};
+function phonePage(lang, token, ok, sealed) {
+    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || "");
+    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (pt && PHONE_PT[en]) || (de && PHONE_DE[en]) || en; }
     var css = phoneCss();
     if (!ok) {
         return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + css + "</style></head><body>" +
@@ -770,14 +1297,19 @@ function phonePage(lang, token, ok) {
         "<div class=row id=fepg><label>" + t("TV guide address, XMLTV (optional)", "Adresse du guide TV, XMLTV (facultatif)") + "</label><input id=epg inputmode=url autocapitalize=off autocorrect=off></div></div>" +
         "<div class=card><label>" + t("TMDB key (optional)", "Clé TMDB (facultatif)") + "</label><input id=tmdb autocapitalize=off autocorrect=off spellcheck=false></div>" +
         "<p class=hint>" + t("For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.", "Pour les affiches, les résumés et les notes : ta clé gratuite de themoviedb.org (Paramètres › API). Tu peux l'envoyer seule.") + "</p>" +
-        "<button class=go id=go type=button>" + t("Send to the screen", "Envoyer à l'écran") + "</button><div class=msg id=msg></div></div>" +
+        "<button class=go id=go type=button>" + t("Send to the screen", "Envoyer à l'écran") + "</button><div class=msg id=msg></div>" +
+        "<p id=lock class=hint style='text-align:center;margin-top:18px'>\uD83D\uDD12 " + t("Sent locked, with a key only your screen knows.", "Envoyé verrouillé, avec une clé que seul ton écran connaît.") + "</p></div>" +
+        "<div id=nokey class='done hide'><div class=big>\uD83D\uDCF7</div><h2>" + t("Scan the code on the screen", "Scanne le code affiché à l'écran") + "</h2><p>" +
+        t("Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.", "Ouvre cette page avec l'appareil photo du téléphone, pointé sur le code affiché à l'écran : le code contient la clé qui verrouille ce que tu envoies.") + "</p></div>" +
         "<div id=done class='done hide'><div class=big>✓</div><h2>" + t("Sent!", "C'est envoyé !") + "</h2><p id=donep>" + t("Look at your screen: APL TV is loading your playlist.", "Regarde ton écran : APL TV charge ta playlist.") + "</p></div>" +
-        "<script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",mode='xtream';function $(i){return document.getElementById(i)}" +
+        "<script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",mode='xtream',B=(" + lanBox.toString() + ")(),KEY=location.hash.slice(1);function $(i){return document.getElementById(i)}" +
+        // sealed: the app makes a key for this code (2.0); an older app, still open while this service updated itself, doesn't
+        "var SEAL=" + (sealed ? 1 : 0) + ";if(SEAL&&!B.isKey(KEY)){$('form').className='hide';$('nokey').className='done'}if(!SEAL)$('lock').className='hide';" +
         "var M={xtream:['bx','fx'],m3u:['bm','fm'],stalker:['bs','fs'],jellyfin:['bj','fj'],plex:['bp','fp']};" +
         "function sw(m){mode=m;for(var k in M){$(M[k][0]).className=k==m?'on':'';$(M[k][1]).className=k==m?'':'hide'}$('fe').className=m=='plex'?'card hide':'card';$('fepg').className=m=='jellyfin'?'row hide':'row';" +
         "$('go').textContent=m=='plex'?" + JSON.stringify(t("Show the Plex code on the TV", "Afficher le code Plex sur la TV")) + ":" + JSON.stringify(t("Send to the screen", "Envoyer \u00E0 l'\u00E9cran")) + "}" +
         "$('bx').onclick=function(){sw('xtream')};$('bm').onclick=function(){sw('m3u')};$('bs').onclick=function(){sw('stalker')};$('bj').onclick=function(){sw('jellyfin')};$('bp').onclick=function(){sw('plex')};" +
-        "$('go').onclick=function(){var b={k:K,type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim()};" +
+        "$('go').onclick=function(){var b={type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim()};" +
         "var only=function(m){if(b.tmdb){b.type='key';return true}$('msg').textContent=m;return false};" +
         "if(mode=='xtream'){b.server=$('server').value;b.user=$('user').value;b.pass=$('pass').value;if(!b.server||(!/get\\.php/i.test(b.server)&&(!b.user||!b.pass))){if(!only(" + JSON.stringify(t("Fill in the server, the username and the password.", "Remplis le serveur, l'identifiant et le mot de passe.")) + "))return}}" +
         "else if(mode=='stalker'){b.portal=$('portal').value;b.mac=$('mac').value;b.sn=$('sn').value.trim();b.id1=$('id1').value.trim();b.id2=$('id2').value.trim();if(!b.portal||b.mac.replace(/[^0-9a-f]/gi,'').length!=12){if(!only(" + JSON.stringify(t("Fill in the portal and a MAC address like 00:1A:79:12:34:56.", "Remplis le portail et une adresse MAC comme 00:1A:79:12:34:56.")) + "))return}}" +
@@ -786,7 +1318,7 @@ function phonePage(lang, token, ok) {
         "else{b.url=$('url').value;if(!b.url){if(!only(" + JSON.stringify(t("Paste the playlist's link.", "Colle le lien de la playlist.")) + "))return}}" +
         "$('go').disabled=true;$('msg').textContent='';var x=new XMLHttpRequest();x.open('POST','/submit');x.setRequestHeader('Content-Type','application/json');" +
         "x.onload=function(){if(x.status==200){$('form').className='hide';$('done').className='done';if(b.type=='key')$('donep').textContent=" + JSON.stringify(t("Look at your screen: APL TV is checking your TMDB key.", "Regarde ton écran : APL TV vérifie ta clé TMDB.")) + ";else if(mode=='plex')$('donep').textContent=" + JSON.stringify(t("Look at your TV: the Plex code is there. Type it on plex.tv/link.", "Regarde ta TV : le code Plex y est. Tape-le sur plex.tv/link.")) + "}else{$('go').disabled=false;$('msg').textContent=x.status==403?" + JSON.stringify(t("This code has expired: scan the new one on the screen.", "Ce code a expiré : scanne le nouveau sur l'écran.")) + ":" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + "}};" +
-        "x.onerror=function(){$('go').disabled=false;$('msg').textContent=" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + "};x.send(JSON.stringify(b))};" +
+        "x.onerror=function(){$('go').disabled=false;$('msg').textContent=" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + "};x.send(JSON.stringify(SEAL?{k:K,box:B.seal(KEY,'submit',JSON.stringify(b))}:(b.k=K,b)))};" +
         "</script></body></html>";
 }
 
@@ -799,7 +1331,7 @@ var EDIT_MS = 30 * 60 * 1000;
 function editOk(k) { return !!(edit && k && k === edit.token && Date.now() - edit.at < EDIT_MS); }
 function editWrong() { if (edit && ++edit.wrong >= 20) { log("too many wrong editor codes: closed"); edit = null; } }
 var EDIT_TEXT = {
-    en: { sub: "Hide or move your categories, make your groups of channels, order your favorites, rename or hide channels. Then send it all to the TV.", cats: "Categories", groups: "Groups", favs: "Favorites",
+    en: { "adSub": "The addons of your TV. Copy their list to put the same ones on another screen of the family, or paste a list below to add its addons to this TV.", "adNone": "No addons on the TV yet.", "adMine": "With your settings \ud83d\udd12", "adMineHint": "The addons marked \ud83d\udd12 carry your settings in their link, your debrid key too: share them only with your family.", "adCopy": "Copy the list", "adCopied": "Copied! Paste it on the other screen: Add an Addon \u203a Type or Paste the Link, or in this page on its phone.", "adCopyHand": "Select the list above and copy it.", "adShare": "Share", "adAdd": "Add addons", "adAddHint": "Paste the links of the addons to add: a list copied from another screen, or links from Stremio, Nuvio or a website.", "adSend": "Add them on the TV", "adNoLink": "No addon link here: they end with /manifest.json or start with stremio://.", "adSent": "Look at your TV: APL TV is adding the addons.", sub: "Hide or move your categories, make your groups of channels, order your favorites, rename or hide channels. Then send it all to the TV.", cats: "Categories", groups: "Groups", favs: "Favorites",
           live: "TV", movies: "Movies", series: "Series", catsHint: "The switch hides or shows a category everywhere on the TV; Hide all / Show all do the whole list, or just what your search finds (\u201Car\u201D, \u201Cadult\u201D\u2026). Hold \u2261 and drag to move one, or tap categories to select them, then move, hide or show them all at once.", none: "Nothing here.",
           groupsHint: "Your own lists of channels, shown in Live TV and the Guide after Favorites. Hold \u2261 and drag to move a channel.", rename: "Rename", del: "Delete", addChans: "Add channels", newGroup: "New group",
           favsHint: "Your favorite channels, in the order the TV shows them. Hold \u2261 and drag to move one.", noChans: "No channels yet.", search: "Search a channel", done: "Done", noMatch: "No channel with this name.",
@@ -811,8 +1343,9 @@ var EDIT_TEXT = {
           hideAll: "Hide all", showAll: "Show all", hideN: "Hide these {n}", showN: "Show these {n}", hideSel: "Hide", showSel: "Show", shownOf: "{n} of {t} shown on the TV",
           names: "Channels", namesHint: "Give a channel the name you want: the TV shows it everywhere (Live TV, the guide, search, Continue) and keeps it when your playlist updates. Leave it empty to get the provider's name back. Hide takes a channel out of Live TV, the guide and search; your favorites and groups keep it.",
           hideCh: "Hide", showCh: "Show", hiddenCh: "Hidden",
-          renamed: "Renamed", findChan: "Search a channel to rename or hide", newName: "Name of the channel", was: "was {name}", reset: "Provider's name", typeMore: "Type a few letters of the channel." },
-    fr: { sub: "Masque ou d\u00E9place tes cat\u00E9gories, fais tes groupes de cha\u00EEnes, range tes favoris, renomme ou masque tes cha\u00EEnes. Puis envoie tout \u00E0 la TV.", cats: "Cat\u00E9gories", groups: "Groupes", favs: "Favoris",
+          renamed: "Renamed", findChan: "Search a channel to rename or hide", newName: "Name of the channel", was: "was {name}", reset: "Provider's name", typeMore: "Type a few letters of the channel.",
+          noKey: "Scan the code on the TV", noKeyHow: "Open this page with your phone's camera, pointed at the code on the TV: the code carries the key that locks your playlist on the Wi-Fi." },
+    fr: { "adSub": "Les addons de ta TV. Copie leur liste pour mettre les m\u00eames sur un autre \u00e9cran de la famille, ou colle une liste plus bas pour ajouter ses addons \u00e0 cette TV.", "adNone": "Aucun addon sur la TV pour l'instant.", "adMine": "Avec tes r\u00e9glages \ud83d\udd12", "adMineHint": "Les addons marqu\u00e9s \ud83d\udd12 portent tes r\u00e9glages dans leur lien, ta cl\u00e9 debrid aussi : partage-les seulement avec ta famille.", "adCopy": "Copier la liste", "adCopied": "Copi\u00e9 ! Colle-la sur l'autre \u00e9cran : Ajouter un addon \u203a Taper ou coller le lien, ou dans cette page sur son t\u00e9l\u00e9phone.", "adCopyHand": "S\u00e9lectionne la liste ci-dessus et copie-la.", "adShare": "Partager", "adAdd": "Ajouter des addons", "adAddHint": "Colle les liens des addons \u00e0 ajouter : une liste copi\u00e9e depuis un autre \u00e9cran, ou des liens de Stremio, Nuvio ou d'un site.", "adSend": "Les ajouter sur la TV", "adNoLink": "Aucun lien d'addon ici : ils finissent par /manifest.json ou commencent par stremio://.", "adSent": "Regarde ta TV : APL TV ajoute les addons.", sub: "Masque ou d\u00E9place tes cat\u00E9gories, fais tes groupes de cha\u00EEnes, range tes favoris, renomme ou masque tes cha\u00EEnes. Puis envoie tout \u00E0 la TV.", cats: "Cat\u00E9gories", groups: "Groupes", favs: "Favoris",
           live: "TV", movies: "Films", series: "S\u00E9ries", catsHint: "L'interrupteur masque ou affiche une cat\u00E9gorie partout sur la TV ; Tout masquer / Tout afficher font toute la liste, ou seulement ce que trouve ta recherche (\u00AB ar \u00BB, \u00AB adult \u00BB\u2026). Maintiens \u2261 et fais glisser pour en d\u00E9placer une, ou touche des cat\u00E9gories pour les s\u00E9lectionner, puis les d\u00E9placer, masquer ou afficher d'un coup.", none: "Rien ici.",
           groupsHint: "Tes propres listes de cha\u00EEnes, dans la TV en direct et le Guide apr\u00E8s les Favoris. Maintiens \u2261 et fais glisser pour d\u00E9placer une cha\u00EEne.", rename: "Renommer", del: "Supprimer", addChans: "Ajouter des cha\u00EEnes", newGroup: "Nouveau groupe",
           favsHint: "Tes cha\u00EEnes favorites, dans l'ordre o\u00F9 la TV les montre. Maintiens \u2261 et fais glisser pour en d\u00E9placer une.", noChans: "Pas encore de cha\u00EEne.", search: "Chercher une cha\u00EEne", done: "OK", noMatch: "Aucune cha\u00EEne avec ce nom.",
@@ -824,8 +1357,9 @@ var EDIT_TEXT = {
           hideAll: "Tout masquer", showAll: "Tout afficher", hideN: "Masquer ces {n}", showN: "Afficher ces {n}", hideSel: "Masquer", showSel: "Afficher", shownOf: "{n} sur {t} affich\u00E9es sur la TV",
           names: "Cha\u00EEnes", namesHint: "Donne \u00E0 une cha\u00EEne le nom que tu veux : la TV l'affiche partout (TV en direct, guide, recherche, Reprendre) et le garde quand ta playlist se met \u00E0 jour. Laisse vide pour retrouver le nom du fournisseur. Masquer retire une cha\u00EEne de la TV en direct, du guide et de la recherche ; tes favoris et tes groupes la gardent.",
           hideCh: "Masquer", showCh: "Afficher", hiddenCh: "Masqu\u00E9es",
-          renamed: "Renomm\u00E9es", findChan: "Chercher une cha\u00EEne \u00E0 renommer ou masquer", newName: "Nom de la cha\u00EEne", was: "avant : {name}", reset: "Nom du fournisseur", typeMore: "Tape quelques lettres de la cha\u00EEne." },
-    pl: { sub: "Ukrywaj lub przeno\u015B kategorie, tw\u00F3rz grupy kana\u0142\u00F3w, uk\u0142adaj ulubione, zmieniaj nazwy kana\u0142\u00F3w lub je ukrywaj. Potem wy\u015Blij wszystko do telewizora.", cats: "Kategorie", groups: "Grupy", favs: "Ulubione",
+          renamed: "Renomm\u00E9es", findChan: "Chercher une cha\u00EEne \u00E0 renommer ou masquer", newName: "Nom de la cha\u00EEne", was: "avant : {name}", reset: "Nom du fournisseur", typeMore: "Tape quelques lettres de la cha\u00EEne.",
+          noKey: "Scanne le code affich\u00E9 sur la TV", noKeyHow: "Ouvre cette page avec l'appareil photo du t\u00E9l\u00E9phone, point\u00E9 sur le code affich\u00E9 sur la TV : le code contient la cl\u00E9 qui verrouille ta playlist sur le Wi-Fi." },
+    pl: { "adSub": "Dodatki twojego telewizora. Skopiuj ich list\u0119, aby mie\u0107 te same na innym ekranie w rodzinie, albo wklej poni\u017cej list\u0119, aby doda\u0107 jej dodatki do tego telewizora.", "adNone": "Na telewizorze nie ma jeszcze dodatk\u00f3w.", "adMine": "Z twoimi ustawieniami \ud83d\udd12", "adMineHint": "Dodatki oznaczone \ud83d\udd12 maj\u0105 twoje ustawienia w linku, tak\u017ce klucz debrid: udost\u0119pniaj je tylko rodzinie.", "adCopy": "Kopiuj list\u0119", "adCopied": "Skopiowano! Wklej j\u0105 na drugim ekranie: Dodaj dodatek \u203a Wpisz lub wklej link, albo na tej stronie na jego telefonie.", "adCopyHand": "Zaznacz list\u0119 powy\u017cej i skopiuj j\u0105.", "adShare": "Udost\u0119pnij", "adAdd": "Dodaj dodatki", "adAddHint": "Wklej linki dodatk\u00f3w do dodania: list\u0119 skopiowan\u0105 z innego ekranu albo linki ze Stremio, Nuvio lub ze strony internetowej.", "adSend": "Dodaj je na telewizorze", "adNoLink": "Brak tu linku do dodatku: ko\u0144cz\u0105 si\u0119 na /manifest.json albo zaczynaj\u0105 od stremio://.", "adSent": "Sp\u00f3jrz na telewizor: APL TV dodaje dodatki.", sub: "Ukrywaj lub przeno\u015B kategorie, tw\u00F3rz grupy kana\u0142\u00F3w, uk\u0142adaj ulubione, zmieniaj nazwy kana\u0142\u00F3w lub je ukrywaj. Potem wy\u015Blij wszystko do telewizora.", cats: "Kategorie", groups: "Grupy", favs: "Ulubione",
           live: "TV", movies: "Filmy", series: "Seriale", catsHint: "Prze\u0142\u0105cznik ukrywa lub pokazuje kategori\u0119 wsz\u0119dzie na telewizorze. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kategori\u0119, albo stuknij kategorie, aby je zaznaczy\u0107 i przenie\u015B\u0107 wszystkie naraz.", none: "Nic tu nie ma.",
           groupsHint: "Twoje w\u0142asne listy kana\u0142\u00F3w, widoczne w TV na \u017Cywo i w Przewodniku po Ulubionych. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kana\u0142.", rename: "Zmie\u0144 nazw\u0119", del: "Usu\u0144", addChans: "Dodaj kana\u0142y", newGroup: "Nowa grupa",
           favsHint: "Twoje ulubione kana\u0142y w kolejno\u015Bci, w jakiej pokazuje je telewizor. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kana\u0142.", noChans: "Brak kana\u0142\u00F3w.", search: "Szukaj kana\u0142u", done: "Gotowe", noMatch: "Brak kana\u0142u o tej nazwie.",
@@ -837,8 +1371,11 @@ var EDIT_TEXT = {
           hideAll: "Ukryj wszystkie", showAll: "Poka\u017C wszystkie", hideN: "Ukryj znalezione ({n})", showN: "Poka\u017C znalezione ({n})", hideSel: "Ukryj", showSel: "Poka\u017C", shownOf: "Widoczne na telewizorze: {n} z {t}",
           names: "Nazwy", namesHint: "Nadaj kana\u0142owi dowoln\u0105 nazw\u0119: telewizor poka\u017Ce j\u0105 wsz\u0119dzie (TV na \u017Cywo, przewodnik, wyszukiwanie, Kontynuuj ogl\u0105danie) i zachowa j\u0105 po aktualizacji playlisty. Zostaw pole puste, aby przywr\u00F3ci\u0107 nazw\u0119 od dostawcy.",
           hideCh: "Ukryj", showCh: "Poka\u017C", hiddenCh: "Ukryte",
-          renamed: "Ze zmienion\u0105 nazw\u0105", findChan: "Wyszukaj kana\u0142, aby zmieni\u0107 nazw\u0119 lub go ukry\u0107", newName: "Nazwa kana\u0142u", was: "wcze\u015Bniej: {name}", reset: "Nazwa od dostawcy", typeMore: "Wpisz kilka liter nazwy kana\u0142u." },
-    it: {"sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"}
+          renamed: "Ze zmienion\u0105 nazw\u0105", findChan: "Wyszukaj kana\u0142, aby zmieni\u0107 nazw\u0119 lub go ukry\u0107", newName: "Nazwa kana\u0142u", was: "wcze\u015Bniej: {name}", reset: "Nazwa od dostawcy", typeMore: "Wpisz kilka liter nazwy kana\u0142u.",
+          noKey: "Zeskanuj kod z telewizora", noKeyHow: "Otw\u00F3rz t\u0119 stron\u0119 aparatem telefonu skierowanym na kod na telewizorze: kod zawiera klucz, kt\u00F3ry zabezpiecza Twoj\u0105 playlist\u0119 w sieci Wi-Fi." },
+    it: {"adSub": "Gli addon della tua TV. Copia la loro lista per avere gli stessi su un altro schermo di famiglia, oppure incolla una lista qui sotto per aggiungere i suoi addon a questa TV.", "adNone": "Ancora nessun addon sulla TV.", "adMine": "Con le tue impostazioni \ud83d\udd12", "adMineHint": "Gli addon segnati con \ud83d\udd12 portano le tue impostazioni nel link, anche la tua chiave debrid: condividili solo con la tua famiglia.", "adCopy": "Copia la lista", "adCopied": "Copiata! Incollala sull'altro schermo: Aggiungi un addon \u203a Scrivi o incolla il link, oppure in questa pagina sul suo telefono.", "adCopyHand": "Seleziona la lista qui sopra e copiala.", "adShare": "Condividi", "adAdd": "Aggiungi addon", "adAddHint": "Incolla i link degli addon da aggiungere: una lista copiata da un altro schermo, o link da Stremio, Nuvio o da un sito.", "adSend": "Aggiungili sulla TV", "adNoLink": "Nessun link di addon qui: finiscono con /manifest.json o iniziano con stremio://.", "adSent": "Guarda la TV: APL TV sta aggiungendo gli addon.", "sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"},
+    pt: {"adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos em outra tela da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com suas configura\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam suas configura\u00e7\u00f5es no link, sua chave debrid tamb\u00e9m: compartilhe s\u00f3 com sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole na outra tela: Adicionar um complemento \u203a Digitar ou colar o link, ou nesta p\u00e1gina no celular dela.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Compartilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outra tela, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe a TV: o APL TV est\u00e1 adicionando os complementos.", "sub": "Oculte ou mova suas categorias, crie seus grupos de canais, organize seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "Séries", "catsHint": "O botão oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou só para o que sua busca encontra (“ar”, “adult”…). Segure ≡ e arraste para mover uma, ou toque nas categorias para selecioná-las e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "Suas próprias listas de canais, na TV ao vivo e no Guia depois dos Favoritos. Segure ≡ e arraste para mover um canal.", "rename": "Renomear", "del": "Excluir", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Seus canais favoritos, na ordem em que a TV os mostra. Segure ≡ e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Buscar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Excluir o grupo “{name}”?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: suas mudanças estão lá.", "again": "Continuar editando", "expired": "Este código expirou", "expiredHow": "Na TV, abra APL TV › Configurações › Editar no celular e escaneie o novo código.", "noAnswer": "A TV não respondeu. O celular está no mesmo Wi-Fi?", "error": "Algo deu errado. Escaneie o código de novo.", "loading": "Carregando sua playlist…", "findCat": "Buscar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de…", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "Dê ao canal o nome que quiser: a TV o mostra em todo lugar (TV ao vivo, guia, busca, Continuar) e o mantém quando sua playlist é atualizada. Deixe vazio para voltar ao nome do provedor. Ocultar tira um canal da TV ao vivo, do guia e da busca; seus favoritos e grupos o mantêm.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Buscar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do provedor", "typeMore": "Digite algumas letras do canal.", "noKey": "Escaneie o código na TV", "noKeyHow": "Abra esta página com a câmera do celular apontada para o código na TV: o código traz a chave que protege sua playlist no Wi-Fi."},
+    de: {"adSub": "Die Addons deines Fernsehers. Kopier ihre Liste, um dieselben auf einem anderen Bildschirm der Familie zu haben, oder f\u00fcg unten eine Liste ein, um ihre Addons zu diesem Fernseher hinzuzuf\u00fcgen.", "adNone": "Noch keine Addons auf dem Fernseher.", "adMine": "Mit deinen Einstellungen \ud83d\udd12", "adMineHint": "Die mit \ud83d\udd12 markierten Addons tragen deine Einstellungen im Link, auch deinen Debrid-Schl\u00fcssel: teil sie nur mit deiner Familie.", "adCopy": "Liste kopieren", "adCopied": "Kopiert! F\u00fcg sie auf dem anderen Bildschirm ein: Addon hinzuf\u00fcgen \u203a Link eingeben oder einf\u00fcgen, oder auf dieser Seite auf seinem Handy.", "adCopyHand": "Markier die Liste oben und kopier sie.", "adShare": "Teilen", "adAdd": "Addons hinzuf\u00fcgen", "adAddHint": "F\u00fcg die Links der Addons ein: eine von einem anderen Bildschirm kopierte Liste oder Links von Stremio, Nuvio oder einer Website.", "adSend": "Auf dem Fernseher hinzuf\u00fcgen", "adNoLink": "Hier ist kein Addon-Link: Sie enden mit /manifest.json oder beginnen mit stremio://.", "adSent": "Schau auf deinen Fernseher: APL TV f\u00fcgt die Addons hinzu.", "sub":"Blende deine Kategorien aus oder verschieb sie, erstell Sendergruppen, sortier deine Favoriten, benenn Sender um oder blende sie aus. Schick dann alles an den Fernseher.","cats":"Kategorien","groups":"Gruppen","favs":"Favoriten","live":"TV","movies":"Filme","series":"Serien","catsHint":"Mit dem Schalter blendest du eine Kategorie überall auf dem Fernseher aus oder ein. „Alle ausblenden“ und „Alle einblenden“ gelten für die ganze Liste oder nur für die Suchtreffer („de“, „adult“ …). Halte ≡ gedrückt und zieh, um eine Kategorie zu verschieben. Oder tipp mehrere Kategorien an und verschieb, blende aus oder ein, alle auf einmal.","none":"Hier ist nichts.","groupsHint":"Deine eigenen Senderlisten, im Live-TV und im Programm nach den Favoriten angezeigt. Halte ≡ gedrückt und zieh, um einen Sender zu verschieben.","rename":"Umbenennen","del":"Löschen","addChans":"Sender hinzufügen","newGroup":"Neue Gruppe","favsHint":"Deine Lieblingssender, in der Reihenfolge, in der der Fernseher sie zeigt. Halte ≡ gedrückt und zieh, um einen zu verschieben.","noChans":"Noch keine Sender.","search":"Sender suchen","done":"Fertig","noMatch":"Kein Sender mit diesem Namen.","groupName":"Name der Gruppe","delGroup":"Die Gruppe „{name}“ löschen?","send":"An den Fernseher senden","sent":"Gesendet!","sentHow":"Schau auf deinen Fernseher: Deine Änderungen sind da.","again":"Weiter bearbeiten","expired":"Dieser Code ist abgelaufen","expiredHow":"Öffne am Fernseher APL TV › Einstellungen › Am Handy bearbeiten und scann dann den neuen Code.","noAnswer":"Der Fernseher hat nicht geantwortet. Ist das Handy im selben WLAN?","error":"Etwas ist schiefgelaufen. Scann den Code noch einmal.","loading":"Deine Playlist wird geladen …","findCat":"Kategorie suchen","noCat":"Keine Kategorie mit diesem Namen.","sel1":"1 ausgewählt","seln":"{n} ausgewählt","toTop":"Ganz nach oben","toBottom":"Ganz nach unten","moveAfter":"Danach einfügen …","placeHint":"Tipp jetzt auf die Kategorie, hinter der sie stehen sollen.","cancel":"Abbrechen","hideAll":"Alle ausblenden","showAll":"Alle einblenden","hideN":"Diese {n} ausblenden","showN":"Diese {n} einblenden","hideSel":"Ausblenden","showSel":"Einblenden","shownOf":"{n} von {t} auf dem Fernseher sichtbar","names":"Sender","namesHint":"Gib einem Sender den Namen, den du willst. Der Fernseher zeigt ihn überall an (Live-TV, Programm, Suche, Weiterschauen) und behält ihn auch, wenn deine Playlist aktualisiert wird. Lass das Feld leer, um den Namen des Anbieters zurückzubekommen. „Ausblenden“ nimmt einen Sender aus Live-TV, Programm und Suche, in Favoriten und Gruppen bleibt er erhalten.","hideCh":"Ausblenden","showCh":"Einblenden","hiddenCh":"Ausgeblendet","renamed":"Umbenannt","findChan":"Sender zum Umbenennen oder Ausblenden suchen","newName":"Name des Senders","was":"vorher: {name}","reset":"Name des Anbieters","typeMore":"Gib ein paar Buchstaben des Senders ein."}
 };
 var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}" +
     ".r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}" +
@@ -863,9 +1400,11 @@ var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;bor
     "@keyframes fl{from{background:rgba(52,199,89,.4)}to{background:rgba(52,199,89,0)}}.r.flash{animation:fl 1.8s ease-out}" +
     ".bulk{display:flex;gap:8px;margin:0 0 8px}.bulk button{flex:1;padding:11px 4px}.cnt{font-size:13px;color:rgba(255,255,255,.5);margin:0 0 10px 4px}" +
     ".placing .r{box-shadow:inset 3px 0 0 #0a84ff}.placing .r.sel{opacity:.45;box-shadow:none}.placing .sw,.placing .hd{pointer-events:none;opacity:.35}" +
+    "textarea.ta{display:block;width:100%;background:rgba(255,255,255,.1);color:#fff;border:0;border-radius:12px;padding:12px 14px;margin:0 0 10px;font:14px/1.45 ui-monospace,Menlo,Consolas,monospace;resize:vertical;-webkit-appearance:none;outline:0}" +
+    "label.adh{padding:22px 4px 6px}" +
     ".r .n2{overflow:hidden;text-overflow:ellipsis}.r .n2 small{display:block;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis}";
 function editScript() {
-    var D = null, tab = "cats", kind = "live", picker = null, byId = {}, filter = "", placing = false, drag = null, nameQ = "";
+    var D = null, sealed = false, tab = "cats", kind = "live", picker = null, byId = {}, filter = "", placing = false, drag = null, nameQ = "", withMine = false;
     var app = document.getElementById("app");
     function $(id) { return document.getElementById(id); }
     function h(v) { return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]; }); }
@@ -883,6 +1422,7 @@ function editScript() {
         }).join("");
     }
     function draw() {
+        if (D.addons) { drawAddons(); return; }
         var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
         if (tab === "cats") {
             html += seg("kinds", [["live", L.live], ["movies", L.movies], ["series", L.series]], kind) + "<p class=hint>" + h(L.catsHint) + "</p>";
@@ -1062,9 +1602,62 @@ function editScript() {
         $("q").focus();
     }
     function closePicker() { var ov = $("ov"); if (ov) ov.parentNode.removeChild(ov); picker = null; draw(); }
+    /* (2.0, n°30) The addons of the screen: their list to copy (another screen of the family), a list to send to it.
+       The addons set up with your debrid key carry it in their link: left out of the list unless you say so. */
+    function addonsText() {
+        return D.addons.filter(function (a) { return withMine || !a.mine; }).map(function (a) { return a.n + ": " + a.u; }).join("\n");
+    }
+    function drawAddons() {
+        var any = D.addons.some(function (a) { return a.mine; });
+        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.adSub) + "</p><div class=card>" + (D.addons.length ? D.addons.map(function (a) {
+            return "<div class='r" + (a.mine && !withMine ? " off" : "") + "'><span class='n n2'>" + h(a.n) + (a.mine ? " \uD83D\uDD12" : "") +
+                "<small>" + h(String(a.u).replace(/^https?:\/\/([^\/]+).*$/i, "$1")) + "</small></span></div>";
+        }).join("") : "<div class=empty>" + h(L.adNone) + "</div>") + "</div>";
+        if (any) html += "<div class=card><div class=r><span class=n>" + h(L.adMine) + "</span><button type=button class='sw" + (withMine ? " on" : "") + "' data-a=admine><i></i></button></div></div>" +
+            "<p class=hint>" + h(L.adMineHint) + "</p>";
+        if (D.addons.length) html += "<textarea class=ta id=adout rows=5 autocapitalize=off autocorrect=off spellcheck=false>" + h(addonsText()) + "</textarea>" +
+            "<div class=bulk><button type=button class=sm data-a=adcopy>" + h(L.adCopy) + "</button>" + (navigator.share ? "<button type=button class=sm data-a=adshare>" + h(L.adShare) + "</button>" : "") + "</div>" +
+            "<div class=msg id=admsg></div>";
+        html += "<label class=adh>" + h(L.adAdd) + "</label><p class=hint>" + h(L.adAddHint) + "</p>" +
+            "<textarea class=ta id=adin rows=5 autocapitalize=off autocorrect=off spellcheck=false placeholder='https://\u2026/manifest.json'></textarea>" +
+            "<div class=bar><button type=button class=go id=send data-a=adsend>" + h(L.adSend) + "</button><div class=msg id=msg></div></div>";
+        app.innerHTML = html;
+    }
+    function copyAddons() {
+        var ta = $("adout"), t = ta.value;
+        function ok() { $("admsg").textContent = L.adCopied; }
+        function byHand() {
+            var done = false;
+            try { ta.focus(); ta.select(); ta.setSelectionRange(0, t.length); done = document.execCommand("copy"); } catch (e) {}
+            if (done) { ta.blur(); ok(); } else $("admsg").textContent = L.adCopyHand;
+        }
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(ok, byHand); else byHand();
+    }
+    function shareAddons() { try { navigator.share({ title: "APL TV", text: $("adout").value }).catch(function () {}); } catch (e) {} }
+    function sendAddons() {
+        var urls = [];
+        $("adin").value.replace(/(stremio:\/\/|https?:\/\/)/gi, " $1").split(/[\s,;]+/).forEach(function (p) {
+            p = p.replace(/^[(<"']+|[)>"'.]+$/g, "");
+            if (/^(stremio:\/\/\S+|https?:\/\/\S+\/manifest\.json(\?\S*)?)$/i.test(p) && urls.indexOf(p) < 0) urls.push(p);
+        });
+        if (!urls.length) { $("msg").textContent = L.adNoLink; return; }
+        var data = { addons: urls.slice(0, 60) };
+        var b = { k: K, data: sealed ? { box: B.seal(KEY, "edit-save", JSON.stringify(data)) } : data };
+        $("send").disabled = true; $("msg").textContent = "";
+        var x = new XMLHttpRequest();
+        x.open("POST", "/edit/save");
+        x.setRequestHeader("Content-Type", "application/json");
+        x.onload = function () {
+            if (x.status === 200) app.innerHTML = "<div class=done><div class=big>\u2713</div><h2>" + h(L.sent) + "</h2><p>" + h(L.adSent) + "</p><br><button class=go2 data-a=again>" + h(L.again) + "</button></div>";
+            else { $("send").disabled = false; $("msg").textContent = x.status === 403 ? L.expired : L.noAnswer; }
+        };
+        x.onerror = function () { $("send").disabled = false; $("msg").textContent = L.noAnswer; };
+        x.send(JSON.stringify(b));
+    }
     function send() {
         var b = { k: K, data: { kinds: {}, groups: D.groups, favs: D.favs, names: D.names, hidden: Object.keys(D.hid) } };
         Object.keys(D.kinds).forEach(function (k) { b.data.kinds[k] = D.kinds[k].map(function (c) { return { key: c.key, off: !!c.off }; }); });
+        if (sealed) b.data = { box: B.seal(KEY, "edit-save", JSON.stringify(b.data)) };       // locked with the QR code's key, as the playlist came
         $("send").disabled = true; $("msg").textContent = "";
         var x = new XMLHttpRequest();
         x.open("POST", "/edit/save");
@@ -1085,6 +1678,14 @@ function editScript() {
         if (picker) {
             if (a === "pdone") { closePicker(); return; }
             if (id !== null) { var pl = listOf(picker.target), k = pl.indexOf(id); if (k >= 0) pl.splice(k, 1); else pl.push(id); drawPicker(); }
+            return;
+        }
+        if (D && D.addons) {
+            if (a === "admine") { withMine = !withMine; drawAddons(); }
+            else if (a === "adcopy") copyAddons();
+            else if (a === "adshare") shareAddons();
+            else if (a === "adsend") sendAddons();
+            else if (a === "again") drawAddons();
             return;
         }
         // "Put after...": the category tapped now is the one the selection goes after
@@ -1141,7 +1742,14 @@ function editScript() {
     x.onload = function () {
         if (x.status !== 200) { app.innerHTML = "<div class=done><div class=big>\u231B</div><h2>" + h(L.expired) + "</h2><p>" + h(L.expiredHow) + "</p></div>"; return; }
         try { D = JSON.parse(x.responseText); } catch (er) { D = null; }
-        if (!D || !D.kinds) { app.textContent = L.error; return; }
+        // the playlist comes locked with the key in this page's address after "#" (an app before 2.0: as it is)
+        if (D && typeof D.box === "string") {
+            var t = B.isKey(KEY) ? B.open(KEY, "edit-data", D.box) : null;
+            if (t === null) { app.innerHTML = "<div class=done><div class=big>\uD83D\uDCF7</div><h2>" + h(L.noKey) + "</h2><p>" + h(L.noKeyHow) + "</p></div>"; return; }
+            try { D = JSON.parse(t); } catch (er) { D = null; }
+            sealed = true;
+        }
+        if (!D || (!D.kinds && !Array.isArray(D.addons))) { app.textContent = L.error; return; }
         D.groups = D.groups || []; D.favs = D.favs || []; D.names = D.names && typeof D.names === "object" ? D.names : {};
         D.hid = {}; (Array.isArray(D.hidden) ? D.hidden : []).forEach(function (id) { D.hid[id] = 1; });
         (D.chans || []).forEach(function (c) { byId[c[0]] = c; });
@@ -1164,6 +1772,8 @@ function ytScript() {
     /* cue=1: made ready ahead, while you are still on the match's page (YouTube's player takes 3 s of the TV's
        time to start, and the video stuttered through them); it plays at the first "play" */
     var cue = /[?&]cue=1/.test(location.search), going = !cue, ticking = null;
+    /* mute=1 (Home's trailer on a phone, js/home.js): muted before anything plays, and says so; mute / unmute then */
+    var startMuted = /[?&]mute=1/.test(location.search);
     // a screen that refuses sound without a press leaves the video unstarted (-1) or cued (5): muted then, the first
     // OK gives the sound back. Still loading (3) is not that: waited for, up to 10 s
     function watch() {
@@ -1193,7 +1803,9 @@ function ytScript() {
             events: {
                 onReady: function (e) {
                     noCaptions();
+                    if (startMuted) { e.target.mute(); muted = true; }
                     send({ ready: 1, d: e.target.getDuration() });
+                    if (startMuted) send({ muted: 1 });
                     if (going) { e.target.playVideo(); watch(); }
                 },
                 onApiChange: function () { noCaptions(); },
@@ -1215,14 +1827,17 @@ function ytScript() {
         else if (c.apltvCmd === "pause") pl.pauseVideo();
         else if (c.apltvCmd === "seek") pl.seekTo(Math.max(0, pl.getCurrentTime() + (+c.by || 0)), true);
         else if (c.apltvCmd === "stop") pl.stopVideo();
+        else if (c.apltvCmd === "mute") { pl.mute(); muted = true; send({ muted: 1 }); }
+        else if (c.apltvCmd === "unmute") { pl.unMute(); muted = false; send({ muted: 0 }); }
     });
 }
 function editPage(lang, token, ok) {
-    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : "en"], k;
+    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : /^pt/i.test(lang || "") ? "pt" : /^de/i.test(lang || "") ? "de" : "en"] || EDIT_TEXT.en, k;
     for (k in EDIT_TEXT.en) L[k] = mine[k] || EDIT_TEXT.en[k];          // a text not translated yet: in English
     var head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
     if (!ok) return head + "<div class=done><div class=big>\u231B</div><h2>" + L.expired + "</h2><p>" + L.expiredHow + "</p></div></body></html>";
-    return head + "<div id=app></div><script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",L=" + JSON.stringify(L).replace(/</g, "\\u003c") + ";(" + editScript.toString() + ")();</" + "script></body></html>";
+    return head + "<div id=app></div><script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",L=" + JSON.stringify(L).replace(/</g, "\\u003c") +
+        ",B=(" + lanBox.toString() + ")(),KEY=location.hash.slice(1);(" + editScript.toString() + ")();</" + "script></body></html>";
 }
 
 function newToken() {
@@ -1278,7 +1893,51 @@ function handler(req, res) {
     res._origin = req.headers.origin && req.headers.origin !== "null" ? req.headers.origin : (req.headers.origin === "null" ? "null" : "");
     if (req.method === "OPTIONS") { cors(res); res.writeHead(204); res.end(); return; }
 
-    if (path === "/ping") { send(res, 200, { ok: 1, v: VERSION, session: !!session }); return; }
+    if (path === "/ping") { send(res, 200, { ok: 1, v: VERSION, session: !!session, bt: 1, upd: 1, copy: __dirname === SVC_DIR ? 1 : 0 }); return; }
+    // (2.0) LG: the new package named by update.json, its signature checked with APL TV's key; the page then has the
+    // Homebrew Channel download it, check its SHA-256 and install it (js/updater.js ipkUpdate)
+    if (path === "/svc/ipk") {
+        if (!local) { send(res, 403, { error: "local only" }); return; }
+        var ipkBase = q.base && /^https?:\/\//i.test(q.base) ? q.base : UPDATE_BASE;
+        signedManifest(ipkBase.replace(/\/?$/, "/"), function (e, m) {
+            if (e) { send(res, 200, { state: "error", error: e.message }); return; }
+            var w = m.webos;
+            if (!w || !w.version || !/^https?:\/\//i.test(w.url || "") || !/^[0-9a-f]{64}$/.test(w.sha256 || "")) { send(res, 200, { state: "none" }); return; }
+            send(res, 200, { state: "ready", version: w.version, url: w.url, sha256: w.sha256, size: w.size || 0 });
+        });
+        return;
+    }
+    if (path === "/svc/update" || path === "/svc/restart") {
+        if (!local) { send(res, 403, { error: "local only" }); return; }
+        if (path === "/svc/restart") {
+            var why = svcSwapNow();
+            send(res, 200, why ? { ok: 0, why: why } : { ok: 1 });
+            return;
+        }
+        var ub = (u.split("?")[1] || "").split("&").filter(function (kv) { return kv.indexOf("base=") === 0; })[0];
+        var base = ub ? decodeURIComponent(ub.slice(5)) : UPDATE_BASE;
+        if (!/^https?:\/\//i.test(base)) base = UPDATE_BASE;
+        svcUpdate(base.replace(/\/?$/, "/"), function (r) { send(res, 200, r); });
+        return;
+    }
+    // (2.0) APL TV's own torrent engine (BT above): for the screen itself only; its cache in the app's data folder
+    if (path.indexOf("/bt/") === 0) {
+        if (!local) { send(res, 403, { error: "local only" }); return; }
+        if (!btReady) {
+            btReady = true;
+            // (2.0) a computer (desktop/): the user's own cache folder
+            var deskDir = /^Desktop/.test(String(global.APLTV_PLATFORM || "")) ? (process.platform === "win32" ? (process.env.LOCALAPPDATA || os.tmpdir()) + "/APL TV/bt"
+                : (process.env.XDG_CACHE_HOME || ((process.env.HOME || os.tmpdir()) + (process.platform === "darwin" ? "/Library/Caches" : "/.cache"))) + "/apl-tv/bt") : "";
+            if (deskDir) { try { require("fs").mkdirSync(deskDir, { recursive: true }); } catch (e) {} }
+            BT.setup({ log: log, noTmp: true, dirs: [deskDir, "/opt/usr/home/owner/apps_rw/APLTVMedia/data/bt", process.env.HOME ? process.env.HOME + "/apps_rw/APLTVMedia/data/bt" : "",
+                                                    "/media/internal/.apltv-bt", "/media/developer/temp/apltv-bt"].filter(Boolean) });
+        }
+        var trs = [], bq = {};
+        (u.split("?")[1] || "").split("&").forEach(function (kv) { var p = kv.split("="); if (p[0] === "tr") { try { trs.push(decodeURIComponent(p[1] || "")); } catch (e) {} } else if (p[0] === "n") bq.n = p[1]; });
+        bq.tr = trs;
+        BT.handle(req, res, path, bq);
+        return;
+    }
     if (path === "/stremio/engine") {
         if (!local) { send(res, 403, { error: "local only" }); return; }
         stremioEngine(function (r) { send(res, 200, r); });
@@ -1288,25 +1947,33 @@ function handler(req, res) {
     if (path === "/" || path === "/s") {
         var good = sessionOk(q.k);
         if (q.k && !good) wrongCode();
-        send(res, 200, phonePage(req.headers["accept-language"], good ? q.k : "", good), "text/html; charset=utf-8");
+        send(res, 200, phonePage(req.headers["accept-language"], good ? q.k : "", good, good && session.sealed), "text/html; charset=utf-8");
         return;
     }
     if (path === "/submit" && req.method === "POST") {
-        readBody(req, 20000, function (body) {
+        readBody(req, 60000, function (body) {
             var b = null;
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !sessionOk(b.k)) { wrongCode(); send(res, 403, { ok: 0 }); return; }
-            var item = { type: b.type === "m3u" ? "m3u" : b.type === "stalker" ? "stalker" : b.type === "jellyfin" ? "jellyfin" : b.type === "plex" ? "plex" : b.type === "key" ? "key" : "xtream", name: String(b.name || "").slice(0, 80), epg: String(b.epg || "").slice(0, 2000) };
-            if (b.tmdb) item.tmdb = String(b.tmdb).replace(/\s+/g, "").slice(0, 400);          // the TMDB key, with the playlist or alone
-            if (item.type === "m3u") item.url = String(b.url || "").slice(0, 4000);
-            else if (item.type === "stalker") {
-                item.portal = String(b.portal || "").slice(0, 400); item.mac = String(b.mac || "").slice(0, 40);
-                ["sn", "id1", "id2"].forEach(function (k) { if (b[k]) item[k] = String(b[k]).slice(0, 200); });     // a MAG box's serial and device IDs, when the portal checks them
+            var item;
+            if (session.sealed) {
+                // a sealed box (2.0): only the app on this screen has its key, and checks what is inside
+                if (typeof b.box !== "string" || !b.box || b.box.length > 40000) { send(res, 400, { ok: 0 }); return; }
+                item = { box: b.box };
+            } else {
+                // an app from before 2.0 (its page sends in clear): what an item may hold
+                item = { type: b.type === "m3u" ? "m3u" : b.type === "stalker" ? "stalker" : b.type === "jellyfin" ? "jellyfin" : b.type === "plex" ? "plex" : b.type === "key" ? "key" : "xtream", name: String(b.name || "").slice(0, 80), epg: String(b.epg || "").slice(0, 2000) };
+                if (b.tmdb) item.tmdb = String(b.tmdb).replace(/\s+/g, "").slice(0, 400);
+                if (item.type === "m3u") item.url = String(b.url || "").slice(0, 4000);
+                else if (item.type === "stalker") {
+                    item.portal = String(b.portal || "").slice(0, 400); item.mac = String(b.mac || "").slice(0, 40);
+                    ["sn", "id1", "id2"].forEach(function (k) { if (b[k]) item[k] = String(b[k]).slice(0, 200); });
+                }
+                else { item.server = String(b.server || "").slice(0, 400); item.user = String(b.user || "").slice(0, 200); item.pass = String(b.pass || "").slice(0, 200); }
             }
-            else { item.server = String(b.server || "").slice(0, 400); item.user = String(b.user || "").slice(0, 200); item.pass = String(b.pass || "").slice(0, 200); }
             pending.push(item);
             if (pending.length > 5) pending.shift();
-            log("phone sent a " + item.type + " source");
+            log("phone sent a " + (item.box ? "sealed source" : item.type + " source"));
             send(res, 200, { ok: 1 });
         });
         return;
@@ -1344,7 +2011,7 @@ function handler(req, res) {
         readBody(req, 8000000, function (body) {
             if (!body) { send(res, 400, { error: "too big" }); return; }
             edit = { token: newToken(), at: Date.now(), data: body, saved: null, wrong: 0 };
-            send(res, 200, { token: edit.token, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/edit?k=" + edit.token; }) });
+            send(res, 200, { token: edit.token, sealed: 1, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/edit?k=" + edit.token; }) });
         });
         return;
     }
@@ -1373,11 +2040,63 @@ function handler(req, res) {
         return;
     }
     if (path === "/ts/stop") { tsStop(); send(res, 200, { ok: 1 }); return; }
+    // (2.0, #80) recordings
+    if (path === "/rec/list") {
+        var rdir = recLoad();
+        send(res, 200, { dir: rdir ? rdir.replace(/^.*[\/\\](?=[^\/\\]+[\/\\]APL TV Recordings$)/, "") : null, usb: !!rdir && !/^Desktop/.test(String(global.APLTV_PLATFORM || "")),
+                         list: rec.list.map(recPublic).sort(function (a, b) { return b.start - a.start; }) });
+        return;
+    }
+    if (path === "/rec/add" && req.method === "POST") {
+        readBody(req, 20000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || !/^https?:\/\//i.test(String(b.url || "")) || !(+b.end > Date.now())) { send(res, 400, { error: "fields" }); return; }
+            if (!recLoad()) { send(res, 409, { error: "no_drive" }); return; }
+            var r = { id: Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), url: String(b.url), ch: String(b.ch || "").slice(0, 120), title: String(b.title || "").slice(0, 200),
+                      logo: String(b.logo || "").slice(0, 500), start: Math.max(+b.start || 0, Date.now() - 60000), end: +b.end, state: "scheduled", bytes: 0 };
+            rec.list.push(r);
+            if (r.start <= Date.now() + 1000) recBegin(r); else { recSchedule(r, Date.now()); recSave(); }
+            stopLater();
+            send(res, 200, { id: r.id, state: r.state });
+        });
+        return;
+    }
+    if ((path === "/rec/stop" || path === "/rec/delete") && req.method === "POST") {
+        readBody(req, 2000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            recLoad();
+            var r = b && rec.list.filter(function (x) { return x.id === b.id; })[0];
+            if (!r) { send(res, 404, { error: "none" }); return; }
+            if (rec.live[r.id] || rec.timers[r.id]) { r.stopped = true; recEnd(r, ""); }
+            if (path === "/rec/delete") {
+                try { require("fs").unlinkSync(recFile(r)); } catch (e) {}
+                rec.list = rec.list.filter(function (x) { return x !== r; });
+                recSave();
+            }
+            send(res, 200, { ok: 1 });
+        });
+        return;
+    }
+    var rf = /^\/rec\/file\/([a-z0-9]+)\.ts$/.exec(path);
+    if (rf) {
+        recLoad();
+        var rr = rec.list.filter(function (x) { return x.id === rf[1]; })[0];
+        if (!rr) { send(res, 404, { error: "none" }); return; }
+        recServe(req, res, rr);
+        return;
+    }
 
     if (path === "/session" && req.method === "POST") {
-        session = { token: newToken(), at: Date.now(), wrong: 0 };
-        pending = [];
-        send(res, 200, { token: session.token, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/?k=" + session.token; }) });
+        readBody(req, 2000, function (body) {
+            var o = null;
+            try { o = JSON.parse(body); } catch (e) {}
+            // seal: the app puts a key in the QR code and opens the boxes (2.0); "sealed" in the answer: this service can
+            session = { token: newToken(), at: Date.now(), wrong: 0, sealed: !!(o && o.seal) };
+            pending = [];
+            send(res, 200, { token: session.token, sealed: 1, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/?k=" + session.token; }) });
+        });
         return;
     }
     if (path === "/session/close") { session = null; pending = []; send(res, 200, { ok: 1 }); return; }
@@ -1472,9 +2191,9 @@ function handler(req, res) {
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(b.url || "") || !b.names) { send(res, 400, { error: "bad request" }); return; }
             learnUa(b);
-            matchXmltv(b.url, b.names, b.from || Date.now() - 4 * 3600 * 1000, b.to || Date.now() + 26 * 3600 * 1000, function (err, out) {
+            matchXmltv(b.url, b.names, b.from || Date.now() - 4 * 3600 * 1000, b.to || Date.now() + 26 * 3600 * 1000, function (err, out, icons) {
                 if (err) { send(res, 502, { error: err.message }); return; }
-                send(res, 200, { chans: out });
+                send(res, 200, { chans: out, icons: icons || {} });
             });
         });
         return;
@@ -1511,6 +2230,8 @@ function handler(req, res) {
 /* While testing, the PC reads the app's log here (only when the app turned it on) */
 function devHandler(req, res) {
     var path = (req.url || "/").split("?")[0];
+    // the page's own origin gets the CORS answer here too (a page served by the PC: iPhone APLiOS.devPage)
+    if (req.headers.origin && originOk(req)) res._origin = req.headers.origin;
     if (path === "/dev/log" && devLog) { send(res, 200, logs.map(redact).join("\n"), "text/plain; charset=utf-8"); return true; }
     // Test remote (development builds only): keys go to the app itself, not through the screen's input devices
     if (path === "/dev/key" && devLog && req.method === "POST") {
@@ -1521,6 +2242,15 @@ function devHandler(req, res) {
         return true;
     }
     if (path === "/dev/keys" && isLocal(req)) { var k = devKeys; devKeys = []; send(res, 200, { keys: k }); return true; }
+    // (2.0) iOS development builds: the screen's picture as JPEG (ios/node/main.js APLTV_DEV_SHOT, which asks the app)
+    if (path === "/dev/shot" && devLog && req.method === "GET" && typeof global.APLTV_DEV_SHOT === "function") {
+        global.APLTV_DEV_SHOT(function (js) { devKeys.push("js:" + js); }, function (err, jpg) {
+            if (err) { send(res, 504, { error: String(err) }); return; }
+            res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length, "Cache-Control": "no-store" });
+            res.end(jpg);
+        });
+        return true;
+    }
     // Test of the automatic updates (development builds only): a version put in /tmp/apltv-update from the PC
     var um = /^\/dev\/update\/((?:js|css)\/[\w.-]+\.(?:js|css)|version\.json)$/.exec(path);
     if (um && devLog && req.method === "GET" && isLocal(req)) {
@@ -1531,10 +2261,853 @@ function devHandler(req, res) {
     }
     return false;
 }
+/* ---------- (2.0) APL TV's own torrent engine ----------
+   A torrent from your Stremio addons plays without Stremio's app nor a debrid service. Written for APL TV from
+   BitTorrent's own specifications (BEP 3 peers, BEP 5 DHT, BEP 9/10 metadata, BEP 11 peer exchange, BEP 15 UDP
+   trackers), with Node's own modules only: nothing from outside.
+     GET /bt/<info hash>/<file index>[?tr=tracker:udp://…]   the file, with byte ranges, its pieces fetched in the order
+                                                               they are watched (-1: the biggest video of the torrent)
+     GET /bt/stats                                            the swarms, as JSON
+   The pieces are kept as small files in a rolling cache (the app's data folder, never /tmp, which is memory on a
+   Samsung): the ones far behind what is watched go when it is full, and all of a torrent 2 minutes after its last
+   request. Download only: the screen never sends anything to the others. */
+var BT = (function () {
+    "use strict";
+    var net = require("net"), dgram = require("dgram"), fs = require("fs"), pth = require("path"), crypto = require("crypto");
+    var http = require("http"), https = require("https"), os = require("os");
+    var BLOCK = 16384, MAX_PEERS = 50, PIPE = 20, AHEAD = 48 * 1048576, IDLE_MS = 120000;
+    var PEER_ID = Buffer.concat([Buffer.from("-AP0200-"), crypto.randomBytes(12)]);
+    var DEFAULT_TRACKERS = ["udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.com:1337/announce", "udp://open.stealth.si:80/announce",
+        "udp://tracker.torrent.eu.org:451/announce", "udp://exodus.desync.com:6969/announce", "udp://tracker.openbittorrent.com:6969/announce",
+        "udp://explodie.org:6969/announce", "udp://tracker.dler.org:6969/announce", "udp://opentracker.i2p.rocks:6969/announce"];
+    var DHT_BOOT = [["router.bittorrent.com", 6881], ["dht.transmissionbt.com", 6881], ["router.utorrent.com", 6881], ["dht.libtorrent.org", 25401]];
+    var log = function () {}, cacheDir = null, cacheMax = 700 * 1048576, torrents = {};
+
+    /* ---------- bencode ---------- */
+    function bdec(b, i) {
+        var c = b[i], e, j, l, d, k, v;
+        if (c === 0x69) { e = b.indexOf(0x65, i); return { v: parseInt(b.toString("ascii", i + 1, e), 10), end: e + 1 }; }
+        if (c === 0x6c) { l = []; j = i + 1; while (b[j] !== 0x65) { if (j >= b.length) throw new Error("bencode"); v = bdec(b, j); l.push(v.v); j = v.end; } return { v: l, end: j + 1 }; }
+        if (c === 0x64) {
+            d = {}; j = i + 1;
+            while (b[j] !== 0x65) { if (j >= b.length) throw new Error("bencode"); k = bdec(b, j); v = bdec(b, k.end); d[k.v.toString("binary")] = v.v; if (k.v.toString() === "info") d.__info = [k.end, v.end]; j = v.end; }
+            return { v: d, end: j + 1 };
+        }
+        e = b.indexOf(0x3a, i);
+        if (e < 0) throw new Error("bencode");
+        var n = parseInt(b.toString("ascii", i, e), 10);
+        if (!(n >= 0) || e + 1 + n > b.length) throw new Error("bencode");
+        return { v: b.slice(e + 1, e + 1 + n), end: e + 1 + n };
+    }
+    function benc(x) {
+        if (Buffer.isBuffer(x)) return Buffer.concat([Buffer.from(x.length + ":"), x]);
+        if (typeof x === "string") return benc(Buffer.from(x));
+        if (typeof x === "number") return Buffer.from("i" + Math.floor(x) + "e");
+        if (Array.isArray(x)) return Buffer.concat([Buffer.from("l")].concat(x.map(benc), [Buffer.from("e")]));
+        var parts = [Buffer.from("d")];
+        Object.keys(x).filter(function (k) { return x[k] !== undefined; }).sort().forEach(function (k) { parts.push(benc(k), benc(x[k])); });
+        parts.push(Buffer.from("e"));
+        return Buffer.concat(parts);
+    }
+    function compactPeers(buf) {
+        var out = [];
+        for (var i = 0; i + 6 <= buf.length; i += 6) out.push(buf[i] + "." + buf[i + 1] + "." + buf[i + 2] + "." + buf[i + 3] + ":" + buf.readUInt16BE(i + 4));
+        return out;
+    }
+
+    /* ---------- trackers (UDP: BEP 15, HTTP: BEP 3) ---------- */
+    function announceUdp(t, url) {
+        var m = /^udp:\/\/([^:\/]+):(\d+)/i.exec(url);
+        if (!m) return;
+        var sock = dgram.createSocket("udp4"), tid = crypto.randomBytes(4), done = false;
+        function end() { if (!done) { done = true; try { sock.close(); } catch (e) {} } }
+        var timer = setTimeout(end, 12000);
+        sock.on("error", end);
+        sock.on("message", function (msg) {
+            if (msg.length < 8 || msg.readUInt32BE(4) !== tid.readUInt32BE(0)) return;
+            var action = msg.readUInt32BE(0);
+            if (action === 0 && msg.length >= 16) {
+                var conn = msg.slice(8, 16);
+                tid = crypto.randomBytes(4);
+                var a = Buffer.alloc(98);
+                conn.copy(a, 0); a.writeUInt32BE(1, 8); tid.copy(a, 12); t.hashBuf.copy(a, 16); PEER_ID.copy(a, 36);
+                a.writeUInt32BE(0, 56); a.writeUInt32BE(0, 60);                      // downloaded
+                a.writeUInt32BE(0, 64); a.writeUInt32BE(t.info ? 1 : 0x7fffffff, 68); // left
+                a.writeUInt32BE(0, 72); a.writeUInt32BE(0, 76);                      // uploaded
+                a.writeUInt32BE(2, 80); a.writeUInt32BE(0, 84); crypto.randomBytes(4).copy(a, 88);
+                a.writeInt32BE(-1, 92); a.writeUInt16BE(6881, 96);
+                sock.send(a, 0, a.length, +m[2], m[1]);
+            } else if (action === 1 && msg.length >= 20) {
+                var peers = compactPeers(msg.slice(20));
+                t.addPeers(peers, "tracker");
+                clearTimeout(timer); end();
+            } else if (action === 3) { clearTimeout(timer); end(); }
+        });
+        var c = Buffer.alloc(16);
+        c.writeUInt32BE(0x417, 0); c.writeUInt32BE(0x27101980, 4); c.writeUInt32BE(0, 8); tid.copy(c, 12);
+        try { sock.send(c, 0, c.length, +m[2], m[1]); } catch (e) { end(); }
+    }
+    function pct(buf) { var s = ""; for (var i = 0; i < buf.length; i++) s += "%" + (buf[i] < 16 ? "0" : "") + buf[i].toString(16); return s; }
+    function announceHttp(t, url) {
+        var u = url + (url.indexOf("?") >= 0 ? "&" : "?") + "info_hash=" + pct(t.hashBuf) + "&peer_id=" + pct(PEER_ID) + "&port=6881&uploaded=0&downloaded=0&left=" + (t.info ? 1 : 1e12) + "&compact=1&event=started&numwant=80";
+        var lib = /^https:/i.test(u) ? https : http;
+        try {
+            var req = lib.get(u, { timeout: 12000 }, function (res) {
+                var parts = [];
+                res.on("data", function (d) { parts.push(d); });
+                res.on("end", function () {
+                    try {
+                        var r = bdec(Buffer.concat(parts), 0).v;
+                        if (Buffer.isBuffer(r.peers)) t.addPeers(compactPeers(r.peers), "tracker");
+                        else if (Array.isArray(r.peers)) t.addPeers(r.peers.map(function (p) { return p.ip.toString() + ":" + p.port; }), "tracker");
+                    } catch (e) {}
+                });
+            });
+            req.on("timeout", function () { req.abort(); });
+            req.on("error", function () {});
+        } catch (e) {}
+    }
+
+    /* ---------- the DHT (BEP 5): who has this torrent ----------
+       get_peers from the routers, then from the nodes nearest the torrent's hash, until enough peers or 300 asks */
+    function dhtLookup(t) {
+        var sock = dgram.createSocket("udp4"), id = crypto.randomBytes(20), asked = {}, cands = [], inflight = 0, total = 0, done = false;
+        function dist(nid) { var d = Buffer.alloc(20); for (var i = 0; i < 20; i++) d[i] = nid[i] ^ t.hashBuf[i]; return d; }
+        function ask(host, port) {
+            var key = host + ":" + port;
+            if (asked[key] || done || total >= 300) return;
+            asked[key] = 1; total++; inflight++;
+            var tx = crypto.randomBytes(2), q = benc({ t: tx, y: "q", q: "get_peers", a: { id: id, info_hash: t.hashBuf } });
+            try { sock.send(q, 0, q.length, port, host); } catch (e) {}
+            setTimeout(function () { inflight--; pump(); }, 1500);
+        }
+        function pump() {
+            if (done) return;
+            if (t.dead || t.peerCount() >= MAX_PEERS || (total >= 300 && inflight <= 0)) { finish(); return; }
+            cands.sort(function (a, b) { return Buffer.compare(a.d, b.d); });
+            while (inflight < 8 && cands.length) { var c = cands.shift(); ask(c.host, c.port); }
+            if (!cands.length && inflight <= 0) finish();
+        }
+        function finish() { if (done) return; done = true; try { sock.close(); } catch (e) {} log("bt " + t.short + ": DHT done, " + total + " nodes asked"); }
+        sock.on("error", function () { finish(); });
+        sock.on("message", function (msg) {
+            var r;
+            try { r = bdec(msg, 0).v; } catch (e) { return; }
+            var a = r.r;
+            if (!a) return;
+            if (Array.isArray(a.values)) t.addPeers(a.values.reduce(function (acc, v) { return acc.concat(compactPeers(v)); }, []), "DHT");
+            if (Buffer.isBuffer(a.nodes)) for (var i = 0; i + 26 <= a.nodes.length; i += 26) {
+                var nid = a.nodes.slice(i, i + 20), host = a.nodes[i + 20] + "." + a.nodes[i + 21] + "." + a.nodes[i + 22] + "." + a.nodes[i + 23], port = a.nodes.readUInt16BE(i + 24);
+                if (port && !asked[host + ":" + port]) cands.push({ d: dist(nid), host: host, port: port });
+            }
+            if (cands.length > 400) { cands.sort(function (x, y) { return Buffer.compare(x.d, y.d); }); cands.length = 200; }
+            pump();
+        });
+        sock.bind(0, function () { DHT_BOOT.forEach(function (b) { ask(b[0], b[1]); }); });
+        setTimeout(finish, 60000);
+    }
+
+    /* ---------- one peer ---------- */
+    function Peer(t, addr) {
+        var self = this, hp = addr.split(":");
+        this.t = t; this.addr = addr; this.buf = Buffer.alloc(0); this.shook = false; this.choked = true; this.have = null; this.inflight = {}; this.nInflight = 0;
+        this.ext = {}; this.got = 0; this.at = Date.now();
+        this.sock = net.connect({ host: hp[0], port: +hp[1] });
+        this.sock.setTimeout(10000);
+        this.sock.on("connect", function () {
+            self.sock.setTimeout(60000);
+            var res = Buffer.alloc(8); res[5] = 0x10;                      // the extension protocol (BEP 10)
+            self.sock.write(Buffer.concat([Buffer.from([19]), Buffer.from("BitTorrent protocol"), res, t.hashBuf, PEER_ID]));
+        });
+        this.sock.on("data", function (d) { self.buf = self.buf.length ? Buffer.concat([self.buf, d]) : d; try { self.parse(); } catch (e) { self.close(); } });
+        this.sock.on("timeout", function () { self.close(); });
+        this.sock.on("error", function () { self.close(); });
+        this.sock.on("close", function () { self.close(); });
+    }
+    Peer.prototype.send = function (id, payload) {
+        if (this.dead) return;
+        var p = payload || Buffer.alloc(0), h = Buffer.alloc(5);
+        h.writeUInt32BE(p.length + 1, 0); h[4] = id;
+        try { this.sock.write(Buffer.concat([h, p])); } catch (e) {}
+    };
+    Peer.prototype.close = function () {
+        if (this.dead) return;
+        this.dead = true;
+        try { this.sock.destroy(); } catch (e) {}
+        var t = this.t;
+        Object.keys(this.inflight).forEach(function (k) { t.unrequest(k); });
+        t.dropPeer(this);
+    };
+    Peer.prototype.hasPiece = function (i) { return !!this.have && !!(this.have[i >> 3] & (0x80 >> (i & 7))); };
+    Peer.prototype.parse = function () {
+        var t = this.t;
+        if (!this.shook) {
+            if (this.buf.length < 68) return;
+            if (this.buf[0] !== 19 || this.buf.slice(28, 48).compare(t.hashBuf) !== 0) { this.close(); return; }
+            this.shook = true;
+            this.extOk = !!(this.buf[25] & 0x10);
+            this.buf = this.buf.slice(68);
+            if (this.extOk) this.send(20, Buffer.concat([Buffer.from([0]), benc({ m: { ut_metadata: 1, ut_pex: 2 }, v: "APL TV", reqq: 250 })]));
+            this.send(2);                                                // interested
+        }
+        while (this.buf.length >= 4) {
+            var len = this.buf.readUInt32BE(0);
+            if (len > 1048576 + 64) { this.close(); return; }
+            if (this.buf.length < 4 + len) return;
+            var msg = this.buf.slice(4, 4 + len);
+            this.buf = this.buf.slice(4 + len);
+            if (len) this.onMessage(msg[0], msg.slice(1));
+            if (this.dead) return;
+        }
+    };
+    Peer.prototype.onMessage = function (id, p) {
+        var t = this.t;
+        switch (id) {
+            case 0: this.choked = true; var self = this; Object.keys(this.inflight).forEach(function (k) { t.unrequest(k); }); this.inflight = {}; this.nInflight = 0; break;
+            case 1: this.choked = false; t.fill(this); break;
+            case 4: if (!this.have && t.info) this.have = Buffer.alloc(Math.ceil(t.nPieces / 8)); if (this.have) { var i = p.readUInt32BE(0); this.have[i >> 3] |= 0x80 >> (i & 7); t.fill(this); } else this.pendingHave = (this.pendingHave || []).concat([p.readUInt32BE(0)]); break;
+            case 5: this.have = Buffer.from(p); t.fill(this); break;
+            case 7: t.onBlock(this, p.readUInt32BE(0), p.readUInt32BE(4), p.slice(8)); break;
+            case 20: this.onExt(p[0], p.slice(1)); break;
+        }
+    };
+    Peer.prototype.onExt = function (eid, p) {
+        var t = this.t, r, d;
+        try { r = bdec(p, 0); } catch (e) { return; }
+        d = r.v;
+        if (eid === 0) {
+            var m = d.m || {};
+            this.ext.ut_metadata = m.ut_metadata; this.ext.ut_pex = m.ut_pex;
+            if (d.metadata_size > 0 && d.metadata_size < 16 * 1048576) t.metaSize(d.metadata_size);
+            if (!t.info && this.ext.ut_metadata) t.askMeta(this);
+            return;
+        }
+        if (eid === 1) {                                                  // ut_metadata (our id 1)
+            if (d.msg_type === 1) t.onMeta(this, d.piece, p.slice(r.end));
+            else if (d.msg_type === 2) this.noMeta = true;
+            return;
+        }
+        if (eid === 2 && Buffer.isBuffer(d.added)) t.addPeers(compactPeers(d.added), "PEX");    // ut_pex (our id 2)
+    };
+    Peer.prototype.request = function (i, begin, len) {
+        var b = Buffer.alloc(12);
+        b.writeUInt32BE(i, 0); b.writeUInt32BE(begin, 4); b.writeUInt32BE(len, 8);
+        this.send(6, b);
+    };
+
+    /* ---------- one torrent ---------- */
+    function Torrent(hash, trackers) {
+        this.hash = hash; this.short = hash.slice(0, 8); this.hashBuf = Buffer.from(hash, "hex");
+        this.trackers = trackers.concat(DEFAULT_TRACKERS).filter(function (u, i, a) { return a.indexOf(u) === i; });
+        this.peers = {}; this.cands = []; this.seen = {};
+        this.info = null; this.meta = null; this.metaWait = [];
+        this.readers = []; this.used = Date.now(); this.born = Date.now();
+        this.dir = cacheDir ? pth.join(cacheDir, hash) : null;
+        this.onDisk = {}; this.diskBytes = 0; this.got = 0; this.speedLog = [];
+        try { if (this.dir) fs.mkdirSync(this.dir); } catch (e) {}
+        var self = this;
+        this.announce();
+        dhtLookup(this);
+        this.timer = setInterval(function () { self.tick(); }, 2000);
+        this.ann = setInterval(function () { if (self.peerCount() < MAX_PEERS / 2) { self.announce(); dhtLookup(self); } }, 90000);
+        log("bt " + this.short + ": started, " + this.trackers.length + " trackers");
+    }
+    Torrent.prototype.announce = function () {
+        var self = this;
+        this.trackers.forEach(function (u) { if (/^udp:/i.test(u)) announceUdp(self, u); else if (/^https?:/i.test(u)) announceHttp(self, u); });
+    };
+    Torrent.prototype.peerCount = function () { return Object.keys(this.peers).length; };
+    Torrent.prototype.addPeers = function (list, from) {
+        var n = 0, self = this;
+        list.forEach(function (a) { if (!self.seen[a] && !/^0\.|:0$/.test(a)) { self.seen[a] = 1; self.cands.push(a); n++; } });
+        if (n && !this.saidPeers) { this.saidPeers = true; log("bt " + this.short + ": first peers from " + from + " after " + (Date.now() - this.born) + " ms"); }
+        this.connect();
+    };
+    Torrent.prototype.connect = function () {
+        while (!this.dead && this.peerCount() < MAX_PEERS && this.cands.length) {
+            var a = this.cands.shift();
+            this.peers[a] = new Peer(this, a);
+        }
+    };
+    Torrent.prototype.dropPeer = function (p) { if (this.peers[p.addr] === p) delete this.peers[p.addr]; var self = this; setTimeout(function () { self.connect(); }, 50); };
+
+    /* the metadata (BEP 9): the info dictionary in 16 KiB parts, checked against the torrent's hash */
+    Torrent.prototype.metaSize = function (n) { if (!this.meta && !this.info) this.meta = { size: n, parts: [], got: 0, asked: {} }; };
+    Torrent.prototype.askMeta = function (p) {
+        var m = this.meta;
+        if (!m || this.info || p.noMeta) return;
+        var count = Math.ceil(m.size / BLOCK), now = Date.now();
+        p.metaAsked = p.metaAsked || {};
+        for (var i = 0; i < count; i++) {
+            var a = m.asked[i] || (m.asked[i] = { n: 0, at: 0 });
+            if (m.parts[i] || p.metaAsked[i] || (a.n >= 3 && now - a.at < 3000)) continue;
+            if (a.n >= 3) a.n = 0;
+            a.n++; a.at = now; p.metaAsked[i] = 1;
+            p.send(20, Buffer.concat([Buffer.from([p.ext.ut_metadata]), benc({ msg_type: 0, piece: i })]));
+        }
+    };
+    Torrent.prototype.onMeta = function (p, i, data) {
+        var m = this.meta;
+        if (!m || this.info || m.parts[i]) return;
+        m.parts[i] = data; m.got++;
+        if (m.got < Math.ceil(m.size / BLOCK)) return;
+        var raw = Buffer.concat(m.parts).slice(0, m.size);
+        if (crypto.createHash("sha1").update(raw).digest("hex") !== this.hash) { log("bt " + this.short + ": bad metadata, asked again"); this.meta = { size: m.size, parts: [], got: 0, asked: {} }; return; }
+        this.setInfo(bdec(raw, 0).v);
+    };
+    Torrent.prototype.setInfo = function (info) {
+        var name = (info["name.utf-8"] || info.name || Buffer.from("")).toString(), plen = info["piece length"], files = [], off = 0;
+        if (Array.isArray(info.files)) info.files.forEach(function (f) {
+            var path = (f["path.utf-8"] || f.path || []).map(function (x) { return x.toString(); }).join("/");
+            files.push({ name: path, length: f.length, offset: off }); off += f.length;
+        });
+        else { files.push({ name: name, length: info.length, offset: 0 }); off = info.length; }
+        this.info = { name: name, plen: plen, files: files, total: off, hashes: info.pieces };
+        this.nPieces = Math.ceil(off / plen);
+        this.done = Buffer.alloc(Math.ceil(this.nPieces / 8));
+        this.prog = {};                     // piece -> { got: [], n, have: count, req: { block: [peer, time] } }
+        log("bt " + this.short + ": metadata after " + (Date.now() - this.born) + " ms: " + name + ", " + files.length + " file(s), " + Math.round(off / 1048576) + " MB, pieces of " + Math.round(plen / 1024) + " KB");
+        var self = this;
+        Object.keys(this.peers).forEach(function (k) { var p = self.peers[k]; if (p.pendingHave && !p.have) { p.have = Buffer.alloc(Math.ceil(self.nPieces / 8)); p.pendingHave.forEach(function (i) { p.have[i >> 3] |= 0x80 >> (i & 7); }); } });
+        this.metaWait.splice(0).forEach(function (fn) { fn(); });
+        Object.keys(this.peers).forEach(function (k) { self.fill(self.peers[k]); });
+    };
+    Torrent.prototype.whenInfo = function (fn) { if (this.info) fn(); else this.metaWait.push(fn); };
+
+    /* pieces */
+    Torrent.prototype.has = function (i) { return !!(this.done[i >> 3] & (0x80 >> (i & 7))); };
+    Torrent.prototype.pieceLen = function (i) { return i === this.nPieces - 1 ? this.info.total - i * this.info.plen : this.info.plen; };
+    /* the pieces wanted now, in order: for each reader, from where it reads up to AHEAD further, then the end of its
+       file (a container's index: MP4's moov, MKV's cues) */
+    Torrent.prototype.wanted = function () {
+        var self = this, out = [], seen = {};
+        function add(i) { if (i >= 0 && i < self.nPieces && !seen[i]) { seen[i] = 1; if (!self.has(i)) out.push(i); } }
+        this.readers.forEach(function (r) {
+            var a = Math.floor(r.pos / self.info.plen), b = Math.floor(Math.min(r.fileEnd - 1, r.pos + AHEAD) / self.info.plen);
+            for (var i = a; i <= b; i++) add(i);
+        });
+        this.readers.forEach(function (r) { var last = Math.floor((r.fileEnd - 1) / self.info.plen); add(last); add(last - 1); });
+        return out;
+    };
+    Torrent.prototype.fill = function (p) {
+        if (!this.info || p.choked || p.dead || !p.have) return;
+        var want = this.wantList || (this.wantList = this.wanted()), now = Date.now();
+        for (var w = 0; w < want.length && p.nInflight < PIPE; w++) {
+            var i = want[w];
+            if (!p.hasPiece(i) || this.has(i)) continue;
+            var pr = this.prog[i] || (this.prog[i] = { n: Math.ceil(this.pieceLen(i) / BLOCK), got: {}, have: 0, req: {} });
+            // the first wanted piece: a block slow at another peer is asked here too (end of a piece, a slow peer)
+            var urgent = w < 2;
+            for (var b = 0; b < pr.n && p.nInflight < PIPE; b++) {
+                if (pr.got[b]) continue;
+                var rq = pr.req[b];
+                if (rq && rq[0] === p) continue;
+                if (rq && !(urgent && now - rq[1] > 3000) && now - rq[1] < 20000) continue;
+                pr.req[b] = [p, now];
+                var k = i + ":" + b;
+                p.inflight[k] = now; p.nInflight++;
+                p.request(i, b * BLOCK, Math.min(BLOCK, this.pieceLen(i) - b * BLOCK));
+            }
+        }
+    };
+    Torrent.prototype.unrequest = function (k) {
+        var ib = k.split(":"), pr = this.prog && this.prog[ib[0]];
+        if (pr && pr.req[ib[1]]) delete pr.req[ib[1]];
+    };
+    Torrent.prototype.onBlock = function (p, i, begin, data) {
+        var k = i + ":" + (begin / BLOCK);
+        if (p.inflight[k]) { delete p.inflight[k]; p.nInflight--; }
+        p.got += data.length; this.got += data.length;
+        var pr = this.prog && this.prog[i], b = begin / BLOCK;
+        if (!pr || pr.got[b] || this.has(i) || !this.dir) { this.fill(p); return; }
+        pr.got[b] = 1; pr.have++;
+        delete pr.req[b];
+        var self = this;
+        pr.writes = (pr.writes || 0) + 1;
+        function write(fd) {
+            fs.write(fd, data, 0, data.length, begin, function () {
+                pr.writes--;
+                if (pr.have === pr.n && !pr.writes) { var f = pr.fd; pr.fd = null; fs.close(f, function () { self.verify(i); }); }
+            });
+        }
+        if (pr.fd) write(pr.fd);
+        else {
+            (pr.queue = pr.queue || []).push(write);
+            if (!pr.opening) {
+                pr.opening = true;
+                fs.open(pth.join(this.dir, String(i)), fs.constants.O_RDWR | fs.constants.O_CREAT, 420, function (err, fd) {
+                    pr.opening = false;
+                    if (err) { log("bt " + self.short + ": cache write: " + err.message); pr.queue = []; return; }
+                    pr.fd = fd;
+                    pr.queue.splice(0).forEach(function (w) { w(fd); });
+                });
+            }
+        }
+        this.fill(p);
+    };
+    Torrent.prototype.verify = function (i) {
+        var self = this, file = pth.join(this.dir, String(i)), h = crypto.createHash("sha1"), s = fs.createReadStream(file);
+        s.on("data", function (d) { h.update(d); });
+        s.on("error", function () {});
+        s.on("end", function () {
+            var ok = h.digest().compare(self.info.hashes.slice(i * 20, i * 20 + 20)) === 0;
+            delete self.prog[i];
+            if (!ok) { log("bt " + self.short + ": piece " + i + " damaged, asked again"); try { fs.unlinkSync(file); } catch (e) {} self.wantList = null; return; }
+            self.done[i >> 3] |= 0x80 >> (i & 7);
+            self.onDisk[i] = Date.now(); self.diskBytes += self.pieceLen(i);
+            self.wantList = null;
+            self.readers.forEach(function (r) { if (r.wake) r.wake(); });
+            if (self.subs) self.subs.run();                                      // (2.0) the subtitles in this piece
+            self.trim();
+            Object.keys(self.peers).forEach(function (k) { self.fill(self.peers[k]); });
+        });
+    };
+    /* the rolling cache: over its size, the pieces furthest behind every reader go first */
+    Torrent.prototype.trim = function () {
+        var total = 0, self = this;
+        Object.keys(torrents).forEach(function (h) { total += torrents[h].diskBytes; });
+        if (total <= cacheMax) return;
+        var low = Infinity;
+        this.readers.forEach(function (r) { low = Math.min(low, Math.floor(r.pos / self.info.plen)); });
+        if (low === Infinity) low = 0;
+        var keys = Object.keys(this.onDisk).map(Number).filter(function (i) { return i < low - 1; }).sort(function (a, b) { return a - b; });
+        while (total > cacheMax * 0.9 && keys.length) {
+            var i = keys.shift();
+            try { fs.unlinkSync(pth.join(this.dir, String(i))); } catch (e) {}
+            this.done[i >> 3] &= ~(0x80 >> (i & 7));
+            delete this.onDisk[i]; this.diskBytes -= this.pieceLen(i); total -= this.pieceLen(i);
+        }
+    };
+    Torrent.prototype.tick = function () {
+        var self = this, now = Date.now();
+        this.speedLog.push([now, this.got]); if (this.speedLog.length > 6) this.speedLog.shift();
+        if (!this.readers.length && now - this.used > IDLE_MS) { this.destroy(); return; }
+        if (this.info) {
+            this.wantList = null;
+            Object.keys(this.peers).forEach(function (k) {
+                var p = self.peers[k];
+                Object.keys(p.inflight).forEach(function (q) { if (now - p.inflight[q] > 25000) { delete p.inflight[q]; p.nInflight--; self.unrequest(q); } });
+                self.fill(p);
+            });
+        }
+        else Object.keys(this.peers).forEach(function (k) { var p = self.peers[k]; if (p.ext.ut_metadata) self.askMeta(p); });
+        this.connect();
+    };
+    Torrent.prototype.speed = function () { var l = this.speedLog; return l.length > 1 ? Math.round((l[l.length - 1][1] - l[0][1]) * 1000 / Math.max(1, l[l.length - 1][0] - l[0][0])) : 0; };
+    Torrent.prototype.destroy = function () {
+        if (this.dead) return;
+        this.dead = true;
+        clearInterval(this.timer); clearInterval(this.ann);
+        var self = this;
+        Object.keys(this.peers).forEach(function (k) { self.peers[k].close(); });
+        Object.keys(this.prog || {}).forEach(function (i) { var pr = self.prog[i]; if (pr.fd) try { fs.closeSync(pr.fd); } catch (e) {} });
+        if (this.subs) this.subs.close();
+        delete torrents[this.hash];
+        rmdir(this.dir);
+        log("bt " + this.short + ": stopped, " + Math.round(this.got / 1048576) + " MB received");
+    };
+    function rmdir(d) { if (!d) return; try { fs.readdirSync(d).forEach(function (f) { try { fs.unlinkSync(pth.join(d, f)); } catch (e) {} }); fs.rmdirSync(d); } catch (e) {} }
+
+    /* ---------- (2.0) the subtitles inside an .mkv, for the screens that skip them ----------
+       Samsung's player lists no ASS/SSA subtitles: an anime with 12 of them in the file showed none. The engine reads
+       them from the pieces it already has, cluster by cluster (never asking for more), and APL TV draws them
+       (js/osd.js): GET /bt/<hash>/<index>/subs?n=<track> gives that track's lines found so far. Each piece is looked
+       at when it arrives, in any order (Samsung's player reads the end of the file first, then jumps where you go):
+       the clusters starting in it are noted, and each is read once all its pieces are there. */
+    var SUBTOP = { 0x1F43B675: 1, 0x1C53BB6B: 1, 0x1549A966: 1, 0x1654AE6B: 1, 0x114D9B74: 1, 0x1254C367: 1, 0x1941A469: 1, 0x1043A770: 1 };
+    function ebml(b, p, isId) {
+        if (p >= b.length) return null;
+        var first = b[p], len = 1, mask = 0x80;
+        while (len <= 8 && !(first & mask)) { mask >>= 1; len++; }
+        if (len > 8 || p + len > b.length) return null;
+        var v = isId ? first : first & (mask - 1), ones = (first & (mask - 1)) === mask - 1;
+        for (var i = 1; i < len; i++) { v = v * 256 + b[p + i]; if (b[p + i] !== 255) ones = false; }
+        return { v: !isId && ones ? -1 : v, len: len };
+    }
+    function uintB(b) { var v = 0; for (var i = 0; i < b.length; i++) v = v * 256 + b[i]; return v; }
+    function SubScan(t, f) {
+        this.t = t; this.f = f; this.pos = f.offset; this.end = f.offset + f.length;
+        this.tc = 0; this.scale = 1000000; this.tracks = null; this.list = null; this.cues = {}; this.seen = {};
+        this.fd = null; this.fdI = -1; this.done = false; this.bad = false; this.lines = 0;
+        this.scanned = {}; this.pending = {}; this.parsed = {};
+    }
+    /* bytes of the file from the pieces on disk only; null: a piece is missing (this.miss) */
+    SubScan.prototype.bytes = function (abs, len) {
+        var t = this.t;
+        len = Math.max(0, Math.min(len, this.end - abs));
+        var out = Buffer.alloc(len), got = 0;
+        while (got < len) {
+            var i = Math.floor((abs + got) / t.info.plen);
+            if (!t.has(i)) { this.miss = i; return null; }
+            var off = abs + got - i * t.info.plen, n = Math.min(len - got, t.pieceLen(i) - off);
+            if (this.fdI !== i) {
+                this.close();
+                try { this.fd = fs.openSync(pth.join(t.dir, String(i)), "r"); this.fdI = i; } catch (e) { this.miss = i; return null; }
+            }
+            var r = 0;
+            try { r = fs.readSync(this.fd, out, got, n, off); } catch (e) {}
+            if (r !== n) { this.miss = i; return null; }
+            got += n;
+        }
+        return out;
+    };
+    SubScan.prototype.close = function () { if (this.fd !== null) { try { fs.closeSync(this.fd); } catch (e) {} } this.fd = null; this.fdI = -1; };
+    /* an element's head: { id, at, size } (size -1: unknown); null: a piece is missing; false: not EBML here */
+    SubScan.prototype.head = function (abs, lim) {
+        var b = this.bytes(abs, Math.min(12, (lim || this.end) - abs));
+        if (!b) return null;
+        var a = ebml(b, 0, true), c = a && ebml(b, a.len, false);
+        if (!a || !c) return false;
+        return { id: a.v, at: abs + a.len + c.len, size: c.v };
+    };
+    SubScan.prototype.kids = function (b, fn) {
+        var p = 0;
+        while (p < b.length) {
+            var a = ebml(b, p, true), c = a && ebml(b, p + a.len, false);
+            if (!a || !c || c.v < 0) return;
+            var s = p + a.len + c.len;
+            if (s + c.v > b.length) return;
+            fn(a.v, b.slice(s, s + c.v));
+            p = s + c.v;
+        }
+    };
+    SubScan.prototype.readTracks = function (b) {
+        var self = this;
+        this.tracks = {}; this.list = [];
+        this.kids(b, function (id, e) {
+            if (id !== 0xAE) return;
+            var num = 0, type = 0, codec = "", lang = "eng", bcp = "", name = "", forced = false, def = true;
+            self.kids(e, function (k, v) {
+                var s = function () { return v.toString("utf8").replace(/\0+$/, "").trim(); };
+                if (k === 0xD7) num = uintB(v); else if (k === 0x83) type = uintB(v); else if (k === 0x86) codec = s();
+                else if (k === 0x22B59C) lang = s(); else if (k === 0x22B59D) bcp = s(); else if (k === 0x536E) name = s();
+                else if (k === 0x55AA) forced = uintB(v) === 1; else if (k === 0x88) def = uintB(v) === 1;
+            });
+            if (type === 17 && /^S_TEXT\//i.test(codec)) { self.tracks[num] = codec; self.list.push({ num: num, codec: codec, lang: bcp || lang, name: name, forced: forced, def: def }); }
+        });
+        log("bt " + this.t.short + ": text subtitles in the file: " + (Object.keys(this.tracks).map(function (n) { return n + " " + self.tracks[n]; }).join(", ") || "none"));
+    };
+    SubScan.prototype.block = function (h) {
+        var blk = null, dur = -1;
+        if (h.id === 0xA3) {
+            var f1 = this.bytes(h.at, 2); if (!f1) return null;
+            var n1 = ebml(f1, 0, false); if (!n1 || !this.tracks[n1.v]) return 0;
+            blk = this.bytes(h.at, h.size); if (!blk) return null;
+        } else {
+            // a BlockGroup: the track of its Block first (a picture can be in one too: skipped without reading it)
+            var p = h.at, end = h.at + h.size;
+            while (p < end) {
+                var c = this.head(p, end); if (c === null) return null; if (!c || c.size < 0) return 0;
+                if (c.id === 0xA1) {
+                    var f2 = this.bytes(c.at, 2); if (!f2) return null;
+                    var n2 = ebml(f2, 0, false); if (!n2 || !this.tracks[n2.v]) return 0;
+                    blk = this.bytes(c.at, c.size); if (!blk) return null;
+                } else if (c.id === 0x9B) { var db = this.bytes(c.at, c.size); if (!db) return null; dur = uintB(db); }
+                p = c.at + c.size;
+            }
+            if (!blk) return 0;
+        }
+        var n = ebml(blk, 0, false);
+        if (!n || blk.length < n.len + 3) return 0;
+        var rel = blk.readInt16BE(n.len), flags = blk[n.len + 2];
+        if (flags & 0x06) return 0;                                              // laced: never subtitles
+        var codec = this.tracks[n.v], text = blk.slice(n.len + 3).toString("utf8");
+        var s = Math.round((this.tc + rel) * this.scale / 1e6), e = dur >= 0 ? s + Math.round(dur * this.scale / 1e6) : s + 4000;
+        if (/^S_TEXT\/(ASS|SSA)$/i.test(codec)) { var parts = text.split(","); if (parts.length < 9) return 0; text = parts.slice(8).join(","); }
+        var key = n.v + ":" + s + ":" + text;
+        if (this.seen[key]) return 0;
+        this.seen[key] = 1; this.lines++;
+        (this.cues[n.v] = this.cues[n.v] || []).push([s, e, text]);
+        return 0;
+    };
+    /* the file's start: Info (the time unit) and Tracks (which tracks are text subtitles, their languages) */
+    SubScan.prototype.header = function () {
+        var self = this, h0 = this.head(this.f.offset);
+        if (!h0) { if (h0 === false) this.bad = true; return; }
+        if (h0.id !== 0x1A45DFA3 || h0.size < 0) { this.bad = true; return; }
+        var h1 = this.head(h0.at + h0.size);
+        if (!h1) { if (h1 === false) this.bad = true; return; }
+        if (h1.id !== 0x18538067) { this.bad = true; return; }
+        var p = h1.at, n = 0;
+        while (p < this.end && n++ < 64) {
+            var h = this.head(p);
+            if (!h) { if (h === false) this.bad = true; return; }
+            if (h.id === 0x1F43B675) break;
+            if (h.size < 0) { this.bad = true; return; }
+            if (h.id === 0x1549A966 && h.size < 4096) {
+                var ib = this.bytes(h.at, h.size); if (!ib) return;
+                this.kids(ib, function (k, v) { if (k === 0x2AD7B1) self.scale = uintB(v) || 1000000; });
+            } else if (h.id === 0x1654AE6B && h.size < 1048576) {
+                var tb = this.bytes(h.at, h.size); if (!tb) return;
+                this.readTracks(tb);
+                return;
+            }
+            p = h.at + h.size;
+        }
+        this.tracks = {}; this.list = [];
+        log("bt " + this.t.short + ": no track list before the first cluster, no subtitles read");
+    };
+    var SIG = Buffer.from([0x1F, 0x43, 0xB6, 0x75]);
+    /* the clusters starting in piece j (a cluster's id, its size, then its Timecode or a CRC-32 first) */
+    SubScan.prototype.scanPiece = function (j) {
+        var t = this.t, s = Math.max(this.f.offset, j * t.info.plen), e = Math.min(this.end, (j + 1) * t.info.plen);
+        if (e <= s) { this.scanned[j] = 1; return; }
+        var b = this.bytes(s, e - s);
+        if (!b) return;
+        this.scanned[j] = 1;
+        for (var k = b.indexOf(SIG); k >= 0; k = b.indexOf(SIG, k + 4)) {
+            var at = s + k;
+            if (this.parsed[at] || this.pending[at]) continue;
+            var z = ebml(b, k + 4, false);
+            if (!z || z.v <= 0 || z.v > 64 * 1048576) continue;
+            var c = k + 4 + z.len;
+            if (c < b.length && b[c] !== 0xE7 && b[c] !== 0xBF) continue;
+            this.pending[at] = { at: at + 4 + z.len, end: at + 4 + z.len + z.v };
+        }
+    };
+    /* one cluster, all its pieces there: its subtitle blocks */
+    SubScan.prototype.cluster = function (c) {
+        var p = c.at, tc = false, steps = 0;
+        while (p < c.end && steps++ < 50000) {
+            var h = this.head(p, c.end);
+            if (!h || h.size < 0 || h.at + h.size > c.end) return;
+            if (h.id === 0xE7) { var cb = this.bytes(h.at, Math.min(8, h.size)); if (!cb) return; this.tc = uintB(cb); tc = true; }
+            else if ((h.id === 0xA3 || h.id === 0xA0) && tc) { if (this.block(h) === null) return; }
+            p = h.at + h.size;
+        }
+    };
+    SubScan.prototype.run = function () {
+        var t = this.t;
+        if (t.dead || this.bad || this.done || !t.info) return;
+        if (!this.tracks) {
+            this.header();
+            if (!this.tracks) return;
+            if (!this.list.length) { this.done = true; return; }                 // no text subtitles: nothing to read
+        }
+        var plen = t.info.plen, first = Math.floor(this.f.offset / plen), last = Math.floor((this.end - 1) / plen), self = this, n = 0;
+        for (var j = first; j <= last; j++) if (!this.scanned[j] && t.has(j)) this.scanPiece(j);
+        Object.keys(this.pending).forEach(function (k) {
+            var c = self.pending[k];
+            if (c.end > self.end) { delete self.pending[k]; return; }
+            for (var p = Math.floor(+k / plen); p <= Math.floor((c.end - 1) / plen); p++) if (!t.has(p)) return;
+            delete self.pending[k]; self.parsed[k] = 1; n++;
+            self.cluster(c);
+        });
+        if (n && !this.said && this.lines) { this.said = true; log("bt " + t.short + ": first subtitle lines read (" + this.lines + ")"); }
+    };
+    function subsReply(res, hash, idx, q) {
+        var t = torrents[hash], out = { cues: [], wait: true };
+        if (t && t.info) {
+            var f = pickFile(t.info, idx);
+            if (!/\.mkv$/i.test(f.name)) out = { cues: [], none: true };
+            else {
+                if (!t.subs || t.subs.f !== f) { if (t.subs) t.subs.close(); t.subs = new SubScan(t, f); }
+                var sc = t.subs;
+                sc.run();
+                out = { cues: q.n ? sc.cues[+q.n] || [] : [], tracks: sc.list || null, lines: sc.lines, done: sc.done, bad: sc.bad };
+            }
+        }
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+        res.end(JSON.stringify(out));
+    }
+
+    /* ---------- the file over HTTP ---------- */
+    var TYPES = { mp4: "video/mp4", m4v: "video/mp4", mkv: "video/x-matroska", webm: "video/webm", avi: "video/x-msvideo", ts: "video/mp2t", m2ts: "video/mp2t", mov: "video/quicktime", mp3: "audio/mpeg" };
+    function pickFile(info, idx) {
+        if (idx >= 0 && idx < info.files.length) return info.files[idx];
+        var vids = info.files.filter(function (f) { return /\.(mkv|mp4|m4v|avi|webm|ts|m2ts|mov)$/i.test(f.name); });
+        return (vids.length ? vids : info.files).slice().sort(function (a, b) { return b.length - a.length; })[0];
+    }
+    function serve(req, res, hash, idx, trackers) {
+        var t = torrents[hash] || (torrents[hash] = new Torrent(hash, trackers));
+        t.used = Date.now();
+        var gaveUp = false, waitT = setTimeout(function () { gaveUp = true; try { res.writeHead(504, { "Content-Type": "text/plain" }); res.end("no metadata"); } catch (e) {} }, 90000);
+        req.on("close", function () { gaveUp = true; clearTimeout(waitT); });
+        t.whenInfo(function () {
+            if (gaveUp) return;
+            clearTimeout(waitT);
+            var f = pickFile(t.info, idx), size = f.length, start = 0, end = size - 1, m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || "");
+            if (m) { if (m[1]) start = +m[1]; if (m[2]) end = Math.min(+m[2], size - 1); if (!m[1] && m[2]) { start = Math.max(0, size - +m[2]); end = size - 1; } }
+            if (start > end || start >= size) { res.writeHead(416, { "Content-Range": "bytes */" + size }); res.end(); return; }
+            var ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || "", head = { "Content-Type": TYPES[ext.toLowerCase()] || "application/octet-stream", "Accept-Ranges": "bytes", "Content-Length": end - start + 1, "Cache-Control": "no-store" };
+            if (m) head["Content-Range"] = "bytes " + start + "-" + end + "/" + size;
+            res.writeHead(m ? 206 : 200, head);
+            if (req.method === "HEAD") { res.end(); return; }
+            var r = { pos: f.offset + start, end: f.offset + end + 1, fileEnd: f.offset + size, wake: null, first: Date.now() }, closed = false;
+            if (/\.mkv$/i.test(f.name) && (!t.subs || t.subs.f !== f)) { if (t.subs) t.subs.close(); t.subs = new SubScan(t, f); }   // (2.0) its subtitles, read as it comes
+            t.readers.push(r); t.wantList = null;
+            Object.keys(t.peers).forEach(function (k) { t.fill(t.peers[k]); });
+            function stop() { closed = true; var i = t.readers.indexOf(r); if (i >= 0) t.readers.splice(i, 1); t.used = Date.now(); t.wantList = null; }
+            req.on("close", stop); res.on("close", stop);
+            (function next() {
+                if (closed) return;
+                if (r.pos >= r.end) { stop(); res.end(); return; }
+                var i = Math.floor(r.pos / t.info.plen);
+                if (!t.has(i)) { r.wake = function () { r.wake = null; next(); }; t.wantList = null; return; }
+                var inPiece = r.pos - i * t.info.plen, len = Math.min(t.pieceLen(i) - inPiece, r.end - r.pos, 262144);
+                fs.open(pth.join(t.dir, String(i)), "r", function (err, fd) {
+                    if (err) { t.done[i >> 3] &= ~(0x80 >> (i & 7)); delete t.onDisk[i]; r.wake = function () { r.wake = null; next(); }; t.wantList = null; return; }
+                    var b = Buffer.alloc(len);
+                    fs.read(fd, b, 0, len, inPiece, function (e2, n) {
+                        fs.close(fd, function () {});
+                        if (closed) return;
+                        if (e2 || !n) { stop(); res.end(); return; }
+                        if (r.first) { log("bt " + t.short + ": first bytes of " + f.name + " after " + (Date.now() - r.first) + " ms"); r.first = 0; }
+                        r.pos += n; t.used = Date.now();
+                        if (res.write(n === len ? b : b.slice(0, n))) next(); else res.once("drain", next);
+                    });
+                });
+            })();
+        });
+    }
+    function stats() {
+        return Object.keys(torrents).map(function (h) {
+            var t = torrents[h], unchoked = 0, has = 0;
+            Object.keys(t.peers).forEach(function (k) { if (!t.peers[k].choked) unchoked++; if (t.peers[k].have) has++; });
+            return { hash: h, name: t.info ? t.info.name : "", peers: t.peerCount(), has: has, unchoked: unchoked, known: t.cands.length, speedKBs: Math.round(t.speed() / 1024),
+                     pieces: t.info ? t.nPieces : 0, cachedMB: Math.round(t.diskBytes / 1048576), readers: t.readers.map(function (r) { return Math.round(r.pos / 1048576); }) };
+        });
+    }
+    /* the cache's folder: the app's data (flash), never /tmp (memory on a Samsung) unless nothing else; its size: a
+       third of the free space, 150 MB to 2 GB */
+    function setup(o) {
+        log = o.log || log;
+        var dirs = (o.dirs || []).concat(o.noTmp ? [] : [process.env.HOME && pth.join(process.env.HOME, "apltv-bt"), pth.join(os.tmpdir(), "apltv-bt")]).filter(Boolean);
+        for (var i = 0; i < dirs.length && !cacheDir; i++) {
+            try { try { fs.mkdirSync(dirs[i]); } catch (e) {} fs.accessSync(dirs[i], fs.constants ? fs.constants.W_OK : 2); cacheDir = dirs[i]; } catch (e) {}
+        }
+        if (cacheDir) { try { fs.readdirSync(cacheDir).forEach(function (h) { rmdir(pth.join(cacheDir, h)); }); } catch (e) {} }
+        if (cacheDir && fs.statfs) fs.statfs(cacheDir, function (err, st) { if (!err && st) cacheMax = Math.max(150 * 1048576, Math.min(2048 * 1048576, Math.floor(st.bavail * st.bsize / 3))); log("bt: cache " + cacheDir + ", up to " + Math.round(cacheMax / 1048576) + " MB"); });
+        else log("bt: cache " + cacheDir + ", up to " + Math.round(cacheMax / 1048576) + " MB");
+    }
+    /* /bt/<hash>/<index>?tr=… and /bt/stats */
+    function handle(req, res, path, q) {
+        if (!cacheDir) { res.writeHead(503, { "Content-Type": "text/plain" }); res.end("no cache folder"); return; }
+        if (path === "/bt/stats") { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(stats())); return; }
+        var sm = /^\/bt\/([0-9a-fA-F]{40})\/(-?\d+)\/subs$/.exec(path);
+        if (sm) { subsReply(res, sm[1].toLowerCase(), +sm[2], q); return; }
+        var m = /^\/bt\/([0-9a-fA-F]{40})\/(-?\d+)/.exec(path);
+        if (!m) { res.writeHead(404); res.end(); return; }
+        var tr = [].concat(q.tr || []).map(function (x) { return String(x).replace(/^tracker:/, ""); }).filter(function (x) { return /^(udp|https?):\/\//i.test(x); });
+        serve(req, res, m[1].toLowerCase(), +m[2], tr);
+    }
+    function busy() { return Object.keys(torrents).some(function (h) { return torrents[h].readers.length > 0; }); }
+    function stopAll() { Object.keys(torrents).forEach(function (h) { torrents[h].destroy(); }); }
+    return { setup: setup, handle: handle, stats: stats, busy: busy, stopAll: stopAll, _bdec: bdec, _benc: benc };
+})();
+
+var btReady = false;
 var devKeys = [];
+
+/* ---------- (2.0) updates of this service, signed ----------
+   GET /svc/update[?base=…]: reads update.json and update.sig (APL TV's GitHub repository, or base), checks the
+   signature with the public key below (the private one never leaves Knikt's PC), downloads the service file it names,
+   checks its size and SHA-256, and keeps it in SVC_DIR for the next start. GET /svc/restart: the new copy takes this
+   one's place in the same process, at once (on a Samsung with Vetro the process is shared with it: never killed).
+   Samsung only: LG installs its whole new package. */
+var UPDATE_KEY = "-----BEGIN PUBLIC KEY-----\n" + "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEt53ElEGWpE5FLYtaI6eExZY2tFGlFTivFVOdQYbIURVHlpeZYF/1mxt+uXEeCPgARJAcbCWWvtdwe0sLU6glVw==".replace(/(.{64})/g, "$1\n").replace(/\n$/, "") + "\n-----END PUBLIC KEY-----\n";
+var UPDATE_BASE = "https://raw.githubusercontent.com/Knikt/APL-TV/main/app/";
+function svcMeta(change) {
+    var fs1 = require("fs"), mf = SVC_DIR + "/meta.json", m = {};
+    try { m = JSON.parse(fs1.readFileSync(mf, "utf8")); } catch (e) {}
+    if (change) { change(m); try { fs1.writeFileSync(mf, JSON.stringify(m)); } catch (e) {} }
+    return m;
+}
+function getBuf(url, max, cb, hops) {
+    var mod = /^https:/i.test(url) ? https : http, done = false;
+    function end(e, b) { if (!done) { done = true; cb(e, b); } }
+    var req = mod.get(reqOpts(url, { headers: { "User-Agent": UA } }), function (res) {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (hops || 0) < 4) {
+            res.resume(); getBuf(require("url").resolve(url, res.headers.location), max, cb, (hops || 0) + 1); return;
+        }
+        if (res.statusCode !== 200) { res.resume(); end(new Error("HTTP " + res.statusCode)); return; }
+        var parts = [], got = 0;
+        res.on("data", function (d) { got += d.length; if (got > max) { req.abort(); end(new Error("too big")); return; } parts.push(d); });
+        res.on("end", function () { end(null, Buffer.concat(parts)); });
+        res.on("error", end);
+    });
+    req.on("error", end);
+    req.setTimeout(60000, function () { req.abort(); end(new Error("timeout")); });
+}
+/* The signed list of an update: { manifest } when its signature is APL TV's own, an error otherwise */
+function signedManifest(base, cb) {
+    getBuf(base + "update.json?t=" + Date.now(), 200000, function (e, text) {
+        if (e) { cb(new Error("update.json: " + e.message)); return; }
+        getBuf(base + "update.sig?t=" + Date.now(), 4000, function (e2, sig) {
+            if (e2) { cb(new Error("update.sig: " + e2.message)); return; }
+            var ok = false;
+            try { ok = crypto.createVerify("SHA256").update(text).verify(UPDATE_KEY, Buffer.from(String(sig).trim(), "base64")); } catch (x) {}
+            if (!ok) { cb(new Error("bad signature")); return; }
+            var m = null;
+            try { m = JSON.parse(text.toString("utf8")); } catch (x) {}
+            if (!m || !m.version) { cb(new Error("unreadable update.json")); return; }
+            cb(null, m);
+        });
+    });
+}
+/* The ready copy, newer than this one, starts in this one's place: this server and its torrents stop, the copy's
+   onStart runs and wrt-service's later calls go to it */
+function svcSwapNow() {
+    var m = svcMeta(), file = SVC_DIR + "/service.js";
+    if (global.APLTV_PLATFORM || !m.version || m.bad || vcmp(m.version, VERSION) <= 0) return "nothing newer";
+    if (BT.busy()) return "a torrent is playing";
+    var copy;
+    try {
+        svcMeta(function (x) { x.tries = (x.tries || 0) + 1; });
+        delete require.cache[require.resolve(file)];
+        copy = require(file);
+        if (!copy || typeof copy.onStart !== "function") throw new Error("no onStart");
+    } catch (e) { svcMeta(function (x) { x.bad = String(e && e.message || e).slice(0, 200); }); return "the copy does not load: " + (e && e.message); }
+    log("service " + VERSION + " hands over to " + m.version);
+    clearTimeout(idle);
+    try { BT.stopAll(); } catch (e) {}
+    var old = server; server = null;
+    try { old.close(); } catch (e) {}
+    /* (2.0) the app's connection kept open (keep-alive) stayed with this old code: a development build's requests every
+       400 ms never let it rest, and for 8 minutes the app talked to the old service while the copy listened (M8 07/12).
+       Closed as soon as it rests between two requests (the app then opens a new one, to the copy); a request under way
+       (a video through the relay) ends first. Node 18.2 and later; an older Node closes them after 5 s of rest. */
+    var rests = 0, closer = setInterval(function () {
+        try { if (old.closeIdleConnections) old.closeIdleConnections(); } catch (e) {}
+        if (++rests >= 60) clearInterval(closer);
+    }, 500);
+    ["start", "onStart", "onRequest", "onExit"].forEach(function (k) { if (typeof copy[k] === "function") module.exports[k] = copy[k]; });
+    setTimeout(function () { copy.onStart(); }, 300);
+    return "";
+}
+var svcBusy = false;
+function svcUpdate(base, cb) {
+    var fs1 = require("fs");
+    if (global.APLTV_PLATFORM) { cb({ state: "package" }); return; }                    // LG: its package updates
+    if (svcBusy) { cb({ state: "busy" }); return; }
+    svcBusy = true;
+    function out(r) { svcBusy = false; cb(r); }
+    signedManifest(base, function (e, m) {
+        if (e) { log("service update: " + e.message); out({ state: "error", error: e.message }); return; }
+        var s = m.service;
+        if (!s || !s.file || !/^service\/[\w.-]+\.js$/.test(s.file) || vcmp(s.version, VERSION) <= 0) { out({ state: "current", version: VERSION }); return; }
+        var meta = svcMeta();
+        if (meta.version === s.version && meta.sha256 === s.sha256) { out({ state: meta.bad ? "bad" : "ready", version: s.version, bad: meta.bad || undefined }); return; }
+        getBuf(base + s.file + "?t=" + Date.now(), 8 * 1048576, function (e2, b) {
+            if (e2) { out({ state: "error", error: "download: " + e2.message }); return; }
+            var h = crypto.createHash("sha256").update(b).digest("hex");
+            if (b.length !== s.size || h !== s.sha256) { log("service update " + s.version + ": the file is not the signed one"); out({ state: "error", error: "checksum" }); return; }
+            try {
+                try { fs1.mkdirSync(SVC_DIR); } catch (x) {}
+                fs1.writeFileSync(SVC_DIR + "/service.next.js", b);
+                fs1.renameSync(SVC_DIR + "/service.next.js", SVC_DIR + "/service.js");
+                fs1.writeFileSync(SVC_DIR + "/meta.json", JSON.stringify({ version: s.version, sha256: s.sha256, tries: 0, at: Date.now() }));
+            } catch (x) { out({ state: "error", error: "write: " + x.message }); return; }
+            log("service update " + s.version + " downloaded and checked, it runs at the next start");
+            out({ state: "ready", version: s.version });
+        });
+    });
+}
 
 function start() {
     if (server) return;
+    tellApp("service " + VERSION + " starting (Node " + process.version + ", " + process.platform + ")");
+    setTimeout(function () { try { recLoad(); if (recBusy()) stopLater(); } catch (e) { log("recordings: " + e.message); } }, 3000);   // (#80) the recordings to come, timed again
     server = http.createServer(function (req, res) {
         try { if (devHandler(req, res)) return; handler(req, res); }
         catch (e) { log("error " + e.message); try { send(res, 500, { error: e.message }); } catch (e2) {} }
@@ -1547,13 +3120,17 @@ function start() {
             tries++;
             log("port " + PORT + " is taken by another program: " + (PORT + 1) + " instead");
             PORT++;
-            setTimeout(function () { try { server.listen(PORT, "0.0.0.0"); } catch (x) { log("server: " + x.message); } }, 50);
+            setTimeout(function () { try { server.listen(PORT, "0.0.0.0"); } catch (x) { log("server: " + x.message); tellApp("service: no port, " + x.message); } }, 50);
             return;
         }
         log("server: " + e.message);
+        tellApp("service: no port (" + (e && e.code || "") + " " + e.message + ")");
     });
-    server.on("listening", function () { log("listening on " + PORT); });
-    server.listen(PORT, "0.0.0.0");
+    server.on("listening", function () {
+        log("listening on " + PORT); tellApp("service listening on " + PORT);
+        if (__dirname === SVC_DIR) svcMeta(function (m) { m.tries = 0; m.ok = Date.now(); }); // (2.0) the updated copy started
+    });
+    try { server.listen(PORT, "0.0.0.0"); } catch (e) { log("server: " + e.message); tellApp("service: listen failed, " + e.message); }
     stopLater();
 }
 

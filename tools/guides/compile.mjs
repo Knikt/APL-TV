@@ -1,0 +1,212 @@
+// APL TV's public TV guides, made ready once instead of on every screen.
+//   node compile.mjs [fr gb ...]                 reads the guides of these countries (all of them without a list) into out/
+//   node compile.mjs --upload <data server URL>  then sends them to it (GitHub Actions only: the server checks GitHub's
+//                                                signature of this workflow, no password nor key anywhere)
+//
+// Each country: iptv-epg.org's guide, then epg.pw's for the channels it lacks (as js/epg.js asked them), read as
+// they arrive (the United States' is 60 MB compressed), cut to the programmes from 3 hours ago to 31 hours ahead.
+// Kept for each channel: its programmes exactly as the screens' helper gives them ([start, stop, title, plot with its
+// episode, picture]), under each of its names made compact and its guide id, as the screens ask for them.
+// Written as an index (name -> where) and shards of text that the server gives back piece by piece without reading.
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+const COUNTRIES = "ae al ao at au ba be bj br ca cd ch ci cm cn de dk dz eg es et fi fr ga gb gh gr hr ie in ir it jp ke kr ma ml mx mz ng nl no nz pk pl pt ro rs ru rw sa se sn so tg tn tr tz ug us za zm zw".split(" ");
+const EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };   // js/epg.js
+const SHARD_CHARS = 600000;                       // a shard stays well under D1's 2 MB a row
+const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), "out");
+
+/* ---------- the same reading as the screens' helper (app/service/service.js matchXmltv) ---------- */
+function compact(s) {
+    s = String(s || "").toLowerCase();
+    try { s = s.normalize("NFD").replace(/[̀-ͯ]/g, ""); } catch (e) {}
+    s = s.replace(/^\s*[a-z]{2,3}\s*[-|:]\s+/, "");
+    return s.replace(/\b(uhd|fhd|hd|sd|4k|hevc|h265|raw|backup|\d{3,4}p)\b/g, " ").replace(/\+/g, "plus").replace(/[^a-z0-9]+/g, "");
+}
+function decodeXml(s) {
+    return String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&(amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi, (m, n, d, h) => {
+        if (d) return String.fromCharCode(parseInt(d, 10));
+        if (h) return String.fromCharCode(parseInt(h, 16));
+        return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[n.toLowerCase()];
+    }).trim();
+}
+function xmltvTime(s) {
+    const m = String(s || "").match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?/);
+    if (!m) return 0;
+    let t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+    if (m[7]) { const sign = m[7][0] === "-" ? -1 : 1; t -= sign * ((+m[7].slice(1, 3)) * 60 + (+m[7].slice(3, 5))) * 60000; }
+    return t;
+}
+function pad2(n) { return n < 10 ? "0" + n : String(n); }
+function epLine(inner, title) {
+    if (inner.indexOf("<episode-num") < 0 && inner.indexOf("<sub-title") < 0) return "";
+    let sub = decodeXml((inner.match(/<sub-title[^>]*>([\s\S]*?)<\/sub-title>/) || [])[1]).trim(), num = "";
+    const on = decodeXml((inner.match(/<episode-num[^>]*system="onscreen"[^>]*>([\s\S]*?)<\/episode-num>/) || [])[1]).trim();
+    if (on && on.length <= 24) num = on;
+    else {
+        const ns = (inner.match(/<episode-num[^>]*system="xmltv_ns"[^>]*>([\s\S]*?)<\/episode-num>/) || [])[1];
+        const p = ns ? String(ns).replace(/\s/g, "").split(".") : [];
+        const s = parseInt((p[0] || "").split("/")[0], 10), e = parseInt((p[1] || "").split("/")[0], 10);
+        if (e >= 0) num = (s >= 0 ? "S" + pad2(s + 1) : "") + "E" + pad2(e + 1);
+        else if (s >= 0) num = "S" + pad2(s + 1);
+    }
+    if (sub && sub === title) sub = "";
+    return [num, sub].filter(Boolean).join(" · ");
+}
+// 320 signs on the screens' helper: 240 here keeps the guides of 41 countries far under D1's 500 MB (a plot is
+// shown in a few lines anyway)
+function withEp(inner, title, desc) { const ep = epLine(inner, title); return (ep ? ep + (desc ? "\n" + desc : "") : desc).slice(0, 240); }
+
+/* One guide: every channel's names and its programmes in the window */
+async function readGuide(url, from, to) {
+    const r = await fetch(url, { headers: { "User-Agent": "APL-TV-guides/1.0" }, redirect: "follow" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    let body = Readable.fromWeb(r.body);
+    if (/\.gz($|\?)/.test(url)) body = body.pipe(zlib.createGunzip());
+    body.setEncoding("utf8");
+    const chans = new Map(), progs = new Map();       // id -> [names], id -> programmes
+    let buf = "", n = 0;
+    for await (const chunk of body) {
+        buf += chunk;
+        const re = /<(programme|channel)\b([^>]*)>([\s\S]*?)<\/\1>/g;
+        let m, last = 0;
+        while ((m = re.exec(buf))) {
+            last = re.lastIndex;
+            if (m[1] === "channel") {
+                const id = decodeXml((m[2].match(/id="([^"]*)"/) || [])[1]);
+                if (!id) continue;
+                const names = ["#id:" + id.toLowerCase()], dre = /<display-name[^>]*>([\s\S]*?)<\/display-name>/g;
+                let dn;
+                while ((dn = dre.exec(m[3]))) { const c = compact(decodeXml(dn[1])); if (c && names.indexOf(c) < 0) names.push(c); }
+                chans.set(id, names);
+                continue;
+            }
+            const ch = decodeXml((m[2].match(/channel="([^"]*)"/) || [])[1]);
+            const st = xmltvTime((m[2].match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((m[2].match(/stop="([^"]*)"/) || [])[1]);
+            if (!ch || !st || sp < from || st > to) continue;
+            const pt = decodeXml((m[3].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]);
+            const pp = (m[3].match(/<icon[^>]*src="([^"]*)"/) || [])[1];
+            const p = [st, sp, pt, withEp(m[3], pt, decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]))].concat(pp ? [decodeXml(pp)] : []);
+            if (!progs.has(ch)) progs.set(ch, []);
+            progs.get(ch).push(p);
+            n++;
+        }
+        buf = buf.slice(last);
+        if (buf.length > 4000000) buf = buf.slice(-200000);
+    }
+    for (const l of progs.values()) l.sort((a, b) => a[0] - b[0]);
+    return { chans, progs, n };
+}
+
+/* A country: its guides merged (the first one's names first, as the screens asked them one after the other) */
+async function country(cc, from, to) {
+    const urls = ["https://iptv-epg.org/files/epg-" + cc + ".xml.gz"].concat(EPGPW[cc] ? ["https://epg.pw/xmltv/epg_" + cc.toUpperCase() + ".xml.gz"] : []);
+    const names = {}, frags = [];
+    let programmes = 0;
+    for (const url of urls) {
+        let g;
+        try { g = await readGuide(url, from, to); } catch (e) { console.log("  " + url + ": " + e.message); continue; }
+        let added = 0;
+        for (const [id, ns] of g.chans) {
+            const list = g.progs.get(id);
+            if (!list || !list.length) continue;                           // nothing in the window: another guide may have it
+            const free = ns.filter((k) => !(k in names));
+            if (!free.length) continue;
+            const f = frags.length;
+            frags.push(fragment(list));
+            free.forEach((k) => { names[k] = f; });
+            programmes += list.length; added++;
+        }
+        console.log("  " + url.split("/")[2] + ": " + g.chans.size + " channels, " + added + " kept, " + g.n + " programmes in the window");
+    }
+    // the shards: fragments one after the other; the index says where each name's programmes are
+    const shards = [""], where = frags.map((f) => {
+        if (shards[shards.length - 1].length + f.length > SHARD_CHARS && shards[shards.length - 1].length) shards.push("");
+        const s = shards.length - 1, off = shards[s].length;
+        shards[s] += f;
+        return [s, off, f.length];
+    });
+    /* The index: one record of 21 signs a name, sorted, found by halves without reading the rest (the United States'
+       names are 35,000; read as JSON it took the server 10 ms, its whole budget): the name's hash (11), its shard (2),
+       where its programmes start (4) and how long they are (4), in base 36 */
+    const recs = Object.keys(names).map((k) => { const w = where[names[k]]; return hashName(k) + b36(w[0], 2) + b36(w[1], 4) + b36(w[2], 4); }).sort();
+    const records = recs.filter((r, i) => i === 0 || r.slice(0, 11) !== recs[i - 1].slice(0, 11)).join("");
+    return { cc, at: Date.now(), from, to, channels: frags.length, names: Object.keys(names).length, programmes, records, shards };
+}
+function b36(n, w) { const s = n.toString(36); if (s.length > w) throw new Error("too big for the index: " + n); return s.padStart(w, "0"); }
+/* A name's hash: cyrb53 (public domain, by bryc), 53 bits; the same in tools/data/worker.js */
+function cyrb53(str) {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0, ch; i < str.length; i++) { ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507); h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+function hashName(k) { return cyrb53(k).toString(36).padStart(11, "0"); }
+/* A fragment as the server cuts it: SQLite counts characters where JavaScript counts UTF-16 units; a sign outside
+   the first plane (an emoji) is written as its two \u escapes, so both count the same */
+function fragment(list) { return JSON.stringify(list).replace(/[\uD800-\uDFFF]/g, (c) => "\\u" + c.charCodeAt(0).toString(16)); }
+// what the server answers for a name (here, to check the files)
+export function lookup(c, name) {
+    const h = hashName(name), n = c.records.length / 21;
+    let lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1, k = c.records.substr(mid * 21, 11);
+        if (k === h) { const r = c.records.substr(mid * 21 + 11, 10); return c.shards[parseInt(r.slice(0, 2), 36)].substr(parseInt(r.slice(2, 6), 36), parseInt(r.slice(6), 36)); }
+        if (k < h) lo = mid + 1; else hi = mid - 1;
+    }
+    return null;
+}
+
+/* ---------- the data server: GitHub's signature of this run (OpenID Connect), checked there ---------- */
+async function githubToken() {
+    const u = process.env.ACTIONS_ID_TOKEN_REQUEST_URL, t = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+    if (!u || !t) throw new Error("no GitHub token here: --upload runs in GitHub Actions (permissions: id-token: write)");
+    const r = await fetch(u + "&audience=apl-tv-data", { headers: { Authorization: "bearer " + t } });
+    if (!r.ok) throw new Error("GitHub token: HTTP " + r.status);
+    return (await r.json()).value;
+}
+async function send(base, token, p, body, type) {
+    for (let i = 0; i < 3; i++) {
+        const r = await fetch(base + p, { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": type }, body });
+        if (r.ok) return r.json();
+        const t = await r.text();
+        if (r.status < 500 || i === 2) throw new Error(p + ": HTTP " + r.status + " " + t.slice(0, 200));
+        await new Promise((ok) => setTimeout(ok, 3000 * (i + 1)));
+    }
+}
+async function upload(base, c) {
+    const token = await githubToken(), v = c.at, size = c.shards.reduce((a, s) => a + s.length, 0);
+    // a big country (the United States: 88 MB) lets its old guide go first, so the database never holds both (D1: 500 MB);
+    // for that minute the screens read the file themselves
+    for (let s = 0; s < c.shards.length; s++) await send(base, token, "/v1/guides/" + c.cc + "/" + v + "/" + s + (s === 0 && size > 40e6 ? "?drop=1" : ""), c.shards[s], "text/plain; charset=utf-8");
+    // the index last: it points to the new shards, the old ones are let go there
+    const head = JSON.stringify({ at: c.at, from: c.from, to: c.to, shards: c.shards.length, channels: c.channels, names: c.names });
+    return send(base, token, "/v1/guides/" + c.cc + "/" + v + "/index", head + "\n" + c.records, "text/plain; charset=utf-8");
+}
+
+const args = process.argv.slice(2), up = args.indexOf("--upload"), base = up >= 0 ? args.splice(up, 2)[1] : "";
+const list = args.length ? args : COUNTRIES, from = Date.now() - 3 * 3600000, to = Date.now() + 31 * 3600000;   // the screens ask 4 h back to 26 h ahead, every 6 hours
+fs.mkdirSync(OUT, { recursive: true });
+let failed = 0;
+for (const cc of list) {
+    const t0 = Date.now();
+    console.log(cc + ":");
+    try {
+        const c = await country(cc, from, to);
+        if (!c.channels) { console.log("  nothing"); continue; }
+        const size = c.shards.reduce((a, s) => a + s.length, 0);
+        console.log("  " + c.channels + " channels, " + c.names + " names, " + c.programmes + " programmes, " + (size / 1048576).toFixed(1) + " MB in " + c.shards.length + " shard(s), index " + (c.records.length / 1024).toFixed(0) + " KB, " + ((Date.now() - t0) / 1000).toFixed(0) + " s");
+        // every name of the index found again, its programmes whole
+        for (let i = 0; i < c.records.length; i += 21) {
+            const r = c.records.substr(i + 11, 10), f = c.shards[parseInt(r.slice(0, 2), 36)].substr(parseInt(r.slice(2, 6), 36), parseInt(r.slice(6), 36));
+            if (!/^\[\[\d+,\d+,/.test(f) || !/\]\]$/.test(f)) throw new Error("a broken record at " + i / 21);
+        }
+        if (base) { const r = await upload(base, c); console.log("  sent: " + JSON.stringify(r)); }
+        else fs.writeFileSync(path.join(OUT, cc + ".json"), JSON.stringify(c));
+    } catch (e) { failed++; console.log("  failed: " + e.message); }
+}
+if (failed) { console.log(failed + " countries failed"); process.exitCode = failed === list.length ? 1 : 0; }

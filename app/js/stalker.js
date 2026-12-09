@@ -20,10 +20,19 @@
 
     var TV = global.TV, T = TV.t, S = TV.smart;
     var UA = "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3";
+    /* (2.0, #82) The MAG box the portal is told it talks to: a MAG250 unless another is chosen (Settings > the playlist >
+       Box Model), as some portals only let in the model the provider registered. The boxes after the MAG250 give their
+       newer browser's name, as OTT Navigator does. */
+    var MODELS = ["MAG250", "MAG254", "MAG256", "MAG270", "MAG322", "MAG324", "MAG349", "MAG351", "MAG420", "MAG424", "MAG520", "MAG524"];
+    var UA_NEW = "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 4 rev: 2721 Mobile Safari/533.3";
+    function modelOf(src) { var m = String(src && src.stb || "").toUpperCase(); return MODELS.indexOf(m) >= 0 ? m : "MAG250"; }
+    function uaOf(src) { return modelOf(src) === "MAG250" ? UA : UA_NEW; }
     var sessions = {};            // source id -> { api, token, at }
     var logins = {};              // source id -> the connection being made (one at a time: a new token can end the others)
-    // 80,000 movies and as many series (#30: a portal with more than 40,000 movies); 40,000 on a device with little memory
-    var MAX_PAGES = 60, JOBS = 8, MAX_ITEMS = TV.SMALL ? 40000 : 80000;
+    // 200,000 movies and as many series (#30, #84: a portal of 200,000 titles); 40,000 on a device with little memory.
+    // (2.0, #84) A category was cut at 60 pages (840 titles: "English Movies" showed 840 of its 36,000): 3,000 now, the
+    // pages left asked across the categories in turn (every category's 2nd page, then every 3rd...), not one after another
+    var MAX_PAGES = 3000, JOBS = 8, MAX_ITEMS = TV.SMALL ? 40000 : 200000;
 
     /* "00:1a:79:12:34:56", "001A79123456" -> "00:1A:79:12:34:56" */
     function normMac(m) {
@@ -53,7 +62,7 @@
         var tz = "Europe/Paris";
         try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
         var root = normPortal(src.portal).replace(/\/(c|portal\.php|server\/load\.php|stalker_portal.*)$/i, "");
-        var h = { "User-Agent": UA, "X-User-Agent": "Model: MAG250; Link: WiFi", "Referer": root + "/c/",
+        var h = { "User-Agent": uaOf(src), "X-User-Agent": "Model: " + modelOf(src) + "; Link: WiFi", "Referer": root + "/c/",
                   "Cookie": "mac=" + encodeURIComponent(normMac(src.mac)) + "; stb_lang=en; timezone=" + encodeURIComponent(tz) };
         if (token) h.Authorization = "Bearer " + token;
         return h;
@@ -77,15 +86,18 @@
         });
     }
     function busy(e) { return !!e && (e.status === 429 || e.status === 503); }
+    /* An error and what it is (refused, notStalker, old, noLink): what to do next is read from that, never from its
+       words, which are in the screen's language (2.0: a token the portal forgot was never asked again in French) */
+    function err(msg, kind) { var e = new Error(msg); e[kind] = true; return e; }
     function req(src, api, params, token, timeout, tries) {
         tries = tries || 0;
         var url = api + "?" + params + (params.indexOf("JsHttpRequest") < 0 ? "&JsHttpRequest=1-xml" : "");
         return gate(src, function () { return TV.helper.sget(url, headers(src, token), timeout); }).then(function (text) {
             var j = null;
-            try { j = JSON.parse(text); } catch (e) { throw new Error(/authoriz|forbidden|access denied/i.test(text) ? T("The portal refused this MAC address.") : T("The portal did not answer as a Stalker portal.")); }
+            try { j = JSON.parse(text); } catch (e) { var no = /authoriz|forbidden|access denied/i.test(text); throw no ? err(T("The portal refused this MAC address."), "refused") : err(T("The portal did not answer as a Stalker portal."), "notStalker"); }
             return j && j.js !== undefined ? j.js : j;
         }, function (e) {
-            if (e && e.old) throw new Error(T("Stalker portals need the new install of APL TV: run APL Launcher Setup again (Samsung) or install the latest .ipk (LG) or .apk (Android) once."));
+            if (e && e.old) throw err(T("Stalker portals need the new install of APL TV: run APL Launcher Setup again (Samsung) or install the latest .ipk (LG) or .apk (Android) once."), "old");
             if (busy(e)) {
                 var g = gateOf(src);
                 if (tries < BUSY_WAIT.length) {
@@ -104,7 +116,7 @@
 
     /* ---------- the session ---------- */
     // Of the addresses tried, the error that tells the most: a MAC refused, then a portal that answered, then a 404
-    function worth(e) { return !e ? 0 : /refused this MAC/.test(e.message || "") ? 3 : e.status === 404 || /\b404\b/.test(e.message || "") ? 1 : 2; }
+    function worth(e) { return !e ? 0 : e.refused ? 3 : e.status === 404 || /\b404\b/.test(e.message || "") ? 1 : 2; }
     /* The session of this portal and MAC address: one changed in Settings needs a new handshake */
     function sameKey(s, src) { return !!s && s.key === normPortal(src.portal) + "|" + normMac(src.mac); }
     function login(src, fresh) {
@@ -119,27 +131,29 @@
     }
     function connect(src, s) {
         if (!normMac(src.mac)) return Promise.reject(new Error(T("The MAC address must look like 00:1A:79:12:34:56.")));
-        var apis = s && s.api ? [s.api] : apiCandidates(src.portal), lastErr = null;
+        /* (2.0) the address found before, only for the same portal: one typed again in Settings was still asked at its
+           old address until APL TV restarted (M8 07/12: 8815 changed to 8816, the catalog came from 8815) */
+        var apis = s && s.api && s.portal === normPortal(src.portal) ? [s.api] : apiCandidates(src.portal), lastErr = null;
         return apis.reduce(function (p, api) {
             return p.then(function (done) {
                 if (done) return done;
                 return req(src, api, "type=stb&action=handshake&token=&prehash=0", null, 20000).then(function (j) {
                     var token = j && j.token;
-                    if (!token) throw new Error(T("The portal did not answer as a Stalker portal."));
+                    if (!token) throw err(T("The portal did not answer as a Stalker portal."), "notStalker");
                     var prof = "type=stb&action=get_profile&hd=1&ver=" + encodeURIComponent("ImageDescription: 0.2.18-r23-250; PORTAL version: 5.6.1; API Version: JS API version: 343;") +
-                               "&num_banks=2&sn=" + encodeURIComponent(src.sn || "") + "&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi&device_id=" + encodeURIComponent(src.id1 || "") +
+                               "&num_banks=2&sn=" + encodeURIComponent(src.sn || "") + "&stb_type=" + modelOf(src) + "&client_type=STB&image_version=218&video_out=hdmi&device_id=" + encodeURIComponent(src.id1 || "") +
                                "&device_id2=" + encodeURIComponent(src.id2 || "") + "&signature=&auth_second_step=1&hw_version=1.7-BD-00&not_valid_token=0&timestamp=" + Math.floor(Date.now() / 1000) + "&api_signature=262&prehash=0";
                     return req(src, api, prof, token, 20000).then(function (p) {
-                        if (p && (p.status === 1 || p.blocked === "1") && !p.id) throw new Error(T("The portal refused this MAC address."));
-                        var ses = { api: api, token: token, at: Date.now(), profile: p || {}, key: normPortal(src.portal) + "|" + normMac(src.mac) };
+                        if (p && (p.status === 1 || p.blocked === "1") && !p.id) throw err(T("The portal refused this MAC address."), "refused");
+                        var ses = { api: api, token: token, at: Date.now(), profile: p || {}, key: normPortal(src.portal) + "|" + normMac(src.mac), portal: normPortal(src.portal) };
                         sessions[src.id] = ses;
                         TV.log("stalker: connected (" + api.replace(/^https?:\/\/[^\/]+/, "") + ")");
                         return ses;
                     });
-                }).catch(function (e) { if (worth(e) > worth(lastErr)) lastErr = e; if (e && (e.busy || /new install/.test(e.message))) throw e; return null; });
+                }).catch(function (e) { if (worth(e) > worth(lastErr)) lastErr = e; if (e && (e.busy || e.old)) throw e; return null; });
             });
         }, Promise.resolve(null)).then(function (ses) {
-            if (!ses) throw lastErr || new Error(T("The portal did not answer as a Stalker portal."));
+            if (!ses) throw lastErr || err(T("The portal did not answer as a Stalker portal."), "notStalker");
             return ses;
         });
     }
@@ -149,14 +163,14 @@
        - the portal's own error or no answer: the same token again. A new handshake there ended the token of
          the other requests under way: 28 errors from a busy portal made 29 handshakes and 182 refused requests. */
     function tokenOk(j) { return !(j === null || j === undefined || j === false || (typeof j === "string" && /auth/i.test(j))); }
-    function tokenTrouble(e) { return !e || e.message === "token" || /refused this MAC|did not answer as a Stalker/.test(e.message || "") || e.status === 401 || e.status === 403; }
+    function tokenTrouble(e) { return !e || e.message === "token" || e.refused || e.notStalker || e.status === 401 || e.status === 403; }
     function call(src, params, timeout) {
         return login(src).then(function (s) {
             return req(src, s.api, params, s.token, timeout).then(function (j) {
                 if (!tokenOk(j)) throw new Error("token");
                 return j;
             }).catch(function (e) {
-                if (e && (e.busy || /new install/.test(e.message))) throw e;       // a busy portal was already asked again (req)
+                if (e && (e.busy || e.old)) throw e;       // a busy portal was already asked again (req)
                 var cur = sessions[src.id];
                 var next = !tokenTrouble(e) ? s : cur && cur.token !== s.token ? cur : null;
                 return (next ? Promise.resolve(next) : login(src, true)).then(function (s2) {
@@ -174,6 +188,14 @@
         });
     }
     function addr(src, kind, cmd, extra) { return "stalker:" + src.id + ":" + kind + ":" + encodeURIComponent(cmd || "") + (extra ? ":" + extra : ""); }
+    /* (2.0, #88) A channel's logo given as a file name only ("1234.png"): it is in the portal's logos folder
+       (misc/logos/320/, where Ministra keeps them and OTT Navigator looks), not at the portal's root */
+    function chanLogo(src, u) {
+        u = String(u || "").trim();
+        if (!u || /^https?:\/\//i.test(u) || u.indexOf("/") >= 0) return img(src, u);
+        var portal = normPortal(src.portal), root = portal.replace(/\/(c|portal\.php|server\/load\.php)$/i, "").replace(/\/stalker_portal.*$/i, "");
+        return root + (/\/stalker_portal/i.test(portal) || /stalker_portal/i.test(sessions[src.id] && sessions[src.id].api || "") ? "/stalker_portal" : "") + "/misc/logos/320/" + u;
+    }
     function img(src, u) {
         if (!u) return "";
         if (/^https?:\/\//i.test(u)) return u;
@@ -213,7 +235,10 @@
                 var count = Math.min(MAX_PAGES, Math.ceil(total / Math.max(1, per)));
                 for (var n = 2; n <= count; n++) rest.push({ ct: ct, params: params, p: n });
             }, function (e) { TV.log("stalker: " + ct.name + ": " + e.message); });
-        }).then(function () { return rest; });
+        }).then(function () {
+            var i = 0; rest.forEach(function (r) { r.i = i++; });
+            return rest.sort(function (a, b) { return a.p - b.p || a.i - b.i; });
+        });
     }
     /* done(): one page more, for the share loaded so far (Settings shows it, #36) */
     function restPages(src, rest, add, full, done) {
@@ -294,16 +319,53 @@
             return Promise.all([call(src, "type=itv&action=get_genres"), call(src, "type=itv&action=get_all_channels", 120000)]);
         }).then(function (r) {
             out.live.cats = cats(r[0], src.id, "live", "");
-            var list = (r[1] && r[1].data) || (Array.isArray(r[1]) ? r[1] : []), num = 0;
-            list.forEach(function (c) {
-                if (!c || !c.cmd || S.isSeparator(c.name)) return;
+            var list = (r[1] && r[1].data) || (Array.isArray(r[1]) ? r[1] : []), num = 0, seen = {}, guessed = 0;
+            /* A channel: its link is its cmd, or the first of its cmds (newer portals leave cmd empty and give a list), or
+               the portal's usual form for its id ("ffrt http://localhost/ch/<id>_", which create_link turns into a link).
+               Channels without a cmd were left out, and with them whole categories (#58: English USA, Canada, UK empty
+               while OTT Navigator showed them). gid: the category it was asked for, when asked one category at a time. */
+            function addChan(c, gid) {
+                if (!c || !c.id || S.isSeparator(c.name)) return false;
+                var key = gid && seen[c.id] ? c.id + "|" + gid : c.id;
+                if (seen[key] === 2) return false;
+                var cmd = c.cmd || (c.cmds && c.cmds[0] && (c.cmds[0].url || c.cmds[0].cmd)) || "";
+                if (!cmd) { cmd = "ffrt http://localhost/ch/" + c.id + "_"; guessed++; }
+                seen[c.id] = seen[c.id] || 1; seen[key] = 2;
                 var info = S.channel(c.name);
                 num++;
                 out.live.chans.push({
-                    id: src.id + "|" + c.id, src: src.id, sid: c.id, url: addr(src, "itv", c.cmd), num: parseInt(c.number, 10) || num, name: info.name, raw: c.name !== info.name ? c.name : undefined,
-                    q: info.quality, key: info.key, logo: img(src, c.logo), cat: src.id + ":" + c.tv_genre_id, epg: c.xmltv_id || "", arch: 0
+                    id: src.id + "|" + key, src: src.id, sid: c.id, url: addr(src, "itv", cmd), num: parseInt(c.number, 10) || num, name: info.name, raw: c.name !== info.name ? c.name : undefined,
+                    q: info.quality, key: info.key, logo: chanLogo(src, c.logo), cat: src.id + ":" + (gid || c.tv_genre_id), epg: c.xmltv_id || "", arch: 0
                 });
+                return true;
+            }
+            list.forEach(function (c) { addChan(c); });
+            /* Categories the list of all channels left empty: asked one at a time, as other players do (some portals leave
+               channels out of that list, or file them under another category). 3 at a time, 40 pages a category, 240 in all. */
+            var have = {};
+            out.live.chans.forEach(function (ch) { have[ch.cat] = 1; });
+            var empty = out.live.cats.filter(function (ct) { return !have[ct.id]; }), pages = 240, filled = 0, t0 = Date.now(), n0 = out.live.chans.length;
+            TV.log("stalker: " + list.length + " channels in the portal's list" + (guessed ? ", " + guessed + " without a link of their own" : "") + "; " + empty.length + " of " + out.live.cats.length + " categories empty");
+            var fill = !empty.length ? Promise.resolve() : eachLimit(empty.slice(0, 60), 3, function (ct) {
+                var gid = ct.id.split(":").pop(), params = "type=itv&action=get_ordered_list&genre=" + encodeURIComponent(gid) + "&force_ch_link_check=&fav=0&sortby=number&hd=0", added = 0;
+                function take(j) { ((j && j.data) || []).forEach(function (c) { if (addChan(c, gid)) added++; }); }
+                if (pages <= 0) return;
+                pages--;
+                return page(src, params, 1).then(function (j) {
+                    take(j);
+                    var total = parseInt(j && j.total_items, 10) || 0, per = parseInt(j && j.max_page_items, 10) || ((j && j.data) || []).length || 14;
+                    var count = Math.min(40, Math.ceil(total / Math.max(1, per))), n = 2;
+                    return (function next() {
+                        if (n > count || pages <= 0) return;
+                        pages--;
+                        return page(src, params, n++).then(take, function () {}).then(next);
+                    })();
+                }, function (e) { TV.log("stalker: " + ct.name + ": " + e.message); }).then(function () { if (added) filled++; });
+            }).then(function () {
+                TV.log("stalker: " + filled + " of " + empty.length + " empty categories filled one by one (" + (out.live.chans.length - n0) + " channels, " + Math.round((Date.now() - t0) / 1000) + " s)");
             });
+            return fill;
+        }).then(function () {
             progress(T("Loading movies…"));
             return call(src, "type=vod&action=get_categories").then(function (vc) {
                 out.movies.cats = cats(vc, src.id, "movie", "");
@@ -539,6 +601,12 @@
         }
         function linkOf(j, c) {
             var link = String((j && j.cmd) || "").replace(/^(ffmpeg|ffrt\d*|auto|rtsp)\s+/i, "").trim();
+            /* (2.0, #83) Some portals give a channel's link with its stream left empty ("live.php?mac=…&stream=&extension=ts"):
+               the channel never started. Its number, from the cmd that was asked ("…/ch/1234_" or "stream=1234"), goes in. */
+            if (m[2] === "itv" && /[?&]stream=(&|$)/i.test(link)) {
+                var sid = /\/ch\/(\d+)/i.exec(String(c || "")) || /[?&](?:stream|ch_id|channel_id)=(\d+)/i.exec(String(c || ""));
+                if (sid) { link = link.replace(/([?&]stream=)(&|$)/i, "$1" + sid[1] + "$2"); TV.log("stalker: the portal's link had no stream: channel " + sid[1] + " put in"); }
+            }
             if (/^(https?|rtsp|rtmp):\/\//i.test(link)) return link;
             // some portals give the link directly in the channel's own cmd
             link = String(c || "").replace(/^(ffmpeg|ffrt\d*|auto)\s+/i, "").trim();
@@ -547,7 +615,7 @@
         function said(j) { try { return j && (j.error || j.msg) ? String(j.error || j.msg).slice(0, 80) : ""; } catch (e) { return ""; } }
         function fail(j) {
             var s = said(j);
-            return new Error((m[2] === "itv" ? T("The portal gave no link for this channel.") : T("The portal gave no link for this video.")) + (s ? " (" + s + ")" : ""));
+            return err((m[2] === "itv" ? T("The portal gave no link for this channel.") : T("The portal gave no link for this video.")) + (s ? " (" + s + ")" : ""), "noLink");
         }
         function shown(x) { try { return JSON.stringify(x).slice(0, 400); } catch (e) { return String(x); } }
         if (m[2] === "vod") {
@@ -567,7 +635,7 @@
                 }, function () {});
                 return filesP.then(function () { return ""; });
             } });
-            return playable(src, ways, fail(null)).catch(function (e) { throw lastAnswer && e && /no link/.test(e.message) ? fail(lastAnswer) : e; });
+            return playable(src, ways, fail(null)).catch(function (e) { throw lastAnswer && e && e.noLink ? fail(lastAnswer) : e; });
         }
         var found = ask(cmd, m[4]).then(function (j) {
             var link = linkOf(j, cmd);
@@ -601,5 +669,5 @@
         });
     }
 
-    TV.stalker = { load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates };
+    TV.stalker = { MODELS: MODELS, modelOf: modelOf, load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates };
 })(window);
