@@ -144,6 +144,8 @@
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
             run: function () { choose(T("Sound Delay (AV Sync)"), "audioDelay", delaySteps().map(function (n) { return [n, delayLabel(n)]; })); } });
+        // (2.0.1) Android: the TV's chip shows the picture in step with the sound (Player.java), where a decoder can
+        if (TV.ANDROID && (canTunnel() || TV.pref("tunnel"))) rows.push(toggleRow(T("Smoother Video (Tunneling)"), "tunnel", T("The TV's own chip shows each picture in step with the sound: smoother movies on some Android TVs, 24 fps movies above all. Playback speed and Sound Delay don't work with it. If a video stays black or silent, turn it off.")));
         rows.push({ section: T("Display") });
         // (2.0) js/look.js: theme, accent colour, glass, cards, top bar, animated background
         if (TV.look) rows.push({ label: T("Appearance"), acc: "chevron", icon: "star", desc: T("The colours of APL TV, its glass, its cards and its top bar."),
@@ -1343,6 +1345,18 @@
         if (!TV.ANDROID || !A || !A.audioDelay) return;
         try { A.audioDelay(+TV.pref("audioDelay") || 0); } catch (e) {}
         TV.onPref(function (k, v) { if (k === "audioDelay") { try { A.audioDelay(+v || 0); } catch (e) {} } });
+    })();
+    // (2.0.1) Tunneled Playback: whether a decoder of this device can (asked once), and the choice given to the player
+    var tunnelCan = null;
+    function canTunnel() {
+        if (tunnelCan === null) { try { tunnelCan = !!(global.APLAndroid && global.APLAndroid.canTunnel && global.APLAndroid.canTunnel()); } catch (e) { tunnelCan = false; } }
+        return tunnelCan;
+    }
+    (function () {
+        var A = global.APLAndroid;
+        if (!TV.ANDROID || !A || !A.tunneling) return;
+        try { A.tunneling(!!TV.pref("tunnel")); } catch (e) {}
+        TV.onPref(function (k, v) { if (k === "tunnel") { try { A.tunneling(!!v); } catch (e) {} } });
     })();
     // Android: the version of the package (.apk), which the automatic updates don't change; "" for a package before 1.0.15
     function apkVersion() { try { var A = global.APLAndroid; return A && A.version ? String(A.version() || "") : ""; } catch (e) { return ""; } }

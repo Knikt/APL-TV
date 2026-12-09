@@ -94,7 +94,8 @@
         } else if (exit) {
             kind = /memory/i.test(exit.reason) ? "memory" : exit.reason === "crash" || exit.reason === "native crash" ? "crash" : "closed";
             why = kind === "memory" ? "the TV closed it to free memory" : exit.reason === "not responding" ? "it stopped answering" : kind === "crash" ? "an error in the app" : "";
-            reason = "Android: " + exit.reason + (exit.desc ? " (" + exit.desc + ")" : "") + (exit.importance ? ", " + ({ 100: "on screen", 125: "foreground service", 200: "visible", 230: "perceptible", 300: "service", 400: "in the background" }[exit.importance] || "importance " + exit.importance) : "") + (exit.pss ? ", memory " + Math.round(exit.pss / 1024) + " MB" : "");
+            reason = "Android: " + exit.reason + (exit.desc ? " (" + exit.desc + ")" : "") + (exit.importance ? ", " + ({ 100: "on screen", 125: "foreground service", 200: "visible", 230: "perceptible", 300: "service", 400: "in the background" }[exit.importance] || "importance " + exit.importance) : "") + (exit.pss ? ", memory " + Math.round(exit.pss / 1024) + " MB" : "")
+                     + (exit.trace ? "\n\nmain thread (Android's trace):\n" + exit.trace : "");   // (2.0.1) where it froze
         }
         return {
             app: "APL TV", id: TV.uid() + Math.random().toString(36).slice(2, 6),

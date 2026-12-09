@@ -881,6 +881,13 @@
     function known(item) { return memo[cacheKey(item)] || null; }      // what is already known, without asking TMDB
     function imdbBadge(n) { return n ? '<span class="imdb"><b>IMDb</b><span>' + fmt(n) + "</span></span>" : ""; }
 
+    /* (2.0.1) memory short (js/core.js TV.memoryLow): the details of the titles seen go (asked again when you open one) */
+    if (TV.onMemoryLow) TV.onMemoryLow(function () {
+        var n = Object.keys(memo).length;
+        if (n < 200) return "";
+        memo = {}; certMemo = {};
+        return n + " titles' details";
+    });
     function setKey(k) {
         KEY = String(k || "").trim() || (global.TV_KEYS && global.TV_KEYS.tmdb) || "";
         viaServer = !KEY;

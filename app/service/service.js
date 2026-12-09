@@ -30,7 +30,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.0.0") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.0.1") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -51,14 +51,25 @@ var crypto = require("crypto");
    (options, callback), so the options were taken for the callback and every guide failed with '"listener" argument
    must be a function' (#76); and no global URL. The address is cut into options here, which every Node knows. */
 var URL = global.URL || require("url").URL;
+/* (2.0.1) a network without a route for IPv6: every request went to the server's IPv6 address first and failed
+   (EHOSTUNREACH, ETIMEDOUT to 2606:...; crash reports #69, #82). After the first such failure, IPv4 only. */
+var ipv4Only = false;
+function noV6Route(e) {
+    return !ipv4Only && !!e && /^(EHOSTUNREACH|ENETUNREACH|EADDRNOTAVAIL|ETIMEDOUT)$/.test(String(e.code || "")) && String(e.address || "").indexOf(":") >= 0;
+}
+function useIpv4(e, target) {
+    ipv4Only = true;
+    log("no IPv6 route (" + e.code + " " + e.address + "): IPv4 from now on, " + redact(target).replace(/^(https?:\/\/[^\/]+).*$/, "$1"));
+}
 function reqOpts(target, more) {
     var u = require("url").parse(target), o = { protocol: u.protocol, hostname: u.hostname, port: u.port, path: u.path };
     if (u.auth) o.auth = u.auth;
+    if (ipv4Only) o.family = 4;
     Object.keys(more).forEach(function (k) { o[k] = more[k]; });
     return o;
 }
 
-var PORT = 8765, VERSION = "2.0.0";
+var PORT = 8765, VERSION = "2.0.1";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -243,6 +254,12 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
                 get(target, timeoutMs, cb, hops, true, extra);
                 return;
             }
+            if (noV6Route(e) && !finished) {
+                finished = true; clearTimeout(timer);
+                useIpv4(e, target);
+                get(target, timeoutMs, cb, hops, insecure, extra);
+                return;
+            }
             finish(e);
         });
     } catch (e) { finish(e); }
@@ -288,6 +305,7 @@ function pxGet(target, hd, cb, hops, insecure) {
             finish(null, res, target);
         });
         rq.on("error", function (e) {
+            if (noV6Route(e) && !done) { done = true; clearTimeout(timer); useIpv4(e, target); pxGet(target, hd, cb, hops, insecure); return; }
             if (!insecure && !done && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { done = true; clearTimeout(timer); pxGet(target, hd, cb, hops, true); return; }
             finish(e);
         });
@@ -2352,7 +2370,7 @@ var BT = (function () {
         var u = url + (url.indexOf("?") >= 0 ? "&" : "?") + "info_hash=" + pct(t.hashBuf) + "&peer_id=" + pct(PEER_ID) + "&port=6881&uploaded=0&downloaded=0&left=" + (t.info ? 1 : 1e12) + "&compact=1&event=started&numwant=80";
         var lib = /^https:/i.test(u) ? https : http;
         try {
-            var req = lib.get(u, { timeout: 12000 }, function (res) {
+            var req = lib.get(reqOpts(u, { timeout: 12000 }), function (res) {     // (2.0.1) (options, callback): old Node too
                 var parts = [];
                 res.on("data", function (d) { parts.push(d); });
                 res.on("end", function () {

@@ -56,6 +56,7 @@
             case "snap": if (global.TV && TV.player && TV.player.onSnap) TV.player.onSnap(a); break;
             case "videostall": if (global.TV && TV.player && TV.player.onVideoStall) TV.player.onVideoStall(a); break;
             case "mverror": if (global.TV && TV.multiview && TV.multiview.tileError && a) TV.multiview.tileError(a.i, a.why); break;    // (2.0) Tiles.java
+            case "memory": if (global.TV && TV.memoryLow) TV.memoryLow(a); break;     // (2.0.1) MainActivity.onTrimMemory
             case "seeked": var cb = seekCbs[a]; delete seekCbs[a]; if (cb) { clearTimeout(cb.t); if (cb.ok) cb.ok(); } break;
         }
     };

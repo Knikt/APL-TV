@@ -1,8 +1,8 @@
 {
- "version": "2.0.0",
+ "version": "2.0.1",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "APL TV 2.0: on phones, tablets and computers too, Who's Watching profiles, an APL TV account for all your screens, Watch Together, Trakt, recordings, multiview, and more.",
+ "notes": "Smoother on Android TV boxes with little memory, the Sports tab for TVs that ESPN refuses, and fixes from the crash reports.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -240,50 +240,44 @@ jobs:
             [ -e "$f" ] || { echo "::error::missing $f" >&2; exit 1; }
           done
           [ -z "$(ls dist/*-personal* 2>/dev/null)" ] || { echo "::error::a personal package must never be published" >&2; exit 1; }
-      - name: SHA256 of the Windows, Linux and macOS packages
-        run: cd dist && sha256sum apl-tv-v*-windows-x64.zip APL-TV-Setup-*.exe apl-tv-v*-linux-x64.tar.gz apl-tv-v*-linux-x86_64.AppImage apl-tv-v*-linux-x86_64.flatpak apl-tv-v*-macos-universal.dmg > SHA256SUMS-desktop.txt
-      # The same .apk under a name that never changes: .../releases/latest/download/apl-tv-android.apk
-      # always gives the newest one (the Downloader code 9141513 points there). (2.0) The same for every
-      # screen, for the buttons of aplsuite.com/download: apl-tv.wgt, apl-tv-lg-webos.ipk, APL-TV-Setup.exe,
-      # apl-tv-windows-x64.zip, apl-tv-linux-x64.tar.gz, apl-tv-linux-x86_64.AppImage, apl-tv-linux-x86_64.flatpak,
-      # apl-tv-macos-universal.dmg
-      - name: Every package under its fixed name
+      # (2.0) ONE file per screen, under a name that never changes: .../releases/latest/download/<name> always gives
+      # the newest (the Downloader code 9141513 points to apl-tv-android.apk; aplsuite.com/download links all of them).
+      # Only the Samsung and LG packages also keep their versioned name: APL Launcher Setup looks for
+      # apl-tv-v<version>.wgt and apl-tv-v<version>-lg-webos.ipk, the Homebrew Channel manifest for the second.
+      # SHA256SUMS.txt lists every file; SHA256SUMS-wgt/-ipk/-apk.txt stay for APL Launcher Setup.
+      # (apl-tv-ios.ipa is added by hand, with its line in SHA256SUMS.txt.)
+      - name: One file per screen, under its fixed name
         run: |
           cd dist
-          cp apl-tv-v*-android.apk apl-tv-android.apk
+          mv apl-tv-v*-android.apk apl-tv-android.apk
           cp apl-tv-v*.wgt apl-tv.wgt
           cp apl-tv-v*-lg-webos.ipk apl-tv-lg-webos.ipk
-          cp APL-TV-Setup-*.exe APL-TV-Setup.exe
-          cp apl-tv-v*-windows-x64.zip apl-tv-windows-x64.zip
-          cp apl-tv-v*-linux-x64.tar.gz apl-tv-linux-x64.tar.gz
-          cp apl-tv-v*-linux-x86_64.AppImage apl-tv-linux-x86_64.AppImage
-          cp apl-tv-v*-linux-x86_64.flatpak apl-tv-linux-x86_64.flatpak
-          cp apl-tv-v*-macos-universal.dmg apl-tv-macos-universal.dmg
+          mv APL-TV-Setup-*.exe APL-TV-Setup.exe
+          mv apl-tv-v*-windows-x64.zip apl-tv-windows-x64.zip
+          mv apl-tv-v*-linux-x64.tar.gz apl-tv-linux-x64.tar.gz
+          mv apl-tv-v*-linux-x86_64.AppImage apl-tv-linux-x86_64.AppImage
+          mv apl-tv-v*-linux-x86_64.flatpak apl-tv-linux-x86_64.flatpak
+          mv apl-tv-v*-macos-universal.dmg apl-tv-macos-universal.dmg
+          sha256sum apl-tv-android.apk > SHA256SUMS-apk.txt
+          sha256sum apl-tv.wgt apl-tv-v*.wgt apl-tv-lg-webos.ipk apl-tv-v*-lg-webos.ipk apl-tv-android.apk APL-TV-Setup.exe apl-tv-windows-x64.zip apl-tv-macos-universal.dmg apl-tv-linux-x86_64.flatpak apl-tv-linux-x86_64.AppImage apl-tv-linux-x64.tar.gz > SHA256SUMS.txt
           ls -l
       - uses: softprops/action-gh-release@v2
         with:
           files: |
+            dist/apl-tv.wgt
             dist/apl-tv-v*.wgt
             dist/SHA256SUMS-wgt.txt
+            dist/apl-tv-lg-webos.ipk
             dist/apl-tv-v*-lg-webos.ipk
             dist/SHA256SUMS-ipk.txt
             dist/apl-tv.manifest.json
-            dist/apl-tv-v*-android.apk
             dist/apl-tv-android.apk
             dist/SHA256SUMS-apk.txt
-            dist/apl-tv-v*-windows-x64.zip
-            dist/APL-TV-Setup-*.exe
-            dist/apl-tv-v*-linux-x64.tar.gz
-            dist/apl-tv-v*-linux-x86_64.AppImage
-            dist/apl-tv-v*-linux-x86_64.flatpak
-            dist/apl-tv-v*-macos-universal.dmg
-            dist/SHA256SUMS-desktop.txt
-            dist/apl-tv.wgt
-            dist/apl-tv-lg-webos.ipk
             dist/APL-TV-Setup.exe
             dist/apl-tv-windows-x64.zip
-            dist/apl-tv-linux-x64.tar.gz
-            dist/apl-tv-linux-x86_64.AppImage
-            dist/apl-tv-linux-x86_64.flatpak
             dist/apl-tv-macos-universal.dmg
+            dist/apl-tv-linux-x86_64.flatpak
+            dist/apl-tv-linux-x86_64.AppImage
+            dist/apl-tv-linux-x64.tar.gz
+            dist/SHA256SUMS.txt
           generate_release_notes: true

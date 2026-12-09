@@ -1474,6 +1474,12 @@
         return (Array.isArray(v) ? v : [v]).filter(function (x) { return titleKey(x.title || x.name) === k; });
     }
     var idxCache = {}, idxWaiting = {};
+    /* (2.0.1) memory short (js/core.js TV.memoryLow): the lists made from the catalog go, as when it changes; each one is
+       made again the next time a page asks for it */
+    if (TV.onMemoryLow) TV.onMemoryLow(function () {
+        groupCache = {}; idxCache = {}; topLists = {}; genreLists = {}; trendLists = {}; oldMovies = null; refIndex = null; catThemeCache = {};
+        return "catalog lists";
+    });
     function titleIndex(kind) {
         if (idxCache[kind]) return Promise.resolve(idxCache[kind]);
         if (idxWaiting[kind]) return idxWaiting[kind];

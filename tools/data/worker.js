@@ -7,6 +7,10 @@
    GET /v1/espn?q=a,b,...        Sports: up to 16 ESPN scoreboards at once, each "sport/league/dates" (dates: a day
                                  20261202, or a month 202612). Each one cut to the fields js/sports.js reads (an
                                  eighth to a twentieth of ESPN's answer), in the same shape. -> { r: { key: board|null } }
+   GET /v1/espn-get?u=<ESPN address>
+                                 (2.0.1) The Sports tab's other ESPN asks, for a screen ESPN refuses ("Access Denied",
+                                 its address blocked, #92): a league's days, its teams, a team's matches, a match's
+                                 page, the team search. Only those addresses; ESPN's answer as it is, kept 5 minutes.
    GET /v1/info                  -> { tmdb: true } when this server has its own TMDB key (the secret TMDB_KEY, set in
                                  Cloudflare: the Worker › Settings › Variables and Secrets): then no screen needs one
    GET /v1/title?kind=movie|tv&id=<tmdb id>&locale=fr-FR&lang=fr  (header X-TMDB-Key: the screen's own key, if it has one)
@@ -44,6 +48,9 @@ const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
 const TMDB = "https://api.themoviedb.org/3", IMG = "https://image.tmdb.org/t/p/";
 const CINEMETA = "https://v3-cinemeta.strem.io/meta/";
 const MAX_KEYS = 16;
+// (2.0.1) /v1/espn-get: the addresses js/sports.js asks ESPN itself, and nothing else
+const ESPN_GET_RE = /^https:\/\/site\.api\.espn\.com\/apis\/site\/v2\/sports\/[a-z-]{2,24}\/[a-z0-9._-]{1,40}\/(scoreboard|teams|teams\/[0-9]{1,10}\/schedule|summary)(\?(dates=\d{6,8}(&limit=\d{1,3})?|event=\d{1,12}|fixture=true))?$/;
+const ESPN_FIND_RE = /^https:\/\/site\.web\.api\.espn\.com\/apis\/common\/v3\/search\?limit=\d{1,2}&type=team&query=[^&#\s]{1,80}$/;
 
 function json(o, status, maxAge) {
     return new Response(JSON.stringify(o), { status: status || 200, headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": maxAge ? "public, max-age=" + maxAge : "no-store" }, CORS) });
@@ -404,6 +411,17 @@ async function route(req, env) {
         let hot = false;
         keys.forEach((k) => { const e = memo.get("espn:" + k); if (e && e.until - Date.now() <= 20000) hot = true; });
         return json({ r, fail, at: Date.now() }, 200, hot ? 10 : 60);
+    }
+    if (p === "/v1/espn-get") {
+        const u = String(q.get("u") || "");
+        if (!ESPN_GET_RE.test(u) && !ESPN_FIND_RE.test(u)) return err("u");
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+        try {
+            const r = await fetch(u, { signal: ctl.signal, headers: { "Accept": "application/json", "User-Agent": "APL-TV-data/1.0" }, cf: { cacheTtl: 300, cacheEverything: true } });
+            if (!r.ok) return err("espn", r.status === 404 ? 404 : 502);
+            return new Response(r.body, { status: 200, headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60" }, CORS) });
+        } catch (e) { return err("espn", 504); }
+        finally { clearTimeout(t); }
     }
     if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY }, 200, 300);
     if ((p === "/v1/title" || p === "/v1/season" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);

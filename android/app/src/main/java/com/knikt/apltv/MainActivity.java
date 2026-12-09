@@ -164,6 +164,10 @@ public class MainActivity extends Activity {
         web.setHorizontalScrollBarEnabled(false);
 
         WebSettings s = web.getSettings();
+        /* (2.0.1) The page view taking the focus back (after typing, or shown again over a video) never puts it on a
+           field of the page: Android's default focuses the first one, the page's hidden typing field (js/ui.js
+           TV.editText), and the page then took every key of the remote for typing (nothing moved any more) */
+        s.setNeedInitialFocus(false);
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -208,6 +212,7 @@ public class MainActivity extends Activity {
         if (dead != web) { dead.destroy(); return; }
         web = null;
         editing = false;
+        still = false;
         endTyping(false, false);
         if (player != null) { player.page(null); player.close(); }
         if (tiles != null) { tiles.page(null); tiles.releaseNow(); }
@@ -263,6 +268,7 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         int code = KEYS.get(e.getKeyCode(), 0);
         if (web == null) return super.dispatchKeyEvent(e);
+        if (still && e.getAction() == KeyEvent.ACTION_DOWN) wake();       // (2.0.1) the page comes back before it hears the key
         /* A key the screen's keyboard sends itself (an arrow to move its cursor, Enter, Delete) is never the remote:
            it goes to the field being typed in, or nowhere. Taken for the remote, a keyboard's own arrow ended the
            typing (#17), and a keyboard left linked to the page sent Left without end (#40). */
@@ -398,6 +404,27 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* ---------- (2.0.1) a still page over a video ----------
+       Light Mode on a TV: a video full screen with nothing drawn over it (no bar, no subtitles: js/osd.js decides), the
+       page is hidden. It then draws nothing at all, and the screen shows the video alone: on a slow box the page's
+       process used a tenth of the processor during a movie. The page keeps running (it hears the video's events), and
+       comes back at the first key, or when it has something to show. */
+    private boolean still = false;
+    private void setStill(boolean on) {
+        WebView w = web;
+        if (w == null || touch || on == still) return;
+        still = on;
+        w.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+        if (!on && !typing) w.requestFocus();
+    }
+    private void wake() {
+        if (!still) return;
+        setStill(false);
+        if (web != null) web.evaluateJavascript("window.__aplStill&&__aplStill(false)", null);
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) { if (still) wake(); return super.dispatchTouchEvent(e); }
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) { if (still) wake(); return super.dispatchGenericMotionEvent(e); }
+
     /* ---------- the page's link to Android ---------- */
     /* (2.0) an event for the page (js/android.js __aplEvent), from any thread */
     void pageEvent(String name, String json) {
@@ -498,6 +525,11 @@ public class MainActivity extends Activity {
         /* AV Sync, in milliseconds: + the sound later, - earlier (Settings > Playback) */
         @JavascriptInterface public void audioDelay(int ms) { Player.audioOffsetUs = Math.max(-2000, Math.min(2000, ms)) * 1000L; }
         @JavascriptInterface public void suspend() { player.suspend(); }
+        /* (2.0.1) Tunneled playback (Settings > Playback): whether a decoder here can, and on or off */
+        @JavascriptInterface public boolean canTunnel() { return Player.canTunnel(); }
+        @JavascriptInterface public void tunneling(boolean on) { player.tunneling(on); }
+        /* (2.0.1) The page hidden over a video while nothing is drawn on it (js/osd.js), and shown again */
+        @JavascriptInterface public void still(boolean on) { runOnUiThread(() -> setStill(on)); }
         /* js/crash.js: what Android knows about the last stop without warning, then "answered" */
         /* js/core.js TV.SMALL: { total, free (MB), small, heap } */
         @JavascriptInterface public String memory() { return Crash.memoryJson(MainActivity.this); }
@@ -548,6 +580,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         if (web == null) return;
+        wake();                     // (2.0.1) a still page is shown again: it then hears that APL TV leaves the screen
         // the page told it leaves the screen before its timers stop: a stop in the background is then no "Oops" (js/core.js)
         web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(true)", null);
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
@@ -562,6 +595,9 @@ public class MainActivity extends Activity {
         super.onTrimMemory(level);
         if (helper != null && (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE))
             helper.trim("Android asked to free memory (" + level + ")");
+        /* (2.0.1) the page too, from "running low" on (a TCL with 2 GB heard 5, 10 then 15 as APL TV opened): it lets go of
+           the lists and details it can make again (js/core.js TV.memoryLow). WebView frees its own pictures by itself. */
+        if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) pageEvent("memory", String.valueOf(level));
     }
     @Override
     protected void onDestroy() {

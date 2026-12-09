@@ -117,10 +117,29 @@ final class Crash {
                 if (x.getDescription() != null) o.put("desc", x.getDescription());
                 o.put("importance", x.getImportance());                           // 100: on screen
                 o.put("pss", x.getPss());
+                if (x.getReason() == 6) { String t = anrTrace(x); if (t != null) o.put("trace", t); }   // REASON_ANR
                 return o;
             }
         } catch (Exception ignored) {}
         return null;
+    }
+    /* (2.0.1) "not responding": what the app was doing then, the main thread's stack from Android's trace (a Shield
+       froze 12 times and the reports could not say where, crash reports #68 and #80). 40 lines at most. */
+    @android.annotation.TargetApi(30)
+    private static String anrTrace(android.app.ApplicationExitInfo x) {
+        try (java.io.InputStream in = x.getTraceInputStream()) {
+            if (in == null) return null;
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"));
+            StringBuilder b = new StringBuilder();
+            String line; boolean main = false; int n = 0;
+            while ((line = r.readLine()) != null) {
+                if (!main) { if (line.startsWith("\"main\"")) main = true; else continue; }
+                else if (line.trim().isEmpty()) break;
+                b.append(line.trim()).append('\n');
+                if (++n >= 40) break;
+            }
+            return b.length() > 0 ? b.toString() : null;
+        } catch (Exception e) { return null; }
     }
     private static String normal(int r) {
         switch (r) {

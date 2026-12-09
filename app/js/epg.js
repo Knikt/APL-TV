@@ -93,6 +93,8 @@
        channel's past programmes, asked once when the guide goes back past what it has (get_simple_data_table gives
        the days the provider keeps). Again after half an hour if asked again. */
     var past = {}, pastAsked = {};
+    // (2.0.1) memory short (js/core.js TV.memoryLow): the past programmes go (asked again if the guide goes back)
+    if (TV.onMemoryLow) TV.onMemoryLow(function () { var n = Object.keys(past).length; past = {}; pastAsked = {}; return n ? "past programmes" : ""; });
     function wantPast(row) {
         // the row's version with the replay asks (TV.catchup.archOf); its programmes go to the row
         var ch = row && TV.catchup && TV.catchup.archOf ? TV.catchup.archOf(row) : row;

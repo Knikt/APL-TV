@@ -28,7 +28,7 @@
     var SYNC = /^(prefs|profiles|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|kidsPick)(@[A-Za-z0-9_-]+)?$/;
     var RELOAD = /^(profiles|hidden|hiddenChans|chanGroups)(@|$)/;    // read at start: a restart shows them
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1 };
+    var DEVICE_PREFS = { tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1 };
     var PFX = "apltv.";
 
     /* ---------- this screen's sign in (never synced) ---------- */

@@ -96,11 +96,67 @@
     /* The bar stays while you use it (buttons, a menu, the cursor, paused) */
     function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || zone !== (mode === "live" ? "live" : "track") || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
     function show(ms) {
+        stillEnd("bar");
         root.classList.add("is-shown");
         clearTimeout(hideTimer);
         if (ms !== 0) hideTimer = setTimeout(function () { if (!busy()) root.classList.remove("is-shown"); }, ms || 5000);
     }
     function hideBar() { clearTimeout(hideTimer); root.classList.remove("is-shown"); }
+
+    /* ---------- (2.0.1) a still page over the video ----------
+       Light Mode on an Android TV: a video full screen with nothing over it for 3 s (no bar, no subtitles, no spinner, no
+       message, no menu), the page is hidden (MainActivity.setStill) and the screen shows the video alone. A slow box
+       (a TCL with a Realtek chip and 2 GB) spent a tenth of its processor drawing the page during a movie. The page
+       keeps running: any key brings it back (MainActivity), and so does anything it shows (watched below). */
+    var stillFor = 0, stillObs = null, stillAt = 0, A = global.APLAndroid;
+    function stillOk() {
+        if (!TV.ANDROID || !TV.SMALL || TOUCHY || !A || !A.still || !open || pip || !root) return false;
+        if (root.classList.contains("is-shown") || root.classList.contains("has-list") || busy()) return false;
+        if (subsOn || ext || (subsBox && subsBox.textContent.trim())) return false;
+        if ([stateBox, errBox, nextEl, skipEl, pauseEl, btEl].some(function (e) { return e && e.classList.contains("is-on"); })) return false;
+        var toast = TV.$("toast");
+        if (toast && toast.classList.contains("is-visible")) return false;
+        if (TV.topNav && TV.topNav() !== screen) return false;                    // a menu or a message over the player
+        if (TV.party && TV.party.active && TV.party.active()) return false;       // Watch Together keeps its timers
+        if (TV.multiview && TV.multiview.isOpen && TV.multiview.isOpen()) return false;
+        return TV.player.state() === "PLAYING";
+    }
+    function stillTick() {
+        if (TV.STILL) return;
+        stillFor = stillOk() ? stillFor + 1 : 0;
+        if (stillFor >= 3) stillGo();
+    }
+    function stillGo() {
+        stillFor = 0;
+        if (!stillObs) stillObs = new MutationObserver(function (list) {
+            for (var i = 0; i < list.length; i++) {
+                var t = list[i].target;
+                // a class removed that wasn't there (classList.remove) still counts as a change: not for us
+                if (list[i].type === "attributes" && list[i].oldValue === t.getAttribute(list[i].attributeName)) continue;
+                if (t && t.nodeType !== 1) t = t.parentNode;
+                // the hidden bar's own time and clock change by themselves: anything else is shown, the page comes back
+                if (!t || !t.closest || !t.closest(".osd__bar, .osd__clock, .osd__shade")) {
+                    stillEnd("change: " + (t ? (t.id ? "#" + t.id : "") + "." + String(t.className || t.nodeName).split(" ").slice(0, 2).join(".") + " " + list[i].type + (list[i].attributeName ? " " + list[i].attributeName : "") : "?"));
+                    return;
+                }
+            }
+        });
+        stillObs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+        TV.STILL = true;
+        stillAt = Date.now();
+        try { A.still(true); } catch (e) { stillEnd("error"); }
+    }
+    // why: what brought it back (a key: MainActivity already showed it)
+    function stillEnd(why) {
+        stillFor = 0;
+        if (!TV.STILL) return;
+        TV.STILL = false;
+        TV.stillEndAt = Date.now();
+        TV.log("still page: shown again after " + Math.round((TV.stillEndAt - stillAt) / 1000) + " s (" + why + ")");
+        if (stillObs) stillObs.disconnect();
+        if (why !== "key") { try { A.still(false); } catch (e) {} }
+    }
+    global.__aplStill = function (on) { if (!on) stillEnd("key"); };
     function tickClock() { clock.textContent = TV.hhmm(new Date()); }
 
     function openOsd(m) {
@@ -128,12 +184,13 @@
             if (tsh) tsTick();
             var shown = root.classList.contains("is-shown");
             if (shown) tickClock();
-            if (!shown) return;
+            if (!shown) { stillTick(); return; }
             if (mode === "live") { if (++ticks % 15 === 0 || tsh) drawLive(); } else drawVod();
         }, 1000);
         TV.pushNav(screen);
     }
     function closeOsd() {
+        stillEnd("close");
         open = false;
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer);
@@ -2112,5 +2169,11 @@
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs };
     TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "hr", "bs", "sr"] };
+    // (2.0.1) development: why the page isn't hidden over the video (js/dev.local.js builds)
+    if (TV.DEV) TV.osd.stillWhy = function () {
+        return { ok: stillOk(), for: stillFor, still: TV.STILL, android: TV.ANDROID, small: TV.SMALL, touchy: TOUCHY, bridge: !!(A && A.still), open: open, pip: pip,
+                 shown: root.classList.contains("is-shown"), busy: busy(), zone: zone, subsOn: subsOn, ext: !!ext, subsText: subsBox ? subsBox.textContent.slice(0, 40) : "",
+                 boxes: [stateBox, errBox, nextEl, skipEl, pauseEl, btEl].map(function (e) { return e ? e.className : ""; }).join(" | "), state: TV.player.state() };
+    };
     if (TV.DEV) TV.osd.testSubs = function (cues) { if (mode !== "vod" || !vod) return "no video"; useCues({ id: "test", name: "Test", exact: true }, cues); return { subsOn: subsOn, ext: !!ext, dual: dualOn() }; };
 })(window);

@@ -66,6 +66,11 @@ final class Player {
     static volatile long audioOffsetUs = 0;
     /* Development builds: our MP2 decoder before the device's, to try it on a device that has its own */
     static volatile boolean mp2First = false;
+    /* (2.0.1) Tunneled playback (Settings > Playback, off unless you turn it on): the TV's own chip shows each frame in
+       step with the sound, instead of the app. A 24 fps movie on a 60 Hz screen keeps its even 3:2 rhythm on a slow
+       box (a TCL with a Realtek chip placed a fifth of its frames a refresh early or late). ExoPlayer uses it only
+       where the decoder and the sound both can, and plays as before otherwise. Not with a playback speed. */
+    static volatile boolean tunnel = false;
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
         /* (2.0, #33) MP2 sound (channels from satellite): our own decoder after the device's, for the devices with none
@@ -127,6 +132,7 @@ final class Player {
     private void ensure() {
         if (exo != null) return;
         selector = new DefaultTrackSelector(act);
+        selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunnel));
         // IPTV MPEG-TS streams: keyframes not always marked, access units to be found
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
@@ -217,7 +223,8 @@ final class Player {
             url = u; prepared = false; wantPlay = false; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
-            selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false));
+            selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setTunnelingEnabled(tunnel));
+            if (tunnel) exo.setPlaybackParameters(PlaybackParameters.DEFAULT);
             exo.stop();
             exo.clearMediaItems();
             view.setVisibility(View.VISIBLE);
@@ -277,7 +284,8 @@ final class Player {
     void snapshot(final int id) {
         ui.post(() -> {
             View sv = view != null ? view.getVideoSurfaceView() : null;
-            if (android.os.Build.VERSION.SDK_INT < 24 || !(sv instanceof android.view.SurfaceView) || exo == null || view.getVisibility() != View.VISIBLE
+            // (2.0.1) tunneled: the picture goes from the decoder to the screen without the app's surface (it would read black)
+            if (tunnel || android.os.Build.VERSION.SDK_INT < 24 || !(sv instanceof android.view.SurfaceView) || exo == null || view.getVisibility() != View.VISIBLE
                 || sv.getWidth() <= 0 || sv.getHeight() <= 0) { event("snap", "{\"id\":" + id + "}"); return; }
             int w = 384, h = Math.max(1, Math.round(384f * sv.getHeight() / sv.getWidth()));
             final android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
@@ -302,7 +310,7 @@ final class Player {
         if ("SPEED".equals(key)) {
             float v = 1f;
             try { v = Float.parseFloat(value); } catch (Exception e) { v = 1f; }
-            final float sp = Math.max(0.25f, Math.min(4f, v));
+            final float sp = tunnel ? 1f : Math.max(0.25f, Math.min(4f, v));   // (2.0.1) tunneled playback keeps the normal speed
             ui.post(() -> { if (exo != null) exo.setPlaybackParameters(new PlaybackParameters(sp)); });
             return;
         }
@@ -488,6 +496,29 @@ final class Player {
     }
 
     /* The app in the background: the picture waits (a channel starts again live when it comes back) */
+    /* (2.0.1) Tunneled playback on or off (Settings > Playback): from the next video, and the one playing now */
+    void tunneling(boolean on) {
+        ui.post(() -> {
+            tunnel = on;
+            if (selector != null) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(on));
+            if (on && exo != null) exo.setPlaybackParameters(PlaybackParameters.DEFAULT);
+        });
+    }
+    /* Whether a video decoder of this device can play tunneled (H.264 or HEVC): the setting shows only there */
+    static boolean canTunnel() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 21) return false;
+            for (android.media.MediaCodecInfo i : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (i.isEncoder()) continue;
+                for (String t : i.getSupportedTypes()) {
+                    if (!"video/avc".equalsIgnoreCase(t) && !"video/hevc".equalsIgnoreCase(t)) continue;
+                    if (i.getCapabilitiesForType(t).isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback)) return true;
+                }
+            }
+        } catch (Exception e) { /* unknown: not offered */ }
+        return false;
+    }
+
     void suspend() { ui.post(() -> { if (exo == null || suspended) return; suspended = true; wasPlaying = exo.getPlayWhenReady(); exo.setPlayWhenReady(false); }); }
     void restore() { ui.post(() -> { if (exo == null || !suspended) return; suspended = false; if (wasPlaying) exo.setPlayWhenReady(true); }); }
     void release() { ui.removeCallbacks(ticker); if (exo != null) { exo.release(); exo = null; } }

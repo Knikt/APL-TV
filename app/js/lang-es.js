@@ -1892,5 +1892,9 @@ window.TV_LANG_ES = {
     "On aplsuite.com, signed in with this account: a Supporter subscription stops first, then the account and everything synced are deleted. What is on your screens stays on them.": "En aplsuite.com, con esta cuenta iniciada: primero se detiene una suscripción Supporter y luego se eliminan la cuenta y todo lo sincronizado. Lo que hay en tus pantallas se queda en ellas.",
     "Trailers on Home": "Tráileres en Inicio",
     "On a phone, the featured title's trailer plays at the top of Home, without sound until you turn it on.":
-        "En un móvil, el tráiler del título destacado se reproduce arriba en Inicio, sin sonido hasta que lo actives."
+        "En un móvil, el tráiler del título destacado se reproduce arriba en Inicio, sin sonido hasta que lo actives.",
+    /* 2.0.1: Tunneled Playback (Android) */
+    "Smoother Video (Tunneling)": "Vídeo más fluido (tunneling)",
+    "The TV's own chip shows each picture in step with the sound: smoother movies on some Android TVs, 24 fps movies above all. Playback speed and Sound Delay don't work with it. If a video stays black or silent, turn it off.":
+        "El propio chip de la TV muestra cada imagen al ritmo del sonido: películas más fluidas en algunas Android TV, sobre todo las de 24 fps. La velocidad de reproducción y el retardo del sonido no funcionan con esta opción. Si un vídeo se queda en negro o sin sonido, desactívala."
 };

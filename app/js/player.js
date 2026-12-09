@@ -267,7 +267,7 @@
         clearInterval(stallTimer);
         stallTimer = setInterval(function () {
             // hidden (another app, standby): the player is paused, no picture is expected (it reopened the channel in the background)
-            if (!cur || !started || document.hidden) return;
+            if (!cur || !started || TV.pageHidden()) return;
             /* The spinner itself: on, without the picture moving, for 15 s (a movie 30 s), the stream is opened again,
                whatever the TV says. An LG UR7500 kept a channel "buffering" for good on a black screen while its
                player said the video was paused or seeking, which the check below leaves alone (#30). Never after
@@ -351,7 +351,8 @@
     /* (2.0) Playback speed (the player's menu): Android's player and LG's <video>; Samsung's AVPlay only has fast
        forward without sound. Back to normal for each new video. */
     var speed = 1;
-    function canSpeed() { return !useAv || TV.ANDROID; }
+    // (2.0.1) not with Tunneled Playback on Android (Player.java): the TV's chip keeps the normal speed
+    function canSpeed() { return !useAv || (TV.ANDROID && !TV.pref("tunnel")); }
     function setSpeed(r) {
         speed = r;
         try {
@@ -949,7 +950,9 @@
     if (TV.ANDROID) setInterval(function () {
         var now = Date.now(), gap = now - aliveAt;
         aliveAt = now;
-        if (gap > 30000 && !document.hidden && now - backAt > 10000) backLive(gap);
+        // (2.0.1) the page hidden over the video (js/osd.js still) has its timers slowed down: not a box waking up
+        if (TV.STILL || now - (TV.stillEndAt || 0) < 90000) return;
+        if (gap > 30000 && !TV.pageHidden() && now - backAt > 10000) backLive(gap);
     }, 5000);
 
     /* Samsung: in the background or in standby the player is closed, not only suspended. A suspended player kept the
@@ -982,8 +985,12 @@
         else open(c.url, c.opts, true);
     }
 
+    var stillHidden = false;
     document.addEventListener("visibilitychange", function () {
         var now = Date.now();
+        // (2.0.1) the page hidden by APL TV itself over the video (js/osd.js still): the video goes on, nothing to do
+        if (document.hidden && TV.STILL) { stillHidden = true; return; }
+        if (!document.hidden && stillHidden) { stillHidden = false; tickAt = now; return; }
         if (document.hidden) hiddenAt = now;
         else tickAt = now;                  // the picture is given time to come back before "no picture" counts
         if (document.hidden && cur) {

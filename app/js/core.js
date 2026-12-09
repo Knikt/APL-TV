@@ -341,8 +341,23 @@
     try { TV.FIRETV = TV.ANDROID && /^amazon\b/i.test(global.APLAndroid.model ? global.APLAndroid.model() : ""); } catch (e) {}
     // (2.0) iPhone and iPad: AVPlayer reads HLS, not a bare MPEG-TS stream (the app turns one into HLS when it must)
     if (TV.FIRETV || TV.IOS) DEFAULTS.liveFormat = "m3u8";
+    /* (2.0.1) The page hidden by APL TV itself over a playing video (js/osd.js still, Light Mode on an Android TV) is not the
+       app leaving the screen: what pauses or waits when APL TV goes to the background asks this, not document.hidden */
+    TV.STILL = false;
+    TV.pageHidden = function () { return !!document.hidden && !TV.STILL; };
+    /* (2.0.1) Android says memory is short (MainActivity.onTrimMemory, 10 and more): each part lets go of what it can make
+       again (lists, details, past programmes). What is on screen stays. */
+    var lowHandlers = [];
+    TV.onMemoryLow = function (fn) { lowHandlers.push(fn); };
+    TV.memoryLow = function (level) {
+        var freed = [];
+        lowHandlers.forEach(function (fn) { try { var w = fn(+level || 0); if (w) freed.push(w); } catch (e) {} });
+        TV.log("memory: Android asked to free some (" + level + ")" + (freed.length ? ": " + freed.join(", ") : ""));
+    };
     /* Light Mode (Settings > Display): Automatic (the device's memory, TV.LOW_RAM), On (a TV that lags with 2 GB), Off */
     TV.SMALL = TV.ANDROID && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.LOW_RAM));
+    // (2.0.1) and flat menus (css/tv2.css html.lite): no glass edges, no soft shadows, nothing blurred behind
+    if (TV.SMALL) document.documentElement.classList.add("lite");
     try { if (TV.ANDROID && global.APLAndroid.light) global.APLAndroid.light(TV.SMALL); } catch (e) {}     // Helper.java, Player.java
     /* Light Mode, the first time: the TV guide (and its tab) and the animations off. The guide is the heaviest work after
        the playlist: its file read and kept, the public guides of several countries. Settings turns both on again, and
@@ -374,7 +389,13 @@
         });
         return dbp;
     }
-    var mem = {};
+    var mem = {}, freed = null;
+    function freeSpace() {
+        if (!freed) freed = Promise.all([TV.idb.prune("meta:"), TV.idb.prune("shot:")]).then(function (n) {
+            TV.log("storage full: " + (n[0] + n[1]) + " kept title pages and channel pictures removed (made again when needed)");
+        }, function () {});
+        return freed;
+    }
     TV.idb = {
         get: function (k) {
             return db().then(function (d) {
@@ -391,14 +412,27 @@
         set: function (k, v) {
             return db().then(function (d) {
                 if (!d) { mem[k] = v; return; }
-                return new Promise(function (resolve) {
-                    try {
-                        var tx = d.transaction("kv", "readwrite");
-                        tx.objectStore("kv").put(v, k);
-                        tx.oncomplete = function () { resolve(true); };
-                        tx.onerror = tx.onabort = function () { TV.log("idb set failed " + k + ": " + (tx.error && (tx.error.name + " " + tx.error.message))); resolve(false); };
-                    } catch (e) { resolve(); }
-                });
+                function put(again) {
+                    return new Promise(function (resolve) {
+                        try {
+                            var tx = d.transaction("kv", "readwrite"), failed = false;
+                            tx.objectStore("kv").put(v, k);
+                            tx.oncomplete = function () { resolve(true); };
+                            tx.onerror = tx.onabort = function () {
+                                if (failed) return;
+                                failed = true;
+                                var name = tx.error && tx.error.name;
+                                TV.log("idb set failed " + k + ": " + (tx.error && (name + " " + tx.error.message)));
+                                /* (2.0.1) the screen's storage full (QuotaExceededError): the catalog was no longer saved and
+                                   came again from the provider at each start (crash reports #51, #69, #76). The title pages and
+                                   channel pictures kept here are made again when needed: they go, once a session, then one more try. */
+                                if (name === "QuotaExceededError" && !again && !/^(meta|shot):/.test(k)) { freeSpace().then(function () { return put(true); }).then(resolve); return; }
+                                resolve(false);
+                            };
+                        } catch (e) { resolve(); }
+                    });
+                }
+                return put(false);
             });
         },
         /* Removes every key that starts with prefix (old caches), in the background */
@@ -454,6 +488,9 @@
     TV.blackbox = (function () {
         var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false;
         try { prev = JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) {}
+        /* (2.0.1) read once: the same stop was reported again at the next starts (three times on a RealtekATV, crash
+           report #70) when this session's first save failed (storage full) or the app stopped before it */
+        try { global.localStorage.removeItem(KEY); } catch (e) {}
         function playing() {
             try { var c = TV.player && TV.player.current && TV.player.current(); return c ? (c.opts && c.opts.live ? "live" : "video") : ""; } catch (e) { return ""; }
         }
@@ -463,7 +500,7 @@
                 /* idle: how long without the remote; saver: the screen saver on; away: Android paused the app (Home, another
                    app: its page may not hear it leave). A stop then is the TV's standby or Android's own, not a crash. */
                 var idle = Date.now() - Math.max(TV.keyAt || 0, started), saver = !!(TV.saver && TV.saver.isShown && TV.saver.isShown());
-                global.localStorage.setItem(KEY, JSON.stringify({ v: 1, started: started, at: Date.now(), shown: !document.hidden && !away, end: end, version: TV.VERSION || "",
+                global.localStorage.setItem(KEY, JSON.stringify({ v: 1, started: started, at: Date.now(), shown: !TV.pageHidden() && !away, end: end, version: TV.VERSION || "",
                     idle: idle, saver: saver, away: away,
                     screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) }));
             } catch (e) {}

@@ -138,6 +138,21 @@
        what is read here, in ESPN's own shape. A day of Sports asked ESPN about 170 times, 8 to 20 times more to download
        and read. A board the server has not (or the server down): ESPN itself, as before. */
     var batch = null;
+    /* (2.0.1) What the screen asks ESPN itself (a league's days, its teams, a team's matches, a match's page, the team
+       search). ESPN refusing it (403 "Access Denied": the screen's address is blocked, #92): the same through APL TV's
+       data server, and from then on through it first. */
+    var espnRefused = false;
+    function espnJSON(url, opts) {
+        function viaServer() { return TV.cloud.get("/v1/espn-get?u=" + encodeURIComponent(url), { timeout: (opts && opts.timeout) || 15000, noProxy: true }); }
+        var server = TV.cloud && TV.cloud.ok();
+        if (espnRefused && server) return viaServer().then(null, function () { return TV.fetchJSON(url, opts); });
+        return TV.fetchJSON(url, opts).then(null, function (e) {
+            if (!e || e.status !== 403 || !server) throw e;
+            if (!espnRefused) TV.log("sports: ESPN refuses this screen's address: its pages through APL TV's server");
+            espnRefused = true;
+            return viaServer().then(null, function () { throw e; });
+        });
+    }
     function espnBoard(key, direct) {
         if (!TV.cloud || !TV.cloud.ok()) return limited(direct);
         return new Promise(function (resolve, reject) {
@@ -259,7 +274,7 @@
         if (c && Date.now() - c.at < (!c.list.length ? 30 * 60000 : hot(c.list) ? 25000 : 10 * 60000)) return Promise.resolve(c.list);
         if (pending[k]) return pending[k];
         pending[k] = espnBoard(k, function () {
-            return TV.fetchJSON(API + sp.id + "/" + path + "/scoreboard?dates=" + day, { timeout: 15000 });
+            return espnJSON(API + sp.id + "/" + path + "/scoreboard?dates=" + day, { timeout: 15000 });
         }).then(function (j) {
             var list = ((j && j.events) || []).map(function (e) { return readEvent(e, sp, lg); }).filter(Boolean);
             cache[k] = { at: Date.now(), list: list };
@@ -284,7 +299,7 @@
         if (c && Date.now() - c.at < (hot(c.list) ? 25000 : 10 * 60000)) return Promise.resolve(c.list);
         if (pending[k]) return pending[k];
         pending[k] = espnBoard(sp.id + "/" + lg[0] + "/" + ym, function () {
-            return TV.fetchJSON(API + sp.id + "/" + lg[0] + "/scoreboard?dates=" + ym + "&limit=500", { timeout: 20000 });
+            return espnJSON(API + sp.id + "/" + lg[0] + "/scoreboard?dates=" + ym + "&limit=500", { timeout: 20000 });
         }).then(function (j) {
             var list = ((j && j.events) || []).map(function (e) { return readEvent(e, sp, lg); }).filter(Boolean);
             cache[k] = { at: Date.now(), list: list };
@@ -346,7 +361,7 @@
         if (c && c.p) return c.p;
         if (c && Date.now() - c.at < 3 * 3600000) return Promise.resolve(c.list);
         var sp = sportOf(t.s), home = leagueBySlug(sp, t.l.split("/")[1], "");
-        var p = limited(function () { return TV.fetchJSON(url, { timeout: 15000 }); }).then(function (j) {
+        var p = limited(function () { return (url.indexOf(API) === 0 ? espnJSON : TV.fetchJSON)(url, { timeout: 15000 }); }).then(function (j) {
             if (j && j.games) return (scheds[k] = { at: Date.now(), list: j.games.map(function (g) { return read365(g, sp, null); }).filter(Boolean) }).list;
             var list = ((j && j.events) || []).map(function (e) {
                 return readEvent(e, sp, e.league && e.league.slug ? leagueBySlug(sp, e.league.slug, e.league.name || e.league.abbreviation) : home);
@@ -379,7 +394,7 @@
         var k = sp.id + "/" + lg[0], c = cals[k];
         if (is365(lg)) return Promise.resolve({ at: Date.now(), days: null });
         if (c && Date.now() - c.at < 12 * 3600000) return Promise.resolve(c);
-        return limited(function () { return TV.fetchJSON(API + sp.id + "/" + lg[0] + "/scoreboard", { timeout: 15000 }); }).then(function (j) {
+        return limited(function () { return espnJSON(API + sp.id + "/" + lg[0] + "/scoreboard", { timeout: 15000 }); }).then(function (j) {
             var l0 = j && j.leagues && j.leagues[0], cal = (l0 && l0.calendar) || [], days = null;
             if (l0 && l0.calendarType === "day" && cal.length && typeof cal[0] === "string") {
                 days = {};
@@ -1745,7 +1760,7 @@
         if (c && c.p) return c.p;
         if (c && Date.now() - c.at < (isLive(m) ? 30000 : 10 * 60000)) return Promise.resolve(c.d);
         // a 365Scores competition's match: no ESPN summary, but its table (table365)
-        var p = (m.src === "365" ? table365(m) : limited(function () { return TV.fetchJSON(API + m.sport + "/" + m.league[0] + "/summary?event=" + eventId(m), { timeout: 15000 }); })
+        var p = (m.src === "365" ? table365(m) : limited(function () { return espnJSON(API + m.sport + "/" + m.league[0] + "/summary?event=" + eventId(m), { timeout: 15000 }); })
             .then(function (j) { return readSummary(j, m); })).then(function (d) {
             details[m.id] = { at: Date.now(), d: d };
             return details[m.id].d;
@@ -2591,7 +2606,7 @@
             }, function (e) { delete teamLists[k]; throw e; });
             return teamLists[k];
         }
-        if (!teamLists[k]) teamLists[k] = limited(function () { return TV.fetchJSON(API + sportId + "/" + slug + "/teams", { timeout: 15000 }); }).then(function (j) {
+        if (!teamLists[k]) teamLists[k] = limited(function () { return espnJSON(API + sportId + "/" + slug + "/teams", { timeout: 15000 }); }).then(function (j) {
             var lg = j && j.sports && j.sports[0] && j.sports[0].leagues && j.sports[0].leagues[0];
             var list2 = ((lg && lg.teams) || []).map(function (x) {
                 var t = x.team || {};
@@ -2694,7 +2709,7 @@
     function findTeams(q) {
         q = S.fold(q).trim();
         if (finds[q]) return finds[q];
-        finds[q] = TV.fetchJSON(FIND_URL + encodeURIComponent(q), { timeout: 12000 }).then(function (j) {
+        finds[q] = espnJSON(FIND_URL + encodeURIComponent(q), { timeout: 12000 }).then(function (j) {
             return ((j && j.items) || []).filter(function (x) {
                 var sp = sportOf(x.sport), lg = x.league || x.defaultLeagueSlug || "";
                 if (x.type !== "team" || !sp || /^isr\./.test(lg) || leftOut(x)) return false;

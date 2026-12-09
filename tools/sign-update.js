@@ -14,8 +14,10 @@ function part(file) { const b = fs.readFileSync(file); return { size: b.length, 
 const parts = ver.split(".").map(Number), code = parts[0] * 10000 + parts[1] * 100 + parts[2];
 const m = { version: ver, made: new Date().toISOString() };
 m.service = Object.assign({ version: ver, file: "service/service.js" }, part(path.join(app, "service", "service.js")));
-const apk = ["apl-tv-v" + ver + "-android.apk", "apl-tv-v" + ver + "-dev.apk"].map(n => path.join(dist, n)).filter(fs.existsSync)[0];
-if (apk) m.android = Object.assign({ version: ver, code: code, url: base + "/apl-tv-v" + ver + "-android.apk" }, part(apk));
+// (2.0.1) the release's .apk has one fixed name (.github/workflows/release.yml): read from dist/ as the release has it
+// (gh release download v<version> -p apl-tv-android.apk -D dist), or this PC's own build of the version
+const apk = ["apl-tv-android.apk", "apl-tv-v" + ver + "-android.apk", "apl-tv-v" + ver + "-dev.apk"].map(n => path.join(dist, n)).filter(fs.existsSync)[0];
+if (apk) m.android = Object.assign({ version: ver, code: code, url: base + "/apl-tv-android.apk" }, part(apk));
 const ipk = path.join(dist, "apl-tv-v" + ver + "-lg-webos.ipk");
 if (fs.existsSync(ipk)) m.webos = Object.assign({ version: ver, url: base + "/apl-tv-v" + ver + "-lg-webos.ipk" }, part(ipk));
 const text = JSON.stringify(m, null, 1) + "\n";

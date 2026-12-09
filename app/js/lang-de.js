@@ -1761,5 +1761,9 @@ window.TV_LANG_DE = {
     "No title here fits the filter. Filter > Any Quality and Any Language show them all.": "Hier passt kein Titel zum Filter. Mit „Filter“ > „Beliebige Qualität“ und „Beliebige Sprache“ siehst du alle.",
     "Trailers on Home": "Trailer auf der Startseite",
     "On a phone, the featured title's trailer plays at the top of Home, without sound until you turn it on.":
-        "Auf einem Handy läuft oben auf der Startseite der Trailer des empfohlenen Titels, ohne Ton, bis du ihn einschaltest."
+        "Auf einem Handy läuft oben auf der Startseite der Trailer des empfohlenen Titels, ohne Ton, bis du ihn einschaltest.",
+    /* 2.0.1: Tunneled Playback (Android) */
+    "Smoother Video (Tunneling)": "Flüssigeres Video (Tunneling)",
+    "The TV's own chip shows each picture in step with the sound: smoother movies on some Android TVs, 24 fps movies above all. Playback speed and Sound Delay don't work with it. If a video stays black or silent, turn it off.":
+        "Der eigene Chip des Fernsehers zeigt jedes Bild im Takt des Tons: flüssigere Filme auf manchen Android-TVs, vor allem mit 24 Bildern pro Sekunde. Wiedergabegeschwindigkeit und Tonverzögerung funktionieren damit nicht. Bleibt ein Video schwarz oder stumm, schalte es aus."
 };
