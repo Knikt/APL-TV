@@ -172,6 +172,8 @@
         else if (item.type === "stalker") {
             item.portal = s(b.portal, 400); item.mac = s(b.mac, 40);
             ["sn", "id1", "id2"].forEach(function (k) { if (b[k]) item[k] = s(b[k], 200); });
+            // (2.0.2, #84) the box model chosen on the phone
+            if (TV.stalker && TV.stalker.MODELS && TV.stalker.MODELS.indexOf(String(b.stb || "")) > 0) item.stb = String(b.stb);
         }
         else { item.server = s(b.server, 400); item.user = s(b.user, 200); item.pass = s(b.pass, 200); }
         return item;

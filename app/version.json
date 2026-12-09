@@ -1,8 +1,8 @@
 {
- "version": "2.0.1",
+ "version": "2.0.2",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Smoother on Android TV boxes with little memory, the Sports tab for TVs that ESPN refuses, and fixes from the crash reports.",
+ "notes": "Title pages that wait when TMDB asks to slow down (a Samsung with a very big catalog closed at start), and the box model from the phone.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

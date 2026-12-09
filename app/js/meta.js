@@ -30,17 +30,28 @@
     if (!KEY && TV.cloud) setTimeout(function () {
         TV.cloud.get("/v1/info").then(function (j) { if (!KEY && j && j.tmdb === false) { viaServer = false; TV.log("TMDB: no key here nor on APL TV's server"); } }, function () {});
     }, 1500);
+    function slowDown(e, who) {
+        if (!e || (e.status !== 429 && !/HTTP 429/.test(e.message || ""))) return;
+        if (Date.now() >= tmdbDownUntil) TV.log("TMDB: " + who + " asks to slow down (429): paused 30 s");
+        tmdbDownUntil = Math.max(tmdbDownUntil, Date.now() + 30000);
+        e.down = true;
+    }
     function tmdb(path, params) {
         if (Date.now() < tmdbDownUntil) { var d = new Error("TMDB not answering"); d.down = true; return Promise.reject(d); }
         if (!KEY) {
             if (!viaServer || !TV.cloud) return Promise.reject(new Error("no TMDB key"));
             return TV.cloud.get("/v1/tmdb" + path + (params ? (path.indexOf("?") < 0 ? "?" : "&") + params : ""), { timeout: 15000, noProxy: true }).then(null, function (e) {
                 if (e.status === 503) { viaServer = false; TV.log("TMDB: APL TV's server has no key"); }
+                /* (2.0.2) too many at once for the server (240 a minute per address): a big catalog's Home asked hundreds
+                   at once and wrote 150 failures a second in the log, on a Samsung that then stopped (crash report #93).
+                   Now a 30 s pause, the covers waiting in line asked after it. */
+                slowDown(e, "APL TV's server");
                 throw e;
             });
         }
         var u = API + path + (path.indexOf("?") < 0 ? "?" : "&") + "api_key=" + KEY + (params ? "&" + params : "");
         return TV.fetchJSON(u, { timeout: 15000, noProxy: true }).then(function (j) { tmdbFails = 0; return j; }, function (e) {
+            slowDown(e, "TMDB");
             if (/timeout|HTTP 0/.test(e.message) && ++tmdbFails >= 4 && Date.now() >= tmdbDownUntil) {
                 tmdbDownUntil = Date.now() + 120000; tmdbFails = 0;
                 TV.log("TMDB does not answer from this TV (" + e.message + "): not asked for 2 minutes");
@@ -293,7 +304,7 @@
     }
 
     /* Ratings for the covers on screen, a few at a time */
-    var queue = [], running = 0;
+    var queue = [], running = 0, pumpLater = null;
     function want(item, cb) {
         var key = cacheKey(item);
         function done(m) {
@@ -306,6 +317,9 @@
         pump();
     }
     function pump() {
+        // (2.0.2) TMDB paused (429, or not answering): the line waits instead of failing through every cover
+        var wait = tmdbDownUntil - Date.now();
+        if (wait > 0) { if (!pumpLater) pumpLater = setTimeout(function () { pumpLater = null; pump(); }, wait + 200); return; }
         while (running < 4 && queue.length) {
             var job = queue.pop();                    // the most recent first: what was just put on screen
             running++;
