@@ -375,6 +375,7 @@
         return once().catch(function () { return startService().then(once); });
     }
     function json(r) { try { return JSON.parse(r.text); } catch (e) { throw new Error("helper: bad answer"); } }
+    var noXlist = false;            // (2.0.3) a helper without /xlist (Android's, one from before): not asked again
 
     TV.helper = {
         PORT: PORT,
@@ -442,12 +443,27 @@
                 var e = new Error("HTTP " + r.status); e.status = r.status; e.body = r.text; throw e;
             });
         },
-        epg: function (url, ids, from, to, names) {
+        epg: function (url, ids, from, to, names, descUntil, fresh) {
             // ua: the player's name this server lets in, when it refused the screen's own requests (core.js)
-            return call("/epg", { method: "POST", timeout: 300000, body: JSON.stringify({ url: url, ids: ids, from: from, to: to, names: !!names, ua: TV.uaFor(url) }) }).then(function (r) {
+            // descUntil (2.0.3): plots only for the programmes starting before it (a helper from before sends them all)
+            var q = { url: url, ids: ids, from: from, to: to, names: !!names, ua: TV.uaFor(url) };
+            if (typeof descUntil === "number") q.descUntil = descUntil;
+            if (fresh) q.fresh = 1;                     // (2.0.3) the provider's guide read again, not the helper's copy
+            return call("/epg", { method: "POST", timeout: 300000, body: JSON.stringify(q) }).then(function (r) {
                 if (r.status !== 200) throw new Error("guide: " + (json(r).error || r.status));
                 return json(r);
             });
+        },
+        /* (2.0.3) A provider's list (Xtream) read by the helper one item at a time: { fields, rows } with only the fields
+           the app keeps. null: the page asks for it itself (a helper from before, a refusal, no answer) */
+        xlist: function (url, kind) {
+            if (noXlist) return Promise.resolve(null);
+            return call("/xlist", { method: "POST", timeout: 300000, body: JSON.stringify({ url: url, kind: kind, ua: TV.uaFor(url) }) }).then(function (r) {
+                if (r.status === 404 && !/HTTP 404/.test(r.text || "")) { noXlist = true; return null; }
+                if (r.status !== 200) { TV.log("helper list " + kind + ": " + (r.status) + ", the page asks itself"); return null; }
+                var j = json(r);
+                return j && Array.isArray(j.rows) && Array.isArray(j.fields) ? j : null;
+            }, function (e) { TV.log("helper list " + kind + ": " + e.message + ", the page asks itself"); return null; });
         },
         epgMatch: function (url, names, from, to) {
             return call("/epg/match", { method: "POST", timeout: 240000, body: JSON.stringify({ url: url, names: names, from: from, to: to, ua: TV.uaFor(url) }) }).then(function (r) {

@@ -365,6 +365,52 @@
         }).catch(function () { return null; });
     }
 
+    /* (2.0.3) A TMDB list (trending, best rated, a genre) as titles { id, t, o, y, v, n }, each once. Through APL TV's
+       server, all the lists asked within 40 ms go in one request (POST /v1/lists): each screen asked every page itself,
+       about a hundred requests a day, which the server's free plan could not give many screens. With a key of its own,
+       or a list the server leaves out (null), the pages are asked here one by one, as before. */
+    function pageBrief(r) { return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0 }; }
+    function pagesHere(path, qs, pages, noAdult) {
+        var ps = []; for (var p = 1; p <= pages; p++) ps.push(p);
+        return Promise.all(ps.map(function (p) {
+            return tmdb(path, qs + "&page=" + p).then(function (j) { return j && j.results || []; }, function () { return []; });
+        })).then(function (all) {
+            var list = [], seen = {};
+            all.forEach(function (rs) { rs.forEach(function (r) { if (seen[r.id] || (noAdult && r.adult)) return; seen[r.id] = 1; list.push(pageBrief(r)); }); });
+            return list;
+        });
+    }
+    var listQ = [], listTimer = null;
+    function listOf(path, qs, pages, noAdult) {
+        if (KEY || !viaServer || !TV.cloud || !TV.cloud.ok() || Date.now() < tmdbDownUntil) return pagesHere(path, qs, pages, noAdult);
+        return new Promise(function (done) {
+            listQ.push({ path: path, qs: qs, pages: pages, noAdult: noAdult, done: done });
+            if (!listTimer) listTimer = setTimeout(function () { sendLists(); }, 40);
+        });
+    }
+    // the server reads a share of TMDB's pages per request: the lists it left out are asked again (up to 4 times in all)
+    function sendLists(again, round) {
+        var q = again || listQ; if (!again) { listQ = []; listTimer = null; }
+        round = round || 1;
+        function here(x) { pagesHere(x.path, x.qs, x.pages, x.noAdult).then(x.done); }
+        TV.cloud.post("/v1/lists", { lists: q.map(function (x) { return { path: x.path, qs: x.qs, pages: x.pages, adult: !x.noAdult }; }) }, 30000).then(function (j) {
+            var got = j && Array.isArray(j.lists) ? j.lists : [], n = 0, left = [];
+            q.forEach(function (x, i) {
+                var rows = got[i];
+                if (!Array.isArray(rows)) { left.push(x); return; }
+                n++;
+                x.done(rows.map(function (r) { return { id: r[0], t: r[1] || "", o: r[2] === null || r[2] === undefined ? (r[1] || "") : r[2], y: r[3] || 0, v: r[4] || 0, n: r[5] || 0 }; }));
+            });
+            TV.log("TMDB lists from APL TV's server: " + n + " of " + q.length + (round > 1 ? " (request " + round + ")" : ""));
+            if (!left.length) return;
+            if (n && round < 4) setTimeout(function () { sendLists(left, round + 1); }, 300);
+            else left.forEach(here);
+        }, function (e) {
+            slowDown(e, "APL TV's server");
+            q.forEach(here);
+        });
+    }
+
     /* ---------- the best rated, with many votes ----------
        TMDB's titles rated by at least 1,500 people (series: 400), 300 of each. data.js finds them in your
        catalog and orders them by weighted rating, the formula of IMDb's Top 250:
@@ -375,16 +421,7 @@
         var key = "top:" + kind + ":" + TV.lang, minVotes = kind === "movie" ? 1500 : 400;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
-            var pages = []; for (var p = 1; p <= 15; p++) pages.push(p);
-            return Promise.all(pages.map(function (p) {
-                return tmdb("/discover/" + kind, "language=" + TV.locale + "&sort_by=vote_average.desc&vote_count.gte=" + minVotes + "&include_adult=false&page=" + p)
-                    .then(function (j) { return j && j.results || []; }, function () { return []; });
-            })).then(function (all) {
-                var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
-                    if (seen[r.id]) return; seen[r.id] = 1;
-                    list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0 });
-                }); });
+            return listOf("/discover/" + kind, "language=" + TV.locale + "&sort_by=vote_average.desc&vote_count.gte=" + minVotes + "&include_adult=false", 15, false).then(function (list) {
                 if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
@@ -398,15 +435,7 @@
         var key = "trend:" + kind + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 12 * 3600 * 1000) return saved.list;
-            return Promise.all([1, 2, 3, 4, 5].map(function (p) {
-                return tmdb("/trending/" + kind + "/week", "language=" + TV.locale + "&page=" + p)
-                    .then(function (j) { return j && j.results || []; }, function () { return []; });
-            })).then(function (all) {
-                var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
-                    if (seen[r.id] || r.adult) return; seen[r.id] = 1;
-                    list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0 });
-                }); });
+            return listOf("/trending/" + kind + "/week", "language=" + TV.locale, 5, true).then(function (list) {
                 if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
@@ -436,14 +465,7 @@
         var key = "trendday:" + kind + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 3 * 3600 * 1000) return saved.list;
-            return Promise.all([1, 2].map(function (p) {
-                return tmdb("/trending/" + kind + "/day", "language=" + TV.locale + "&page=" + p).then(function (j) { return j && j.results || []; }, function () { return []; });
-            })).then(function (all) {
-                var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
-                    if (seen[r.id] || r.adult) return; seen[r.id] = 1;
-                    list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0 });
-                }); });
+            return listOf("/trending/" + kind + "/day", "language=" + TV.locale, 2, true).then(function (list) {
                 if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
@@ -562,18 +584,9 @@
         var key = "genre:" + kind + ":" + id + ":" + TV.lang + (filter.indexOf("watch_region=") >= 0 ? ":" + watchRegion() : "") + (sp && (sp.user || sp.kids) ? ":" + filter + ":" + (sp.sortOf ? sp.sortOf[kind] : "") : "");    // a kids list kept by its query: one kept before this fix is not used
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
-            var pages = []; for (var p = 1; p <= 8; p++) pages.push(p);
-            return Promise.all(pages.map(function (p) {
-                if (!filter) return Promise.resolve([]);
-                return tmdb("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=" + (sp && (sp.sortOf ? sp.sortOf[kind] : sp.sort) || "popularity.desc") +
-                            "&vote_count.gte=" + (kind === "movie" ? (sp ? 80 : 150) : (sp ? 30 : 60)) + "&include_adult=false&page=" + p)
-                    .then(function (j) { return j && j.results || []; }, function () { return []; });
-            })).then(function (all) {
-                var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
-                    if (seen[r.id]) return; seen[r.id] = 1;
-                    list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0 });
-                }); });
+            if (!filter) return [];
+            return listOf("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=" + (sp && (sp.sortOf ? sp.sortOf[kind] : sp.sort) || "popularity.desc") +
+                          "&vote_count.gte=" + (kind === "movie" ? (sp ? 80 : 150) : (sp ? 30 : 60)) + "&include_adult=false", 8, false).then(function (list) {
                 if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });

@@ -549,7 +549,10 @@ final class Helper {
             try { e = loadXmltv(b.getString("url")); } catch (Exception x) { json(out, r, 502, err(x.getMessage())); return; }
             long now = System.currentTimeMillis();
             long from = b.optLong("from", now - 3 * 3600 * 1000L), to = b.optLong("to", now + 24 * 3600 * 1000L);
-            StringBuilder sb = new StringBuilder("{\"chans\":{");
+            /* (2.0.3) plots and pictures only for the programmes starting before descUntil: a big guide's answer for thousands of
+               channels was tens of MB, all read at once by the page (a Fire TV Stick with 0.9 GB closed while reading it) */
+            long descUntil = b.optLong("descUntil", Long.MAX_VALUE);
+            StringBuilder sb = new StringBuilder("{\"v\":2,\"chans\":{");
             JSONArray want = b.optJSONArray("ids");
             List<String> ids = new ArrayList<>();
             if (want != null) for (int i = 0; i < want.length(); i++) ids.add(want.optString(i)); else ids.addAll(e.chans.keySet());
@@ -559,7 +562,7 @@ final class Helper {
                 if (list == null) continue;
                 if (!first) sb.append(','); first = false;
                 sb.append(JSONObject.quote(id)).append(':');
-                progs(sb, list, from, to);
+                progs(sb, list, from, to, descUntil);
             }
             sb.append("},\"names\":");
             if (b.optBoolean("names")) sb.append(new JSONObject(e.names)); else sb.append("{}");
@@ -1290,14 +1293,15 @@ final class Helper {
         if (!m.light && used >= max / 10 * 7) { m.light = true; log("epg: memory is short (" + (used >> 20) + " of " + (max >> 20) + " MB), programmes kept without their description"); }
         if (!m.full && used >= max / 100 * 85) { m.full = true; log("epg: memory is full (" + (used >> 20) + " of " + (max >> 20) + " MB), the rest of this guide is left out"); }
     }
-    private static void progs(StringBuilder sb, List<Prog> list, long from, long to) {
+    private static void progs(StringBuilder sb, List<Prog> list, long from, long to, long descUntil) {
         sb.append('[');
         boolean first = true;
         for (Prog p : list) {
             if (p.sp <= from || p.st >= to) continue;
             if (!first) sb.append(','); first = false;
-            sb.append('[').append(p.st).append(',').append(p.sp).append(',').append(JSONObject.quote(p.title)).append(',').append(JSONObject.quote(p.desc));
-            if (p.pic != null) sb.append(',').append(JSONObject.quote(p.pic));        // (2.0) the programme's picture, for the channel cards
+            boolean full = p.st < descUntil;
+            sb.append('[').append(p.st).append(',').append(p.sp).append(',').append(JSONObject.quote(p.title)).append(',').append(JSONObject.quote(full ? p.desc : ""));
+            if (full && p.pic != null) sb.append(',').append(JSONObject.quote(p.pic));        // (2.0) the programme's picture, for the channel cards
             sb.append(']');
         }
         sb.append(']');
@@ -1364,7 +1368,7 @@ final class Helper {
             Collections.sort(e.getValue(), (a, b) -> Long.compare(a.st, b.st));
             if (!first) sb.append(','); first = false;
             sb.append(JSONObject.quote(e.getKey())).append(':');
-            progs(sb, e.getValue(), Long.MIN_VALUE, Long.MAX_VALUE);
+            progs(sb, e.getValue(), Long.MIN_VALUE, Long.MAX_VALUE, Long.MAX_VALUE);
         }
         log("epg match: " + out.size() + " channels, " + count[0] + " programmes");
         return sb.append('}').toString();

@@ -24,6 +24,10 @@
    GET /v1/tmdb/<path>?<query>   TMDB itself, with the server's key, for the screens without one: only the paths
                                  js/meta.js asks (search, discover, trending, genres, a title's videos, ratings and
                                  similar titles, people, collections, providers), given back as TMDB wrote them.
+   POST /v1/lists {lists: [{path, qs, pages, adult}]}
+                                 (2.0.3) Home's TMDB lists (trending, best rated, genres) in one request, as rows of
+                                 [id, title, original title, year, rating, votes]; a list that does not fit this
+                                 request's share of TMDB pages comes back null (the screen reads it itself).
    POST /v1/guide {cc, names}    The public TV guide of a country (iptv-epg.org, then epg.pw), for the channels a
                                  screen lacks: -> { at, chans: { name: programmes } }, exactly what the screens' helper
                                  gave after reading the whole file itself (tens of MB). 404 when the country is not here
@@ -380,6 +384,78 @@ async function tmdbProxy(path, search, env) {
     return new Response(got.text, { status, headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": status === 200 ? "public, max-age=3600" : "no-store" }, CORS) });
 }
 
+/* ---------- (2.0.3) Home's lists of titles, all in one request ----------
+   POST /v1/lists { lists: [{ path, qs, pages, adult }] }: TMDB's trending, best rated and genre lists, the pages read
+   here and made into rows [id, title, original title or null when the same, year, rating, votes], each title once per
+   list. A screen asked each page itself (about a hundred requests a screen and a day); now one. Each page made into rows
+   is kept here (an hour for trending, a day for the others) and shared by every screen. At most LIST_BUDGET pages
+   read from TMDB per request (the free plan's limits): a list that does not fit comes back null, and the screen
+   reads that one itself, page by page, as before. */
+const LIST_PATH = /^\/(trending\/(movie|tv)\/(day|week)|discover\/(movie|tv))$/, LIST_BUDGET = 40;
+const lcache = new Map(), LCACHE_MAX = 6000;
+function lRemember(k, v, ms) {
+    if (lcache.size >= LCACHE_MAX) lcache.delete(lcache.keys().next().value);
+    lcache.set(k, { v, until: Date.now() + ms });
+}
+function lRecall(k) {
+    const e = lcache.get(k);
+    if (!e) return undefined;
+    if (Date.now() > e.until) { lcache.delete(k); return undefined; }
+    return e.v;
+}
+function sortedQs(qs) {
+    const params = new URLSearchParams(qs || "");
+    params.delete("api_key"); params.delete("page");
+    return [...params.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(v)).join("&");
+}
+async function listPage(path, qs, page, env) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+    try {
+        const r = await fetch(TMDB + path + "?api_key=" + encodeURIComponent(env.TMDB_KEY) + (qs ? "&" + qs : "") + "&page=" + page, { signal: ctl.signal, headers: { "Accept": "application/json" } });
+        if (!r.ok) return null;
+        const j = await r.json();
+        return (j && j.results || []).map((x) => {
+            const t1 = x.title || x.name || "", o = x.original_title || x.original_name || "";
+            return [x.id, t1, o && o !== t1 ? o : null, parseInt(String(x.release_date || x.first_air_date || "").slice(0, 4), 10) || 0, x.vote_average || 0, x.vote_count || 0, x.adult ? 1 : 0];
+        });
+    } catch (e) { return null; }
+    finally { clearTimeout(t); }
+}
+async function getLists(req, env) {
+    if (!env.TMDB_KEY) return err("no_tmdb_key", 503);
+    const t = await req.text();
+    if (t.length > 40000) return err("too_big", 413);
+    let b;
+    try { b = JSON.parse(t); } catch (e) { return err("bad_json"); }
+    const asks = Array.isArray(b && b.lists) ? b.lists.slice(0, 40) : [];
+    if (!asks.length) return err("fields");
+    // which pages each list lacks here; the lists that fit in the budget, in the order asked
+    let budget = LIST_BUDGET;
+    const plan = asks.map((a) => {
+        const path = String(a && a.path || ""), pages = Math.max(1, Math.min(15, parseInt(a && a.pages, 10) || 1)), qs = sortedQs(String(a && a.qs || "").slice(0, 1500));
+        if (!LIST_PATH.test(path)) return null;
+        const keys = [], miss = [];
+        for (let p = 1; p <= pages; p++) { const k = path + "?" + qs + "&page=" + p; keys.push(k); if (lRecall(k) === undefined) miss.push(p); }
+        if (miss.length > budget) return null;
+        budget -= miss.length;
+        return { path, qs, keys, miss, adult: !!(a && a.adult) };
+    });
+    await Promise.all(plan.filter(Boolean).flatMap((x) => x.miss.map((p) => once("list:" + x.keys[p - 1], () => listPage(x.path, x.qs, p, env)).then((rows) => {
+        if (rows) lRemember(x.keys[p - 1], rows, /^\/trending\//.test(x.path) ? 3600000 : 86400000);
+    }))));
+    const lists = plan.map((x) => {
+        if (!x) return null;
+        const out = [], seen = new Set();
+        for (const k of x.keys) {
+            const rows = lRecall(k);
+            if (rows === undefined) return null;                // TMDB did not give that page: the screen reads the list itself
+            for (const r of rows) { if (seen.has(r[0]) || (r[6] && !x.adult)) continue; seen.add(r[0]); out.push(r.slice(0, 6)); }
+        }
+        return out;
+    });
+    return new Response(JSON.stringify({ at: Date.now(), lists }), { headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, CORS) });
+}
+
 /* 240 requests a minute from one address at most, for TMDB (a screen asks a few dozen when a page opens); counted in
    the memory of this copy of the server only, the address never written anywhere */
 const rate = new Map();
@@ -397,6 +473,7 @@ async function route(req, env) {
     const url = new URL(req.url), p = url.pathname.replace(/\/+$/, "") || "/", q = url.searchParams;
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (p === "/v1/guide" && req.method === "POST") return getGuide(req, env);
+    if (p === "/v1/lists" && req.method === "POST") { if (tooFast(req)) return err("too_many", 429); return getLists(req, env); }
     const gm = /^\/v1\/guides\/([a-z]{2})\/(\d{13})\/(index|\d{1,4})$/.exec(p);
     if (gm && req.method === "PUT") return putGuide(req, env, gm[1], gm[2], gm[3], url);
     if (req.method !== "GET") return err("method", 405);

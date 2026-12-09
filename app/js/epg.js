@@ -126,6 +126,7 @@
     }
     function now(ch) { return at(ch, Date.now()); }
     function range(ch, from, to) {
+        if (to > Date.now() + 10 * 3600 * 1000) wantLater(ch, to);
         var l = list(ch);
         if (!l) return [];
         return l.filter(function (p) { return p[1] > from && p[0] < to; });
@@ -178,6 +179,26 @@
         }, function (e) { loading = null; TV.log("guide: " + e.message); });
         return loading;
     }
+    /* (2.0.3) A big guide (more than 1,500 channels, a big playlist, or a screen with little memory) is asked in parts of
+       400 channels, for 14 hours (2 before, 12 after), plots for the next 3 hours only, and shown as each part comes.
+       Before, all of it came at once: 4,875 channels for 30 hours with their plots, tens of MB for the page to read in
+       one go (the Samsung and Fire TV crash reports of 09/12 closed right then). Later hours come when the guide is
+       scrolled to them (wantLater). A helper from before sends every plot: the same, only bigger. */
+    var BATCH = 400, win = {}, laterTo = {};
+    // between two parts: the screen answers keys first (4 s while a video plays)
+    function breathe() {
+        var c = TV.player && TV.player.current && TV.player.current();
+        return new Promise(function (r) { setTimeout(r, c ? 4000 : 80); });
+    }
+    // a compact list back to the helper's own shape [start, end, title, plot(, picture)], to add hours to it
+    function raw(c) {
+        if (!c) return [];
+        if (c.n === undefined) return c.map(function (p) { var q = [p[0], p[1], p[2], p[3] || ""]; if (p[5]) q[4] = p[5]; return q; });
+        var out = [];
+        for (var i = 0; i < c.n; i++) { var q = [(c.s[i] + BASE) * 1000, (c.e[i] + BASE) * 1000, c.t[i], c.d && c.d[i] || ""]; if (c.im && c.im[i]) q[4] = c.im[i]; out.push(q); }
+        return out;
+    }
+    function bigGuide(n) { return n > 1500 || !!TV.SMALL || !!TV.LOW_RAM || !!(TV.data.big && TV.data.big()); }
     function loadSource(src, cat, force, g) {
         var e = cat.epg.filter(function (x) { return x.src === src.id; })[0];
         if (!e) return Promise.resolve();
@@ -187,40 +208,105 @@
                 var n = 0; Object.keys(saved.chans).forEach(function (id) { n += saved.chans[id].length; });
                 if (n > 20000) { TV.idb.del("epg:" + src.id); saved = null; }
             }
-            if (saved && saved.url === e.url && Date.now() - saved.at < MAX_AGE && !force) { apply(src.id, saved); return; }
+            if (saved && saved.url === e.url && Date.now() - saved.at < MAX_AGE && !force && !saved.win) { win[src.id] = null; apply(src.id, saved); return; }
             if (saved && saved.url === e.url) apply(src.id, saved);          // the old one meanwhile
             var ids = {}, chans = cat.live.chans.filter(function (c) { return c.src === src.id; });
             chans.forEach(function (c) { if (c.epg) ids[c.epg] = 1; });
             var map = epgMap();
             Object.keys(map).forEach(function (k) { if (map[k].id && (map[k].src || src.id) === src.id) ids[map[k].id] = 1; });   // the guides chosen by hand
-            TV.log("guide: asking the helper for " + Object.keys(ids).length + " channels");
-            var from = Date.now() - 4 * 3600 * 1000, to = Date.now() + 26 * 3600 * 1000;
-            return TV.helper.epg(e.url, Object.keys(ids), from, to, true).then(function (j) {
-                // Channels with no guide id, or an id the guide does not know: matched by name
-                var names = {}, keep = j.chans || {}, nameMap = {}, extra = {};
-                Object.keys(j.names || {}).forEach(function (id) { names[S.fold(j.names[id])] = id; });
-                chans.forEach(function (c) {
-                    if (c.epg && keep[c.epg] && keep[c.epg].length) return;
-                    var id = names[S.fold(c.cname || c.name)];
-                    if (id) { nameMap[S.fold(c.cname || c.name)] = id; extra[id] = 1; }
+            var all = Object.keys(ids), big = bigGuide(all.length), now0 = Date.now();
+            var from = now0 - (big ? 2 : 4) * 3600 * 1000, to = now0 + (big ? 12 : 26) * 3600 * 1000, descUntil = now0 + (big ? 3 : 6) * 3600 * 1000;
+            win[src.id] = big ? { url: e.url, from: from, to: to } : null;
+            laterTo = {};
+            TV.log("guide: asking the helper for " + all.length + " channels" + (big ? ", " + BATCH + " at a time, 14 hours" : ""));
+            var parts = [], keep = {}, have = {}, guideAll = null, total = 0;
+            for (var i = 0; i < all.length || i === 0; i += big ? BATCH : Math.max(all.length, 1)) parts.push(all.slice(i, i + (big ? BATCH : all.length)));
+            function ask(list, first) {
+                return TV.helper.epg(e.url, list, from, to, first, descUntil, first && !!force).then(function (j) {
+                    if (first) { guideAll = j.names || {}; total = j.total || 0; }
+                    Object.keys(j.chans || {}).forEach(function (id) { if (j.chans[id].length) have[id] = 1; if (!big) keep[id] = j.chans[id]; });
+                    // a big guide: shown part by part, nothing kept here twice
+                    if (big && g === gen) apply(src.id, { chans: j.chans || {} });
                 });
-                var more = Object.keys(extra).filter(function (id) { return !keep[id]; });
-                if (!more.length || g !== gen) return { keep: keep, nameMap: nameMap, total: j.total, all: j.names };
-                return TV.helper.epg(e.url, more, from, to, false).then(function (j2) {
-                    Object.keys(j2.chans || {}).forEach(function (id) { keep[id] = j2.chans[id]; });
-                    return { keep: keep, nameMap: nameMap, total: j.total, all: j.names };
-                });
-            }).then(function (r) {
+            }
+            return parts.reduce(function (p, part, k) {
+                return p.then(function () { if (g !== gen) return; return (k ? breathe() : Promise.resolve()).then(function () { if (g === gen) return ask(part, k === 0); }); });
+            }, Promise.resolve()).then(function () {
                 if (g !== gen) return;
-                var keep = r.keep, j = { total: r.total };
-                var data = { url: e.url, at: Date.now(), chans: keep, names: r.nameMap, all: r.all || {} };
+                // Channels with no guide id, or an id the guide does not know: matched by name
+                var names = {}, nameMap = {}, extraIds = {};
+                Object.keys(guideAll || {}).forEach(function (id) { names[S.fold(guideAll[id])] = id; });
+                chans.forEach(function (c) {
+                    if (c.epg && have[c.epg]) return;
+                    var id = names[S.fold(c.cname || c.name)];
+                    if (id) { nameMap[S.fold(c.cname || c.name)] = id; extraIds[id] = 1; }
+                });
+                var more = Object.keys(extraIds).filter(function (id) { return !have[id]; }), moreParts = [];
+                for (var m = 0; m < more.length; m += big ? BATCH : more.length) moreParts.push(more.slice(m, m + (big ? BATCH : more.length)));
+                return moreParts.reduce(function (p, part) {
+                    return p.then(function () { if (g !== gen) return; return breathe().then(function () { if (g === gen) return ask(part, false); }); });
+                }, Promise.resolve()).then(function () { return nameMap; });
+            }).then(function (nameMap) {
+                if (g !== gen || !nameMap) return;
+                var data = { url: e.url, at: Date.now(), chans: big ? {} : keep, names: nameMap, all: guideAll || {}, win: win[src.id] };
                 apply(src.id, data);
-                TV.log("guide: " + Object.keys(keep).length + " channels with programmes (" + (j.total || 0) + " in the file)");
+                TV.log("guide: " + Object.keys(have).length + " channels with programmes (" + total + " in the file)");
+                if (big) { TV.idb.del("epg:" + src.id); return; }                      // too big for the screen's storage
                 var size = 0; Object.keys(keep).forEach(function (id) { size += keep[id].length; });
-                if (size > 20000) { TV.idb.del("epg:" + src.id); return; }          // too big for the screen's storage
+                if (size > 20000) { TV.idb.del("epg:" + src.id); return; }
                 return TV.idb.set("epg:" + src.id, data);
             }).catch(function (err) { TV.log("guide via helper failed: " + err.message); });
         });
+    }
+    /* (2.0.3) The guide scrolled past the hours a big guide has here: those channels' next hours asked (the rows on screen,
+       a few at a time), added to what they have */
+    var laterQ = {}, laterTimer = null;
+    function wantLater(ch, to) {
+        if (!ch || off()) return;
+        var k = keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", w = win[srcId];
+        if (!w || to <= w.to || (laterTo[k] || w.to) >= to) return;
+        laterTo[k] = Math.min(to + 6 * 3600 * 1000, Date.now() + 3 * 86400 * 1000);
+        (laterQ[srcId] = laterQ[srcId] || { w: w, ids: {}, to: 0 }).ids[k.slice(srcId.length + 1)] = 1;
+        laterQ[srcId].to = Math.max(laterQ[srcId].to, laterTo[k]);
+        clearTimeout(laterTimer);
+        laterTimer = setTimeout(askLater, 300);
+    }
+    function askLater() {
+        var q = laterQ, g = gen; laterQ = {};
+        Object.keys(q).forEach(function (srcId) {
+            var x = q[srcId], ids = Object.keys(x.ids);
+            TV.helper.epg(x.w.url, ids, x.w.to - 60000, x.to, false, 0).then(function (j) {
+                if (g !== gen) return;
+                Object.keys(j.chans || {}).forEach(function (id) {
+                    var key = srcId + "|" + id, add = j.chans[id];
+                    if (!add || !add.length) return;
+                    var base = raw(progs[key]), last = base.length ? base[base.length - 1][0] : 0;
+                    add.forEach(function (p) { if (p[0] > last) base.push(p); });
+                    progs[key] = slim(base);
+                });
+                fire();
+            }, function (e) { TV.log("guide, later hours: " + e.message); });
+        });
+    }
+    /* (2.0.3) A big guide keeps plots for the next 3 hours only: a later programme's plot is asked when it is chosen in
+       the guide, and kept with it */
+    var plotAsked = {}, plotN = 0;
+    function plotOf(ch, p) {
+        if (!p || p[3]) return Promise.resolve(p && p[3] || "");
+        var k = ch && keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", w = win[srcId];
+        if (!w || !TV.helper || !TV.helper.epg) return Promise.resolve("");
+        var id = k.slice(srcId.length + 1), ask = k + "@" + p[0];
+        if (plotAsked[ask]) return plotAsked[ask];
+        if (++plotN > 200) { plotAsked = {}; plotN = 0; }
+        return (plotAsked[ask] = TV.helper.epg(w.url, [id], p[0] - 1000, p[1], false, p[0] + 1000).then(function (j) {
+            var hit = (j.chans && j.chans[id] || []).filter(function (x) { return x[0] === p[0]; })[0], d = hit && hit[3] ? unq(hit[3]) : "";
+            if (!d) return "";
+            d = d.length > 240 ? d.slice(0, 240) + "…" : d;
+            p[3] = d;
+            var c = progs[k];
+            if (c && c.n !== undefined) for (var i = 0; i < c.n; i++) if ((c.s[i] + BASE) * 1000 === p[0]) { c.d = c.d || new Array(c.n); c.d[i] = d; break; }
+            return d;
+        }, function () { delete plotAsked[ask]; return ""; }));
     }
     /* Memory: the guide of thousands of channels is large; plots are kept for the next 6 hours only */
     /* A channel's programmes kept compact: start and end times in two number arrays (no object per
@@ -409,8 +495,11 @@
         if (g !== gen || off()) return Promise.resolve();
         // read here (the files): little memory (Light Mode off too) the 2 main countries; a big account 12
         var heavy = extraServerOnly ? 0 : TV.SMALL || TV.LOW_RAM ? 2 : TV.data.big && TV.data.big() ? 12 : 30;
-        // (2.0) APL TV's server has them made ready (tools/guides, every 6 hours): 30 countries on every screen
-        var codes = Object.keys(by).filter(function (k) { return by[k].length >= 3; }).sort(function (a, b) { return by[b].length - by[a].length; }).slice(0, TV.cloud && TV.cloud.ok() ? 30 : heavy);
+        /* (2.0) APL TV's server has them made ready (tools/guides, every 6 hours): 30 countries. (2.0.3) A big account 12, a
+           screen with little memory 6: each country's answer is one more list for the page to read and keep, and the
+           crash reports of 09/12 were big accounts and small screens closing while the guides came. */
+        var viaCloud = TV.SMALL || TV.LOW_RAM ? 6 : TV.data.big && TV.data.big() ? 12 : 30;
+        var codes = Object.keys(by).filter(function (k) { return by[k].length >= 3; }).sort(function (a, b) { return by[b].length - by[a].length; }).slice(0, TV.cloud && TV.cloud.ok() ? viaCloud : heavy);
         if (!codes.length) return Promise.resolve();
         TV.log("extra guides: " + total + " channels without programmes, countries " + codes.join(" "));
         var from = Date.now() - 4 * 3600 * 1000, to = Date.now() + 26 * 3600 * 1000, found = 0;
@@ -596,6 +685,6 @@
         }
     }
 
-    TV.epg = { searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices,
+    TV.epg = { plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices,
                chosen: chosen, setChannelGuide: setChannelGuide, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
 })(window);

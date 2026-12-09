@@ -83,12 +83,38 @@
         var o = /^(https?:\/\/[^\/?#]+)/i.exec(server || "");
         return o ? o[1] + (u.charAt(0) === "/" ? "" : "/") + u : u;
     }
-    function xApi(src, action, extra) {
+    function xApiUrl(src, action, extra) {
         var u = src.server + "/player_api.php?username=" + encodeURIComponent(src.user) + "&password=" + encodeURIComponent(src.pass);
         if (action) u += "&action=" + action;
         if (extra) u += "&" + extra;
+        return u;
+    }
+    function xApi(src, action, extra) {
         // the full lists of a big account (100,000 movies) can take minutes to arrive on a TV
-        return TV.fetchJSON(u, { provider: true, timeout: !action ? 20000 : /_streams$|^get_series$/.test(action) ? 240000 : 90000 });
+        return TV.fetchJSON(xApiUrl(src, action, extra), { provider: true, timeout: !action ? 20000 : /_streams$|^get_series$/.test(action) ? 240000 : 90000 });
+    }
+    /* (2.0.3) A big list (channels, movies, series) read by the helper, which keeps only the fields used here (a fifth of
+       the text, never all of it in the page at once); the page asks itself as before when the helper cannot */
+    function xBig(src, action, kind) {
+        var h = TV.helper && TV.helper.xlist ? TV.helper.xlist(xApiUrl(src, action), kind) : Promise.resolve(null);
+        return h.then(function (j) { if (j) TV.log("list " + kind + " through the helper: " + j.rows.length); return j || xApi(src, action); });
+    }
+    function isList(x) { return Array.isArray(x) || !!(x && Array.isArray(x.rows)); }
+    /* (2.0.3) A list's items one by one, in slices of about 15 ms (200,000 movies at once: seconds without an answer to
+       the remote); a list from the helper read through one object filled again for each row (fn keeps nothing of it) */
+    function eachSliced(list, fn) {
+        var rows = list && list.rows, keys = list && list.fields, arr = rows || (Array.isArray(list) ? list : []), i = 0, o = {};
+        return new Promise(function (done) {
+            (function part() {
+                var t0 = Date.now();
+                for (; i < arr.length; i++) {
+                    if ((i & 255) === 255 && Date.now() - t0 > 15) break;
+                    if (rows) { var r = arr[i]; for (var k = 0; k < keys.length; k++) o[keys[k]] = r[k]; fn(o); }
+                    else fn(arr[i]);
+                }
+                if (i < arr.length) setTimeout(part, 0); else done();
+            })();
+        });
     }
     function xAuth(src) {
         return xApi(src, "").then(function (j) {
@@ -120,12 +146,17 @@
         var out = { id: src.id, v: CATALOG_V, at: Date.now(), type: "xtream", live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} };
         function lists(what) {
             return function (r) {
-                if (!Array.isArray(r[1])) throw new Error(r[1] && r[1].error ? String(r[1].error) : T("no list"));
+                if (!isList(r[1])) throw new Error(r[1] && r[1].error ? String(r[1].error) : T("no list"));
                 if (!Array.isArray(r[0])) r[0] = [];
                 return r;
             };
         }
         function lost(what) { return function (e) { TV.log(what + ": " + e.message); out.failed[what] = e.message; return [[], []]; }; }
+        /* (2.0.3) one string for each category and each file type, shared by all their items: 300,000 items had as many
+           copies of "<source>:<category>" (about 10 MB of a big account's memory) */
+        var shared = {};
+        function catKey(id) { var k = "c" + id; return shared[k] || (shared[k] = src.id + ":" + id); }
+        function one(v) { if (!v) return v; var k = "x" + v; return shared[k] || (shared[k] = String(v)); }
         progress(T("Connecting to {name}…", { name: src.name }));
         return xAuth(src).then(function (auth) {
             out.account = { exp: auth.user_info.exp_date ? auth.user_info.exp_date * 1000 : 0, max: auth.user_info.max_connections, active: parseInt(auth.user_info.active_cons, 10) || 0, formats: auth.user_info.allowed_output_formats || [] };
@@ -133,54 +164,57 @@
             var si = auth.server_info || {}, m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(si.time_now || "");
             if (m && si.timestamp_now) out.account.tzOff = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - si.timestamp_now * 1000) / 900000) * 900000;
             progress(T("Loading channels…"));
-            return Promise.all([xApi(src, "get_live_categories"), xApi(src, "get_live_streams")]);
+            return Promise.all([xApi(src, "get_live_categories"), xBig(src, "get_live_streams", "live")]);
         }).then(function (r) {
             out.live.cats = catList(r[0], src.id, "live");
             var num = 0;
-            (r[1] || []).forEach(function (c) {
+            return eachSliced(r[1], function (c) {
                 if (!c || S.isSeparator(c.name)) return;
                 var info = S.channel(c.name);
                 num++;
                 out.live.chans.push({
                     id: src.id + "|" + c.stream_id, src: src.id, sid: c.stream_id, num: num, name: info.name, raw: c.name !== info.name ? c.name : undefined, q: info.quality, key: info.key,
-                    logo: absLogo(c.stream_icon, src.server), cat: src.id + ":" + c.category_id, epg: c.epg_channel_id || "", arch: parseInt(c.tv_archive, 10) ? (parseInt(c.tv_archive_duration, 10) || 1) : 0
+                    logo: absLogo(c.stream_icon, src.server), cat: catKey(c.category_id), epg: c.epg_channel_id || "", arch: parseInt(c.tv_archive, 10) ? (parseInt(c.tv_archive_duration, 10) || 1) : 0
                 });
             });
+        }).then(function () {
             // what the logos look like, for a report: how many channels have one, and the first one's kind of address (#66)
             var withLogo = out.live.chans.filter(function (c) { return c.logo; }), l0 = withLogo[0] && withLogo[0].logo;
             TV.log("logos: " + withLogo.length + " of " + out.live.chans.length + " channels" + (l0 ? ", like " + String(l0).replace(/^(https?:\/\/)[^\/]+/i, "$1…").replace(/[?#].*$/, "").slice(0, 60) : ""));
             if (keepVod) { out.keptVod = true; TV.log("refresh of " + src.name + ": its channels only (" + (TV.SMALL ? "little memory" : "a big playlist, its movies once a day") + "), its movies and series stay"); return null; }
             progress(T("Loading movies…"));
-            return Promise.all([xApi(src, "get_vod_categories"), xApi(src, "get_vod_streams")]).then(lists("movies")).catch(lost("movies"));
+            return Promise.all([xApi(src, "get_vod_categories"), xBig(src, "get_vod_streams", "movies")]).then(lists("movies")).catch(lost("movies"));
         }).then(function (r) {
             if (!r) return null;
             out.movies.cats = catList(r[0], src.id, "movie");
-            (r[1] || []).forEach(function (m) {
+            return eachSliced(r[1], function (m) {
                 if (!m || S.isSeparator(m.name)) return;
                 var t = S.title(m.name), tm = parseInt(m.tmdb || m.tmdb_id, 10);
                 out.movies.items.push({
                     // the provider's year first, then one in the name (#60); its TMDB id kept, to tell a remake of the same name (#61)
                     id: src.id + "|m" + m.stream_id, src: src.id, sid: m.stream_id, kind: "movie", name: m.name, title: t.title !== m.name ? t.title : undefined, year: yearOf(m.year || m.releaseDate || m.release_date) || t.year,
                     tmdb: tm > 0 ? tm : undefined,
-                    poster: m.stream_icon || "", cat: src.id + ":" + m.category_id, rating: parseFloat(m.rating) || 0, added: parseInt(m.added, 10) || 0, ext: m.container_extension || "mp4"
+                    poster: m.stream_icon || "", cat: catKey(m.category_id), rating: parseFloat(m.rating) || 0, added: parseInt(m.added, 10) || 0, ext: one(m.container_extension) || "mp4"
                 });
-            });
+            }).then(function () { return true; });
+        }).then(function (go) {
+            if (!go) return null;
             progress(T("Loading series…"));
-            return Promise.all([xApi(src, "get_series_categories"), xApi(src, "get_series")]).then(lists("series")).catch(lost("series"));
+            return Promise.all([xApi(src, "get_series_categories"), xBig(src, "get_series", "series")]).then(lists("series")).catch(lost("series"));
         }).then(function (r) {
             if (!r) return out;
             out.series.cats = catList(r[0], src.id, "series");
-            (r[1] || []).forEach(function (s) {
+            return eachSliced(r[1], function (s) {
                 if (!s || S.isSeparator(s.name)) return;
                 var t = S.title(s.name), y = t.year || parseInt(String(s.releaseDate || s.release_date || "").slice(0, 4), 10) || 0;
                 out.series.items.push({
                     id: src.id + "|s" + s.series_id, src: src.id, seriesId: s.series_id, kind: "series", name: s.name, title: t.title !== s.name ? t.title : undefined, year: y,
-                    poster: s.cover || "", cat: src.id + ":" + s.category_id, rating: parseFloat(s.rating) || 0,
+                    poster: s.cover || "", cat: catKey(s.category_id), rating: parseFloat(s.rating) || 0,
                     added: parseInt(s.last_modified, 10) || 0,
-                    backdrop: (s.backdrop_path && s.backdrop_path[0]) || undefined
+                    // the helper sends the first picture alone (2.0.3), the provider a list
+                    backdrop: (Array.isArray(s.backdrop_path) ? s.backdrop_path[0] : s.backdrop_path) || undefined
                 });
-            });
-            return out;
+            }).then(function () { return out; });
         });
     }
 
@@ -393,8 +427,25 @@
         merged = m;
         applyOff();
         groupCache = {}; idxCache = {}; topLists = {}; genreLists = {}; trendLists = {}; oldMovies = null; refIndex = null;
-        verIndex = null; TV.uncalm(verWarm); verWarm = TV.calm(function () { versionIndex("movie"); versionIndex("series"); }, 4000);
+        verIndex = null; TV.uncalm(verWarm); verWarm = TV.calm(function () { warmVersions(m); }, 4000);
         fire("catalog");
+    }
+    /* (2.0.3) Each title's id made the very text byId keeps as its key: the screen kept two copies of every id (300,000
+       titles: about 15 MB). Once the screen is calm, in slices. */
+    function shareIds(m) {
+        var parts = ["movies", "series"].map(function (k) { return m[k].byId; }), p = 0, keys = null, i = 0;
+        (function part() {
+            if (merged !== m) return;
+            var t0 = Date.now();
+            while (p < parts.length) {
+                if (!keys) { keys = Object.keys(parts[p]); i = 0; }
+                for (; i < keys.length; i++) {
+                    if ((i & 1023) === 1023 && Date.now() - t0 > 12) { setTimeout(part, 0); return; }
+                    var x = parts[p][keys[i]]; if (x) x.id = keys[i];
+                }
+                keys = null; p++;
+            }
+        })();
     }
 
     var retryTimers = {};
@@ -506,22 +557,45 @@
         });
         return { packed: 2, cats: part.cats, dirs: dirs, rows: rows };
     }
-    function unpack(p, kind, srcId) {
-        if (!p || !p.packed) return p;
-        var F = FIELDS[kind], cats = p.cats, dirs = p.dirs || [], k = kind === "movies" ? "movie" : kind === "series" ? "series" : null;
-        var list = p.rows.map(function (r) {
+    function unrow(p, kind, srcId) {
+        var F = FIELDS[kind], cats = p.cats, dirs = p.dirs || [], k = kind === "movies" ? "movie" : kind === "series" ? "series" : null, exts = {};
+        return function (r) {
             var o = { src: srcId };
             if (k) o.kind = k;
             for (var i = 0; i < r.length; i++) {
                 var v = r[i];
                 if (v === null || v === undefined) continue;
                 var f = F[i];
-                if (PICS[f] && p.packed === 2) { var bar = v.indexOf("|"); v = dirs[+v.slice(0, bar)] + v.slice(bar + 1); }
-                o[f] = f === "id" ? srcId + "|" + v : f === "cat" ? (cats[v] && cats[v].id) : v;
+                // (2.0.3) joined: one flat address, not the folder, a piece of the saved row and the row's own text
+                if (PICS[f] && p.packed === 2) { var bar = v.indexOf("|"); v = [dirs[+v.slice(0, bar)], v.slice(bar + 1)].join(""); }
+                // (2.0.3) "mkv" once for all the movies, not 130,000 times
+                o[f] = f === "id" ? srcId + "|" + v : f === "cat" ? (cats[v] && cats[v].id) : f === "ext" ? (exts[v] || (exts[v] = v)) : v;
             }
             return o;
+        };
+    }
+    function unpack(p, kind, srcId) {
+        if (!p || !p.packed) return p;
+        var list = p.rows.map(unrow(p, kind, srcId));
+        return kind === "live" ? { cats: p.cats, chans: list } : { cats: p.cats, items: list };
+    }
+    /* (2.0.3) The same in slices of about 15 ms, each saved row let go once read: 300,000 movies and series read back at
+       start held the screen for seconds, with both copies in memory */
+    function unpackLater(p, kind, srcId) {
+        if (!p || !p.packed) return Promise.resolve(p);
+        var rows = p.rows, fn = unrow(p, kind, srcId), list = new Array(rows.length), i = 0;
+        return new Promise(function (done) {
+            (function part() {
+                var t0 = Date.now();
+                for (; i < rows.length; i++) {
+                    if ((i & 511) === 511 && Date.now() - t0 > 15) break;
+                    list[i] = fn(rows[i]); rows[i] = null;
+                }
+                if (i < rows.length) { setTimeout(part, 0); return; }
+                p.rows = null;
+                done(kind === "live" ? { cats: p.cats, chans: list } : { cats: p.cats, items: list });
+            })();
         });
-        return kind === "live" ? { cats: cats, chans: list } : { cats: cats, items: list };
     }
     /* One save at a time per source: an unfinished copy still being written can't land after the finished one */
     var saving = {};
@@ -559,10 +633,13 @@
         return TV.idb.get("cat:" + id).then(function (c) {
             if (!c || !c.live) return null;
             if (!c.parts) return c;
-            return Promise.all([TV.idb.get("catm:" + id), TV.idb.get("cats:" + id)]).then(function (r) {
+            // (2.0.3) the movies, then the series: never both saved copies in memory at once
+            return TV.idb.get("catm:" + id).then(function (m) { return m ? unpackLater(m, "movies", id) : null; }).then(function (movies) {
+                c.movies = movies;
+                return TV.idb.get("cats:" + id);
+            }).then(function (s) { return s ? unpackLater(s, "series", id) : null; }).then(function (series) {
+                c.series = series;
                 c.live = unpack(c.live, "live", id);
-                c.movies = r[0] ? unpack(r[0], "movies", id) : null;
-                c.series = r[1] ? unpack(r[1], "series", id) : null;
                 if (c.parts < 3 && (!c.movies || !c.series)) return null;
                 return c;
             });
@@ -853,7 +930,7 @@
         if (!refIndex) { refIndex = {}; ["movies", "series"].forEach(function (k) { c[k].items.forEach(function (x) { var hk = hideKey(x); if (!refIndex[hk]) refIndex[hk] = x; }); }); }
         return refIndex[p.k] || null;
     }
-    function hideKey(x) { if (!x._hk) x._hk = (x.kind === "series" ? "s:" : "m:") + versionKey(x); return x._hk; }
+    function hideKey(x) { if (!x._hk) x._hk = [x.kind === "series" ? "s" : "m", vkOf(x)].join(":"); return x._hk; }
     function anyTitleHidden() { if (themeCount || themesOn().length) return true; for (var k in hiddenMap()) return true; return false; }
     function anyHidden() { return TV.profiles.isKid() || offCount > 0 || anyTitleHidden() || !!chanHiddenIds(); }
     function isHidden(x) {
@@ -1322,7 +1399,10 @@
 
     /* ---------- movies and series ---------- */
     /* The same title in several categories or qualities: one card, its versions behind it */
-    function versionKey(x) { return S.fold(x.title || x.name) + ":" + (x.year || ""); }
+    // (2.0.3) joined: one flat text kept on each title, not three pieces held together (12 MB for 300,000 titles)
+    function versionKey(x) { return [S.fold(x.title || x.name), x.year || ""].join(":"); }
+    // kept on the title: folding its name again for every list it is in was most of a big account's start (2.0.3)
+    function vkOf(x) { return x._vk || (x._vk = versionKey(x)); }
     /* (2.0) The k newest titles (by when they were added) that pass ok and test, in one pass, with preferMine's rule (the
        screen's language when 40 of them are): only the titles newer than the k-th kept so far are looked at closely.
        Sorting all 161,776 movies of a big playlist and checking each one took 0.3 to 1.7 s on an M8 at each opening. */
@@ -1366,7 +1446,7 @@
     }
     /* The version you chose on a title's page (4K, VOSTFR, another provider…) is the one shown and played next time */
     function versionPrefs() { return TV.load("prefVersion", {}) || {}; }
-    function prefKey(x) { return (x.kind === "series" ? "s:" : "m:") + versionKey(x); }
+    function prefKey(x) { return (x.kind === "series" ? "s:" : "m:") + vkOf(x); }
     function preferVersion(x) {
         var p = versionPrefs(), keys = Object.keys(p);
         if (keys.length > 3000) keys.slice(0, keys.length - 3000).forEach(function (k) { delete p[k]; });
@@ -1438,7 +1518,7 @@
     function groupVersions(list) {
         var seen = {}, out = [], pref = null;
         list.forEach(function (x) {
-            var k = versionKey(x), g = seen[k];
+            var k = vkOf(x), g = seen[k];
             if (g) { g.versions.push(x); return; }
             seen[k] = { item: x, versions: [x] };
             out.push(seen[k]);
@@ -1798,18 +1878,45 @@
        (Because You Watched, Recently Watched, a person's films…) still offers them all. The same name and year, as the
        categories group them; adult and hidden ones left out. The index is made once the screen is calm after a load. */
     var verIndex = null, verWarm = null;
+    /* (2.0.3) a title alone in the index as itself, a list only for two versions or more: a list for each of 300,000
+       titles was 50 MB of a big account's memory */
+    function verAdd(ix, x) {
+        var k = vkOf(x), had = ix.get(k);
+        if (had === undefined) ix.set(k, x); else if (Array.isArray(had)) had.push(x); else ix.set(k, [had, x]);
+    }
     function versionIndex(kind) {
-        if (!merged) return {};
+        if (!merged) return new Map();
         verIndex = verIndex || {};
         if (verIndex[kind]) return verIndex[kind];
-        var ix = {}, list = kind === "series" ? merged.series.items : merged.movies.items;
-        for (var i = 0; i < list.length; i++) { var x = list[i], k = x._vk || (x._vk = versionKey(x)); (ix[k] = ix[k] || []).push(x); }
+        var ix = new Map(), list = kind === "series" ? merged.series.items : merged.movies.items;
+        for (var i = 0; i < list.length; i++) verAdd(ix, list[i]);
         return (verIndex[kind] = ix);
+    }
+    // (2.0.3) made once the screen is calm, in slices of about 12 ms (at once: 200 ms on a PC for 300,000 titles)
+    function warmVersions(m) {
+        var kinds = ["movie", "series"], n = 0, ix = null, i = 0;
+        (function part() {
+            if (merged !== m) return;
+            var t0 = Date.now();
+            while (n < kinds.length) {
+                verIndex = verIndex || {};
+                if (verIndex[kinds[n]]) { n++; ix = null; continue; }
+                var list = kinds[n] === "series" ? m.series.items : m.movies.items;
+                if (!ix) { ix = new Map(); i = 0; }
+                for (; i < list.length; i++) {
+                    if ((i & 511) === 511 && Date.now() - t0 > 12) { setTimeout(part, 0); return; }
+                    verAdd(ix, list[i]);
+                }
+                verIndex[kinds[n]] = ix; ix = null; n++;
+            }
+            shareIds(m);
+        })();
     }
     function versionsOf(it) {
         if (!merged || !it) return [];
         var kind = it.kind === "series" ? "series" : "movie", adult = TV.pref("showAdult"), hid = anyHidden();
-        return (versionIndex(kind)[it._vk || versionKey(it)] || []).filter(function (x) { return (adult || !catOf(x).adult) && (!hid || !isHidden(x)); });
+        var v = versionIndex(kind).get(it._vk || versionKey(it)), all = v === undefined ? [] : Array.isArray(v) ? v : [v];
+        return all.filter(function (x) { return (adult || !catOf(x).adult) && (!hid || !isHidden(x)); });
     }
 
     function search(q, limit) {

@@ -36,8 +36,9 @@
     function readBundle() {
         try { return JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) { return null; }
     }
-    function markBad(b) {
-        try { b.bad = true; global.localStorage.setItem(KEY, JSON.stringify(b)); }
+    // (2.0.3) why it was set aside, kept with it: the app writes it in its log at the next start (updater.js)
+    function markBad(b, why) {
+        try { b.bad = true; b.badWhy = String(why || "").slice(0, 300); b.badAt = Date.now(); global.localStorage.setItem(KEY, JSON.stringify(b)); }
         catch (e) { try { global.localStorage.removeItem(KEY); } catch (x) {} }
     }
 
@@ -59,14 +60,19 @@
     function fallBack(why) {
         if (failed || !useBundle) return;
         failed = true;
-        markBad(bundle);
+        markBad(bundle, why);
         try { console.error("APL TV: version " + bundle.version + " set aside (" + why + "), back to the installed version"); } catch (e) {}
         global.location.reload();
     }
 
     if (useBundle) {
         // An error while the downloaded version starts, or nothing on screen: the installed version
-        global.addEventListener("error", function () { if (!global.TV_BOOT_OK) fallBack("error"); });
+        global.addEventListener("error", function (e) {
+            if (global.TV_BOOT_OK) return;
+            // the error itself and where (a file's name and line, never an address with a login)
+            var f = String(e && e.filename || "").replace(/[?#].*$/, "").split("/").pop() || "";
+            fallBack("error: " + String(e && e.message || "?").replace(/[a-z]+:\/\/\S+/gi, "<address>") + (f ? " (" + f + ":" + (e.lineno || 0) + ")" : ""));
+        });
         setTimeout(function () { if (!global.TV_BOOT_OK) fallBack("nothing displayed"); }, 20000);
         // The new version's page and styles
         if (bundle.body) {

@@ -1,8 +1,8 @@
 {
- "version": "2.0.2",
+ "version": "2.0.3",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Title pages that wait when TMDB asks to slow down (a Samsung with a very big catalog closed at start), and the box model from the phone.",
+ "notes": "Very big playlists and TV guides without closing at start: the app's helper does the heavy work, and Home's rows come ready from APL TV's server.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

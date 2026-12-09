@@ -26,6 +26,14 @@
     if (TV.IOS && global.APLiOS && global.APLiOS.store) return;
 
     var busy = false;
+    // (2.0.3) a downloaded version boot.js set aside: why, once in the log (and so in a crash report)
+    try {
+        var gone = JSON.parse(global.localStorage.getItem(U.KEY) || "null");
+        if (gone && gone.bad && gone.badWhy && !gone.badSaid) {
+            TV.log("downloaded version " + gone.version + " was set aside at start: " + gone.badWhy);
+            gone.badSaid = true; global.localStorage.setItem(U.KEY, JSON.stringify(gone));
+        }
+    } catch (e) {}
     /* (2.0) Settings > Update Channel: "stable" (version.json of the "main" branch) or "beta" (the "beta" branch, the
        new versions a few days early). Back to Stable, a beta running from a download is set aside (leaving). */
     var leaving = false, left = false;

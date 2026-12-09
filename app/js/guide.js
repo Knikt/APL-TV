@@ -157,6 +157,7 @@
         describe(c ? c._p : null, chans[row]);
     }
     function describe(p, ch) {
+        descTok++;
         var cat = catId === "fav" ? { name: T("Favorites") } : catId === "all" ? { name: T("All Channels") } : String(catId).indexOf("grp:") === 0 ? (D.chanGroupOf(catId) || {}) : D.catOf({ cat: catId });
         top.innerHTML = "";
         var cr = el("div", "guide__cat");
@@ -173,7 +174,13 @@
             (real ? "<span class='dot'></span><span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
             (real && p[0] <= Date.now() && p[1] > Date.now() ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "")));
         if (real && p[3]) top.appendChild(el("div", "guide__desc", esc(p[3])));
+        // (2.0.3) a big guide's later programme: its plot asked now, shown if it is still the one chosen
+        else if (real && TV.epg.plotOf) {
+            var tok = descTok;
+            TV.epg.plotOf(ch, p).then(function (d) { if (d && tok === descTok && visible) top.appendChild(el("div", "guide__desc", esc(d))); });
+        }
     }
+    var descTok = 0;
 
     function pipOn() { return !!(TV.osd.pip && TV.osd.pip.on()); }
     function schedulePreview() {

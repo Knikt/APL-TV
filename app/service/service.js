@@ -30,7 +30,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.0.2") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.0.3") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -69,7 +69,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.0.2";
+var PORT = 8765, VERSION = "2.0.3";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -77,7 +77,7 @@ var session = null;           // { token, at }
 var pending = [];             // what the phone sent, waiting for the app
 var logs = [], devLog = false;
 var seenOrigins = {};
-var epgCache = {};            // url -> { at, chans: { id: [[start, stop, title, desc]] }, names: { id: name } , icons }
+var epgCache = {};            // url -> { at, idx: { id: compact programmes (guidePack) }, names: { id: name }, icons, fd: the plots' file }
 var server = null, idle = null;
 var shelf = null;             // what APL Launcher shows from APL TV (Continue Watching, channels), sent by the app
 
@@ -827,12 +827,14 @@ function xmltvTime(s) {
     if (m[7]) { var sign = m[7][0] === "-" ? -1 : 1; t -= sign * ((+m[7].slice(1, 3)) * 60 + (+m[7].slice(3, 5))) * 60000; }
     return t;
 }
-/* Memory: a provider's guide is a few hundred MB once read; the app takes what it needs at once and keeps
-   it itself. So a guide is only kept here 10 minutes after its last use (it was 3 h: the service held
-   ~200 MB on the M8, and the screen then had to swap). */
-var EPG_KEEP_MS = 10 * 60 * 1000;
+/* Memory: a provider's guide is a few hundred MB as text. It was kept here whole 10 minutes after its last use (it was
+   3 h: the service held ~200 MB on the M8, and the screen then had to swap), and the app took all of it at once.
+   (2.0.3) Kept compact now (guideStore below): times and titles here, plots and pictures in a file on the screen's own
+   storage. The compact copy leaves memory 30 minutes after its last use; its files stay 3 hours, read back by a
+   helper started again instead of downloading the whole guide again. */
+var EPG_KEEP_MS = 30 * 60 * 1000;
 setInterval(function () {
-    Object.keys(epgCache).forEach(function (k) { var c = epgCache[k]; if (c && !c.waiting && Date.now() - (c.used || c.at) > EPG_KEEP_MS) delete epgCache[k]; });
+    Object.keys(epgCache).forEach(function (k) { var c = epgCache[k]; if (c && !c.waiting && Date.now() - (c.used || c.at) > EPG_KEEP_MS) { guideClose(c); delete epgCache[k]; } });
 }, 60 * 1000);
 /* A guide whose server only lets some players in: the name the app learned for it (core.js), or VLC after a
    refusal (403) under APL TV's own name */
@@ -848,20 +850,258 @@ function getGuide(target, ms, cb) {
         cb(err, res);
     }, 0, false, epgUa[target] ? { "User-Agent": epgUa[target] } : undefined);
 }
+/* ---------- (2.0.3) a provider's lists (Xtream) read here, the app gets only what it keeps ----------
+   get_vod_streams of a big account is 50 to 150 MB of JSON with twenty fields per movie: the page held that text, then
+   all its objects, at once (the Samsung crash reports of 09/12 with 100,000 movies and more closed right then). Here it
+   is read one movie at a time as it arrives, and the app gets a list of rows with the few fields it uses: about a fifth.
+   The rows' order is XFIELDS[kind], sent with them; "a|b": the first of those fields that has a value, sent as a (js/data.js
+   reads a || b the same way). */
+var XFIELDS = {
+    live: ["stream_id", "name", "stream_icon", "category_id", "epg_channel_id", "tv_archive", "tv_archive_duration"],
+    movies: ["stream_id", "name", "year|releaseDate|release_date", "tmdb|tmdb_id", "stream_icon", "category_id", "rating", "added", "container_extension"],
+    series: ["series_id", "name", "releaseDate|release_date", "cover", "category_id", "rating", "last_modified", "backdrop_path"]
+};
+// only these: a name ("1917") or a guide id stays text
+var NUMERIC = { stream_id: 1, series_id: 1, category_id: 1, rating: 1, added: 1, last_modified: 1, tmdb: 1, year: 1, tv_archive: 1, tv_archive_duration: 1 };
+function xList(target, kind, ua, res) {
+    var alts = XFIELDS[kind].map(function (k) { return k.split("|"); }), keys = alts.map(function (a) { return a[0]; }), t0 = Date.now();
+    get(target, 240000, function (err, r) {
+        if (err) { send(res, 502, { error: err.message }); return; }
+        if (r.status !== 200) { r.body.resume(); send(res, r.status >= 400 ? r.status : 502, { error: "HTTP " + r.status }); return; }
+        var buf = "", pos = 0, depth = 0, objAt = -1, started = false, failed = false, n = 0, out = [], outLen = 0;
+        function fail(why) {
+            if (failed) return; failed = true;
+            try { r.body.destroy(); } catch (e) {}
+            if (!started) send(res, 422, { error: why }); else { try { res.destroy(); } catch (e) {} }
+            log("list " + kind + ": " + why);
+        }
+        function flush(end) {
+            if (!out.length && !end) return;
+            var part = out.join(","); out = []; outLen = 0;
+            if (!started) {
+                started = true; cors(res);
+                res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+                res.write('{"v":1,"kind":' + JSON.stringify(kind) + ',"fields":' + JSON.stringify(keys) + ',"rows":[' + part);
+            } else if (part) res.write("," + part);
+        }
+        r.body.setEncoding("utf8");
+        r.body.on("data", function (chunk) {
+            if (failed) return;
+            buf += chunk;
+            var L = buf.length, i = pos, c;
+            if (!depth && objAt < 0 && n === 0 && !started) {
+                var first = buf.replace(/^[\s\ufeff]+/, "").charAt(0);
+                if (!first) return;
+                if (first !== "[") { fail("not a list"); return; }
+            }
+            while (i < L) {
+                c = buf.charCodeAt(i);
+                if (c === 34) {                                   // a string: to its closing quote
+                    var j = i + 1, k;
+                    for (;;) {
+                        k = buf.indexOf('"', j);
+                        if (k < 0) break;
+                        var b = k - 1, bs = 0;
+                        while (b > i && buf.charCodeAt(b) === 92) { bs++; b--; }
+                        if (bs % 2 === 0) break;
+                        j = k + 1;
+                    }
+                    if (k < 0) break;                             // the rest comes with the next piece
+                    i = k + 1; continue;
+                }
+                if (c === 123 || c === 91) { if (depth === 1 && c === 123) objAt = i; depth++; }
+                else if (c === 125 || c === 93) {
+                    depth--;
+                    if (depth === 1 && c === 125 && objAt >= 0) {
+                        var o = null;
+                        try { o = JSON.parse(buf.slice(objAt, i + 1)); } catch (e) {}
+                        objAt = -1;
+                        if (o && typeof o === "object") {
+                            var row = new Array(keys.length), last = -1;
+                            for (var f = 0; f < keys.length; f++) {
+                                var al = alts[f], v = o[al[0]];
+                                for (var x = 1; x < al.length && (v === undefined || v === null || v === ""); x++) v = o[al[x]];
+                                if (keys[f] === "backdrop_path") v = Array.isArray(v) ? v[0] : v;
+                                // "1950", "100", "7.5" sent as numbers when they read back the same (a number costs the page no string)
+                                else if (NUMERIC[keys[f]] && typeof v === "string" && v.length < 16 && /^(0|[1-9]\d*)(\.\d*[1-9])?$/.test(v) && String(+v) === v) v = +v;
+                                if (v !== undefined && v !== null && v !== "") { row[f] = v; last = f; } else row[f] = null;
+                            }
+                            row.length = last + 1;
+                            var js = JSON.stringify(row);
+                            out.push(js); outLen += js.length; n++;
+                            if (outLen > 256000) flush(false);
+                        }
+                    }
+                    if (depth === 0) { i++; break; }
+                }
+                i++;
+            }
+            // what is read goes; an object begun stays whole for the next piece
+            if (objAt >= 0) { buf = buf.slice(objAt); pos = i - objAt; objAt = 0; }
+            else { buf = buf.slice(i); pos = 0; }
+            if (buf.length > 8000000) fail("an item too big");
+        });
+        r.body.on("end", function () {
+            if (failed) return;
+            if (!started && n === 0 && !/^\s*\[\s*\]?\s*$/.test(buf) && buf.replace(/\s+/g, "")) { fail("not a list"); return; }
+            flush(true);
+            res.end("]}");
+            log("list " + kind + ": " + n + " in " + (Date.now() - t0) + " ms");
+        });
+        r.body.on("error", function (e) { fail(e.message); });
+    }, 0, false, ua ? { "User-Agent": ua } : undefined);
+}
 function learnUa(b) { if (b && typeof b.ua === "string" && b.ua && b.ua.length < 200) epgUa[b.url] = b.ua; }
-function loadXmltv(target, cb) {
+/* ---------- (2.0.3) the provider's guide kept compact ----------
+   For each channel: start and end times (seconds after GUIDE_BASE, two Int32Arrays), the titles, and where its plot
+   and picture are in the guide's file ([plot, picture] as one JSON line). 150,000 programmes: a few MB here instead of
+   ~200. No folder to write in: the plots stay here, as before. */
+var GUIDE_BASE = 1700000000, GUIDE_FRESH_MS = 3 * 3600 * 1000, guideDirSeen;
+function guideDir() {
+    if (guideDirSeen !== undefined) return guideDirSeen;
+    var fs = require("fs"), c = [], plat = String(global.APLTV_PLATFORM || "");
+    if (process.env.APLTV_GUIDE_DIR) c.push(process.env.APLTV_GUIDE_DIR);
+    if (/^Desktop/.test(plat)) c.push(process.platform === "win32" ? (process.env.LOCALAPPDATA || os.tmpdir()) + "/APL TV/guides"
+        : (process.env.XDG_CACHE_HOME || ((process.env.HOME || os.tmpdir()) + (process.platform === "darwin" ? "/Library/Caches" : "/.cache"))) + "/apl-tv/guides");
+    if (plat === "iOS" && global.APLTV_TMP) c.push(global.APLTV_TMP + "/guides");
+    // Samsung: the app's own storage (never /tmp: it is the TV's memory); LG: its internal storage
+    c.push("/opt/usr/home/owner/apps_rw/APLTVMedia/data/guides");
+    if (process.env.HOME) c.push(process.env.HOME + "/apps_rw/APLTVMedia/data/guides");
+    c.push("/media/internal/.apltv-guides", "/media/developer/temp/apltv-guides");
+    guideDirSeen = null;
+    for (var i = 0; i < c.length && !guideDirSeen; i++) {
+        try {
+            try { fs.mkdirSync(c[i], { recursive: true }); } catch (e) { try { fs.mkdirSync(c[i]); } catch (x) {} }   // Node 8: no recursive
+            var t = c[i] + "/.write-test";
+            fs.writeFileSync(t, "1"); fs.unlinkSync(t);
+            guideDirSeen = c[i];
+        } catch (e) {}
+    }
+    log("guides kept in " + (guideDirSeen ? guideDirSeen : "memory (no folder to write in)"));
+    if (guideDirSeen) guideSweep(guideDirSeen);
+    return guideDirSeen;
+}
+// the files of guides older than 6 hours (another provider, a guide no longer used) go
+function guideSweep(dir) {
+    var fs = require("fs");
+    try {
+        fs.readdirSync(dir).forEach(function (f) {
+            if (!/^g-[0-9a-f]+\.(dat|idx)$/.test(f)) return;
+            try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 6 * 3600 * 1000) fs.unlinkSync(dir + "/" + f); } catch (e) {}
+        });
+    } catch (e) {}
+}
+/* A string cut from the text being read keeps that whole piece of text alive in V8 (a "sliced" string): 468,000 titles
+   held 260 MB of the guide's text. A copy of its own is kept instead. */
+function ownStr(x) { return x ? Buffer.from(String(x), "utf8").toString("utf8") : ""; }
+function guideFile(target) { return "g-" + crypto.createHash("sha1").update(String(target)).digest("hex").slice(0, 16); }
+function guideClose(entry) { if (entry && entry.fd !== null && entry.fd !== undefined) { try { require("fs").closeSync(entry.fd); } catch (e) {} entry.fd = null; } }
+// a programme's plot and picture: from the file, or from memory without a folder
+function guideDesc(entry, c, i) {
+    if (c.d) return c.d[i] || null;
+    if (c.o[i] < 0 || entry.fd === null || entry.fd === undefined) return null;
+    try {
+        var buf = Buffer.alloc ? Buffer.alloc(c.l[i]) : new Buffer(c.l[i]);
+        require("fs").readSync(entry.fd, buf, 0, c.l[i], c.o[i]);
+        return JSON.parse(buf.toString("utf8"));
+    } catch (e) { return null; }
+}
+/* A channel's programmes between from and to, as the app knows them: [start, end, title, plot(, picture)]. The plots
+   only for the programmes starting before descUntil (2.0.3: a big guide's plots for 30 hours of 5,000 channels were
+   most of the answer the page had to read at once). */
+function guideProgs(entry, id, from, to, descUntil) {
+    var c = entry.idx[id];
+    if (!c) return null;
+    var out = [];
+    for (var i = 0; i < c.n; i++) {
+        var st = (c.s[i] + GUIDE_BASE) * 1000, sp = (c.e[i] + GUIDE_BASE) * 1000;
+        if (sp <= from || st >= to) continue;
+        var dp = st < descUntil ? guideDesc(entry, c, i) : null, p = [st, sp, c.t[i], dp && dp[0] || ""];
+        if (dp && dp[1]) p.push(dp[1]);
+        out.push(p);
+    }
+    return out;
+}
+// the parsed lists turned compact (sorted by start)
+function guidePack(tmp, ram) {
+    var idx = {};
+    Object.keys(tmp).forEach(function (id) {
+        var a = tmp[id], n = a.s.length, order = new Array(n), i;
+        for (i = 0; i < n; i++) order[i] = i;
+        order.sort(function (x, y) { return a.s[x] - a.s[y]; });
+        var c = { n: n, s: new Int32Array(n), e: new Int32Array(n), t: new Array(n), o: new Int32Array(n), l: new Int32Array(n), d: ram ? new Array(n) : null };
+        for (i = 0; i < n; i++) {
+            var k = order[i];
+            c.s[i] = a.s[k]; c.e[i] = a.e[k]; c.t[i] = a.t[k]; c.o[i] = a.o[k]; c.l[i] = a.l[k];
+            if (ram) c.d[i] = a.d[k];
+        }
+        idx[id] = c;
+    });
+    return idx;
+}
+// the compact copy written next to its file, so that a helper started again reads it back (3 hours)
+function guideSave(entry, name) {
+    var dir = guideDir();
+    if (!dir || entry.ram) return;
+    setTimeout(function () {
+        try {
+            var chans = {};
+            Object.keys(entry.idx).forEach(function (id) {
+                var c = entry.idx[id];
+                chans[id] = [Array.prototype.slice.call(c.s), Array.prototype.slice.call(c.e), c.t, Array.prototype.slice.call(c.o), Array.prototype.slice.call(c.l)];
+            });
+            require("fs").writeFileSync(dir + "/" + name + ".idx", JSON.stringify({ v: 1, at: entry.at, count: entry.count, names: entry.names, icons: entry.icons, chans: chans }));
+        } catch (e) { log("epg: index not saved: " + e.message); }
+    }, 2000);
+}
+function guideRead(name) {
+    var dir = guideDir(), fs = require("fs");
+    if (!dir) return null;
+    try {
+        var st = fs.statSync(dir + "/" + name + ".idx");
+        if (Date.now() - st.mtime.getTime() > GUIDE_FRESH_MS) return null;
+        var j = JSON.parse(fs.readFileSync(dir + "/" + name + ".idx", "utf8"));
+        if (!j || j.v !== 1 || !j.chans || Date.now() - j.at > GUIDE_FRESH_MS) return null;
+        var entry = { at: j.at, count: j.count || 0, names: j.names || {}, icons: j.icons || {}, idx: {}, fd: fs.openSync(dir + "/" + name + ".dat", "r"), waiting: null };
+        Object.keys(j.chans).forEach(function (id) {
+            var a = j.chans[id];
+            entry.idx[id] = { n: a[0].length, s: Int32Array.from ? Int32Array.from(a[0]) : new Int32Array(a[0]), e: Int32Array.from ? Int32Array.from(a[1]) : new Int32Array(a[1]),
+                              t: a[2], o: Int32Array.from ? Int32Array.from(a[3]) : new Int32Array(a[3]), l: Int32Array.from ? Int32Array.from(a[4]) : new Int32Array(a[4]), d: null };
+        });
+        return entry;
+    } catch (e) { return null; }
+}
+function loadXmltv(target, cb, fresh) {
     var c = epgCache[target];
-    if (c && !c.waiting && Date.now() - c.at < 3 * 3600 * 1000) { c.used = Date.now(); cb(null, c); return; }
+    // fresh: the app asked for the provider's guide again (its Refresh); a copy of the last minute is that one already
+    if (c && !c.waiting && Date.now() - c.at < (fresh ? 60000 : GUIDE_FRESH_MS)) { c.used = Date.now(); cb(null, c); return; }
     if (c && c.waiting) { c.waiting.push(cb); return; }
-    var entry = { at: 0, chans: {}, names: {}, icons: {}, waiting: [cb], count: 0 };
+    if (c) { guideClose(c); delete epgCache[target]; }
+    var name = guideFile(target), back = fresh ? null : guideRead(name);
+    if (back) {
+        back.used = Date.now();
+        epgCache[target] = back;
+        log("epg: " + back.count + " programmes, " + Object.keys(back.idx).length + " channels, read back from the screen's storage");
+        cb(null, back);
+        return;
+    }
+    var fs = require("fs"), dir = guideDir(), fd = null, pos = 0;
+    if (dir) { try { fd = fs.openSync(dir + "/" + name + ".dat", "w"); } catch (e) { fd = null; } }
+    var entry = { at: 0, idx: {}, names: {}, icons: {}, waiting: [cb], count: 0, fd: null, ram: fd === null };
+    var tmp = {};
     epgCache[target] = entry;
     var from = Date.now() - 6 * 3600 * 1000, to = Date.now() + 3 * 86400 * 1000;
     log("epg: loading " + redact(target));
     getGuide(target, 240000, function (err, res) {
         function done(e) {
             var w = entry.waiting; entry.waiting = null;
+            if (fd !== null) { try { fs.closeSync(fd); } catch (x) {} fd = null; }
+            if (!e) {
+                entry.idx = guidePack(tmp, entry.ram); tmp = null;
+                if (!entry.ram) { try { entry.fd = fs.openSync(dir + "/" + name + ".dat", "r"); } catch (x) { e = x; } }
+            }
             if (e) { delete epgCache[target]; log("epg failed: " + e.message); }
-            else { entry.at = Date.now(); log("epg: " + entry.count + " programmes, " + Object.keys(entry.chans).length + " channels"); }
+            else { entry.at = Date.now(); log("epg: " + entry.count + " programmes, " + Object.keys(entry.idx).length + " channels" + (entry.ram ? "" : ", plots on the screen's storage")); guideSave(entry, name); }
             w.forEach(function (fn) { fn(e, entry); });
         }
         if (err) { done(err); return; }
@@ -879,26 +1119,32 @@ function loadXmltv(target, cb) {
                     if (!id) continue;
                     var dn = (inner.match(/<display-name[^>]*>([\s\S]*?)<\/display-name>/) || [])[1];
                     var ic = (inner.match(/<icon[^>]*src="([^"]*)"/) || [])[1];
-                    entry.names[decodeXml(id)] = decodeXml(dn);
-                    if (ic) entry.icons[decodeXml(id)] = decodeXml(ic);
+                    entry.names[ownStr(decodeXml(id))] = ownStr(decodeXml(dn));
+                    if (ic) entry.icons[ownStr(decodeXml(id))] = ownStr(decodeXml(ic));
                     continue;
                 }
                 var ch = decodeXml((attrs.match(/channel="([^"]*)"/) || [])[1]);
                 var st = xmltvTime((attrs.match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((attrs.match(/stop="([^"]*)"/) || [])[1]);
                 if (!ch || !st || sp < from || st > to) continue;
-                var title = (inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1];
-                var desc = (inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1];
+                var title = ownStr(decodeXml((inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]));
+                var desc = withEp(inner, title, decodeXml((inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]));
                 var pic = (inner.match(/<icon[^>]*src="([^"]*)"/) || [])[1];                // (2.0) the programme's picture, for the channel cards
-                (entry.chans[ch] = entry.chans[ch] || []).push([st, sp, decodeXml(title), withEp(inner, decodeXml(title), decodeXml(desc))].concat(pic ? [decodeXml(pic)] : []));
+                pic = pic ? decodeXml(pic) : "";
+                var a = tmp[ch] || (tmp[ch = ownStr(ch)] = { s: [], e: [], t: [], o: [], l: [], d: entry.ram ? [] : null });
+                a.s.push(Math.round(st / 1000) - GUIDE_BASE); a.e.push(Math.round(sp / 1000) - GUIDE_BASE); a.t.push(title);
+                if (!desc && !pic) { a.o.push(-1); a.l.push(0); if (a.d) a.d.push(null); }
+                else if (a.d) { a.o.push(-1); a.l.push(0); a.d.push([ownStr(desc), ownStr(pic)]); }
+                else {
+                    var line = Buffer.from(JSON.stringify([desc, pic]) + "\n", "utf8");
+                    try { fs.writeSync(fd, line, 0, line.length, pos); a.o.push(pos); a.l.push(line.length); pos += line.length; }
+                    catch (x) { a.o.push(-1); a.l.push(0); }
+                }
                 entry.count++;
             }
             buf = buf.slice(last);
             if (buf.length > 4000000) buf = buf.slice(-200000);   // a broken file: never grow without end
         });
-        res.body.on("end", function () {
-            Object.keys(entry.chans).forEach(function (k) { entry.chans[k].sort(function (a, b) { return a[0] - b[0]; }); });
-            done(null);
-        });
+        res.body.on("end", function () { done(null); });
         res.body.on("error", function (e) { done(e); });
     });
 }
@@ -2182,14 +2428,28 @@ function handler(req, res) {
             loadXmltv(b.url, function (err, e) {
                 if (err) { send(res, 502, { error: err.message }); return; }
                 var from = b.from || Date.now() - 3 * 3600 * 1000, to = b.to || Date.now() + 24 * 3600 * 1000;
-                var want = b.ids || Object.keys(e.chans), out = {}, names = {};
+                // (2.0.3) plots only before descUntil (an app from before asks none: all of them, as it expects)
+                var descUntil = typeof b.descUntil === "number" ? b.descUntil : Infinity;
+                var want = b.ids || Object.keys(e.idx), out = {}, names = {};
                 want.forEach(function (id) {
-                    var list = e.chans[id];
-                    if (list) out[id] = list.filter(function (p) { return p[1] > from && p[0] < to; });
+                    var list = guideProgs(e, id, from, to, descUntil);
+                    if (list) out[id] = list;
                 });
                 if (b.names) names = e.names;
-                send(res, 200, { chans: out, names: names, total: e.count });
-            });
+                e.used = Date.now();
+                send(res, 200, { v: 2, chans: out, names: names, total: e.count });
+            }, !!b.fresh);
+        });
+        return;
+    }
+    /* (2.0.3) a provider's list, read here (xList above); the app's own address with its login: from the screen only */
+    if (path === "/xlist" && req.method === "POST") {
+        if (!local) { send(res, 403, { error: "local only" }); return; }
+        readBody(req, 20000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || !/^https?:\/\//i.test(b.url || "") || !XFIELDS[b.kind]) { send(res, 400, { error: "bad request" }); return; }
+            xList(b.url, b.kind, typeof b.ua === "string" && b.ua.length < 200 ? b.ua : "", res);
         });
         return;
     }
