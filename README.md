@@ -239,9 +239,11 @@ LG's Developer Mode lasts a set number of hours: press **Extend Session Time** i
 
 A newer `.apk` installs over the old one and keeps your playlists. Every `.apk` of APL TV is signed with the same key.
 
+**Google Play Protect says "Harmful app blocked"?** On Google TV, Android TV with Google and Android phones, Play Protect can block the `.apk` downloaded from GitHub. It is a false positive: none of the 65 antivirus engines on VirusTotal flags it. To install it, choose **More details**, then **Install anyway**. Fire TV has no Play Protect and is not affected.
+
 ### Android phone and tablet
 
-Open [apl-tv-android.apk](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk) on the phone and install it (Android asks once to allow apps from your browser). It is the same `.apk` as on Android TV: on a phone or a tablet it takes the touch layout by itself. Google Play comes soon.
+Open [apl-tv-android.apk](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk) on the phone and install it (Android asks once to allow apps from your browser). It is the same `.apk` as on Android TV: on a phone or a tablet it takes the touch layout by itself. If Play Protect blocks it, see just above. Google Play comes soon.
 
 ### iPhone and iPad
 

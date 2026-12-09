@@ -239,9 +239,11 @@ Le mode développeur de LG dure un nombre d'heures limité : appuie de temps en 
 
 Un `.apk` plus récent s'installe par-dessus l'ancien et garde tes playlists. Chaque `.apk` d'APL TV est signé avec la même clé.
 
+**Google Play Protect affiche « Application dangereuse bloquée » ?** Sur Google TV, les Android TV avec Google et les téléphones Android, Play Protect peut bloquer le `.apk` téléchargé depuis GitHub. C'est une fausse alerte : aucun des 65 antivirus de VirusTotal ne le signale. Pour l'installer, choisis **Plus d'informations**, puis **Installer quand même**. Fire TV n'a pas Play Protect et n'est pas concerné.
+
 ### Téléphone et tablette Android
 
-Ouvre [apl-tv-android.apk](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk) sur le téléphone et installe-le (Android demande une fois d'autoriser les apps venant de ton navigateur). C'est le même `.apk` que sur Android TV : sur un téléphone ou une tablette, il prend tout seul l'affichage tactile. Google Play arrive bientôt.
+Ouvre [apl-tv-android.apk](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk) sur le téléphone et installe-le (Android demande une fois d'autoriser les apps venant de ton navigateur). C'est le même `.apk` que sur Android TV : sur un téléphone ou une tablette, il prend tout seul l'affichage tactile. Si Play Protect le bloque, voir juste au-dessus. Google Play arrive bientôt.
 
 ### iPhone et iPad
 
