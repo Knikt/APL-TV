@@ -1,23 +1,23 @@
 {
- "version": "2.0.2",
- "made": "2026-12-09T15:50:03.726Z",
+ "version": "2.0.3",
+ "made": "2026-12-09T19:41:45.572Z",
  "service": {
-  "version": "2.0.2",
+  "version": "2.0.3",
   "file": "service/service.js",
-  "size": 238900,
-  "sha256": "3e45476f237fdaaa5d63eabbb3d11d57da776365e3828a44adf07a7db947a122"
+  "size": 254915,
+  "sha256": "71ad0240609eec16971e4c96aed27db74e5f2b7ea66c7af79880b3565ae855b7"
  },
  "android": {
-  "version": "2.0.2",
-  "code": 20002,
-  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.0.2/apl-tv-android.apk",
-  "size": 5805989,
-  "sha256": "4bfbee97c0433759a484a07d24316e0dc0f51ab756b08025a19ed1717701f5e1"
+  "version": "2.0.3",
+  "code": 20003,
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.0.3/apl-tv-android.apk",
+  "size": 5812201,
+  "sha256": "1237bf27e0d5df3235884ff2ebc2ea0f635336d06cf7b4b7d75b265d5e504d04"
  },
  "webos": {
-  "version": "2.0.2",
-  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.0.2/apl-tv-v2.0.2-lg-webos.ipk",
-  "size": 1586612,
-  "sha256": "1fc26c3e747777bf0ded6bf356b944595534bc9838f7f808e5d8cbd97750e229"
+  "version": "2.0.3",
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.0.3/apl-tv-v2.0.3-lg-webos.ipk",
+  "size": 1596454,
+  "sha256": "45aa129064e341118fba349be842625c4d948674e0a8dd326786a19a33e4dfb8"
  }
 }
