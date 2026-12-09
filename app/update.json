@@ -1,0 +1,23 @@
+{
+ "version": "2.0.2",
+ "made": "2026-12-09T15:50:03.726Z",
+ "service": {
+  "version": "2.0.2",
+  "file": "service/service.js",
+  "size": 238900,
+  "sha256": "3e45476f237fdaaa5d63eabbb3d11d57da776365e3828a44adf07a7db947a122"
+ },
+ "android": {
+  "version": "2.0.2",
+  "code": 20002,
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.0.2/apl-tv-android.apk",
+  "size": 5805989,
+  "sha256": "4bfbee97c0433759a484a07d24316e0dc0f51ab756b08025a19ed1717701f5e1"
+ },
+ "webos": {
+  "version": "2.0.2",
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.0.2/apl-tv-v2.0.2-lg-webos.ipk",
+  "size": 1586612,
+  "sha256": "1fc26c3e747777bf0ded6bf356b944595534bc9838f7f808e5d8cbd97750e229"
+ }
+}
