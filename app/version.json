@@ -1,8 +1,8 @@
 {
- "version": "2.1.1",
+ "version": "2.1.2",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Plex and Stremio library in step with APL TV, optional sync of playlists and accounts, Stalker refresh of new titles only, versions in the player, computer fixes",
+ "notes": "Phones gone over again: real text fields, one tap, Zoom to Fill; Top 100 and genres find your series again; Stalker logos page by page",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

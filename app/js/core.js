@@ -130,7 +130,12 @@
             TV.PORTRAIT = compact; TV.WIDE = compact && w > h;
             if (compact) TV.PW = w;
             rs.setProperty("--pw", w + "px");
-            if (vpTag) vpTag.setAttribute("content", compact ? "width=" + w + ", user-scalable=no" : TV.IOS ? "width=1920, user-scalable=no" : "width=1920, height=1080, user-scalable=no");
+            /* (2.1.2) iOS: the page's scale held where it is (what the screen's width makes it). iOS zooms in on a field
+               whose letters are small on screen, and the page's real fields (js/ui.js TV.REAL_TYPE) would have pulled
+               the whole page bigger and sideways under the finger */
+            var lock = "";
+            if (TV.IOS && sz[0] > 0) { var sc = (sz[0] / (compact ? w : 1920)).toFixed(6); lock = ", initial-scale=" + sc + ", minimum-scale=" + sc + ", maximum-scale=" + sc; }
+            if (vpTag) vpTag.setAttribute("content", compact ? "width=" + w + lock + ", user-scalable=no" : TV.IOS ? "width=1920" + lock + ", user-scalable=no" : "width=1920, height=1080, user-scalable=no");
             document.documentElement.classList.toggle("is-portrait", compact);
             document.documentElement.classList.toggle("is-wide", TV.WIDE);
             try { A.pageWidth(w); } catch (e) {}
@@ -499,6 +504,14 @@
         function playing() {
             try { var c = TV.player && TV.player.current && TV.player.current(); return c ? (c.opts && c.opts.live ? "live" : "video") : ""; } catch (e) { return ""; }
         }
+        /* (2.1.2) the memory left, for a report from a Samsung or an LG (they said "Memory ?": a TV that closed after hours
+           of channels could not be told from one out of memory): the TV's free memory, and the page's own */
+        function memNow() {
+            var out = [];
+            try { if (global.tizen && tizen.systeminfo && tizen.systeminfo.getAvailableMemory) out.push("free " + Math.round(tizen.systeminfo.getAvailableMemory() / 1048576) + " MB"); } catch (e) {}
+            try { var pm = global.performance && performance.memory; if (pm && pm.usedJSHeapSize) out.push("page " + Math.round(pm.usedJSHeapSize / 1048576) + " of " + Math.round(pm.jsHeapSizeLimit / 1048576) + " MB"); } catch (e) {}
+            return out.join(", ");
+        }
         function save() {
             changed = false;
             try {
@@ -506,7 +519,7 @@
                    app: its page may not hear it leave). A stop then is the TV's standby or Android's own, not a crash. */
                 var idle = Date.now() - Math.max(TV.keyAt || 0, started), saver = !!(TV.saver && TV.saver.isShown && TV.saver.isShown());
                 global.localStorage.setItem(KEY, JSON.stringify({ v: 1, started: started, at: Date.now(), shown: !TV.pageHidden() && !away, end: end, version: TV.VERSION || "",
-                    idle: idle, saver: saver, away: away,
+                    idle: idle, saver: saver, away: away, mem: TV.ANDROID ? "" : memNow(),
                     screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) }));
             } catch (e) {}
         }
@@ -726,6 +739,8 @@
         var n = 0;
         TV.formatsOf(text).forEach(function (f) {
             if (f === "Dolby Vision" && TV.TIZEN) return;                // not shown by Samsung's screens
+            // (2.1.2, #113) a computer (Windows, macOS, Linux) shows neither Dolby Vision nor the cinema sound formats
+            if (TV.DESKTOP && /Dolby|DTS|TrueHD/.test(f)) return;
             for (var i = 0; i < FORMATS.length; i++) if (FORMATS[i][0] === f) n += FORMATS[i][2];
         });
         return n;

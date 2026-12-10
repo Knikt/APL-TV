@@ -901,6 +901,8 @@ window.TV_LANG_DE = {
     "The whole picture, with black bars if it is not 16:9": "Das ganze Bild, mit schwarzen Balken, wenn es nicht 16:9 ist",
     "Fill the Screen": "Bildschirm füllen",
     "Stretched to the whole screen, no black bars": "Auf den ganzen Bildschirm gestreckt, ohne schwarze Balken",
+    "Zoom to Fill": "Zoomen und füllen",
+    "The whole screen filled, the edges of the picture cut off": "Der ganze Bildschirm gefüllt, die Ränder des Bildes abgeschnitten",
     "Original Shape": "Originalformat",
     "The shape the video asks for: for old 4:3 channels that look squeezed": "Das vom Video vorgegebene Format: für alte 4:3-Sender, die gestaucht wirken",
     "Picture Size": "Bildgröße",

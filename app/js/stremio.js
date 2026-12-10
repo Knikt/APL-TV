@@ -786,6 +786,12 @@
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
         var g = gigs(t); if (g > 25) n -= 6; else if (g > 15) n -= 2;
         n += TV.formatBonus(t);                                                            // (2.0) Premium Formats First
+        /* (2.1.2, #113, #96) a computer: its player has no Dolby sound (AC3, E-AC3/DDP, TrueHD, Atmos) nor DTS, a picture
+           without sound, and no Dolby Vision (a "4K DV" release never started): another version first */
+        if (TV.DESKTOP) {
+            if (/\b(e-?ac-?3|ac-?3|ddp?\+?(\d[ ._]\d)?|dd\+|true ?hd|dts(-?hd)?|atmos)\b/i.test(t)) n -= 14;
+            if (/\b(dolby[ ._-]?vision|dovi)\b|(^|[ ._\-\[(])dv([ ._\-\])]|$)/i.test(t)) n -= 12;
+        }
         // a torrent: more seeders, a faster start (Torrentio's 👤 count)
         if (x.s.infoHash && !x.s.url) { var sd = t.match(/👤\s*(\d+)/); n += sd ? Math.min(10, Math.round(Math.log(+sd[1] + 1) / Math.LN2)) : 0; if (sd && +sd[1] < 3) n -= 8; }
         return n;

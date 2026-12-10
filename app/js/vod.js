@@ -154,6 +154,9 @@
         function exists(id) { var c; return !inList(id) || String(id).indexOf("g:") === 0 || id === "all" || !!((c = catIn(id)) && c.name && !c.off); }
         function buildChips() {
             var sort = sortNow(), sortName = sort === "default" ? T("Sort") : SORTS.filter(function (s) { return s[0] === sort; })[0][1];
+            // (2.1.2) a phone: the sort's first words only ("Rating", not "Rating, Best First"): the whole name made the
+            // chip as wide as half the screen (an iPhone); the menu says the rest
+            if (TV.PORTRAIT && sort !== "default") sortName = sortName.split(/[,，،]/)[0];
             // (2.0) the genre or category right after Sort; Top 100: TMDB's best rated with many votes, in their rank
             var cur = TV.pref(key + "Cat"), here = inList(cur) ? nameOf(cur) : "";
             /* (2.1, #95) All right after the list's chip: one press back to every title after a genre, New, Top 100 or My
@@ -435,6 +438,23 @@
                 zone = "chips"; TV.sound.tick(); grid.setActive(false); paintChips(); return true;
             },
             blur: function () { grid.setActive(false); paintChips(); },
+            /* (2.1.2) a tap (js/touch.js byTile): the focus straight to the category or the title it touches. It walked
+               there with the arrows, a row at a time up the grid, at most 60: from far down, a tap on Top 100 or Sort did
+               nothing until it was tapped again (an iPhone) */
+            pointAt: function (el) {
+                if (!grid) return false;
+                for (var i = 0; i < chipEls.length; i++) if (chipEls[i] && chipEls[i].contains(el)) {
+                    if (zone !== "chips" || chipIndex !== i) { zone = "chips"; chipIndex = i; grid.setActive(false); paintChips(); }
+                    return true;
+                }
+                if (!gridClip.contains(el)) return false;
+                var at = -1;
+                for (var k in grid.cards) if (grid.cards[k] && grid.cards[k].contains(el)) { at = +k; break; }
+                if (at < 0) return false;
+                if (zone !== "grid") { zone = "grid"; grid.setActive(true); paintChips(); }
+                if (at !== grid.index) grid.focus(at);
+                return true;
+            },
             key: function (code) {
                 var K = TV.KEY;
                 if (zone === "chips") {

@@ -323,17 +323,28 @@
     }
 
     /* Picture Size (Settings > Playback, or the player's third button) */
-    var METHODS = { fit: "PLAYER_DISPLAY_MODE_LETTER_BOX", fill: "PLAYER_DISPLAY_MODE_FULL_SCREEN", auto: "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO" };
+    var METHODS = { fit: "PLAYER_DISPLAY_MODE_LETTER_BOX", fill: "PLAYER_DISPLAY_MODE_FULL_SCREEN", auto: "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO", zoom: "PLAYER_DISPLAY_MODE_ZOOM" };
+    /* (2.1.2) Zoom: the picture fills the whole screen of a phone, its edges cut off, as YouTube's pinch (Fill the Screen
+       stretches it). The phone apps' players from 2.1.2 do it (APLAndroid.canZoom: iOS past the 16:9 stage of a video
+       held sideways, Android's ExoPlayer); a page's own <video> with object-fit: cover. Elsewhere: Fit */
+    function canZoom() {
+        if (!useAv) return !!TV.PHONE;
+        try { return !!(global.APLAndroid && typeof APLAndroid.canZoom === "function" && APLAndroid.canZoom()); } catch (e) { return false; }
+    }
     function applyPicture() {
         var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit";
+        // (2.1.2) the zoom fills a screen held sideways, as YouTube's: upright, a 16:9 picture cut to a tall screen would
+        // keep a third of it, so it is shown whole there and zooms again once turned (TV.turned below)
+        if (mode === "zoom" && (!canZoom() || TV.PORTRAIT)) mode = "fit";
         if (useAv) {
             try { av.setDisplayMethod(METHODS[mode]); } catch (e) {
                 TV.log("picture " + mode + ": " + e.message);
                 try { av.setDisplayMethod(METHODS.fit); } catch (e2) {}
             }
-        } else if (video) video.style.objectFit = mode === "fill" ? "fill" : "contain";
+        } else if (video) video.style.objectFit = mode === "fill" ? "fill" : mode === "zoom" ? "cover" : "contain";
     }
     function setPicture(mode) { TV.setPref("pictureMode", mode); if (cur) applyPicture(); }
+    if (TV.turned) TV.turned(function () { if (cur && TV.pref("pictureMode") === "zoom") applyPicture(); });
 
     function closeAv() {
         if (!useAv) return;
@@ -354,11 +365,20 @@
     /* The provider refused the connection (#27: an account for one screen, the stream just closed still counted by the
        provider for a while, at the next episode or after a stutter): longer waits, about a minute in all */
     var BUSY_DELAYS = [3000, 6000, 10000, 15000, 20000];
-    function refusedConn(why) { return /CONNECTION_FAILED|InvalidAccess|CONNECTION/i.test(String(why || "")); }
+    function refusedConn(why) {
+        var w = String(why || "");
+        /* (2.1.2) an iPhone names every network error CONNECTION_FAILED (ios Player.swift why): a channel or a film that
+           is not there (HTTP 404, no such file) is not a refusal, and is not tried again for a minute */
+        if (/CoreMediaErrorDomain -12938|NSURLErrorDomain -1100\b|HTTP 404/.test(w)) return false;
+        return /CONNECTION_FAILED|InvalidAccess|CONNECTION/i.test(w);
+    }
     /* #27 again: an episode left before its end (Next pressed), and the provider counted it some five minutes more. The
        next episode was refused, then every channel of that provider, until then; APL TV gave up after a minute. Right
-       after a video of the same server was left, a refusal is tried again for about five minutes, and said. */
-    var LEFT_DELAYS = [3000, 7000, 15000, 25000, 40000, 60000, 60000, 60000];
+       after a video of the same server was left, a refusal is tried again for about five minutes, and said.
+       (2.1.2) Only for a film or an episode, about two minutes, and not said while it tries: a live channel that did not
+       start right after another one said "your provider still counts the video you just left" and tried for five
+       minutes, when another channel played at once (an iPhone: its every network error looks like a refusal) */
+    var LEFT_DELAYS = [3000, 7000, 15000, 25000, 30000, 40000];
     var left = null;                                           // { host, at }: the last video that played, when it was closed
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(u || "")); return m ? m[1].toLowerCase() : ""; }
     function noteLeft() { if (cur && started && !cur.failed && hostOf(cur.url)) left = { host: hostOf(cur.url), at: Date.now() }; }
@@ -391,12 +411,11 @@
         }
         // another address is waiting for this video (a replay's other format): given up at once, the other one is tried
         if (c.opts && c.opts.quickFail) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
-        var held = refusedConn(why) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
+        var held = refusedConn(why) && !(c.opts && c.opts.live) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
         if (attempts >= list.length) { TV.log("giving up after " + attempts + " reconnections (" + why + ")"); fail(held ? "held " + why : why); return; }
         if (held && !c.heldSaid) {
             c.heldSaid = true;
-            TV.log("refused right after a video of this server was left: the provider may still count it, trying for about 5 minutes");
-            TV.toast(TV.t("Your provider still counts the video you just left. APL TV keeps trying for a few minutes."));
+            TV.log("refused right after a video of this server was left: the provider may still count it, trying for about 2 minutes");
         }
         var wait = list[attempts++];
         retrying = c;
@@ -771,7 +790,9 @@
         return video && !video.paused ? "PLAYING" : "PAUSED";
     }
     function pause() { userPaused = true; try { if (useAv) av.pause(); else { video.pause(); pausedReady(); } } catch (e) {} }
-    function resume() { userPaused = false; try { if (useAv) av.play(); else video.play(); } catch (e) {} }
+    // (2.1.2) the page's video: its play() answers later, a pause or another video before that is not an error (#113's log)
+    function quietPlay() { var p = video.play(); if (p && p.catch) p.catch(function () {}); }
+    function resume() { userPaused = false; try { if (useAv) av.play(); else quietPlay(); } catch (e) {} }
     function toggle() { if (state() === "PLAYING") { pause(); return false; } resume(); return true; }
     function position() { return lastTime / 1000; }
     function duration() {
@@ -1161,13 +1182,13 @@
         } else if (!document.hidden && cur && video && TV.WEBOS) {
             // Back in front on LG: a channel starts again live, a movie goes on where it was
             if (cur.opts.live) open(cur.url, cur.opts, true);
-            else { try { video.play(); } catch (e) {} }
+            else { try { quietPlay(); } catch (e) {} }
         }
     });
 
     TV.player = {
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
-        tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,
+        tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, canZoom: canZoom,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, FULL: FULL, native: useAv,
         backAt: function () { return backAt; },
         canSpeed: canSpeed, setSpeed: setSpeed, speed: function () { return speed; },

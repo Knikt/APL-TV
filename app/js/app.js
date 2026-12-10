@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.1.1";
+    TV.VERSION = "2.1.2";
     TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
@@ -199,7 +199,9 @@
         var nav = TV.$("tabs");
         if (!lens || !nav) return;
         var cur = tabEls[TABS.map(function (t) { return t.id; }).indexOf(barTab(current))];
-        on = !!on && TV.PORTRAIT && !!cur && inGlass(cur) && !lensHeld;
+        // (2.1.2) only for a tab the capsule shows: Settings' tab is hidden on a phone (tab--off), and scrolled there (a
+        // playlist's form, typing in it) the capsule shrank to nothing, a 6-point sliver in the corner, the tabs gone
+        on = !!on && TV.PORTRAIT && !!cur && inGlass(cur) && !cur.classList.contains("tab--off") && !lensHeld;
         if (on === nav.classList.contains("is-mini")) return;
         nav.classList.toggle("is-mini", on);
         clearTimeout(miniT);

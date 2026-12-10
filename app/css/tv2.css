@@ -671,8 +671,7 @@ html.is-portrait .tabs__lens { display: block; position: absolute; left: 0; top:
 .is-portrait .tab svg { width: 44px; height: 44px; flex: none; transition: transform 300ms cubic-bezier(0.3, 1.4, 0.5, 1); }
 .is-portrait .tab.is-current { background: none; color: var(--blue, #0a84ff); }
 /* (08/12) the lens held under the finger (js/app.js lensGrab): lighter, and the blue goes with it to the tab it is on */
-html.is-portrait #tabs.is-held .tabs__lens { background: linear-gradient(180deg, rgba(255,255,255,0.3) 0%, rgba(255,255,255,0.14) 100%);
-                                            box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.45), inset 0 0 0 1px rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.3); }
+html.is-portrait #tabs.is-held .tabs__lens { box-shadow: 0 10px 24px rgba(0,0,0,0.3); }
 .is-portrait #tabs.is-held .tab.is-current:not(.is-under) { color: rgba(255,255,255,0.9); }
 .is-portrait #tabs.is-held .tab.is-under { color: var(--blue, #0a84ff); }
 .is-portrait .tab.is-focused { transform: none; box-shadow: none; }
@@ -733,6 +732,13 @@ html.is-portrait:not(.is-wide) .home__pics { display: block; position: absolute;
    little bigger than it (js/home.js trFit), so that the edges where YouTube writes its title and puts its logo are
    off the screen. The still picture goes while it plays. Home is black on a phone, as the Apple TV app */
 html.is-portrait:not(.is-wide) .view--home { background: #000; }
+/* (2.1.2) a phone that scrolls the page itself (html.is-native): the page is its own frame and cuts what passes its top.
+   It began a few points under the screen's top (96 px less than the status bar), and the picture above it was cut: a
+   black band across the top of the screen (an iPhone). The page starts at the screen's top, its words where they were */
+html.is-native.is-portrait:not(.is-wide) .view--home .home { top: 96px; }
+html.is-native.is-portrait:not(.is-wide) .view--home .home__pics { top: 0; }
+html.is-native.is-portrait:not(.is-wide) .view--home .home > .hero { margin-top: calc(var(--safe-top, 0px) - 96px); }
+html.is-native.is-portrait:not(.is-wide) .view--home .home__head { top: calc(var(--safe-top, 0px) + 10px); }
 .home__vidbox { display: none; }
 html.is-portrait .home__vidbox { display: block; position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; }
 .home__vid { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; transform: translate(-50%, -50%); border: 0; opacity: 0;
@@ -1288,12 +1294,16 @@ html.is-portrait #tabs.is-held .tabs__glass .tab.is-current:not(.is-under) { col
 html.is-portrait .tabs__glass .tabs__lens { display: block; position: absolute; z-index: 0; left: 0; top: 6px; bottom: 6px; width: 0; opacity: 0; pointer-events: none;
                                             border-radius: calc(var(--bar-h) / 2 - 6px); background: rgba(255,255,255,0.14); will-change: transform;
                                             box-shadow: inset 0 1px 0 rgba(255,255,255,0.1);
-                                            transition: transform 520ms cubic-bezier(0.3, 1.25, 0.4, 1), width 520ms cubic-bezier(0.3, 1.25, 0.4, 1), opacity 220ms ease, background 200ms ease; }
-/* under the finger: a bigger drop of clearer glass, over the bar's edge a little (iOS 26) */
-html.is-portrait #tabs.is-held .tabs__lens { background: linear-gradient(180deg, rgba(255,255,255,0.26) 0%, rgba(255,255,255,0.12) 100%);
-                                             box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.4), inset 0 0 0 1px rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.35); }
-html.is-portrait #tabs.is-going .tabs__lens { background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.12) 100%);
-                                              box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 0 0 1px rgba(255,255,255,0.1); }
+                                            transition: transform 520ms cubic-bezier(0.3, 1.25, 0.4, 1), width 520ms cubic-bezier(0.3, 1.25, 0.4, 1), opacity 220ms ease; }
+/* under the finger, and on its way to a tab: a clearer drop of glass, its light faded in over the lens (iOS 26).
+   (2.1.2) The light was the lens's own background, a gradient: let go, the gradient went at once and the lens's colour
+   came back from nothing in 0.2 s, so on each tab touched the lens vanished and came back twice (an iPhone) */
+html.is-portrait .tabs__glass .tabs__lens::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; opacity: 0; pointer-events: none;
+                                                   background: linear-gradient(180deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0) 100%);
+                                                   box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.36), inset 0 0 0 1px rgba(255,255,255,0.12); transition: opacity 200ms ease; }
+html.is-portrait #tabs.is-held .tabs__lens::after, html.is-portrait #tabs.is-going .tabs__lens::after { opacity: 1; }
+html.is-portrait #tabs.is-held .tabs__glass .tabs__lens { background: rgba(255,255,255,0.14); box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 10px 24px rgba(0,0,0,0.35); }
+html.is-portrait #tabs.is-going .tabs__glass .tabs__lens { background: rgba(255,255,255,0.14); }
 html.is-portrait #tabs .tab--search { position: relative; flex: none; width: var(--bar-h); height: var(--bar-h); margin: 0; padding: 0; gap: 0; border-radius: 50%; color: #fff; }
 html.is-portrait #tabs .tab--search .tab__name, html.is-portrait #tabs .tab--search.is-current .tab__name { display: none; }
 html.is-portrait #tabs .tab--search svg { width: 46px; height: 46px; }
@@ -1511,7 +1521,48 @@ html.is-native .detail__seasons.nat-x > *, html.is-native .sports__bar.nat-x > *
    results scroll under a frosted band behind it, as an iPhone's bars (they ran under the field, its text over theirs) */
 html.is-native.is-portrait .is-results .search__field { top: 150px; left: var(--pad); width: var(--cw); }
 html.is-native.is-portrait .search__field--real::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--pad)); right: calc(-1 * var(--pad));
-    top: -400px; bottom: -18px; background: rgba(12,14,20,0.78); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); pointer-events: none; }
+    top: -400px; bottom: -18px; background: rgba(12,14,20,0.9); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); pointer-events: none; opacity: 1; }
+/* (2.1.2) the band was never drawn: the field always has the focus on a phone, and a TV's sheen rule hides every focused
+   thing's ::before (css/tv.css .is-focused::before), so "Chaînes" ran under the typed words. And the last row of results
+   ended under the tab bar, out of reach: room below it as on every other page (.is-portrait .rows) */
+html.is-portrait .search__in { padding-bottom: calc(var(--bar-room) + 24px); }
+/* (2.1.2) a phone: a tapped chip keeps its size (the TV's focus made it 8 % bigger, over its neighbours and past the
+   screen's edge), and in Movies and Series its white words: the focus's dark words on the phone's dark chip looked
+   greyed out (Sort after a choice, an iPhone). The category you are on stays the lighter one (is-current) */
+html.is-touch.is-portrait .vod__chips .chip.is-focused, html.is-touch.is-portrait .lv__chips .chip.is-focused { transform: none; box-shadow: none; }
+html.is-touch.is-portrait .vod__chips .chip.is-focused { color: #fff; }
+html.is-touch.is-portrait .vod__chips .chip.is-on { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.5); }
+/* (2.1.2) a film upright on a phone: your picture at the top no longer over the video (it stayed above the player), the
+   bar from edge to edge as the pages, and the buttons on a row of their own under the title (they took the title's
+   room: "L..." for The Shawshank Redemption on an iPhone) */
+html.is-portrait body.is-fullscreen .phead { opacity: 0 !important; pointer-events: none; }
+html.is-portrait .osd--vod .osd__bar { left: var(--pad); right: var(--pad-r); }
+html.is-portrait .osd--vod .pv__top { flex-wrap: wrap; align-items: flex-start; gap: 18px 0; }
+html.is-portrait .osd--vod .pv__titles { flex: 1 1 100%; }
+html.is-portrait .osd--vod .pv__title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-width: none; }
+/* (2.1.2) a channel upright on a phone: its bar was the TV's, one row of logo, words and six buttons in 340 points, so the
+   words had no room (the name over its number and quality) and the last buttons ran off the screen. Here: the logo and
+   the words on a row, the buttons spread on a row under them, from edge to edge as the pages */
+html.is-portrait .osd:not(.osd--vod) .osd__bar { left: var(--pad); right: var(--pad-r); bottom: calc(var(--safe-bottom, 0px) + 20px); flex-wrap: wrap;
+    min-height: 0; padding: 22px 24px; gap: 18px 20px; border-radius: 34px; }
+html.is-portrait .osd:not(.osd--vod) .osd__logo { width: 128px; height: 80px; padding: 8px 10px; border-radius: 18px; font-size: 22px; }
+html.is-portrait .osd:not(.osd--vod) .osd__txt { flex: 1 1 0; }
+html.is-portrait .osd:not(.osd--vod) .osd__ch { font-size: 22px; gap: 10px; margin-bottom: 4px; }
+html.is-portrait .osd:not(.osd--vod) .osd__ch b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.is-portrait .osd:not(.osd--vod) .osd__title { font-size: 30px; margin-bottom: 8px; }
+html.is-portrait .osd:not(.osd--vod) .osd__time, html.is-portrait .osd:not(.osd--vod) .osd__next { font-size: 20px; }
+html.is-portrait .osd:not(.osd--vod) .osd__liveicons { flex: 1 1 100%; margin-left: 0; justify-content: space-between; gap: 0; }
+/* (2.1.2) a menu of the player upright on a phone (Stream Info, Picture Size…): the TV's 660 to 780 px wide from the right
+   ran off the screen's left edge (Stream Info on a channel, an iPhone). From edge to edge, just above the bar */
+html.is-portrait .osd .osd__pop { left: var(--pad); right: var(--pad-r); width: auto; bottom: calc(var(--safe-bottom, 0px) + 300px); }
+html.is-portrait .osd--vod .osd__pop { bottom: calc(var(--safe-bottom, 0px) + 290px); }
+html.is-portrait .osd .osd__poplist { max-height: min(560px, calc(100vh - 560px)); }
+/* (2.1.2) a phone held sideways: the film's bar near the bottom, as YouTube's (the TV's 54 px from the edge, for its
+   overscan, left an empty band under Start Over on an iPhone) */
+html.is-phone:not(.is-portrait) .osd--vod .osd__bar { bottom: 20px; }
+/* and its buttons further from the timeline (22 px, 8 points, a finger touched both): a tap goes to the nearer one
+   (js/osd.js nearBtn) */
+html.is-phone:not(.is-portrait) .osd--vod .pv__top { margin-bottom: 46px; }
 
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }
@@ -1783,4 +1834,5 @@ html.has-tx .frow__label { font-size: calc(22px * var(--tx, 1)); }
 html.has-tx .frow__desc { font-size: calc(20px * var(--tx, 1)); }
 html.has-tx .vod__imeta { font-size: calc(22px * var(--tx, 1)); }
 html.has-tx .vod__iplot { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx.is-portrait .osd:not(.osd--vod) .osd__next { font-size: calc(20px * var(--tx, 1)); }
 /* ---- end of the generated spacing ---- */

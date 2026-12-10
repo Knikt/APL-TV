@@ -214,6 +214,42 @@
     /* (2.1, #84) what the channels' logos look like, for a report (as the Xtream ones, js/data.js): how many channels
        have one, how many in the portal's logos folder (a file name only), and the first one's kind of address, its
        server left out */
+    /* (2.1.2, #84) A portal whose list of all channels has no logo at all (two portals of one user, while OTT Navigator
+       showed every logo with them): the channels page by page (get_ordered_list, as OTT Navigator reads a category)
+       often have theirs. One page asked first; with logos in it, every page, 3 at a time, while the movies load. The
+       logos of the catalog from before are taken first, without asking anything, when they cover nearly all channels */
+    function portalLogos(src, chans, old) {
+        if (!chans.length || chans.some(function (c) { return c.logo; })) return Promise.resolve();
+        var bySid = {}, had = 0;
+        ((old && old.live && old.live.chans) || []).forEach(function (c) { if (c.logo && c.sid != null) bySid[c.sid] = c.logo; });
+        chans.forEach(function (c) { if (bySid[c.sid]) had++; });
+        if (had >= chans.length * 0.9) {
+            chans.forEach(function (c) { if (bySid[c.sid]) c.logo = bySid[c.sid]; });
+            TV.log("stalker logos: " + had + " of " + chans.length + " kept from before");
+            return Promise.resolve();
+        }
+        var params = "type=itv&action=get_ordered_list&genre=*&force_ch_link_check=&fav=0&sortby=number&hd=0", t0 = Date.now(), got = 0;
+        function take(j) {
+            ((j && j.data) || []).forEach(function (c) { var u = c && c.id != null && (c.logo || imgField(c)); if (u && !bySid[c.id]) { bySid[c.id] = chanLogo(src, u); got++; } });
+        }
+        bySid = {};
+        return page(src, params, 1).then(function (j) {
+            take(j);
+            if (!got) {
+                var d0 = j && j.data && j.data[0];
+                TV.log("stalker logos: none page by page either" + (d0 ? " (a channel's fields: " + Object.keys(d0).slice(0, 40).join(",") + ")" : ""));
+                return;
+            }
+            var total = parseInt(j && j.total_items, 10) || chans.length, per = parseInt(j && j.max_page_items, 10) || ((j && j.data) || []).length || 14;
+            var list = [];
+            for (var n = 2, last = Math.min(1500, Math.ceil(total / Math.max(1, per))); n <= last; n++) list.push(n);
+            return eachLimit(list, 3, function (n) { return page(src, params, n).then(take, function () {}); }).then(function () {
+                var set = 0;
+                chans.forEach(function (c) { if (!c.logo && bySid[c.sid]) { c.logo = bySid[c.sid]; set++; } });
+                TV.log("stalker logos: " + set + " of " + chans.length + " channels found page by page (" + (list.length + 1) + " pages, " + Math.round((Date.now() - t0) / 1000) + " s)");
+            });
+        }, function (e) { TV.log("stalker logos: page by page: " + e.message); });
+    }
     function logoLine(chans, sample) {
         var withLogo = chans.filter(function (c) { return c.logo; }), inDir = withLogo.filter(function (c) { return LOGO_DIR.test(c.logo); }).length, l0 = withLogo[0] && withLogo[0].logo;
         TV.log("stalker logos: " + withLogo.length + " of " + chans.length + " channels have a logo" + (inDir ? " (" + inDir + " given as a file name, read in the portal's logos folder)" : "") +
@@ -316,7 +352,7 @@
        liveOnly (2.1, #84): its channels only (out.keptVod: js/data.js keeps the movies and series from before). A big
        portal's movies and series are thousands of pages: read again at each refresh, they took 30 to 60 minutes on an
        LG TV, and APL TV closed in the middle */
-    function load(src, progress, base, onFirst, liveOnly, prev) {
+    function load(src, progress, base, onFirst, liveOnly, prev, old) {
         var out = base, vodCats = {};
         /* prev (2.1.1, #84): the catalog from before, for a refresh of the new titles only (newPages): the ids of its
            titles by category, made once */
@@ -344,7 +380,7 @@
             var name = s.name || s.o_name || "", t = S.title(name), list = Array.isArray(s.series) ? s.series : [], sn = seasonOf(name);
             out.series.items.push({
                 id: src.id + "|v" + s.id, src: src.id, seriesId: s.id, kind: "series", name: name, title: t.title !== name ? t.title : undefined,
-                year: t.year || parseInt(s.year, 10) || 0, poster: img(src, s.screenshot_uri || s.cover_big), cat: cid, rating: parseFloat(s.rating_imdb || s.rating_kinopoisk) || 0,
+                year: t.year || parseInt(s.year, 10) || 0, _yp: !t.year || undefined, poster: img(src, s.screenshot_uri || s.cover_big), cat: cid, rating: parseFloat(s.rating_imdb || s.rating_kinopoisk) || 0,
                 added: Date.parse(String(s.added || "").replace(" ", "T")) / 1000 || 0,
                 eps: list.length ? list.map(function (n) { var e = parseInt(n, 10) || 0; return { id: s.id + "_" + sn + "_" + e, season: sn, episode: e, url: addr(src, "vod", s.cmd, e) }; }) : undefined
             });
@@ -357,7 +393,7 @@
                 var name = m.name || m.o_name || "", t = S.title(name);
                 out.movies.items.push({
                     id: src.id + "|m" + m.id, src: src.id, sid: m.id, url: addr(src, "vod", m.cmd) + "::m" + encodeURIComponent(m.id), kind: "movie", name: name, title: t.title !== name ? t.title : undefined,
-                    year: t.year || parseInt(m.year, 10) || 0, poster: img(src, m.screenshot_uri || m.cover_big), cat: ct.id, rating: parseFloat(m.rating_imdb || m.rating_kinopoisk) || 0,
+                    year: t.year || parseInt(m.year, 10) || 0, _yp: !t.year || undefined, poster: img(src, m.screenshot_uri || m.cover_big), cat: ct.id, rating: parseFloat(m.rating_imdb || m.rating_kinopoisk) || 0,
                     added: Date.parse(String(m.added || "").replace(" ", "T")) / 1000 || 0, ext: "mp4"
                 });
             });
@@ -369,7 +405,7 @@
                 var name = s.name || s.o_name || "", t = S.title(name);
                 out.series.items.push({
                     id: src.id + "|s" + s.id, src: src.id, seriesId: s.id, kind: "series", name: name, title: t.title !== name ? t.title : undefined,
-                    year: t.year || parseInt(s.year, 10) || 0, poster: img(src, s.screenshot_uri || s.cover_big), cat: ct.id, rating: parseFloat(s.rating_imdb) || 0,
+                    year: t.year || parseInt(s.year, 10) || 0, _yp: !t.year || undefined, poster: img(src, s.screenshot_uri || s.cover_big), cat: ct.id, rating: parseFloat(s.rating_imdb) || 0,
                     added: Date.parse(String(s.added || "").replace(" ", "T")) / 1000 || 0
                 });
             });
@@ -377,7 +413,7 @@
         }
         function movieParams(ct) { return "type=vod&action=get_ordered_list&category=" + encodeURIComponent(ct.id.split(":").pop()) + "&genre=*&sortby=added&fav=0"; }
         function seriesParams(ct) { return "type=series&action=get_ordered_list&category=" + encodeURIComponent(ct.id.split(":").pop().replace(/^s/, "")) + "&genre=*&sortby=added&fav=0"; }
-        var restM = [], restS = [], newM = null, newS = null, sampleChan = null;
+        var restM = [], restS = [], newM = null, newS = null, sampleChan = null, logoJob = Promise.resolve();
         progress(T("Connecting to {name}…", { name: src.name }));
         /* The session of a few minutes ago when there is one (same portal, same MAC): a new handshake at each refresh
            ended the token a channel or a movie was using, whose requests then made one more, ending this one's (#30:
@@ -447,7 +483,8 @@
             });
             return fill;
         }).then(function () {
-            logoLine(out.live.chans, sampleChan);
+            // (2.1.2) the logos asked page by page go on while the movies load; the catalog waits for them at its end
+            logoJob = portalLogos(src, out.live.chans, old || prev).then(function () { logoLine(out.live.chans, sampleChan); });
             if (liveOnly) { out.keptVod = true; return; }
             progress(T("Loading movies…"));
             return call(src, "type=vod&action=get_categories").then(function (vc) {
@@ -500,7 +537,16 @@
                 .then(function () { return restPages(src, restS, addSeries, function () { return out.series.items.length >= MAX_ITEMS; }, tick); });
         }).then(function () {
         }).then(function () {
+            return logoJob;
+        }).then(function () {
             TV.log("stalker: " + out.live.chans.length + " channels" + (liveOnly ? " (its channels only: its movies and series stay)" : ", " + out.movies.items.length + " movies, " + out.series.items.length + " series"));
+            // (2.1.2) the portal's year said for nearly every title (the day it was added): left out (js/data.js dropAddedYear)
+            if (TV.dropAddedYear) [["movies", "stalker movies"], ["series", "stalker series"]].forEach(function (k) {
+                var it = out[k[0]].items, idx = [];
+                for (var i = 0; i < it.length; i++) if (it[i].year && it[i]._yp) idx.push(i);
+                TV.dropAddedYear(it, idx, k[1]);
+                for (var j = 0; j < it.length; j++) if (it[j]._yp) it[j]._yp = undefined;
+            });
             return out;
         });
     }

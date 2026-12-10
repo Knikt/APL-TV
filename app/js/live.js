@@ -366,9 +366,8 @@
                 if (tryTs()) return;
                 if ((!url || more.ts) && playing === ch && takeOver(ch, rect, more)) return;      // (2.0) n°144
                 wait.classList.add("is-hidden");
-                // refused right after a video of the same provider was left (#27): it is the provider still counting it
-                var msg = /^held /.test(String(e)) ? T("Your provider still counts the video you just left. With an account for one screen, wait a few minutes, then try again.")
-                    : /^HTTP 401/.test(String(e)) ? T("Your provider refuses this channel: your subscription may have ended.") : T("This channel is not available right now.");
+                // (2.1.2) no more "your provider still counts the video you just left" for a channel (js/player.js LEFT_DELAYS)
+                var msg = /^HTTP 401/.test(String(e)) ? T("Your provider refuses this channel: your subscription may have ended.") : T("This channel is not available right now.");
                 if (TV.osd.playing()) TV.osd.error(msg, String(e));          // (in the corner too: it says it and closes)
                 else TV.toast(msg, true);
             }
@@ -570,6 +569,23 @@
         },
         enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current()); },
         blur: function () { cards.setActive(false); paintChips(); },
+        /* (2.1.2) a tap (js/touch.js byTile): the focus straight to the category or the channel it touches. It walked
+           there with the arrows, one channel at a time up the list, at most 60: from a channel far down, a tap on a
+           category did nothing, and it took several taps (an iPhone); each channel on the way was also asked for */
+        pointAt: function (el) {
+            if (!built) return false;
+            for (var i = 0; i < chipEls.length; i++) if (chipEls[i] && chipEls[i].contains(el)) {
+                if (zone !== "chips" || catIndex !== i) { clearTimeout(chipTimer); zone = "chips"; catIndex = i; cards.setActive(false); paintChips(); }
+                return true;
+            }
+            if (!cardsBox.contains(el)) return false;
+            var at = -1;
+            for (var k in cards.cards) if (cards.cards[k] && cards.cards[k].contains(el)) { at = +k; break; }
+            if (at < 0) return false;
+            if (zone !== "cards") { zone = "cards"; cards.setActive(true); paintChips(); }
+            if (at !== cards.index) cards.focus(at);
+            return true;
+        },
         key: function (code) {
             var K = TV.KEY, d = TV.digit(code);
             if (d >= 0) { TV.osd.number(d, function (num) { var at = cards && cards.current && cards.current(), ch = findNumber(num, at && at.src); if (ch) { select(ch.id); fullScreen(ch); } else TV.toast(T("No channel {n}", { n: num })); }); return true; }

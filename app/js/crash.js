@@ -62,7 +62,8 @@
         return "";
     }
     function apk() { try { return TV.ANDROID && global.APLAndroid && global.APLAndroid.version ? global.APLAndroid.version() || "" : ""; } catch (e) { return ""; } }
-    function platform() { return TV.ANDROID ? "android" : TV.WEBOS ? "webos" : TV.TIZEN ? "tizen" : "preview"; }
+    // (2.1.2) an iPhone was "android" and a computer "preview" (#113: a Windows user, not the developer's test page)
+    function platform() { return TV.IOS ? "ios" : TV.ANDROID ? "android" : TV.WEBOS ? "webos" : TV.TIZEN ? "tizen" : TV.DESKTOP ? "desktop" : "preview"; }
     function os() { return String(navigator.userAgent || "").replace(/\s+APLTV-Android$/, "").slice(0, 160); }
 
     /* What happened last time, or null when APL TV left normally */
@@ -101,7 +102,7 @@
             app: "APL TV", id: TV.uid() + Math.random().toString(36).slice(2, 6),
             version: (p && p.version) || TV.VERSION, installed: global.TV_UPDATE ? global.TV_UPDATE.installed : "", apk: apk(),
             platform: platform(), model: model(), os: os(), lang: TV.lang || "",
-            kind: kind, why: why, reason: mask(reason).slice(0, 6000), memory: mask(a.memory || ""),
+            kind: kind, why: why, reason: mask(reason).slice(0, 6000), memory: mask(a.memory || (p && p.mem ? "Memory at the last save: " + p.mem : "")),
             upFor: p && p.started ? Math.round(((p.at || p.started) - p.started) / 1000) : 0,
             when: p && p.at ? new Date(p.at).toISOString() : java && java.at ? new Date(java.at).toISOString() : "",
             screen: p ? p.screen || "" : "", playing: p ? p.playing || "" : "",

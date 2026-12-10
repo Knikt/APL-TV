@@ -369,11 +369,14 @@
             TV.log("home: trailer of " + (item.title || item.name) + " getting ready");
         });
     }
-    /* the trailer over its box as a picture with "cover": 16:9, as big as the box needs in both ways, then 20 % more */
+    /* the trailer over its box as a picture with "cover": 16:9, as big as the box needs in both ways, then 20 % more.
+       (2.1.2) Most film trailers are in the cinema's wide shape, 2.39:1, with black bands above and below inside
+       YouTube's 16:9 picture: the band showed as a black bar across the top of the screen (an iPhone). The picture is
+       now as tall as the box even for that shape (16 / 2.39 = 6.7 of its 9 parts), and 8 % more for YouTube's marks */
     function trFit() {
         var box = picsEl && picsEl.querySelector(".home__vidbox");
         if (!tr || !box || !box.offsetWidth || !box.offsetHeight) return;
-        var k = Math.max(box.offsetWidth / 16, box.offsetHeight / 9) * 1.2;
+        var k = Math.max(box.offsetWidth / 16 * 1.2, box.offsetHeight / 6.7 * 1.08);
         tr.f.style.width = Math.round(16 * k) + "px"; tr.f.style.height = Math.round(9 * k) + "px";
     }
     function trCmd(c) { try { if (tr && tr.f.contentWindow) tr.f.contentWindow.postMessage(JSON.stringify({ apltvCmd: c }), "*"); } catch (e) {} }

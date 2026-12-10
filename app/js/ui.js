@@ -1347,11 +1347,26 @@
        caret, its selection, paste, suggestions and a password manager, as in any phone app. The page asks Android for
        the keyboard while a field has the focus (APLAndroid.editing). Return, Back, or a tap anywhere else ends it
        (js/touch.js): nothing waits for a Done any more. (2.0.3: Back closed the keyboard of the hidden field, its
-       typing never ended, and every tap after it did nothing.) A TV keeps the hidden field below. */
-    TV.REAL_TYPE = !!(TV.PHONE && !TV.IOS);
-    var editingOn = false, editOffT = null;
+       typing never ended, and every tap after it did nothing.) A TV keeps the hidden field below.
+       (2.1.2) An iPhone and an iPad too. They typed into a field of iOS's own, out of sight, and the page only showed
+       the text in its row: an address was cut to "http…" while you typed it, nothing could be corrected in the middle,
+       and a password could not be shown. Now the same real field as Android's, with iOS's own caret, magnifier, Paste
+       menu and Passwords. */
+    TV.REAL_TYPE = !!TV.PHONE;
+    var editingOn = false, editOffT = null, iosBackT = null;
+    /* (2.1.2) iOS lifts the page above its keyboard while a field types; the keyboard gone, the page is put back where
+       it was, whole (the app's page never scrolls itself) */
+    function iosBack() {
+        clearTimeout(iosBackT);
+        iosBackT = setTimeout(function () {
+            if (TV.typingField()) return;
+            var se = document.scrollingElement || document.documentElement;
+            if (global.scrollY || (se && se.scrollTop) || document.body.scrollTop) { global.scrollTo(0, 0); if (se) se.scrollTop = 0; document.body.scrollTop = 0; }
+        }, 120);
+    }
     function androidEditing(on) {
         clearTimeout(editOffT);
+        if (TV.IOS) { if (!on) iosBack(); else clearTimeout(iosBackT); return; }
         if (!TV.ANDROID) return;
         if (!on) {
             // a moment later: the focus going from one field to the next keeps the keyboard up

@@ -276,7 +276,10 @@ final class Player {
         view.setLayoutParams(p);
     }
     void method(String m) {
-        ui.post(() -> view.setResizeMode(m != null && m.contains("FULL_SCREEN") ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT));
+        // (2.1.2) ZOOM: the whole screen filled, the picture's edges cut off (js/player.js canZoom); FULL_SCREEN: stretched
+        int mode = m != null && m.contains("ZOOM") ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                 : m != null && m.contains("FULL_SCREEN") ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT;
+        ui.post(() -> view.setResizeMode(mode));
     }
     private DefaultHttpDataSource.Factory http;
     /* (2.0) The picture on screen now, small (384 wide, JPEG), for a channel's card on Home: PixelCopy reads the

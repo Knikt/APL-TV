@@ -863,9 +863,12 @@
     /* Picture Size: the whole picture (black bars if needed), stretched to the whole screen, or the shape the video asks for */
     function pictureItems() {
         var cur = TV.pref("pictureMode") || "fit";
-        return [["fit", T("Fit to Screen"), T("The whole picture, with black bars if it is not 16:9")],
+        if (cur === "zoom" && !TV.player.canZoom()) cur = "fit";
+        // (2.1.2) a phone: Zoom, the whole screen filled as YouTube does it (two fingers apart in a film, js/osd.js pinch)
+        var zoom = TV.PHONE && TV.player.canZoom() ? [["zoom", T("Zoom to Fill"), T("The whole screen filled, the edges of the picture cut off")]] : [];
+        return [["fit", T("Fit to Screen"), T("The whole picture, with black bars if it is not 16:9")]].concat(zoom, [
                 ["fill", T("Fill the Screen"), T("Stretched to the whole screen, no black bars")],
-                ["auto", T("Original Shape"), T("The shape the video asks for: for old 4:3 channels that look squeezed")]].map(function (m) {
+                ["auto", T("Original Shape"), T("The shape the video asks for: for old 4:3 channels that look squeezed")]]).map(function (m) {
             return { label: m[1], sub: m[2], check: m[0] === cur, run: function () { TV.setPref("pictureMode", m[0]); TV.player.setPicture(m[0]); closePop(); } };
         });
     }
@@ -1298,7 +1301,8 @@
                 // a format the screen cannot decode (HEVC 10-bit on a small Android box, an old Samsung…)
                 var dec = /DECOD|FORMAT_UNSUPPORTED|NOT_SUPPORTED/i.test(String(e));
                 // refused right after a video of the same provider was left (#27: Next pressed before the end)
-                if (/^held /.test(String(e))) { error(T("Your provider still counts the video you just left."), String(e), T("With an account for one screen, wait a few minutes, then try again.")); return; }
+                // (2.1.2) said as a maybe: it was said as sure, and it was often only this video that did not play
+                if (/^held /.test(String(e))) { error(T("This video cannot be played."), String(e), T("With an account for one screen, wait a few minutes, then try again.")); return; }
                 // (2.0) refused by the provider (an account that ended: js/player.js refusedFor)
                 if (/^HTTP 401/.test(String(e))) { error(T("Your provider refuses this video."), String(e), T("Your subscription may have ended: check it with your provider.")); return; }
                 error(dec ? T("This screen cannot decode this video.") : T("This video cannot be played."), String(e),
@@ -1944,6 +1948,19 @@
        js/touch.js leaves the player to this ([data-own-touch]); Live TV keeps js/touch.js (a tap is the remote's OK). */
     var TOUCHY = !!(TV.TOUCH || TV.DESKTOP), tz = null, rip = null, tc = null, tClose = null, fastEl = null;
     var tp = null, lastTap = { at: 0, side: 0 }, ripN = 0, ripTimer = null, tapPend = null, fast = null, mouseAt = 0;
+    /* (2.1.2) two fingers on a film, as YouTube's: apart, the picture fills the whole screen (Zoom, its edges cut off);
+       together, the whole picture again (Fit). Where the app's player can (js/player.js canZoom) */
+    var pins = {}, pinch = null;
+    function pinDist() { var k = Object.keys(pins); if (k.length < 2) return 0; var a = pins[k[0]], b = pins[k[1]]; return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
+    function pinchEnd() {
+        var p = pinch; pinch = null;
+        if (!p || !p.d0 || !TV.player.canZoom() || TV.PORTRAIT) return;          // upright: no zoom (js/player.js applyPicture)
+        var r = p.d / p.d0, now = TV.pref("pictureMode") || "fit", want = r > 1.15 ? "zoom" : r < 0.87 ? "fit" : null;
+        if (!want || want === now) return;
+        TV.setPref("pictureMode", want); TV.player.setPicture(want);
+        TV.toast(want === "zoom" ? T("Zoom to Fill") : T("Fit to Screen"));
+        TV.log("picture by two fingers: " + want);
+    }
     function buildTouch() {
         tz = el("div", "osd__tz");
         rip = el("div", "osd__rip", "<div class='osd__ripin'><i>" + TV.icon("play", 30) + TV.icon("play", 30) + TV.icon("play", 30) + "</i><b></b></div>");
@@ -1976,6 +1993,26 @@
         var r = vb.dot.parentNode.getBoundingClientRect(), k = r.height / 10 || 1;
         return r.width > 0 && x >= r.left - 40 * k && x <= r.right + 40 * k && y >= r.top - 90 * k && y <= r.bottom + 90 * k;
     }
+    /* (2.1.2) a finger: a button of the bar within its reach (about 14 points on the screen) takes the tap before the
+       timeline does. On a phone held sideways the icons are small and just over the timeline, and a tap a little under
+       Subtitles moved the film instead (an iPhone) */
+    function nearBtn(x, y) {
+        if (!vb || !root.classList.contains("is-shown")) return null;
+        var vv = global.visualViewport, sc = vv && vv.scale > 0 && vv.scale < 1 ? vv.scale : 1;
+        var reach = Math.min(48, 14 / sc), best = null, bestD = reach;
+        (vb.icons || []).concat(vb.tabs || []).forEach(function (b) {
+            if (!b || !b.getBoundingClientRect) return;
+            var r = b.getBoundingClientRect();
+            if (!r.width) return;
+            var dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0, dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+            var d = Math.sqrt(dx * dx + dy * dy);
+            if (d <= bestD) { bestD = d; best = b; }
+        });
+        // nearer to the timeline itself than to the button: the timeline's
+        var tr = best && vb.dot && vb.dot.parentNode.getBoundingClientRect();
+        if (tr && tr.width) { var ty = Math.abs(y - (tr.top + tr.bottom) / 2); if (ty < bestD) return null; }
+        return best;
+    }
     function barTo(x) {
         var dur = TV.player.duration();
         if (!dur || (scrub && scrub.pending)) return;
@@ -2003,12 +2040,25 @@
         e.preventDefault();
         autoRun = 0;
         var t = e.target, x = e.clientX, y = e.clientY;
+        if (e.pointerType === "touch") {
+            pins[e.pointerId] = { x: x, y: y };
+            var n = Object.keys(pins).length;
+            if (n >= 2) {                                          // a second finger: a pinch, not a tap nor 2×
+                if (tp) { clearTimeout(tp.hold); if (tp.kind === "fast") endFast(); if (tp.kind === "bar") { scrub = null; drawVod(); } }
+                clearTimeout(tapPend);
+                tp = null;
+                if (n === 2) { var d = pinDist(); pinch = { d0: d, d: d }; }
+                return;
+            }
+        }
         tp = { id: e.pointerId, x: x, y: y, t: t, mouse: e.pointerType === "mouse", moved: false, kind: "pic" };
         if (e.button === 2) { tp = null; screen.key(K.RETURN); return; }       // a right click: the remote's Back
         // the "You're watching" screen: a tap takes it away; on a button (the Back arrow…), the button works at once too
         if (pauseOn) { hidePause(); drawVod(); show(); if (!within(t, ".osd__tclose, .osd__tbtn, .pv__btn, .pv__tab")) { tp.kind = "done"; return; } }
         if (pop) { var lb = popEl.querySelector(".osd__poplist"); tp.kind = "pop"; tp.scroll = lb ? lb.scrollTop : 0; tp.lb = lb; return; }
         if (within(t, ".osd__tbtn, .osd__tclose, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard")) { tp.kind = "btn"; return; }
+        var nb = !tp.mouse && nearBtn(x, y);
+        if (nb) { tp.kind = "btn"; tp.t = nb; return; }
         if (nearBar(x, y)) {
             tp.kind = "bar";
             try { root.setPointerCapture(e.pointerId); } catch (er) {}
@@ -2026,6 +2076,7 @@
     }
     function tMove(e) {
         if (!tOwn()) return;
+        if (pins[e.pointerId]) { pins[e.pointerId].x = e.clientX; pins[e.pointerId].y = e.clientY; if (pinch) { pinch.d = pinDist(); return; } }
         if (!tp) {
             // the mouse moving over the picture: the bar shows (and stays while it moves)
             if (e.pointerType === "mouse" && Date.now() - mouseAt > 400) { mouseAt = Date.now(); drawVod(); show(); }
@@ -2037,8 +2088,10 @@
         if (Math.abs(dx) > (tp.mouse ? 8 : 20) || Math.abs(dy) > (tp.mouse ? 8 : 20)) { tp.moved = true; clearTimeout(tp.hold); }
         if (tp.kind === "pop" && tp.lb && tp.moved) tp.lb.scrollTop = tp.scroll - dy;
     }
-    function tCancel() { if (tp) clearTimeout(tp.hold); if (tp && tp.kind === "fast") endFast(); if (tp && tp.kind === "bar") commitSeek(); tp = null; }
+    function tCancel(e) { if (e && pins[e.pointerId]) { delete pins[e.pointerId]; if (pinch) pinchEnd(); }
+        if (tp) clearTimeout(tp.hold); if (tp && tp.kind === "fast") endFast(); if (tp && tp.kind === "bar") commitSeek(); tp = null; }
     function tUp(e) {
+        if (pins[e.pointerId]) { delete pins[e.pointerId]; if (pinch) { pinchEnd(); return; } }
         if (!tp || e.pointerId !== tp.id) return;
         var p = tp; tp = null;
         clearTimeout(p.hold);
