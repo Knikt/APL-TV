@@ -546,6 +546,9 @@
                 if (it.kind === "movie") TV.detail.play(it, r && !r.done ? r.pos : 0); else TV.detail.open(it, { resume: true });
                 return true;
             }
+            // (2.2) Home on the remote, sent here by APL Launcher while APL TV is in front (tab=homekey): only when opened
+            // again while running, never at a start (an old request read again)
+            if (m.tab === "homekey") { if (launched) homeKey(m.back); return true; }
             if (m.tab && TV.views[m.tab]) { go(m.tab, true); return true; }
             // a page of Settings to add a source (APL Launcher, a test): settings=phone|media|plex|jellyfin|stremio
             if (m.settings && TV.setup && /^(phone|media|plex|jellyfin|stremio)$/.test(m.settings)) { TV.setup.media(m.settings); return true; }
@@ -555,6 +558,45 @@
         } catch (e) {}
         return false;
     }
+    /* ---------- (2.2) Home on the remote, step by step (APL Launcher's "Home in APL TV") ----------
+       APL Launcher hands Home over while APL TV is in front (Samsung: APL Overlay, LG: its Home page, Android: APL
+       Launcher Home Button). Anywhere in APL TV, Home comes back to APL TV's Home page: the video goes on in the
+       corner (picture in picture), the pages open over it close. Home on Home's page at rest: APL Launcher (back:
+       its app id on Samsung and LG; on Android the task under APL TV, which is the launcher). Home twice stays the
+       launcher's App Switcher. Without APL Launcher nothing of this happens: Home is the TV's. */
+    function atRest() { return TV.topNav() === screen && current === "home" && !(TV.osd && TV.osd.isOpen()); }
+    function homeKey(back) {
+        if (atRest()) { toLauncher(back); return; }
+        var player = TV.osd && TV.osd.isOpen();
+        // Home's page first, under the player: Live TV and the Guide hand the channel to the player as they go
+        if (current !== "home") go("home");
+        if (player && !(TV.osd.pip && TV.osd.pip.start && TV.osd.pip.start())) { TV.log("home key: no corner here, the video stops"); TV.osd.close(); }
+        // the pages over Home's (a title, a sheet, a menu): each closes as Back closes it; one that stays is left alone
+        for (var n = 0; n < 8 && TV.topNav() !== screen; n++) {
+            var s = TV.topNav();
+            if (!s || !s.key || (TV.osd && s === TV.osd.screenNav)) break;
+            try { s.key(TV.KEY.RETURN, { keyCode: TV.KEY.RETURN, preventDefault: function () {} }); } catch (e) { break; }
+            if (TV.topNav() === s) break;
+        }
+        if (TV.topNav() === screen) go("home");
+        TV.log("home key: APL TV's Home" + (player ? ", the video in the corner" : ""));
+    }
+    function toLauncher(back) {
+        var id = /^[A-Za-z0-9._-]{3,80}$/.test(String(back || "")) ? String(back) : "", A = global.APLAndroid;
+        TV.log("home key: Home at rest, to APL Launcher");
+        try {
+            if (TV.ANDROID) { if (A && A.background) A.background(); return; }
+            if (!id) return;
+            if (TV.WEBOS && TV.luna) { TV.luna("luna://com.webos.applicationManager/launch", { id: id }, function () {}); return; }
+            if (TV.TIZEN) {
+                var Z = global.tizen;
+                // SkipReload: the launcher comes back as it was, without starting its page again
+                Z.application.launchAppControl(new Z.ApplicationControl("http://tizen.org/appcontrol/operation/default", null, null, null,
+                    [new Z.ApplicationControlData("SkipReload", ["Yes"])]), id, function () {}, function () { try { Z.application.launch(id); } catch (e) {} });
+            }
+        } catch (e) { TV.log("home key: " + e.message); }
+    }
+
     // Opened again while already in front (APL Launcher's Top Shelf): Tizen says so with "appcontrol"
     global.addEventListener("appcontrol", function () { setTimeout(function () { readRequest(undefined, true); }, 100); });
     // LG: opened again while running (its icon, a voice request): the new parameters, then to the front
