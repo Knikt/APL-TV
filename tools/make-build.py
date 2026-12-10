@@ -84,8 +84,50 @@ def compat_css():
     autos = [s for s in order if rules[s].get("auto") and re.match(r"^\.[\w-]+$", s)]
     if autos:
         out.append(", ".join(".no-gap " + s for s in autos) + " { margin-left: auto !important; }")
+    out.extend(text_size_css())
     out.append(COMPAT_END)
     return "\n".join(out) + "\n"
+
+# (2.1) Settings > Display > Text Size (js/settings.js applyTextSize): the words you read (plots, the guide, Live TV's
+# information, lists, Settings) a size larger, on <html class="has-tx"> with --tx (1.15 or 1.3). Each rule that sizes
+# one of these is repeated with its size times --tx, a little more precise than its own, so it wins where it did.
+TX_CLASSES = ("hero__desc", "hero__meta", "live__desc", "live__now", "live__next", "guide__desc", "guide__meta", "gcell__t", "gcell__h",
+              "grow__name", "detail__desc", "detail__meta", "detail__tagline", "detail__people", "ep__t", "ep__d", "ep__n", "sheet__desc",
+              "lv__desc", "lcard__t", "lcard__p", "crow__name", "crow__prog", "osd__next", "pv__sub", "pz__plot", "srow__desc", "srow__label",
+              "srow__value", "person__bio", "vod__iplot", "vod__imeta", "card__sub", "card__cap", "menu__item", "alert__msg", "frow__desc", "frow__label")
+TX_RE = re.compile(r"\.(" + "|".join(TX_CLASSES) + r")(?![\w-])")
+HTML_CLASSES = ("is-desktop", "is-phone", "is-touch", "is-webos", "lite", "no-gap", "has-phead", "has-tback", "is-kid", "is-oled",
+                "is-portrait", "is-wide", "focus-accent", "has-accent")
+
+def text_size_css():
+    found, n = {}, 0
+    for name in STYLES:
+        css = open(os.path.join(A, name), encoding="utf-8").read()
+        if COMPAT_BEGIN in css:
+            css = css[:css.index(COMPAT_BEGIN)]
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            fs = re.search(r"(?:^|;)\s*font-size:\s*([\d.]+)px", body)
+            if not fs:
+                continue
+            for s in sel.split(","):
+                s = " ".join(s.split())
+                if not s or s.startswith("@") or ":hover" in s:
+                    continue
+                if not TX_RE.search(re.split(r"[\s>+~]+", s)[-1]):
+                    continue
+                n += 1
+                found[s] = (n, fs.group(1))
+    out = []
+    for s, (i, px) in sorted(found.items(), key=lambda kv: kv[1][0]):
+        if s.startswith("html"):
+            p = "html.has-tx" + s[4:]
+        else:
+            m = re.match(r"^((?:\.[\w-]+)+)(.*)$", s)
+            first = [c for c in m.group(1).split(".") if c] if m else []
+            p = "html.has-tx" + m.group(1) + m.group(2) if first and all(c in HTML_CLASSES for c in first) else "html.has-tx " + s
+        out.append(p + " { font-size: calc(" + px + "px * var(--tx, 1)); }")
+    return out
 
 def write_compat():
     path = os.path.join(A, STYLES[-1])

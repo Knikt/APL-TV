@@ -19,7 +19,7 @@
         GRID_W = TV.PORTRAIT ? TV.PW - 40 - CH_W - TV.safe.left - TV.safe.right : 1520;
         SPAN_MIN = Math.floor(GRID_W / PX_MIN);
         // (iPhone 08/12) down to the tabs at the bottom, from under the status bar (css/tv2.css .is-portrait .guide__grid)
-        VIS = TV.PORTRAIT ? Math.max(260, (global.innerHeight || 1080) - (TV.WIDE ? 222 : 336) - TV.safe.top - TV.barRoom()) : 580;
+        VIS = TV.PORTRAIT ? Math.max(260, (global.innerHeight || 1080) - (TV.WIDE ? 222 : 336) - TV.safe.top - TV.barRoom() - (TV.headRoom ? TV.headRoom() : 0)) : 580;
     }
     var root, top, gridBody, rowsEl, ruler, nowLine, catBtn, findBtn, catAt = 0;
     var chans = [], row = 0, focusTime = 0, t0 = 0, scrollY = 0, cells = {}, visible = false, zone = "grid", previewTimer = null, playingId = null;
@@ -50,7 +50,7 @@
                 var r = TV.clamp(row, Math.max(lo, seeEnd - 6), Math.max(Math.max(lo, seeEnd - 6), Math.min(hi, seeTop + 4)));
                 r = TV.clamp(r, 0, chans.length - 1);
                 scrollY = s;
-                if (r !== row) { row = r; drawRows(); } else { rowsEl.style.transform = "translateY(" + (-s) + "px)"; nowTall(); }
+                if (r !== row) { row = r; drawRows(); } else { if (!TV.NATIVE) rowsEl.style.transform = "translateY(" + (-s) + "px)"; nowTall(); }
             },
             maxGlide: ROW_H * 18,                     // a guide row is heavy to make: a glide of 18 channels at most
             prepare: function (a, b) {
@@ -58,6 +58,13 @@
                 drawRows(Math.min(row - 4, Math.floor(lo / ROW_H) - 2), Math.max(row + 7, Math.ceil((hi + VIS) / ROW_H) + 2));
             },
             settle: function () { if (zone === "grid") schedulePreview(); } };
+        /* (2.1) a phone: the channels scroll with the phone's own scrolling (js/ui.js natScroll); the rows in sight are
+           made as they come, and the channel playing changes only with a tap */
+        if (TV.NATIVE) {
+            var ts = rowsEl._tscroll;
+            rowsEl._tscroll = null;
+            TV.natScroll(gridBody, "y", function (v) { natBusy = true; try { ts.set(v); } finally { natBusy = false; } }, null, null);
+        }
         grid.appendChild(ruler); grid.appendChild(gridBody);
         nowLine = el("div", "guide__now");
         root.appendChild(grid);
@@ -100,6 +107,7 @@
     }
 
     // (2.0) from, to: the rows on a glide's way (js/touch.js), made before it starts; else 4 above to 6 below the focus
+    var natBusy = false;                  // (2.1) a phone: the rows drawn again because the finger scrolls them
     function drawRows(from, to) {
         rowsEl.innerHTML = "";
         cells = {};
@@ -135,9 +143,15 @@
             rowsEl.appendChild(r);
         }
         var y = row * ROW_H;
-        if (y - scrollY > VIS - ROW_H * 1.6) scrollY = y - VIS + ROW_H * 1.6;
-        if (y - scrollY < 0) scrollY = y;
-        rowsEl.style.transform = "translateY(" + (-scrollY) + "px)";
+        if (TV.NATIVE) {
+            // (2.1) a phone: the list as long as its channels, left where the finger put it
+            rowsEl.style.height = (chans.length * ROW_H + (TV.barRoom ? TV.barRoom() + 20 : 0)) + "px";
+            if (y < gridBody.scrollTop || y + ROW_H > gridBody.scrollTop + gridBody.clientHeight) { if (from === undefined && !natBusy) gridBody.scrollTop = Math.max(0, y - ROW_H); }
+        } else {
+            if (y - scrollY > VIS - ROW_H * 1.6) scrollY = y - VIS + ROW_H * 1.6;
+            if (y - scrollY < 0) scrollY = y;
+            rowsEl.style.transform = "translateY(" + (-scrollY) + "px)";
+        }
         nowTall();
         TV.epg.ensure(chans.slice(first, last));
         markFocus();
@@ -270,6 +284,12 @@
             if (!TV.osd.playing() && !TV.multiview.isOpen()) { TV.player.stop(); playingId = null; }
         },
         enter: function () { zone = "grid"; markFocus(); schedulePreview(); },
+        // back from full screen (js/live.js): the channel that goes on, and the Guide's line on it (zapped in full screen,
+        // the preview went back to the line left)
+        playing: function (id) {
+            playingId = id;
+            for (var i = 0; i < chans.length; i++) if (chans[i].id === id) { if (i !== row) { row = i; drawRows(); markFocus(); } break; }
+        },
         blur: function () { markFocus(); },
         key: function (code) {
             var K = TV.KEY;

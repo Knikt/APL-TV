@@ -13,6 +13,30 @@
     /* A helper that didn't start is not asked to start again for 10 minutes: each try took 17 s of the TV's time, and
        every guide and every lookup tried again (#27: a Tizen 6.0 TV where it never starts, tried every 20 s) */
     var deadUntil = 0, deadWhy = null, heard = false;
+    /* (2.1, B1) The helper's own version, from its /ping ({"ok":1,"v":"2.0.3","upd":1}). On Samsung and LG it is part of
+       the installed package and updates itself only from 2.0 on (/svc/update): a TV updated from 1.4.x keeps its 1.4.x
+       helper (no /xlist, the whole guide in its memory) until APL TV is installed again once. Android's answers
+       "android" (it is the app's own). null: not known yet. A 2.0 helper seen once on this screen is remembered
+       ("helper2Seen"): only then does a silent helper mean its code never ran. */
+    var helperV = null, helperOld = null, oldCbs = [], versionAsked = false;
+    function learn(text) {
+        // Samsung and LG only: elsewhere the helper comes with the app (Android, iPhone, computers)
+        var m = /"v"\s*:\s*"([^"]*)"/.exec(text), v = m ? m[1] : "", old = !!(TV.TIZEN || TV.WEBOS) && !/"upd"\s*:\s*1/.test(text) && !(parseInt(v, 10) >= 2);
+        if (helperV === v && helperOld === old) return;
+        if (helperV !== null && helperV !== v) noXlist = false;         // another helper now (it updated itself): asked again
+        helperV = v; helperOld = old;
+        if (old) {
+            TV.log("helper " + (v || "?") + ": reinstall APL TV once (a helper from before 2.0 never updates itself)");
+            var cbs = oldCbs; oldCbs = [];
+            cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
+        } else if (TV.TIZEN && !TV.load("helper2Seen", 0)) TV.save("helper2Seen", 1);
+    }
+    // the version asked once when the helper answered at once (already running: no ping on that way)
+    function askVersion() {
+        if (helperV !== null || versionAsked) return;
+        versionAsked = true;
+        ping(hosts()[baseIndex]).catch(function () {});
+    }
 
     /* The phone pages' lock (2.0): what the phone and this app say to each other on the Wi-Fi is sealed with a key
        made here for each code. The key goes to the phone in the QR code's address after "#", which a browser never
@@ -309,13 +333,28 @@
                     });
                 });
             });
-            function startWrt() {
+            /* (2.1, B1) a refusal is tried once more 2 s later (an S90H on Tizen 10: the first start refused, the second
+               one a minute later worked, and launchAppControl in between did nothing there); a helper that runs by then
+               is waited for, not started twice */
+            function startWrt(again) {
+                function refused(e) {
+                    TV.log("helper " + id + ": wrt:service: " + why(e) + (again ? "" : ", tried again in 2 s"));
+                    if (again) { usual(); return; }
+                    setTimeout(function () {
+                        alreadyRunning(id, function (yes) {
+                            if (!yes) { startWrt(true); return; }
+                            // as above: waited for, then started all the same if it stays silent
+                            TV.log("helper " + id + ": running after all, waiting for its answer");
+                            waitUp(Date.now() + 6000).then(function () { resolve(); }, function () { startWrt(true); });
+                        });
+                    }, 2000);
+                }
                 try {
                     var st = new wrtSvc(id).start();
-                    TV.log("helper " + id + ": started through wrt:service (Tizen " + platformMajor() + ")");
-                    if (st && typeof st.then === "function") st.then(function () { ok(); }, function (e) { TV.log("helper " + id + ": wrt:service: " + why(e)); usual(); });
+                    TV.log("helper " + id + ": started through wrt:service (Tizen " + platformMajor() + ")" + (again ? ", second try" : ""));
+                    if (st && typeof st.then === "function") st.then(function () { ok(); }, refused);
                     else ok();
-                } catch (e) { TV.log("helper " + id + ": wrt:service: " + why(e)); usual(); }
+                } catch (e) { refused(e); }
             }
         }).then(function () { return waitUp(Date.now() + 12000); });
         starting.then(function () { starting = null; deadUntil = 0; }, function (e) { starting = null; deadUntil = Date.now() + 60000; deadWhy = e; });
@@ -329,6 +368,7 @@
             // APL TV's own answer ({"ok":1,"v":…}): another program can answer 200 on one of these ports too
             if (r.text && !/"ok"\s*:\s*1/.test(r.text)) { lastAnswer = "port " + portOf(base) + ": another app answers"; throw new Error("no"); }
             hasBt = /"bt"\s*:\s*1/.test(r.text || "");            // (2.0) its own torrent engine
+            if (r.text) learn(r.text);                             // (2.1) its version: one from before 2.0?
             return base;
         });
     }
@@ -342,7 +382,9 @@
                             // nothing said by the TV nor by another app: it started, or said so, but nothing answers (#62, Tizen 10)
                             if (!lastAnswer) lastAnswer = "no answer on ports " + list.map(portOf).join(", ");
                             // Samsung: not a word from its code either (service.js tells the app when it starts): it never ran (#62)
-                            if (global.tizen && !TV.WEBOS && !TV.ANDROID && !heard) TV.log("helper: its code never ran (no message from it since APL TV started)");
+                            // (2.1, B1) said only where a 2.0 helper answered before: one from before 2.0 sends no word at all
+                            if (global.tizen && !TV.WEBOS && !TV.ANDROID && !heard) TV.log(TV.load("helper2Seen", 0) ? "helper: its code never ran (no message from it since APL TV started)"
+                                : "helper: no message from it (no 2.0 helper seen on this TV yet: one from before 2.0 sends none)");
                             TV.log("helper unavailable: " + lastAnswer); reject(new Error("helper unavailable, " + lastAnswer));
                         }
                         else setTimeout(again, 400);
@@ -372,10 +414,11 @@
                 return r;
             });
         }
-        return once().catch(function () { return startService().then(once); });
+        return once().then(function (r) { askVersion(); return r; }, function () { return startService().then(once); });
     }
     function json(r) { try { return JSON.parse(r.text); } catch (e) { throw new Error("helper: bad answer"); } }
     var noXlist = false;            // (2.0.3) a helper without /xlist (Android's, one from before): not asked again
+    var xlistMiss = "";             // (2.1) why the last list came back null: "old" (no /xlist), "down", "error"
 
     TV.helper = {
         PORT: PORT,
@@ -457,14 +500,23 @@
         /* (2.0.3) A provider's list (Xtream) read by the helper one item at a time: { fields, rows } with only the fields
            the app keeps. null: the page asks for it itself (a helper from before, a refusal, no answer) */
         xlist: function (url, kind) {
-            if (noXlist) return Promise.resolve(null);
+            if (noXlist) { xlistMiss = "old"; return Promise.resolve(null); }
             return call("/xlist", { method: "POST", timeout: 300000, body: JSON.stringify({ url: url, kind: kind, ua: TV.uaFor(url) }) }).then(function (r) {
-                if (r.status === 404 && !/HTTP 404/.test(r.text || "")) { noXlist = true; return null; }
-                if (r.status !== 200) { TV.log("helper list " + kind + ": " + (r.status) + ", the page asks itself"); return null; }
-                var j = json(r);
-                return j && Array.isArray(j.rows) && Array.isArray(j.fields) ? j : null;
-            }, function (e) { TV.log("helper list " + kind + ": " + e.message + ", the page asks itself"); return null; });
+                if (r.status === 404 && !/HTTP 404/.test(r.text || "")) { noXlist = true; xlistMiss = "old"; return null; }
+                if (r.status !== 200) { xlistMiss = "error"; TV.log("helper list " + kind + ": " + (r.status) + ", the page asks itself"); return null; }
+                var j = json(r), ok = j && Array.isArray(j.rows) && Array.isArray(j.fields);
+                xlistMiss = ok ? "" : "error";
+                return ok ? j : null;
+            }, function (e) { xlistMiss = "down"; TV.log("helper list " + kind + ": " + e.message + ", the page asks itself"); return null; });
         },
+        // (2.1, B1) why the last xlist gave null (js/data.js loadXtream: a big playlist's movies kept when "old" or "down")
+        xlistMiss: function () { return xlistMiss; },
+        /* (2.1, B1) true when the helper answered and is from before 2.0 (a Samsung or LG updated from 1.4.x, never
+           installed again: its helper never updates itself). Known after its first answer (/ping); onOld(cb) is told
+           once it is known, at once when it already is: cb(version) */
+        isOld: function () { return helperOld === true; },
+        version: function () { return helperV; },
+        onOld: function (cb) { if (helperOld === true) { try { cb(helperV); } catch (e) {} } else oldCbs.push(cb); },
         epgMatch: function (url, names, from, to) {
             return call("/epg/match", { method: "POST", timeout: 240000, body: JSON.stringify({ url: url, names: names, from: from, to: to, ua: TV.uaFor(url) }) }).then(function (r) {
                 if (r.status !== 200) throw new Error("guide: " + (json(r).error || r.status));

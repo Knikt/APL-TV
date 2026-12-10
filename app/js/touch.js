@@ -99,8 +99,17 @@
         // a page that focuses its items itself (the guide: its rows are drawn again at each arrow, js/guide.js pointAt)
         if (global.TV && TV.shell && TV.shell.pointAt && quiet(function () { return TV.shell.pointAt(target, !!click); })) return true;
         var s = global.TV && TV.topNav ? TV.topNav() : null;
+        // (2.1) a phone: a page that takes a tap's focus itself (its rows: js/ui.js pointStrips)
+        if (s && s.pointAt && s !== (TV.shell && TV.shell.screen) && quiet(function () { return s.pointAt(target, !!click); })) return true;
         if (!(s && s.tiles && s.tiles.length && typeof s.focus === "function")) return false;
         for (var i = 0; i < s.tiles.length; i++) if (same(s.tiles[i], target)) { if (s.index !== i) quiet(function () { s.focus(i); }); return true; }
+        return false;
+    }
+    /* (2.1) A phone: an item of a list that scrolls by itself (js/ui.js natScroll), in the list in use: the focus goes
+       straight to it (the list stays where the finger left it, and a channel 300 lines down is not 300 presses away) */
+    function natPick(target) {
+        if (!TV.NATIVE) return false;
+        for (var e = target; e && e.nodeType === 1; e = e.parentNode) if (e._natPick) return quiet(function () { return e._natPick(target); });
         return false;
     }
     /* A line of a menu drawn again at each press (the players' menus, js/osd.js): the old line is gone after the first
@@ -110,14 +119,25 @@
     function bringFocus(target, then) {
         var my = ++walk;
         giveMotion();
+        /* (2.1) a phone: the keys' focus may still be on the tab bar (at the start, after Who's Watching or a question):
+           a touch on the page takes it to the page first. The walk from the bar at the bottom went nowhere, and the first
+           touch did nothing */
+        var sh = TV.shell;
+        if (TV.PORTRAIT && sh && sh.focusOn && sh.focusOn() === "tabs" && TV.topNav && TV.topNav() === sh.screen && target.closest &&
+            !target.closest("#tabs") && target.closest(".views")) {
+            sh.toView();
+            if (sh.focusOn() === "tabs") return;            // Settings locked by a code: it is asked first
+        }
         if (byTile(target, true)) { then(); return; }
         var cur = focused(), step = 0, pt = center(target);
         if (!cur) return;
         if (same(cur, target)) { then(); return; }
+        if (natPick(target)) { then(); return; }
         (function next() {
             if (my !== walk) return;
             if (!target.isConnected && !(target = again(pt))) return;
             if (same(cur, target)) { then(); return; }
+            if (natPick(target)) { then(); return; }      // (2.1) in the list in use now: straight to it
             var now = stepToward(cur, target);
             if (!now) return;
             cur = now;
@@ -157,6 +177,8 @@
     /* What a touch means: the element under it that can take the focus (a card, a button…) */
     function pickTarget(x, y) {
         var el = document.elementFromPoint(x, y);
+        // (2.1) the strip along the left edge (Back with the finger, below): what is under it
+        if (el && el === edgeEl) { edgeEl.style.visibility = "hidden"; el = document.elementFromPoint(x, y); edgeEl.style.visibility = ""; }
         if (!el || el === document.body || el === document.documentElement) return null;
         return el;
     }
@@ -164,7 +186,7 @@
        beside a card, between two buttons; about 3 mm on a phone) that is on top there. A featured title's or a title
        page's picture, title, logo and text press nothing (only their buttons play it). None: nothing to press (a row's
        title, a gap, the background: pressing what had the focus elsewhere opened the wrong thing, or played the film). */
-    var ITEMS = ".card, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, " +
+    var ITEMS = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, " +
                 ".sfav__tile, .sfav__key, .setup__row, .scal__day, .tab, .chip, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard, .mvt, " +
                 ".kb__key, .search__field, .who__p, .who__manage, .rate__b, .pin__k";
     var LEARNED = {}, itemSel = null;
@@ -190,7 +212,7 @@
             var dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0, dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
             var dd = Math.sqrt((dx / RX) * (dx / RX) + (dy / RY) * (dy / RY));
             if (dd >= bd) continue;
-            var top = document.elementFromPoint(Math.max(r.left + 1, Math.min(r.right - 1, x)), Math.max(r.top + 1, Math.min(r.bottom - 1, y)));
+            var top = pickTarget(Math.max(r.left + 1, Math.min(r.right - 1, x)), Math.max(r.top + 1, Math.min(r.bottom - 1, y)));
             if (!top || !list[i].contains(top)) continue;             // under a menu, a page or the player: not this one
             best = list[i]; bd = dd;
         }
@@ -242,6 +264,103 @@
         }
         return null;
     }
+    /* (2.1) A phone (TV.NATIVE): the finger on a list or a page that scrolls by itself (js/ui.js natScroll, a panel
+       taller than its frame): the phone scrolls it, with its own glide and bounce, and nothing is done here */
+    function natIn(t, axis) {
+        for (var e = t; e && e.nodeType === 1 && e !== document.body; e = e.parentNode) {
+            if (e.hasAttribute("data-own-touch")) return null;
+            if (axis === "y" ? e.scrollHeight > e.clientHeight + 1 : e.scrollWidth > e.clientWidth + 1) {
+                var cs = getComputedStyle(e), ov = axis === "y" ? cs.overflowY : cs.overflowX;
+                if (ov === "auto" || ov === "scroll") return e;
+            }
+        }
+        return null;
+    }
+    /* (2.1) Back from the screen's left edge, as on an iPhone. A page that scrolls by itself takes a sideways finger
+       too (the phone decides at the first touch), so a strip along the left edge takes it first (css/tv2.css .tedge),
+       over a page opened over the tabs (a title's page, a person, Settings' pages): the page follows the finger to the
+       right, what is under it showing, and goes back once let go past a third of the screen or thrown; else it comes
+       back. A tap there presses what is under it, and the finger up or down scrolls the page under it. */
+    var edgeEl = null, canSlide = !!(global.CSS && CSS.supports && CSS.supports("translate", "1px"));
+    // what goes back: a page over the tabs (the top one), or Settings' own pages (a tab of its own: js/settings.js)
+    function edgeLayer() {
+        if (onTabsScreen()) return TV.shell.current && TV.shell.current() === "settings" && TV.shell.canBack && TV.shell.canBack() ? "settings" : null;
+        var ids = ["sheet", "person", "sfav", "match", "detail"], best = null, bz = -1;
+        for (var i = 0; i < ids.length; i++) {
+            var e = document.getElementById(ids[i]), cs = e && getComputedStyle(e);
+            if (!cs || cs.display === "none") continue;
+            var z = +cs.zIndex || 0;
+            if (z > bz) { bz = z; best = e; }
+        }
+        return best;
+    }
+    function edgeWanted() { return !!TV.shell && !(TV.osd && TV.osd.isOpen()) && !!edgeLayer(); }
+    function edgeSync() { if (edgeEl && !(down && down.slide)) { var on = edgeWanted(); if (on !== edgeEl._on) { edgeEl._on = on; edgeEl.style.display = on ? "block" : "none"; } } }
+    if (TV.NATIVE) {
+        edgeEl = document.createElement("div");
+        edgeEl.className = "tedge";
+        document.body.appendChild(edgeEl);
+        setInterval(edgeSync, 250);
+    }
+    // a page over the tabs: it follows the finger (translate: kept apart from its own opening animation's transform)
+    function layerSlide(L) {
+        L.style.transition = "none";
+        L.classList.add("is-sliding");
+        return {
+            move: function (dx) { L.style.translate = dx + "px 0"; },
+            finish: function (go, T, after) {
+                L.style.transition = "translate " + T + "ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+                L.style.translate = (go ? innerWidth : 0) + "px 0";
+                setTimeout(function () {
+                    if (go) tap(K.BACK);
+                    var still = getComputedStyle(L).display !== "none" && L.getClientRects().length;
+                    L.style.transition = "none";
+                    L.style.translate = "";
+                    L.classList.remove("is-sliding");
+                    // the page before, in the same place (a title's page opened from another): it comes in softly
+                    if (go && still) { L.style.opacity = "0"; void L.offsetWidth; L.style.transition = "opacity 180ms ease"; L.style.opacity = ""; }
+                    setTimeout(function () { L.style.transition = ""; }, 200);
+                    if (after) after();
+                }, T + 10);
+            } };
+    }
+    function edgeStart(d, x) {
+        d.edge = true;
+        if (!canSlide) return;
+        var L = edgeLayer(), h = L === "settings" ? TV.settings && TV.settings.edgeBack && TV.settings.edgeBack() : L ? layerSlide(L) : null;
+        if (!h) { if (L === "settings") d.edge = false; return; }      // (Settings went back already, without its slide)
+        d.slide = { h: h, x0: x, w: innerWidth, s: [[performance.now(), x]] };
+        document.body.classList.add("is-edging");
+    }
+    function edgeMove(d, x) {
+        var s = d.slide;
+        s.h.move(Math.max(0, x - s.x0));
+        s.s.push([performance.now(), x]);
+        if (s.s.length > 8) s.s.shift();
+    }
+    function edgeEnd(d, x, cancel) {
+        var s = d.slide, dx = Math.max(0, x - s.x0), a = s.s[0], b = s.s[s.s.length - 1];
+        var vel = b[0] - a[0] > 10 && performance.now() - b[0] < 90 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+        var go = !cancel && (dx > s.w * 0.33 || (vel > 0.3 && dx > 24));
+        var T = go ? Math.round(TV.clamp((s.w - dx) / Math.max(0.9, vel), 120, 260)) : 240;
+        s.h.finish(go, T, function () { document.body.classList.remove("is-edging"); edgeSync(); });
+    }
+    /* the last time something scrolled by itself (a touch while it glides only stops it, as on a phone); and the tab
+       bar steps aside going down, comes back going up, as with the finger before */
+    var natAt = 0;
+    if (TV.NATIVE) document.addEventListener("scroll", function (e) {
+        var t = e.target;
+        if (!t || t.nodeType !== 1 || !t.classList) return;
+        var Y = t.classList.contains("nat-y") || /auto|scroll/.test(getComputedStyle(t).overflowY) && t.scrollHeight > t.clientHeight;
+        var v = Y ? t.scrollTop : t.scrollLeft, now = performance.now(), prev = Y ? t._natY || 0 : t._natX || 0;
+        // still gliding fast: a touch now only stops it (nearly still, the end of a glide: a tap as well)
+        if (Math.abs(v - prev) / Math.max(8, now - (t._natT || 0)) > 0.2) natAt = now;
+        t._natT = now;
+        if (Y) t._natY = v; else t._natX = v;
+        if (!Y) return;
+        barFollow({ axis: "y" }, Math.max(0, v), Math.max(0, prev));
+        // (a page's focus stays where it was: a tap takes it straight to what it touches, js/ui.js pointStrips)
+    }, true);
     function snapshot() {
         var f = focused(), r = f && f.getBoundingClientRect();
         return f ? { el: f, x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
@@ -250,7 +369,12 @@
     /* The tab bar while a page scrolls (css/tv2.css .touch-bar): near the top, or scrolling back up, it shows; scrolling
        down, it steps aside. Only on the tabs' own screens; a key of the remote gives the bar back to the focus. */
     var barShown = false;
-    function bar(on) { if (on === barShown) return; barShown = on; document.body.classList.toggle("touch-bar", on); }
+    function bar(on) {
+        if (on === barShown) return; barShown = on; document.body.classList.toggle("touch-bar", on);
+        // (2.1) a phone: the tabs' capsule shrinks to its circle scrolling down, opens again scrolling up (js/app.js)
+        if (TV.PORTRAIT && TV.shell && TV.shell.barMini) TV.shell.barMini(!on);
+    }
+    TV.barShow = function () { bar(true); };
     function barFollow(d, v, prev) {
         if (d.axis !== "y") return;
         // (08/12) a title's page on a phone: the Back button steps aside the same way (css/tv2.css .tback.is-away)
@@ -357,10 +481,23 @@
     function isField(el) { return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable); }
     global.addEventListener("pointerdown", function (e) {
         if (isField(e.target)) return;
+        // (2.1) a real field's own parts (js/ui.js TV.textField): its ✕, its eye, the space around its text
+        var tfw = e.target && e.target.closest && e.target.closest(".tf");
+        if (tfw) { e.preventDefault(); down = null; if (tfw._tap) tfw._tap(e.target); return; }
+        var sheetBtn = e.target && e.target.closest && e.target.closest(".typesheet__btn");
+        if (sheetBtn && sheetBtn._tap) { e.preventDefault(); e.stopPropagation(); down = null; sheetBtn._tap(); return; }
+        // (2.1) typing, and a touch anywhere else: the typing ends with its text, and the touch goes on (2.0.3: a keyboard
+        // closed by the phone's Back left the typing open, and every tap after it did nothing)
+        if (TV.typingField && TV.typingField()) TV.endTyping();
+        var tn = TV.topNav && TV.topNav();
+        if (tn && tn.endTyping) tn.endTyping();
         // (2.0) the Back button at the top left (below): Back, and nothing under it is touched
         if (e.target && e.target.closest && e.target.closest(".tback")) { e.preventDefault(); e.stopPropagation(); down = null; backPress(); return; }
-        // (iPhone 08/12) the profile at the top of a phone's Home (js/home.js): Who's Watching
-        if (e.target && e.target.closest && e.target.closest(".home__me") && TV.askWho) { e.preventDefault(); e.stopPropagation(); down = null; TV.askWho(true); return; }
+        // (2.1) a phone's page top (js/app.js paintHead): the switch Channels | Guide | Sports; your picture there or at the
+        // top of Home: Settings, the profiles first (it opened Who's Watching, and Settings had no way in but the 8th tab)
+        var hs = e.target && e.target.closest && e.target.closest(".seg__i[data-tab]");
+        if (hs && TV.shell && TV.shell.openTab) { e.preventDefault(); e.stopPropagation(); down = null; TV.shell.openTab(hs.getAttribute("data-tab")); return; }
+        if (e.target && e.target.closest && e.target.closest(".phead__me, .home__me") && TV.shell && TV.shell.openTab) { e.preventDefault(); e.stopPropagation(); down = null; TV.shell.openTab("settings"); return; }
         // (iPhone 08/12) the trailer's sound at the top of Home (js/home.js)
         if (e.target && e.target.closest && e.target.closest(".home__sound.is-on") && TV.homeSound) { e.preventDefault(); e.stopPropagation(); down = null; TV.homeSound(); return; }
         // a screen that answers the finger itself (the movie player: js/osd.js)
@@ -383,13 +520,13 @@
         if (e.button === 3) { e.preventDefault(); tap(K.BACK); return; }               // a mouse's own Back button
         if (e.button === 4) { e.preventDefault(); return; }
         if (!e.isPrimary) { if (down) { down.multi = true; unpress(down); } return; }
-        var stopped = stopGlide();                       // a touch on a gliding list stops it, and does nothing else
+        var stopped = stopGlide() || (TV.NATIVE && performance.now() - natAt < 90);   // a touch on a gliding list stops it, and does nothing else
         var under = pickTarget(e.clientX, e.clientY);
-        down = { x: e.clientX, y: e.clientY, at: Date.now(), target: under, item: itemAt(e.clientX, e.clientY, under), moved: false, multi: false, held: false, stopped: stopped, mouse: e.pointerType === "mouse" || (TV.DESKTOP && e.pointerType === "pen") };
+        down = { edgeZone: !!edgeEl && e.target === edgeEl, x: e.clientX, y: e.clientY, at: Date.now(), target: under, item: itemAt(e.clientX, e.clientY, under), moved: false, multi: false, held: false, stopped: stopped, mouse: e.pointerType === "mouse" || (TV.DESKTOP && e.pointerType === "pen") };
         var d = down;
         clearTimeout(holdTimer);
         // (iPhone 08/12) the tab bar upright: its lens comes under the finger and follows it along the bar (js/app.js)
-        if (TV.PORTRAIT && !d.mouse && under && under.closest && under.closest("#tabs") && !under.closest(".tab--pip") && TV.shell && TV.shell.lensGrab && TV.shell.lensGrab(e.clientX)) d.bar = true;
+        if (TV.PORTRAIT && !d.mouse && under && under.closest && under.closest(".tabs__glass") && TV.shell && TV.shell.lensGrab && TV.shell.lensGrab(e.clientX)) d.bar = true;
         // (iPhone 08/12) what the finger is on shrinks a little at once, as a phone's buttons do: you see what the tap
         // will press before you lift it (a moment later, not on a list that the finger starts to scroll)
         if (!d.mouse && !stopped && d.item) d.pressT = setTimeout(function () { if (down === d && !d.moved && !d.multi) { d.pressed = d.item; d.item.classList.add("is-pressed"); } }, 70);
@@ -418,6 +555,8 @@
             return;
         }
         if (d.drag) { follow(d.drag, d.axis === "y" ? e.clientY : e.clientX); return; }
+        if (d.slide) { edgeMove(d, e.clientX); return; }
+        if (d.edgeScroll) { d.edgeScroll.el.scrollTop = d.edgeScroll.top - (e.clientY - d.y) / zoom(); return; }
         if (d.moved) return;
         // (iPhone 08/12) a finger moves a little while it taps: about 10 points, as iOS allows (7 before: taps taken for a
         // scroll did nothing)
@@ -426,7 +565,13 @@
         d.moved = true; clearTimeout(holdTimer); unpress(d);
         d.axis = Math.abs(dy) >= Math.abs(dx) ? "y" : "x";
         if (d.multi) return;
+        if (d.edgeZone) {                                                                   // (2.1) the strip at the left edge
+            if (d.axis === "x" && dx > 0) edgeStart(d, e.clientX);
+            else if (d.axis === "y") { var se = natIn(d.target, "y"); if (se) d.edgeScroll = { el: se, top: se.scrollTop }; }
+            return;
+        }
         if (!d.mouse && d.axis === "x" && d.x < 30 && dx > 0) { d.edge = true; return; }   // in from the left edge: Back
+        if (TV.NATIVE && natIn(d.target, d.axis)) { d.native = true; return; }      // (2.1) the phone scrolls it
         // (a mouse dragged with its button down, a Steam Deck's trackpad clicked and moved: the same as a finger)
         var sc = d.target && scrollerFor(d.target, d.axis);
         if (sc) d.drag = begin(sc, d.axis, d.axis === "y" ? e.clientY : e.clientX);
@@ -437,9 +582,11 @@
     global.addEventListener("pointerup", function (e) {
         if (!down || !e.isPrimary) return;
         var d = down; down = null; clearTimeout(holdTimer); unpress(d);
-        // the lens let go: moved along the bar, the tab under it opens; else it goes back and the tap does the rest
-        if (d.bar) { TV.shell.lensDrop(d.moved); if (d.moved) return; }
+        // the lens let go: the tab under it opens (a tap or a slide along the bar); on the page you are on, the tap does the rest
+        if (d.bar) { if (TV.shell.lensDrop(true) || d.moved) return; }
         if (d.drag) { letGo(d.drag); return; }
+        if (d.slide) { edgeEnd(d, e.clientX); return; }
+        if (d.native || d.edgeScroll || (d.edgeZone && d.moved && !d.edge)) return;
         if (d.held) return;
         if (d.multi) { tap(K.BACK); return; }
         var dx = e.clientX - d.x, dy = e.clientY - d.y;
@@ -478,12 +625,14 @@
         // a tab: straight to its page (walking the arrows across the tabs opened each one on the way)
         var tabEl = d.item && d.item.classList.contains("tab") ? d.item : null;
         if (tabEl && TV.shell && TV.shell.tapTab && TV.shell.tapTab(tabEl)) return;
+        // (2.1) a phone's Live TV: the channel's picture at its top, touched: full screen (js/live.js stageTap)
+        if (TV.PORTRAIT && TV.live && TV.live.stageTap && onTabsScreen() && TV.live.stageTap(e.clientX, e.clientY)) return;
         // the player (Live TV): its channel list, buttons and picture answer a tap where it is (js/osd.js)
         if (TV.osd && TV.osd.isOpen() && TV.osd.tap && TV.osd.tap(d.item && d.item.closest(".osd") ? d.item : d.target)) return;
         if (!d.item) return;                                   // nothing to press there
         bringFocus(d.item, function () { tap(K.OK); });
     }, true);
-    global.addEventListener("pointercancel", function () { var d = down; down = null; clearTimeout(holdTimer); unpress(d); if (d && d.bar) TV.shell.lensDrop(false); if (d && d.drag) letGo(d.drag); }, true);
+    global.addEventListener("pointercancel", function (e) { var d = down; down = null; clearTimeout(holdTimer); unpress(d); if (d && d.slide) edgeEnd(d, e.clientX, true); if (d && d.bar) TV.shell.lensDrop(false); if (d && d.drag) letGo(d.drag); }, true);
     global.addEventListener("contextmenu", function (e) { e.preventDefault(); }, true);
 
     /* A mouse wheel or a touchpad (a Steam Deck's left trackpad): the list under the pointer glides to where the wheel
@@ -538,7 +687,7 @@
 
     /* (2.0) The mouse over the screen (a computer, a Steam Deck's trackpad): what is under it takes the focus, as in a
        computer's app; the page stays where it is meanwhile. Not the tabs nor the category chips (their focus opens them). */
-    var HOVER = ".card, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row, .scal__day";
+    var HOVER = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row, .scal__day";
     var hoverAt = 0, hoverEl = null, hoverTimer = null;
     function hoverFocus(t) {
         if (down || drag || glide || (wheel && wheel.anim)) return;
@@ -607,6 +756,8 @@
         // (iPhone 08/12) upright, a menu open: a tap beside it closes it, as a phone's own menus; the button sat over
         // the Guide's "All Channels"
         if (TV.PORTRAIT && document.querySelector(".menu.is-open")) return false;
+        // (2.1) a question open (Pick Up Where You Left Off…): its own buttons answer it; the arrow sat over the page's title
+        if (TV.PORTRAIT && document.querySelector("#alert.is-open")) return false;
         return true;
     }
     /* (08/12) stepped aside while a page scrolls down (barFollow); another screen brings it back */
@@ -618,6 +769,8 @@
         // (iPhone 08/12) a phone held upright: it stays while Back does something, as a phone app's back arrow
         var on = (tbOver || Date.now() < tbUntil || TV.PORTRAIT) && backUseful();
         if (on !== tbOn) { tbOn = on; tb.classList.toggle("is-on", on); if (on && TV.t) tb.title = TV.t("Back"); }
+        // (2.1) a phone's page top makes room for it at its left (css/tv2.css .has-tback .phead)
+        document.documentElement.classList.toggle("has-tback", !!(on && TV.PORTRAIT && onTabsScreen()));
         // the channel list open over the picture: the button beside it, not over its title
         if (on) tb.classList.toggle("is-aside", !!document.querySelector(".osd.is-on.has-list"));
         if (!tbOver && Date.now() >= tbUntil && tbTick) { clearInterval(tbTick); tbTick = null; }

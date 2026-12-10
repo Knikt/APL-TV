@@ -515,7 +515,9 @@ body.reduce .glass, body.reduce .menu, body.reduce .alert { background-color: rg
 .osd__bt.is-on { display: block; }
 
 /* (2.0) OLED Mode: true black (js/saver.js) */
-html.is-oled, html.is-oled body { background: #000; }
+/* (2.1) never the page itself while a video plays: an Android box's video is drawn under the page, and OLED Mode left the
+   sound only (Reddit, a Homatics box). .bg is black already and goes when the video shows. */
+html.is-oled body:not(.has-video) { background: #000; }
 html.is-oled .bg { background: #000; }
 html.is-oled .tabs, html.is-oled .status, html.is-oled .menu__panel, html.is-oled .alert__box { background-color: rgba(0,0,0,0.72); }
 
@@ -679,11 +681,9 @@ html.is-portrait #tabs .tab .tab__name, html.is-portrait #tabs .tab.is-current .
     display: block; position: static; transform: none; max-width: 100%; opacity: 1; margin: 0; box-sizing: border-box;
     font-size: 17px; font-weight: 600; letter-spacing: -0.1px; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: none; }
 html.is-portrait #tabs.is-many .tab .tab__name { display: none; }
-.is-portrait .tab--pip { flex: 0 0 auto; padding: 0 20px; }
 /* (08/12) no layer of its own for the bar on a phone: iOS drew it once at the page's first size (1920 wide) and kept
    enlarging that picture, the icons and names blurred */
 .is-phone .top, .is-phone .tabs, .is-phone .tab, .is-phone .btn { will-change: auto; }
-.is-portrait .tab--pip span { max-width: 120px; }
 
 /* Home: the featured title under its banner, the rows in the page's margin */
 .is-portrait .home { width: var(--pw, 760px); }
@@ -779,10 +779,10 @@ html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
 
 /* Films and Series: 3 posters a row (2 wide pictures), js/vod.js places them 240 (360) apart; the categories in the same margin */
 .is-portrait .vod__gridin, .is-portrait .vod__gridin.is-land { left: 29px; }
-.is-portrait .vod__gridin .card--poster, .is-portrait .vod__gridin .card--poster .card__art { width: 222px; }
-.is-portrait .vod__gridin .card--poster .card__art { height: 333px; }
-.is-portrait .vod__gridin .card--wide, .is-portrait .vod__gridin .card--wide .card__art { width: 342px; }
-.is-portrait .vod__gridin .card--wide .card__art { height: 192px; }
+.is-portrait .vod__gridin .card--poster, .is-portrait .vod__gridin .card--poster .card__art { width: var(--gw, 222px); }
+.is-portrait .vod__gridin .card--poster .card__art { height: var(--gh, 333px); }
+.is-portrait .vod__gridin .card--wide, .is-portrait .vod__gridin .card--wide .card__art { width: var(--gw, 342px); }
+.is-portrait .vod__gridin .card--wide .card__art { height: var(--gh, 192px); }
 .is-portrait .vod__chipstrip { left: var(--pad); }
 .is-portrait .vod__count { display: none; }
 .is-portrait .lv__empty { left: var(--pad); white-space: normal; width: var(--cw); }
@@ -1087,9 +1087,6 @@ html.is-wide { --lvw: calc((var(--pw) - var(--safe-left, 0px) - var(--safe-right
 .pip__x { position: absolute; right: 10px; top: 10px; width: 46px; height: 46px; border-radius: 23px; display: none; align-items: center; justify-content: center;
           background: rgba(0,0,0,0.6); color: #fff; }
 .is-touch .pip__x, .is-desktop .pip__x { display: flex; }
-.tab--pip { gap: 12px; margin-left: 12px; padding: 0 26px 0 20px; color: #fff; background: rgba(255,255,255,0.1); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.32); }
-.tab--pip span { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab--pip.is-focused { background: var(--focus-bg); color: var(--focus-fg); box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
 
 /* ===================== (2.0) APPEARANCE (js/look.js) ===================== */
 /* Theme: the background behind the pages (OLED Mode keeps its black) */
@@ -1201,6 +1198,320 @@ html.lite .srow.is-focused, html.lite .kb__key.is-focused, html.lite .scal__day.
 html.lite .card.is-focused .card__art { box-shadow: 0 0 0 5px #fff !important; }
 html.lite .ep.is-focused .ep__art { box-shadow: 0 0 0 4px #fff; }
 html.lite .pcard.is-focused .pcard__photo { box-shadow: 0 0 0 5px #fff; }
+
+/* ================= (2.1) the phone, made for the finger (js/ui.js TV.textField, js/app.js, js/settings.js) ================= */
+
+/* A real text field (an Android phone or tablet): typed where it is with the phone's keyboard. Its ✕ empties it, the eye
+   of a password shows it. The blue rim while it types. */
+.tf { position: relative; display: flex; align-items: center; height: 88px; box-sizing: border-box; padding: 0 22px; border-radius: 24px;
+      background: rgba(255,255,255,0.09); border: 2px solid transparent; transition: border-color 160ms ease, background 160ms ease; }
+.tf.is-on { border-color: var(--blue, #0a84ff); background: rgba(255,255,255,0.12); }
+.tf__in { flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: none; color: #fff; font: inherit;
+          font-size: 30px; font-weight: 500; caret-color: var(--blue, #0a84ff); text-align: left; -webkit-user-select: text; user-select: text; -webkit-appearance: none; appearance: none; }
+.tf__in::placeholder { color: rgba(255,255,255,0.38); font-weight: 400; }
+.tf__in::-webkit-search-cancel-button { display: none; }
+.tf__icon { display: flex; margin-right: 14px; color: rgba(255,255,255,0.55); }
+.tf__x { display: none; flex: none; width: 40px; height: 40px; margin-left: 12px; border-radius: 20px; align-items: center; justify-content: center;
+         background: rgba(255,255,255,0.28); color: #15161b; }
+.tf.is-on.has-text .tf__x { display: flex; }
+.tf__x svg { stroke-width: 3.2; }
+.tf__eye { display: flex; flex: none; margin-left: 14px; padding: 8px; color: rgba(255,255,255,0.6); }
+.tf--search { height: 84px; border-radius: 42px; padding: 0 26px; }
+
+/* the Search field on a phone: the real field fills the old one's place */
+.search__field--real { padding: 0; background: none !important; box-shadow: none !important; transform: none !important; }
+.search__field--real .tf { flex: 1; }
+
+/* a short text asked in a box (a group's name...): the box at the top, under the status bar, so the keyboard never
+   covers it; its field, then Cancel and OK side by side */
+.tf--box { margin: 10px 0 30px; text-align: left; }
+.is-portrait .alert.has-field { align-items: flex-start; }
+.is-portrait .alert.has-field .alert__box { margin: 40px auto auto; }
+.alert.has-field .alert__buttons { display: flex; gap: 18px; }
+.alert.has-field .alert__btn { flex: 1; }
+
+/* What TV.editText types on a phone: a bar under the status bar, the field, Cancel and OK */
+.typesheet { position: fixed; left: 0; right: 0; top: 0; z-index: 60; box-sizing: border-box; padding: calc(var(--safe-top, 0px) + 18px) var(--pad-r, 24px) 20px var(--pad, 24px);
+             background: rgba(22,23,29,0.96); box-shadow: 0 18px 40px rgba(0,0,0,0.55); transform: translateY(-105%); transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.typesheet.is-on { transform: none; }
+.typesheet__title { font-size: 24px; font-weight: 600; color: rgba(255,255,255,0.6); margin: 0 0 12px 6px; }
+.typesheet__line { display: flex; align-items: center; gap: 14px; }
+.typesheet__line .tf { flex: 1; }
+.typesheet__btn { flex: none; height: 88px; padding: 0 22px; display: flex; align-items: center; font-size: 27px; font-weight: 600; color: rgba(255,255,255,0.8); border-radius: 24px; }
+.typesheet__btn--ok { color: #fff; background: var(--blue, #0a84ff); }
+.typesheet__btn:active { opacity: 0.6; }
+
+/* The tabs, as an iPhone app's today (iOS 26): a capsule of frosted glass floating over the page at the bottom, in its
+   middle, five tabs (js/app.js inBar). The page you are on: white, in a lighter capsule of its own; the others grey.
+   Upright, each tab its icon over its name; sideways, a smaller capsule, the icon beside the name. Nothing drags along
+   it any more (the lens of 2.0 stuck under the finger and showed twice), and it stays while a page scrolls. */
+html.is-portrait { --bar-h: 108px; --bar-gap: max(14px, calc(var(--safe-bottom, 0px) - 14px)); --bar-room: calc(var(--bar-h) + var(--bar-gap) + 10px); --head-h: 112px; }
+html.is-wide { --bar-h: 80px; --bar-gap: max(10px, calc(var(--safe-bottom, 0px) - 18px)); --head-h: 84px; }
+html.is-portrait .top { height: var(--bar-room); background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 100%); pointer-events: none; }
+html.is-portrait .tabs { top: auto; bottom: var(--bar-gap); left: 0; right: 0; margin: 0 auto; width: calc(100% - 2 * var(--pad)); max-width: 720px; height: var(--bar-h);
+                         box-sizing: border-box; padding: 6px; border-radius: calc(var(--bar-h) / 2); justify-content: space-between; align-items: stretch; gap: 0; pointer-events: auto; transform: none; }
+html.is-portrait #tabs { background: linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.05) 100%), rgba(28,29,36,0.72);
+                         -webkit-backdrop-filter: blur(26px) saturate(1.8); backdrop-filter: blur(26px) saturate(1.8);
+                         box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), inset 0 0 0 1px rgba(255,255,255,0.06), 0 14px 34px rgba(0,0,0,0.45); }
+html.is-portrait .tab { height: auto; flex: 1 1 0; min-width: 0; padding: 0 4px; gap: 3px; flex-direction: column; justify-content: center; align-items: center;
+                        border-radius: calc((var(--bar-h) - 12px) / 2); color: rgba(235,235,245,0.62); background: none; transition: background 220ms ease, color 220ms ease; }
+html.is-portrait .tab--off { display: none !important; }
+html.is-portrait .tab__ic { display: flex; align-items: center; justify-content: center; }
+html.is-portrait .tab svg { width: 42px; height: 42px; }
+html.is-portrait #tabs .tab .tab__name, html.is-portrait #tabs .tab.is-current .tab__name { font-size: 19px; font-weight: 600; letter-spacing: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.is-wide .tabs { width: auto; max-width: none; display: inline-flex; left: 50%; right: auto; margin: 0; transform: translateX(-50%); }
+html.is-wide .tab { flex: none; flex-direction: row; gap: 10px; padding: 0 26px; }
+html.is-wide .tab svg { width: 34px; height: 34px; }
+html.is-wide #tabs .tab .tab__name, html.is-wide #tabs .tab.is-current .tab__name { font-size: 20px; }
+html.is-portrait.is-touch body.in-rows:not(.touch-bar) .top, html.is-portrait body.in-results .top { opacity: 1; transform: none; }
+.is-portrait .rows { padding-bottom: calc(var(--bar-room) + 24px); }
+/* (2.1) The bar as iOS 26's own (Photos, Music, the Apple TV app): the tabs in a capsule of glass only as long as they
+   need, at the left; Search in a circle of the same glass at the right. The page you are on: blue, on a capsule of
+   lighter glass the same gap from the bar's edge all around, its round ends following the bar's (js/app.js fitBar).
+   It glides with a spring from tab to tab, grows under the finger and follows it along the bar; a page scrolled down,
+   the capsule shrinks to a circle with that page's icon (#tabs.is-mini), and opens again scrolling up or touched. */
+html.is-portrait #tabs.is-split { left: var(--pad); right: var(--pad-r); width: auto; max-width: none; margin: 0; padding: 0; gap: 14px; border-radius: 0;
+                                  background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none;
+                                  justify-content: space-between; align-items: stretch; transform: none; }
+html.is-portrait #tabs.is-split::before { display: none; }       /* (the glass edge of the bar of 2.0: the capsule has its own) */
+html.is-portrait .tabs__glass, html.is-portrait #tabs .tab--search {
+    background: linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.05) 100%), rgba(28,29,36,0.72);
+    -webkit-backdrop-filter: blur(26px) saturate(1.8); backdrop-filter: blur(26px) saturate(1.8);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), inset 0 0 0 1px rgba(255,255,255,0.06), 0 14px 34px rgba(0,0,0,0.45); pointer-events: auto; }
+html.is-portrait .tabs__glass { position: relative; display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; box-sizing: border-box; padding: 6px;
+                                border-radius: calc(var(--bar-h) / 2); }
+html.is-portrait .tabs__glass .tab { position: relative; z-index: 1; flex: 0 1 auto; width: 150px; min-width: 0; height: auto; margin: 0; padding: 0 6px; background: none;
+                                     border-radius: calc(var(--bar-h) / 2 - 6px); color: rgba(255,255,255,0.92);
+                                     transition: width 440ms cubic-bezier(0.3, 1.15, 0.4, 1), opacity 220ms ease, color 220ms ease; }
+html.is-portrait .tabs__glass .tab.is-current, html.is-portrait #tabs.is-held .tabs__glass .tab.is-under { color: var(--blue, #0a84ff); background: none; }
+html.is-portrait #tabs.is-held .tabs__glass .tab.is-current:not(.is-under) { color: rgba(255,255,255,0.92); }
+html.is-portrait .tabs__glass .tabs__lens { display: block; position: absolute; z-index: 0; left: 0; top: 6px; bottom: 6px; width: 0; opacity: 0; pointer-events: none;
+                                            border-radius: calc(var(--bar-h) / 2 - 6px); background: rgba(255,255,255,0.14); will-change: transform;
+                                            box-shadow: inset 0 1px 0 rgba(255,255,255,0.1);
+                                            transition: transform 520ms cubic-bezier(0.3, 1.25, 0.4, 1), width 520ms cubic-bezier(0.3, 1.25, 0.4, 1), opacity 220ms ease, background 200ms ease; }
+/* under the finger: a bigger drop of clearer glass, over the bar's edge a little (iOS 26) */
+html.is-portrait #tabs.is-held .tabs__lens { background: linear-gradient(180deg, rgba(255,255,255,0.26) 0%, rgba(255,255,255,0.12) 100%);
+                                             box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.4), inset 0 0 0 1px rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.35); }
+html.is-portrait #tabs.is-going .tabs__lens { background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.12) 100%);
+                                              box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 0 0 1px rgba(255,255,255,0.1); }
+html.is-portrait #tabs .tab--search { position: relative; flex: none; width: var(--bar-h); height: var(--bar-h); margin: 0; padding: 0; gap: 0; border-radius: 50%; color: #fff; }
+html.is-portrait #tabs .tab--search .tab__name, html.is-portrait #tabs .tab--search.is-current .tab__name { display: none; }
+html.is-portrait #tabs .tab--search svg { width: 46px; height: 46px; }
+html.is-portrait #tabs .tab--search.is-current { color: var(--blue, #0a84ff);
+    background: linear-gradient(180deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.1) 100%), rgba(40,42,52,0.8); }
+html.is-touch.is-portrait #tabs .tab--search:active { transform: scale(0.92); transition: transform 120ms ease; }
+/* scrolled down: the capsule a circle, its page's icon in it */
+html.is-portrait #tabs.is-mini .tabs__glass .tab:not(.is-current) { width: 0; padding: 0; opacity: 0; overflow: hidden; pointer-events: none; }
+html.is-portrait #tabs.is-mini .tabs__glass .tab.is-current { width: calc(var(--bar-h) - 12px); flex-shrink: 0; padding: 0; }
+html.is-portrait #tabs.is-mini .tabs__glass .tab.is-current .tab__name { display: none; }
+html.is-portrait #tabs.is-mini .tabs__lens { opacity: 0 !important; }
+/* sideways: both in the middle, each tab its icon beside its name */
+html.is-wide #tabs.is-split { left: 50%; right: auto; transform: translateX(-50%); justify-content: center; }
+html.is-wide .tabs__glass .tab { flex: 0 0 auto; width: auto; padding: 0 26px; }
+html.is-wide #tabs.is-mini .tabs__glass .tab.is-current { width: auto; padding: 0 20px; }
+
+/* The top of a page (js/app.js paintHead): its name in big letters, your picture at the right (Settings); Live TV,
+   the Guide and Sports have a switch between the three instead of the name. The page starts under it. */
+.phead { display: none; }
+html.is-portrait .phead.is-on { display: flex; position: fixed; z-index: 21; left: 0; right: 0; top: 0; box-sizing: border-box; height: calc(var(--safe-top, 0px) + var(--head-h));
+                                padding: var(--safe-top, 0px) var(--pad-r) 0 var(--pad); align-items: center; gap: 22px; background: none; }
+html.is-portrait.has-phead .views { top: calc(var(--safe-top, 0px) + var(--head-h)); }
+html.has-tback .phead.is-on { padding-left: calc(var(--pad) + 100px); }
+.phead__title { flex: 1; min-width: 0; font-size: 58px; font-weight: 800; letter-spacing: -1.2px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.is-wide .phead__title { font-size: 42px; }
+.phead__me { flex: none; display: flex; margin-left: auto; border-radius: 50%; transition: transform 160ms ease; }
+.phead__me:active, .home__me:active { transform: scale(0.88); }
+/* a switch of two or three choices, as iOS's (segmented control) */
+.seg { flex: 1; min-width: 0; max-width: 560px; display: flex; height: 68px; padding: 5px; box-sizing: border-box; border-radius: 34px; background: rgba(118,118,128,0.26); }
+html.is-wide .seg { height: 58px; max-width: 520px; }
+.seg__i { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; border-radius: 29px; font-size: 25px; font-weight: 600; color: rgba(255,255,255,0.82);
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 200ms ease, color 200ms ease; }
+.seg__i.is-on { background: rgba(255,255,255,0.24); color: #fff; box-shadow: 0 3px 10px rgba(0,0,0,0.28); }
+.seg__i:active { opacity: 0.7; }
+html.is-portrait .tback { top: calc(var(--safe-top, 0px) + 10px); }
+html.is-wide .tback { width: 72px; height: 72px; top: calc(var(--safe-top, 0px) + 6px); }
+
+/* (2.1) Settings on a phone, as an iPhone's (js/settings.js phoneLook): the page's name at the top, rows in rounded
+   groups with what they do under them, green switches, choices as chips, a form's fields typed in place */
+.sheet__ptitle { display: none; }
+.is-ph .sheet__ptitle { display: flex; align-items: center; position: absolute; z-index: 2; left: 0; right: 0; top: 96px; height: var(--head-h, 112px); box-sizing: border-box;
+                        padding: 0 var(--pad-r) 0 var(--pad); font-size: 58px; font-weight: 800; letter-spacing: -1.2px; line-height: 1.1; overflow: hidden; }
+/* (2.1) the name in a line of its own that ends inside the screen ("…" did nothing on the flex box: a long name ran past
+   the right edge), smaller when it is long, on two lines at the most (js/settings.js fitTitle); room at its left for the
+   Back button on a page below another (is-sub, set with the page) */
+.is-ph .sheet__ptitle > span { display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-ph .sheet__ptitle.is-sub { padding-left: calc(var(--pad) + 100px); }
+.is-ph .sheet__ptitle.is-long { font-size: 46px; letter-spacing: -0.8px; }
+.is-ph .sheet__ptitle.is-longer { font-size: 40px; letter-spacing: -0.5px; }
+.is-ph .sheet__ptitle.is-longer > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: break-word; word-wrap: break-word; }
+html.is-wide .is-ph .sheet__ptitle { font-size: 42px; }
+html.is-wide .is-ph .sheet__ptitle.is-long { font-size: 36px; }
+html.is-wide .is-ph .sheet__ptitle.is-longer { font-size: 32px; }
+.is-ph .sheet__hero { display: none; }
+.is-portrait .is-ph .sheet__listwrap { left: 0; right: 0; width: auto; top: calc(96px + var(--head-h, 112px)); bottom: 0; height: auto; box-sizing: border-box;
+                                       padding: 6px var(--pad-r) 0 var(--pad); overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.is-ph .sheet__list { padding-bottom: calc(var(--bar-room, 140px) + 40px); transition: none; }
+html.is-wide .is-ph .sheet__list { max-width: 1000px; margin: 0 auto; }
+/* (2.1) the section names, the rows' names, what they do and the lines between them all start at the same place: the
+   rows' own margin (26), no icon before them */
+.is-ph .srow__section { margin: 34px 0 12px 26px; font-size: 22px; font-weight: 600; letter-spacing: 0; text-transform: none; color: rgba(235,235,245,0.6); }
+.is-ph .sgroup { border-radius: 26px; background: rgba(255,255,255,0.085); overflow: hidden; }
+.is-ph .sgroup + .sgroup, .is-ph .sheet__prev + .sgroup { margin-top: 30px; }
+.is-ph .sgroup > * { position: relative; }
+/* (2.1) a line between two rows of a group, whatever the rows (a switch, a value, a button, a field, red ones), from the
+   left edge of their names to the right edge, as iOS's; none above the first row, nor between a row and its chips.
+   opacity 1: the line above the row last touched was gone (css/tv.css .is-focused::before, a TV's sheen, hid it: the
+   row touched stays the focused one, Profiles under Voice). Over the row (z-index), and a little brighter (0.1 on a
+   scaled page: at times less than one pixel of the screen) */
+.is-ph .sgroup > * + *:not(.schips)::before { content: ""; position: absolute; z-index: 1; top: 0; right: 0; left: 26px; height: 1px; background: rgba(255,255,255,0.16);
+                                              opacity: 1; pointer-events: none; }
+/* (2.1) a row: its name at the left, wrapped on a second line when it is long, never under the value nor past the edge;
+   what it is set to at the right (at most 45% of the row, shortened with "…": it never squeezes the name), then its arrow
+   or its switch, the three centred on one line; what it does under them, across the row. align-content: the empty
+   second line of a row without words under it took a share of its height, and the name sat 7 pixels too high */
+.is-ph .srow { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(45%) auto; grid-template-rows: auto auto; grid-template-areas: "label value acc" "desc desc desc";
+               align-items: center; align-content: center; gap: 0; height: auto; min-height: 92px; margin: 0; padding: 16px 26px; box-sizing: border-box; border-radius: 0;
+               background: none; box-shadow: none; font-size: 28px; transform: none; color: #fff; }
+.is-ph .srow > .srow__label { grid-area: label; }
+.is-ph .srow > .srow__value { grid-area: value; margin-left: 16px; }
+.is-ph .srow > .srow__acc, .is-ph .srow > .sw { grid-area: acc; justify-self: end; }
+.is-ph .srow > .srow__acc { margin-left: 8px; }
+.is-ph .srow > .srow__desc { grid-area: desc; margin-top: 6px; }
+.is-ph .srow--action { grid-template-columns: minmax(0, 1fr); grid-template-areas: "label" "desc"; text-align: center; }
+/* (2.1) nothing in a row moves nor changes colour under the finger: no shrinking when pressed (js/touch.js is-pressed:
+   the words moved, then jumped back as the row was drawn again), no look of its own once tapped (a TV's selection, the
+   accent colour's, the glass's bands behind each row); pressed, it lights up as iOS's */
+html .is-ph .srow, html .is-ph .srow:active, html .is-ph .srow.is-pressed { transform: none !important; }
+html .is-ph .srow.is-focused, html.is-phone.is-touch .is-ph .srow.is-focused { background: none; color: #fff; box-shadow: none; }
+html[class*="glass-"] .is-ph .srow:not(.is-focused):not(.is-editing):not(.is-pressed) { background: none; box-shadow: none; }
+html .is-ph .srow.is-pressed, html[class*="glass-"] .is-ph .srow.is-pressed, html.is-phone.is-touch .is-ph .srow.is-pressed,
+html.is-phone.is-touch .is-ph .srow.is-focused.is-pressed { background: rgba(255,255,255,0.1); }
+html .is-ph .srow .srow__value, html.is-phone.is-touch .is-ph .srow.is-focused .srow__value, html.focus-accent .is-ph .srow.is-focused .srow__value { color: rgba(235,235,245,0.55); opacity: 1; }
+html .is-ph .srow .srow__acc, html.is-phone.is-touch .is-ph .srow.is-focused .srow__acc, html.focus-accent .is-ph .srow.is-focused .srow__acc { color: rgba(235,235,245,0.32); opacity: 1; }
+html .is-ph .srow.is-editing .srow__value, html.is-phone.is-touch .is-ph .srow.is-focused.is-editing .srow__value { color: #fff; }
+.is-ph .srow__label { display: block; flex: none; min-width: 0; max-width: none; white-space: normal; overflow: visible; overflow-wrap: break-word; word-wrap: break-word;
+                      font-size: 28px; font-weight: 500; line-height: 1.2; }
+.is-ph .srow__desc { font-size: 21px; line-height: 1.32; color: rgba(235,235,245,0.55); white-space: pre-line; overflow-wrap: break-word; word-wrap: break-word;
+                     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.is-ph .srow__value { min-width: 0; max-width: none; font-size: 25px; line-height: 1.2; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-ph .srow__acc { display: flex; align-items: center; }
+.is-ph .srow--action .srow__label { color: var(--blue, #0a84ff); font-weight: 600; }
+.is-ph .srow--danger .srow__label { color: #ff453a; }
+.is-ph .srow.is-off .srow__label { color: rgba(235,235,245,0.32); }
+.is-ph .srow.is-head { min-height: 0; padding-top: 22px; padding-bottom: 8px; }
+/* a switch, as iOS's: green when on, its knob sliding */
+.sw { flex: none; position: relative; width: 84px; height: 50px; margin-left: 16px; border-radius: 25px; background: rgba(120,120,128,0.4); transition: background 240ms ease; }
+.sw i { position: absolute; top: 3px; left: 3px; width: 44px; height: 44px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,0.3); transition: transform 260ms cubic-bezier(0.3, 1.3, 0.5, 1); }
+.sw.is-on { background: #34c759; }
+.sw.is-on i { transform: translateX(34px); }
+.srow.is-focused .sw:not(.is-on) { background: rgba(0,0,0,0.22); }
+.is-ph .srow.is-focused .sw:not(.is-on) { background: rgba(120,120,128,0.4); }      /* (2.1) a phone: the same grey once tapped */
+.reduce-motion .sw, .reduce-motion .sw i { transition: none; }
+/* a few choices side by side (js/settings.js chips) */
+.schips { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 26px 24px; }
+.schip { display: flex; align-items: center; gap: 10px; height: 62px; padding: 0 24px; border-radius: 31px; background: rgba(255,255,255,0.1); font-size: 23px; font-weight: 600; color: rgba(255,255,255,0.85); transition: background 180ms ease, color 180ms ease; }
+.schip i { width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.25); }
+.schip.is-on { background: #fff; color: #000; }
+.schip:active { transform: scale(0.95); }
+/* (2.1) a chip pressed fades a little and keeps its size: shrunk, it jumped back when the row was drawn again */
+html .is-ph .schip:active, html .is-ph .schip.is-pressed { transform: none !important; opacity: 0.6; }
+html:not(.is-touch) .schip.is-focused { box-shadow: 0 0 0 4px var(--blue, #0a84ff); }
+/* a field of a form, typed in place; its name and what it is for start where the rows' names do (they were 4 further) */
+.frow { padding: 18px 26px 20px; }
+.frow__label { margin: 0 0 10px; font-size: 22px; font-weight: 600; color: rgba(235,235,245,0.7); }
+.frow__desc { margin: 10px 0 0; font-size: 20px; line-height: 1.3; color: rgba(235,235,245,0.5); }
+.tf--form { height: 80px; border-radius: 20px; background: rgba(0,0,0,0.3); }
+/* what a page changes, at its top (Subtitle Style, Appearance) */
+.sheet__prev { display: flex; justify-content: center; margin: 6px 0 0; }
+.is-ph .sheet__prev .subprev { width: 100%; height: 330px; border-radius: 26px; }
+/* (2.1) the page left while the next one slides in, or the one going away over the page below (js/settings.js leaving,
+   slideIn): its box cuts it, the page in it moves; the page on top has a soft shadow at its left edge, as iOS's */
+.sheet__ghost { position: absolute; overflow: hidden; pointer-events: none; }
+.sheet__ghostin { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+.view--settings.is-over, .sheet__ghost.is-over { box-shadow: -18px 0 40px -14px rgba(0,0,0,0.6); }
+.is-ph .sheet__prev .lookprev { flex: none; }
+/* Jellyfin's Quick Connect (js/settings.js drawQc): the code in big letters */
+.qc__title { margin-bottom: 30px; font-size: 34px; font-weight: 700; }
+.qc__code { min-width: 520px; height: 200px; padding: 0 40px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 40px;
+            background: rgba(255,255,255,0.1); font-size: 104px; font-weight: 800; letter-spacing: 16px; font-variant-numeric: tabular-nums; }
+.qc__none { color: rgba(255,255,255,0.3); letter-spacing: 6px; }
+.qc__wait { width: 54px; height: 54px; border-radius: 50%; border: 5px solid rgba(255,255,255,0.2); border-top-color: #fff; animation: qcspin 0.9s linear infinite; }
+@keyframes qcspin { to { transform: rotate(360deg); } }
+.is-portrait .qc__code { min-width: 0; width: 100%; }
+
+/* (2.1) a series whose provider did not answer: why there are no episodes, above "Try Again" */
+.detail__err { margin: -6px 0 24px; max-width: 900px; font-size: 24px; line-height: 1.35; color: #ff9f8f; }
+.is-portrait .detail__err { font-size: 22px; margin: 0 0 18px; }
+
+/* (2.1) a phone: a menu's rows stay plain under the finger (its first row stood white, as if already chosen); the row
+   the finger presses lights up, as in iOS's menus */
+html.is-phone.is-touch .menu__item.is-focused { background: none; color: inherit; transform: none; }
+html.is-phone.is-touch .menu__item.is-focused.is-danger { color: #ff3b30; }
+html.is-phone.is-touch .menu__item.is-pressed { background: rgba(255,255,255,0.14); transform: none !important; }
+
+/* (2.1) Movies and Series on a TV (js/vod.js paintInfo): down in the posters, the title, details and plot of the one
+   you are on take the place of the tabs and the categories, which go away (Up from the first row brings them back) */
+.vod__chips, .vod__count { transition: opacity 220ms ease, transform 300ms var(--ease); }
+.vod__info { position: absolute; left: 96px; top: 40px; width: 1180px; opacity: 0; transform: translateY(-14px); pointer-events: none;
+             transition: opacity 260ms ease, transform 320ms var(--ease); }
+.has-info .vod__chips { opacity: 0; transform: translateY(-18px); }
+.has-info .vod__count { opacity: 0; }
+.has-info .vod__info { opacity: 1; transform: none; }
+.vod__ititle { font-size: 42px; font-weight: 700; letter-spacing: -0.5px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vod__imeta { display: flex; align-items: center; height: 30px; margin-top: 8px; font-size: 22px; font-weight: 500; color: rgba(255,255,255,0.8); white-space: nowrap; }
+.vod__imeta > * + * { margin-left: 14px; }
+.vod__iplot { margin-top: 10px; font-size: 23px; line-height: 1.4; color: rgba(255,255,255,0.78); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.is-portrait .vod__info { display: none; }
+html.has-tx .vod__info { top: 28px; }
+.reduce-motion .vod__info, .reduce-motion .vod__chips { transition: none; }
+
+/* (2.1) the top bar of a TV (js/app.js fitTop): the tabs from the left when centred they would run under the clock's
+   pill, and closer together when that is not enough */
+.top.is-tight .tabs { left: 42px; transform: none; }
+.top.is-tighter .tab { padding: 0 20px; }
+
+/* (2.1) a phone's Movies and Series (js/vod.js onScroll): the grid starts where the categories are and its posters begin
+   under them, so the posters pass beneath the categories; these go away while you scroll down and come back as soon as
+   you scroll up (Netflix). No jump under the finger: the posters never move for them. Their pills a darker glass, to
+   read over a poster */
+.is-portrait .vod__grid { top: 140px; }
+.is-portrait .vod__gridin { top: 126px; }
+.is-wide .vod__grid { top: 106px; }
+.is-wide .vod__gridin { top: 120px; }
+.is-portrait .vod__chips { z-index: 2; transition: opacity 200ms ease, transform 260ms var(--ease); }
+.is-portrait .vod__chips.is-away { opacity: 0; transform: translateY(-16px); pointer-events: none; }
+.is-portrait .vod__chips .chip { background: rgba(46,46,52,0.94); }
+.is-portrait .vod__chips .chip.is-current { background: rgba(98,98,106,0.97); }
+
+/* (2.1) A phone or a tablet scrolls with its own scrolling (js/ui.js natScroll, js/touch.js): the lists' frames scroll
+   (their glide, their bounce, stopped where the finger leaves them), the pages too, and the remote's way of moving them
+   (a transform) is left out */
+html.is-native .nat-y { overflow-x: hidden !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; touch-action: pan-y; }   /* (sideways: the page's own swipes, js/touch.js) */
+html.is-native .nat-x { overflow-x: auto !important; overflow-y: hidden !important; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y; scrollbar-width: none; }
+html.is-native .nat-x::-webkit-scrollbar { display: none; }
+html.is-native .nat-y > .live__list, html.is-native .nat-y > .vod__gridin, html.is-native .nat-x > .row__strip, html.is-native .nat-x > .lv__cardin,
+html.is-native .nat-y > .lv__cardin, html.is-native .nat-y > .search__in, html.is-native .nat-x > .vod__chipstrip,
+html.is-native .nat-x > .lv__chipstrip, html.is-native .nat-y > .match__scroll, html.is-native .nat-y > .sfav__list { transform: none !important; transition: none !important; }
+/* a whole page (Home, a library, a title's page, a person, Sports): it fills its screen and scrolls inside it */
+html.is-native .nat-page { top: 0; bottom: 0; height: auto; transform: none !important; transition: none !important; }
+html.is-native .sports.nat-page { position: absolute; }
+/* what showed which row the remote was on, where the page moved for it: the page stays as the finger left it */
+html.is-native .search__in .row.is-above { opacity: 1; }
+html.is-native .sports.is-down .sports__bar { opacity: 1; }
+html.is-native .home.is-rows .hero, html.is-native .home.is-rows .home__head { opacity: 1; }
+/* (2.1) Back from the left edge (js/touch.js edgeStart): the strip that takes the finger there, the page that follows
+   it with a shadow on its left, the Back button out of the way meanwhile */
+.tedge { display: none; position: fixed; left: 0; top: 0; bottom: 0; width: 44px; z-index: 37; touch-action: none; }
+.is-sliding { box-shadow: -18px 0 44px rgba(0,0,0,0.5); }
+body.is-edging .tback { opacity: 0; transition: opacity 120ms ease; }
+/* (2.1) rows of chips that scroll themselves on a phone: a title's seasons, Sports' days */
+html.is-native .detail__seasons.nat-x { transform: none !important; }
+html.is-native .detail__seasons.nat-x > *, html.is-native .sports__bar.nat-x > * { flex: none; }
+/* (2.1) Search on a phone: the field stays where it is whatever has the focus (it moved for a Back button), and the
+   results scroll under a frosted band behind it, as an iPhone's bars (they ran under the field, its text over theirs) */
+html.is-native.is-portrait .is-results .search__field { top: 150px; left: var(--pad); width: var(--cw); }
+html.is-native.is-portrait .search__field--real::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--pad)); right: calc(-1 * var(--pad));
+    top: -400px; bottom: -18px; background: rgba(12,14,20,0.78); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); pointer-events: none; }
 
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }
@@ -1406,5 +1717,70 @@ html.lite .pcard.is-focused .pcard__photo { box-shadow: 0 0 0 5px #fff; }
 .no-gap .lookprev__cards > .dot { margin-left: calc(14px + 14px); }
 .no-gap .who__sup > * + * { margin-left: 6px; }
 .no-gap .who__sup > .dot { margin-left: calc(14px + 6px); }
-.no-gap .sfav__count, .no-gap .pv__end, .no-gap .osd__liveicons { margin-left: auto !important; }
+.no-gap .alert.has-field .alert__buttons > * + * { margin-left: 18px; }
+.no-gap .alert.has-field .alert__buttons > .dot { margin-left: calc(14px + 18px); }
+.no-gap .typesheet__line > * + * { margin-left: 14px; }
+.no-gap .typesheet__line > .dot { margin-left: calc(14px + 14px); }
+.no-gap html.is-portrait .phead.is-on > * + * { margin-left: 22px; }
+.no-gap html.is-portrait .phead.is-on > .dot { margin-left: calc(14px + 22px); }
+.no-gap .schips > * + * { margin-left: 12px; }
+.no-gap .schips > .dot { margin-left: calc(14px + 12px); }
+.no-gap .schip > * + * { margin-left: 10px; }
+.no-gap .schip > .dot { margin-left: calc(14px + 10px); }
+.no-gap .sfav__count, .no-gap .pv__end, .no-gap .osd__liveicons, .no-gap .phead__me { margin-left: auto !important; }
+html.has-tx .hero__meta { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx .hero__desc { font-size: calc(27px * var(--tx, 1)); }
+html.has-tx .card__cap { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx .card__sub { font-size: calc(20px * var(--tx, 1)); }
+html.has-tx .crow__name { font-size: calc(27px * var(--tx, 1)); }
+html.has-tx .crow__prog { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx .live__now { font-size: calc(38px * var(--tx, 1)); }
+html.has-tx .live__desc { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx .live__next { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .guide__meta { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx .guide__desc { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx .grow__name { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx .gcell__t { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .gcell__h { font-size: calc(18px * var(--tx, 1)); }
+html.has-tx .detail__meta { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx .detail__tagline { font-size: calc(26px * var(--tx, 1)); }
+html.has-tx .detail__desc { font-size: calc(28px * var(--tx, 1)); }
+html.has-tx .detail__people { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .ep__n { font-size: calc(20px * var(--tx, 1)); }
+html.has-tx .ep__t { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx .ep__d { font-size: calc(20px * var(--tx, 1)); }
+html.has-tx .person__bio { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx .osd__next { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .sheet__desc { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx .menu__item { font-size: calc(30px * var(--tx, 1)); }
+html.has-tx .alert__msg { font-size: calc(29px * var(--tx, 1)); }
+html.has-tx .lv__desc { font-size: calc(24px * var(--tx, 1)); }
+html.has-tx .lcard__t { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .lcard__p { font-size: calc(19px * var(--tx, 1)); }
+html.has-tx .pv__sub { font-size: calc(24px * var(--tx, 1)); }
+html.has-tx .pz__plot { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx.is-portrait .hero__meta { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx.is-portrait .hero__desc { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx.is-portrait:not(.is-wide) .hero__meta { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx.is-portrait:not(.is-wide) .hero__desc { font-size: calc(24px * var(--tx, 1)); }
+html.has-tx.is-portrait .lv__desc { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .lv__cards.is-down .lcard__t { font-size: calc(28px * var(--tx, 1)); }
+html.has-tx .lv__cards.is-down .lcard__p { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx.is-portrait .guide__meta { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx.is-portrait .guide__desc { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx.is-portrait .gcell__t { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx.is-portrait .gcell__h { font-size: calc(17px * var(--tx, 1)); }
+html.has-tx.is-portrait .sheet__desc { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx.is-portrait .detail__meta { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx.is-portrait .detail__tagline { font-size: calc(23px * var(--tx, 1)); }
+html.has-tx.is-portrait .detail__desc { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx.is-portrait .detail__people { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx.is-portrait .person__bio { font-size: calc(24px * var(--tx, 1)); }
+html.has-tx .is-ph .srow__label { font-size: calc(28px * var(--tx, 1)); }
+html.has-tx .is-ph .srow__desc { font-size: calc(21px * var(--tx, 1)); }
+html.has-tx .is-ph .srow__value { font-size: calc(25px * var(--tx, 1)); }
+html.has-tx .frow__label { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .frow__desc { font-size: calc(20px * var(--tx, 1)); }
+html.has-tx .vod__imeta { font-size: calc(22px * var(--tx, 1)); }
+html.has-tx .vod__iplot { font-size: calc(23px * var(--tx, 1)); }
 /* ---- end of the generated spacing ---- */

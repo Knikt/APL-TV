@@ -10,13 +10,23 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    var root, field, results, resIn, strips = [], zone = "field", query = "", visible = false, first = "";
+    var root, field, realField = null, results, resIn, strips = [], zone = "field", query = "", visible = false, first = "";
 
     function build() {
         root = TV.$("v-search");
         root.innerHTML = "";
         field = el("div", "search__field");
-        results = el("div", "search__results");
+        /* (2.1) a phone: a real field, typed with the phone's keyboard where it is; the results come as you type, and a
+           tap on one ends the typing (js/ui.js TV.textField) */
+        if (TV.REAL_TYPE) {
+            realField = TV.textField({ kind: "search", icon: "search", placeholder: T("Channels, movies, series"), max: 60, cls: "tf--search",
+                onFocus: function () { if (D.prefold) D.prefold(); zone = "field"; paint(); },
+                onInput: function (v) { query = String(v || "").slice(0, 60); runSoon(); },
+                onDone: function (v) { query = String(v || "").slice(0, 60); addRecent(query); runSoon.cancel(); if (ranFor !== query) run(); paint(); } });
+            field.classList.add("search__field--real");
+            field.appendChild(realField.el);
+        }
+        results = el("div", "search__results" + (TV.NATIVE ? " nat-y" : ""));   // (2.1) a phone: the results scroll themselves
         resIn = el("div", "search__in");
         results.appendChild(resIn);
         root.appendChild(field); root.appendChild(results);
@@ -42,6 +52,7 @@
             onCancel: function () { query = before; drawField(); run(); paint(); } });
     }
     function drawField() {
+        if (realField) { if (realField.value() !== query) realField.set(query); return; }
         field.innerHTML = TV.icon("search", 36) + "<span>" + (query ? "<bdi>" + esc(query) + "</bdi>" : "<span class='search__ph'>" + esc(T("Channels, movies, series")) + "</span>") + "<i class='caret'></i></span>";
     }
     /* A real keyboard (PC, Bluetooth) types into the field too */
@@ -120,8 +131,12 @@
     var lastRemote = null;
     function remote(my) {
         lastRemote = null;
-        if (!TV.stremio || !TV.stremio.account() || !TV.meta.enabled()) return;
+        if (!TV.stremio || !TV.stremio.account()) return;
         var q = query;
+        /* (2.1, #84) and what your addons' own search finds (Cinemeta's, as in Stremio's app), confirmed by a stream addon
+           or not: one refusing too many requests (HTTP 429) left Search with the portal's titles only. TMDB not needed */
+        if (TV.stremio.search) TV.stremio.search(q).then(function (r) { if (my === asked) mergeAddons(r); }, function (e) { TV.log("search in your addons: " + (e && e.message)); });
+        if (!TV.meta.enabled()) return;
         TV.meta.searchTitles(q).then(function (list) {
             if (my !== asked) return;
             lastRemote = { my: my, list: list };
@@ -139,25 +154,60 @@
             if (!list.length) return;
             D.findTitles(kind, list).then(function (found) {
                 if (lr.my !== asked || !found.length) return;
-                var s = strips.filter(function (x) { return x.what === kind; })[0], have = {};
-                (s ? s.items : []).forEach(function (x) { have[x.id] = 1; have["k" + D.versionKey(x)] = 1; });
-                var fresh = found.filter(function (x) { return !have[x.id] && !have["k" + D.versionKey(x)]; });
-                if (!fresh.length) return;
-                if (s) { fresh.forEach(function (x) { s.items.push(x); }); s.lazy(); return; }
-                // the row is new: in its place (channels, movies, series)
-                var cur = typeof zone === "number" ? strips[zone] : null;
-                if (!strips.length) resIn.innerHTML = "";
-                var ns = new TV.Strip({ title: kind === "series" ? T("Series") : T("Movies"), items: fresh, kind: "poster", height: 440, make: function (it) { return TV.card.poster(it); } });
-                ns.kindOf = "poster"; ns.what = kind;
-                var order = { live: 0, movies: 1, series: 2 };
-                strips.push(ns);
-                strips.sort(function (x, y) { return order[x.what] - order[y.what]; });
-                var at = strips.indexOf(ns);
-                if (at + 1 < strips.length) resIn.insertBefore(ns.root, strips[at + 1].root); else resIn.appendChild(ns.root);
-                if (cur) zone = strips.indexOf(cur);
-                paint();
+                var s = stripOf(kind), have = {}, items = s ? s.items : [];
+                items.forEach(function (x) { have[x.id] = 1; have["k" + D.versionKey(x)] = 1; });
+                // (2.1) a title TMDB alone found (x.virtual) is left out when your addons' search shows it already
+                var theirs = titlesIn(items.filter(function (x) { return /:search$/.test(x.cat || ""); }));
+                var fresh = found.filter(function (x) { return !have[x.id] && !have["k" + D.versionKey(x)] && !(x.virtual && sameTitle(theirs, x)); });
+                if (fresh.length) addRow(kind, fresh);
             });
         });
+    }
+    /* (2.1, #84) Your addons' search results (js/stremio.js search) join the Movies and Series rows after what is there,
+       once each: a title already in the row (by its name, or TMDB's names for it, a year apart at most) is left out, so
+       is one you hid, or one a kids profile may not see. Kept like TMDB's titles (js/data.js addVirtual): My List and
+       Continue Watching find them again. */
+    function mergeAddons(r) {
+        ["movies", "series"].forEach(function (kind) {
+            var list = (r && r[kind]) || [], s = stripOf(kind), have = titlesIn(s ? s.items : []), fresh = [];
+            list.forEach(function (x) {
+                if (sameTitle(have, x) || (D.isHidden && D.isHidden(x))) return;
+                if (D.addVirtual) x = D.addVirtual(x);
+                note(have, x); fresh.push(x);
+            });
+            if (fresh.length) { TV.log("search in your addons: " + fresh.length + " " + kind + " added"); addRow(kind, fresh); }
+        });
+    }
+    // a title's names, folded (its own, and TMDB's in your language and the original one), and its year
+    function namesOf(x) {
+        var f = TV.smart.fold, l = [f(x.title || x.name || "")];
+        if (x._ref) { if (x._ref.t) l.push(f(x._ref.t)); if (x._ref.o) l.push(f(x._ref.o)); }
+        return l.filter(Boolean);
+    }
+    function yearOf(x) { return x.year || (x._ref && x._ref.y) || 0; }
+    function note(have, x) { have.ids[x.id] = 1; var y = yearOf(x); namesOf(x).forEach(function (n) { (have.t[n] = have.t[n] || []).push(y); }); }
+    function titlesIn(items) { var have = { ids: {}, t: {} }; items.forEach(function (x) { note(have, x); }); return have; }
+    function sameTitle(have, x) {
+        if (have.ids[x.id]) return true;
+        var y = yearOf(x);
+        return namesOf(x).some(function (n) { return (have.t[n] || []).some(function (z) { return !z || !y || Math.abs(z - y) <= 1; }); });
+    }
+    function stripOf(kind) { return strips.filter(function (x) { return x.what === kind; })[0] || null; }
+    // titles joining the Movies or Series row, or that row made in its place (channels, movies, series, replay)
+    function addRow(kind, fresh) {
+        var s = stripOf(kind);
+        if (s) { fresh.forEach(function (x) { s.items.push(x); }); s.lazy(); return; }
+        var cur = typeof zone === "number" ? strips[zone] : null;
+        if (!strips.length) resIn.innerHTML = "";
+        var ns = new TV.Strip({ title: kind === "series" ? T("Series") : T("Movies"), items: fresh, kind: "poster", height: 440, make: function (it) { return TV.card.poster(it); } });
+        ns.kindOf = "poster"; ns.what = kind;
+        function rank(x) { var o = { live: 0, movies: 1, series: 2, replay: 3 }[x.what]; return o === undefined ? 9 : o; }
+        strips.push(ns);
+        strips.sort(function (x, y) { return rank(x) - rank(y); });
+        var at = strips.indexOf(ns);
+        if (at + 1 < strips.length) resIn.insertBefore(ns.root, strips[at + 1].root); else resIn.appendChild(ns.root);
+        if (cur) zone = strips.indexOf(cur);
+        paint();
     }
     // your addons were found to play more titles: they join the rows of the search on the screen
     D.onChange(function (w) {
@@ -188,6 +238,7 @@
         hide: function () { visible = false; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
         enter: function () { zone = "field"; paint(); },
         blur: function () { paint(); },
+        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js
         key: function (code) {
             var K = TV.KEY;
             if (code >= 65 && code <= 90) { type(String.fromCharCode(code + 32)); return true; }          // a real keyboard (PC, Bluetooth)
@@ -207,7 +258,7 @@
             return false;
         },
         ok: function () {
-            if (zone === "field") { tvKeyboard(); return; }
+            if (zone === "field") { if (realField) realField.focus(); else tvKeyboard(); return; }
             var s = strips[zone], it = s.current();
             if (!it) return;
             if (s.kindOf === "recent") { query = it.name; drawField(); run(); zone = strips.length ? 0 : "field"; paint(); return; }
@@ -218,7 +269,7 @@
         backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return true; } return false; },
         // in the results (the tab bar hidden): the Back button shows (js/touch.js), it brings the field and the tabs
         // back; with a finger only, a tap there opened the keyboard again and the tabs never came back
-        canBack: function () { return typeof zone === "number"; },
+        canBack: function () { return typeof zone === "number" && !TV.PHONE; },   // (2.1) a phone: its field is right there
         canHold: function () { return typeof zone === "number" && strips[zone] && strips[zone].kindOf !== "replay" && !!strips[zone].current(); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();

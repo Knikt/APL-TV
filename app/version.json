@@ -1,8 +1,8 @@
 {
- "version": "2.0.3",
+ "version": "2.1.0",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Very big playlists and TV guides without closing at start: the app's helper does the heavy work, and Home's rows come ready from APL TV's server.",
+ "notes": "Phones and tablets redone, Text Size, the synopsis above the posters, Jellyfin Quick Connect, and very big playlists that start in seconds.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

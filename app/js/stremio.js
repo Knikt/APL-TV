@@ -308,18 +308,18 @@
     /* ---------- searching in your addons ----------
        Any title, not only the ones of the catalogs APL TV loaded: the addons' catalogs that search (Cinemeta's
        Popular does). Movies and series, 20 of each at most, the ones APL TV has already left out. */
+    // (2.1, #84) asked by Search (js/search.js remote); the account in use, never one switched off in Settings
     function search(q, known) {
         q = String(q || "").trim();
-        var srcs = TV.data.sources().filter(function (s) { return s.type === "stremio" && (s.authKey || s.local) && s.addons; });
-        if (q.length < 2 || !srcs.length) return Promise.resolve({ movies: [], series: [] });
-        var src = srcs[0], jobs = [];
+        var src = account(), jobs = [];
+        if (q.length < 2 || !src) return Promise.resolve({ movies: [], series: [] });
         (src.addons || []).forEach(function (a) {
             (a.m.catalogs || []).forEach(function (c) { if (c.search && (c.type === "movie" || c.type === "series")) jobs.push({ a: a, c: c }); });
         });
         // a catalog of each type is enough (the first, often Cinemeta's)
         var pick = [jobs.filter(function (j) { return j.c.type === "movie"; })[0], jobs.filter(function (j) { return j.c.type === "series"; })[0]].filter(Boolean);
         return Promise.all(pick.map(function (j) {
-            return getJSON(j.a.url + "/catalog/" + j.c.type + "/" + pathId(j.c.id) + "/search=" + encodeURIComponent(q) + ".json", 12000).then(function (r) {
+            return getJSON(addonBase(j.a.url) + "/catalog/" + j.c.type + "/" + pathId(j.c.id) + "/search=" + encodeURIComponent(q) + ".json", 12000).then(function (r) {
                 return ((r && r.metas) || []).slice(0, 20).map(function (m) { return itemOf(src, m, j.c.type === "series" ? "series" : "movie", src.id + ":search", 0); })
                     .filter(function (it) { return !known || !known[it.id]; });
             }, function () { return []; });
@@ -806,7 +806,10 @@
         fr: /\b(vostfr|subfrench|sub ?french|french ?subs?|fr ?subs?|st ?fr)\b/i, en: /\b(e-?subs?|eng ?subs?|english ?subs?|subs? ?eng(lish)?)\b/i,
         es: /\b(vose|subespa[nñ]ol|subs? ?esp|subs? ?spa(nish)?|subtitulad[oa])\b/i, pt: /\b(legendad[oa]|pt ?subs?)\b/i,
         it: /\b(subita|subs? ?ita)\b/i, pl: /\b(napisy|pl ?subs?)\b/i, de: /\b(ger(man)? ?subs?|untertitel)\b/i,
-        nl: /\b(nl ?subs?|dutch ?subs?)\b/i, ar: /\b(ar ?subs?|arabic ?subs?)\b/i, tr: /\b(tr ?subs?|turkish ?subs?|altyaz[ıi])\b/i
+        nl: /\b(nl ?subs?|dutch ?subs?)\b/i, ar: /\b(ar ?subs?|arabic ?subs?)\b/i, tr: /\b(tr ?subs?|turkish ?subs?|altyaz[ıi])\b/i,
+        // (2.1, #92) the Nordic ones, as their releases write them ("SWESUB", "Nordic Subs"); only a boost when you chose them
+        sv: /\b(swesubs?|swe ?subs?|swedish ?subs?|sv ?subs?|svensk ?text|nordic ?subs?)\b/i, da: /\b(dansubs?|dan ?subs?|danish ?subs?|nordic ?subs?)\b/i,
+        no: /\b(norsubs?|nor ?subs?|norwegian ?subs?|nordic ?subs?)\b/i, fi: /\b(finsubs?|fin ?subs?|finnish ?subs?|nordic ?subs?)\b/i
     };
     var MULTI = /\bmulti\b(?![- ]?subs?)/i, MULTISUB = /\bmulti[- ]?subs?\b/i, DUAL = /\bdual[- ]?audio\b/i;
     var SUBBED = /\b(vost(fr)?|vose|subbed|legendad[oa]|subita|napisy|subfrench)\b/i;      // the original sound, with subtitles

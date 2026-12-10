@@ -21,8 +21,10 @@
        left, 56 % of the room between the island and the home bar's side (css/tv2.css --lvw) */
     function rectNow() {
         if (!TV.PORTRAIT) return FULL;
-        if (TV.WIDE) { var vw = Math.round((TV.PW - TV.safe.left - TV.safe.right) * 0.56); return [TV.safe.left, TV.safe.top, vw, Math.round(vw * 9 / 16)]; }
-        return [0, TV.safe.top, TV.PW, Math.round(TV.PW * 9 / 16)];
+        // (2.1) under the page's top (Channels | Guide | Sports and your picture: js/app.js paintHead)
+        var top = TV.safe.top + (TV.headRoom ? TV.headRoom() : 0);
+        if (TV.WIDE) { var vw = Math.round((TV.PW - TV.safe.left - TV.safe.right) * 0.56); return [TV.safe.left, top, vw, Math.round(vw * 9 / 16)]; }
+        return [0, top, TV.PW, Math.round(TV.PW * 9 / 16)];
     }
     var root, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
     var zone = "cards", playing = null, playOpts = null, visible = false, built = false, previewTimer = null, chipTimer = null;
@@ -37,7 +39,7 @@
         root.appendChild(wait);
         hero = el("div", "lv__hero");
         root.appendChild(hero);
-        var chips = el("div", "lv__chips");
+        var chips = el("div", "lv__chips" + (TV.NATIVE ? " nat-x" : ""));   // (2.1) a phone: the row scrolls itself
         chipStrip = el("div", "lv__chipstrip");
         chips.appendChild(chipStrip);
         root.appendChild(chips);
@@ -299,6 +301,8 @@
         });
         return best;
     }
+    // (2.1) a channel started again (its backup, MPEG-TS for HLS): at the size its picture has now, not the one it began with
+    function rectAgain(rect) { return TV.osd && TV.osd.isOpen() ? FULL : visible && TV.PORTRAIT && !(TV.multiview && TV.multiview.isOpen()) ? rectNow() : rect; }
     function takeOver(ch, rect, more) {
         var next = backupOf(ch);
         if (!next) return false;
@@ -306,7 +310,11 @@
         TV.log("channel " + ch.name + " cut out: " + next.name + " " + (next.q || "") + " from " + (s ? s.name : "the same playlist") + " takes over");
         TV.toast(s ? T("{name} cut out: the same channel from {source} takes over", { name: ch.name, source: s.name }) : T("{name} cut out: another copy of it takes over", { name: ch.name }), true);
         // (a tick later: the player that failed has finished telling it before the next one starts)
-        setTimeout(function () { if (playing === ch) playChannel(next, rect, null, { onError: more.onError, onTime: more.onTime, backup: true }); }, 0);
+        // (2.1) at the size the picture has now: full screen since (a phone's copy came back in the small picture of the page)
+        setTimeout(function () {
+            if (playing !== ch) return;
+            playChannel(next, rectAgain(rect), null, { onError: more.onError, onTime: more.onTime, backup: true });
+        }, 0);
         return true;
     }
     function playChannel(ch, rect, url, more) {
@@ -331,7 +339,7 @@
                 if (playing !== ch || seen) return;
                 TV.log("channel " + ch.name + ": HLS failed, MPEG-TS tried");
                 var back = false;
-                playChannel(ch, rect, addr.replace(/\.m3u8(\?|$)/i, ".ts$1"), { onError: more.onError, backup: true, ts: true, onTime: function (ms) {
+                playChannel(ch, rectAgain(rect), addr.replace(/\.m3u8(\?|$)/i, ".ts$1"), { onError: more.onError, backup: true, ts: true, onTime: function (ms) {
                     if (!back && TV.pref("liveFormat") === "m3u8") { TV.setPref("liveFormat", "ts"); TV.setPref("noAutoHls", 1); TV.toast(T("HLS does not play with this provider: back to MPEG-TS"), true); }
                     back = true;
                     if (more.onTime) more.onTime(ms);
@@ -383,7 +391,11 @@
         TV.osd.live(ch, ctx, function onClose(last) {
             // Back from full screen: the interface comes back over the same picture
             if (last) { playing = last; select(last.id); markPlaying(); }
-            if (!visible) { TV.player.stop(); playing = null; markPlaying(); }
+            /* (2.1) back to the TV Guide it was opened from: the channel goes on behind the grid when the Guide keeps one
+               (Keep the Channel in the Guide, or Automatic Preview). It stopped, and only Settings and back brought it (Reddit). */
+            var toGuide = !visible && last && document.body.classList.contains("in-guide") && (TV.pref("guideKeep") || TV.pref("autoPreview"));
+            if (toGuide) { TV.player.setRect(FULL); if (TV.views.guide && TV.views.guide.playing) TV.views.guide.playing(last.id); }
+            else if (!visible) { TV.player.stop(); playing = null; markPlaying(); }
             else if (TV.PORTRAIT) TV.player.setRect(rectNow());
         }, function onZap(c) { playing = c; });
     }
@@ -775,7 +787,19 @@
     };
     /* The channel the player is on right now, opened here (not a replay, a movie or another stream since) */
     function current() { var c = TV.player.current(); return playing && c && c.opts === playOpts ? playing : null; }
-    TV.live = { current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
+    /* (2.1) a phone: a tap on the channel's picture at the top of the page plays it full screen, as YouTube's (it did
+       nothing: only OK on its line did) */
+    function stageTap(x, y) {
+        if (!visible || !TV.PORTRAIT) return false;
+        var r = rectNow();
+        if (x < r[0] || x > r[0] + r[2] || y < r[1] || y > r[1] + r[3]) return false;
+        var ch = playing || (cards && cards.current());
+        if (!ch) return false;
+        TV.sound.select(); TV.haptic("select");
+        fullScreen(ch);
+        return true;
+    }
+    TV.live = { stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
     // a phone turned while Live TV shows: the picture at the top (upright) or behind everything (sideways)
     if (TV.turned) TV.turned(function () {
         if (visible && playing && !TV.osd.isOpen() && !(TV.multiview && TV.multiview.isOpen())) TV.player.setRect(rectNow());

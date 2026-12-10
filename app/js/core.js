@@ -48,6 +48,10 @@
     // (2.0) a phone or a tablet: the same look with less for its graphics chip to draw (css/tv2.css .is-phone, js/ui.js TV.bg)
     TV.PHONE = !!(TV.ANDROID && TV.TOUCH);
     if (TV.PHONE) document.documentElement.classList.add("is-phone");
+    /* (2.1) a phone or a tablet scrolls with its own scrolling (its glide, its bounce, stopped where the finger leaves it),
+       not the remote's moves played under the finger (js/ui.js natScroll, js/touch.js, css/tv2.css .is-native) */
+    TV.NATIVE = TV.PHONE;
+    if (TV.NATIVE) document.documentElement.classList.add("is-native");
     /* A computer's window of any size: the 1920 x 1080 page zoomed to it (letterboxed when the window is not 16:9) */
     if (TV.DESKTOP) {
         document.documentElement.classList.add("is-desktop");
@@ -84,7 +88,8 @@
     /* (2.0, iPhone) TV.safe: the status bar's and the home bar's room in page pixels (js/core.js fitPhone); TV.barRoom():
        what the tabs take at the bottom of a phone held upright (css/tv2.css --bar-room) */
     TV.safe = { top: 0, right: 0, bottom: 0, left: 0 };
-    TV.barRoom = function () { return !TV.PORTRAIT ? 0 : TV.WIDE ? Math.max(8, TV.safe.bottom - 24) + 96 : Math.max(12, TV.safe.bottom - 30) + 120; };
+    // (2.1) the bar across the bottom, its height over the home bar's room (css/tv2.css --bar-room)
+    TV.barRoom = function () { return !TV.PORTRAIT ? 0 : TV.WIDE ? 80 + Math.max(10, TV.safe.bottom - 18) + 10 : 108 + Math.max(14, TV.safe.bottom - 14) + 10; };
     var turnFns = [];
     TV.turned = function (fn) { turnFns.push(fn); };
     if (TV.PHONE) {

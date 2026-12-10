@@ -13,7 +13,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, inner, bgEl, item = null, meta = null, btnNav = null, zone = "btns", zones = ["btns"], isOpen = false, token = 0;
-    var seasons = {}, seasonKeys = [], seasonIndex = 0, seasonEls = [], seasonRow = null, epStrip = null, tmdbTv = 0;
+    var seasons = {}, seasonKeys = [], infoErr = "", seasonIndex = 0, seasonEls = [], seasonRow = null, epStrip = null, tmdbTv = 0;
     var certInfo = null, mainEl, sectionEl, castStrip = null, castEl = null, extras = [], extraLists = {}, onCloseCb = null, history = [], lastClosed = null;
 
     function build() {
@@ -22,7 +22,7 @@
         bgEl = el("div", "detail__bg");
         root.appendChild(bgEl);
         root.appendChild(el("div", "detail__scrim"));
-        inner = el("div", "detail__in");
+        inner = el("div", "detail__in" + (TV.NATIVE ? " nat-y nat-page" : ""));         // (2.1) a phone: the page scrolls itself (css/tv2.css .nat-page)
         root.appendChild(inner);
     }
 
@@ -68,7 +68,7 @@
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
         else if (!opts.push && !opts.back) history = [];
         // a new title starts on its first button (Play): the button kept from the title before made OK play its trailer
-        item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0; btnNav = null;
+        item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; infoErr = ""; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0; btnNav = null;
         var my = ++token;
         // its Stremio versions asked again at each opening (from the cache, at once): Stream Filters changed since are applied
         it._sUrl = "";
@@ -96,6 +96,13 @@
             if (TV.DEV) TV.log("detail complete in " + (Date.now() - t0) + " ms");
         });
         var provider = it.kind === "movie" ? D.vodInfo(it) : D.seriesInfo(it);
+        // (2.1) the provider did not answer (HTTP 502...): TMDB's page all the same, and for a series, why there are no
+        // episodes and a button to ask again (the page stayed without them, nothing said)
+        provider = provider.catch(function (e) {
+            TV.log("detail: " + (e && e.message));
+            if (my === token && it.kind === "series") { infoErr = (e && e.message) || "error"; drawSoon(); }
+            return null;
+        });
         provider.then(function (info) {
             if (my !== token) return null;
             var tmdbId = 0;
@@ -274,6 +281,9 @@
                 var resuming = start && !start.next && start.pos > 60;
                 var label = resuming ? T("Resume S{s} E{e}", { s: first.season, e: first.episode }) : T("Play S{s} E{e}", { s: first.season, e: first.episode });
                 add("btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
+            } else if (infoErr) {
+                mainEl.appendChild(el("div", "detail__err", esc(T("The episodes did not load: your provider's server did not answer."))));
+                add("btn--primary", TV.icon("restart", 28) + esc(T("Try Again")), function () { open(it, { back: true, onClose: onCloseCb }); });
             }
         }
         var plVers = playlistVersions(it), stVers = it.kind === "movie" ? it._streams || [] : [], stOthers = it.kind === "movie" ? it._others || [] : [];
@@ -321,7 +331,7 @@
         sectionEl = el("div", "detail__section");
         seasonEls = []; seasonRow = null; epStrip = null;
         if (it.kind === "series" && seasonKeys.length) {
-            seasonRow = el("div", "detail__seasons");
+            seasonRow = el("div", "detail__seasons" + (TV.NATIVE ? " nat-x" : ""));   // (2.1) a phone: the row scrolls itself
             seasonEls = seasonKeys.map(function (k) {
                 var c = el("div", "chip", esc(T("Season {n}", { n: k })) + (seasonDone(k) ? "<span class='chip__seen'>" + TV.icon("check", 22) + "</span>" : ""));
                 seasonRow.appendChild(c);
@@ -792,9 +802,18 @@
         // the Back arrow on the screen (js/touch.js): the page closes at once; a finger that touched a card lower down
         // doesn't walk back to the buttons first as the remote does (that took two presses)
         backPress: function () { close(); },
+        // (2.1) a phone: a tap on an episode, an extra or a face takes the focus straight there (js/ui.js pointStrips)
+        pointAt: function (el) {
+            var list = [], ids = [];
+            if (epStrip) { list.push(epStrip); ids.push("eps"); }
+            extras.forEach(function (x) { list.push(x.strip); ids.push(x.id); });
+            if (castStrip) { list.push(castStrip); ids.push("cast"); }
+            return TV.pointStrips(list, el, function (i) { if (zone !== ids[i]) { zone = ids[i]; paint(); } });
+        },
         key: function (code) {
             var K = TV.KEY, zi = zones.indexOf(zone);
-            if (TV.isBack(code)) { if (zone !== "btns") { zone = "btns"; paint(); return; } close(); return; }
+            // (2.1) a phone's Back leaves at once, as its arrow does: the walk back to the buttons is for the remote
+            if (TV.isBack(code)) { if (zone !== "btns" && !TV.PHONE) { zone = "btns"; paint(); return; } close(); return; }
             // the buttons on two lines (a phone held upright): up and down go between their lines first
             if (zone === "btns" && btnNav && (code === K.UP || code === K.DOWN) && btnNav.neighbour(code === K.UP ? "up" : "down") !== -1) { btnNav.key(code); return; }
             if (code === K.DOWN) { if (zi < zones.length - 1) { zone = zones[zi + 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }

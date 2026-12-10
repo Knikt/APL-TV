@@ -643,8 +643,27 @@
         var t = S.channel(ch.raw || ch.name);
         if (t.lang) return t.lang;
         var ct = D.catOf(ch);
-        return (ct && ct.lang) || "";
+        return (ct && ct.lang) || bareLang(ct && (ct.raw || ct.name), true) || bareLang(t.name, false);
     }
+    /* (2.1, #92) A country's code in capitals at the end of a name without a sign around it ("SPORT SE", a Swedish category:
+       the lists read only "SE| SPORT", "SPORT [SE]"…), or at the start of a category's ("DK SPORT"): the language of its
+       channels here, in Sports only (the category stays as it is everywhere else). Kept per name, never on the category
+       (saved with the list) */
+    var bareMemo = {}, bareN = 0;
+    function bareLang(s, cat) {
+        if (!s) return "";
+        var l = cat ? bareMemo[s] : undefined;
+        if (l !== undefined) return l;
+        var m = /(?:^|\s)([A-Z]{2,3})$/.exec(String(s).replace(/[\s|:\-·]+$/, "")), code = m ? m[1] : "";
+        if (!code && cat && (m = /^([A-Z]{2,3})\s+\S/.exec(String(s))) && !BARE_NOT_FIRST[m[1]]) code = m[1];
+        l = code && !BARE_NOT[code] ? S.channel(code + "| x").lang : "";
+        l = l && l !== "multi" ? l : "";
+        if (cat) { if (++bareN > 3000) { bareMemo = {}; bareN = 1; } bareMemo[s] = l; }       // the categories' (a few hundred)
+        return l;
+    }
+    /* a word more than a country there ("PPV IN"; "ESPN AR" is Argentina, not Arabic); at a name's start, the first word of
+       a name ("AL JAZEERA", "SC FREIBURG") */
+    var BARE_NOT = { IN: 1, AR: 1, SC: 1 }, BARE_NOT_FIRST = { AL: 1, AF: 1, IT: 1, NO: 1, DE: 1, ES: 1 };
     /* A channel with no language of its own (a "4K" category with no country, #38: Sky Sports Main Event 4K under
        "Other") takes the language of the channels of the same name that have one */
     var keyLangs = null, keyLangsOf = null;
@@ -832,8 +851,10 @@
         var cat = D.catalog(), tok = ++findTok;
         var seenIds = {}, pool = matches.concat(mine, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
-            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m)) && m.start < Date.now() + 17 * 86400000)) && Date.now() - m.start < 5 * 3600000;
+            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m)) && m.start < Date.now() + 17 * 86400000) ||
+                   (sheet.open && sheet.m && sheet.m.id === m.id && m.start < Date.now() + AHEAD_MS)) && Date.now() - m.start < 5 * 3600000;
         });
+        if (cat && sheet.open && sheet.m) aheadFor(sheet.m, cat);
         if (!cat || !ms.length) { ms.forEach(function (m) { where[m.id] = { langs: {}, order: [], n: 0 }; }); refreshShown(); return; }
         finding = true;
         var idx = {}, found = {}, chans = cat.live.chans.filter(visibleChan), now = Date.now(), tFind = now;
@@ -888,6 +909,8 @@
         }
         // 2. the TV guide: a programme naming both teams, on the air at the match's start
         function guide() {
+            // (2.1, #92) what the helper's copy of the guide gave for the match page (aheadFor)
+            ms.forEach(function (m) { var a = ahead[m.id]; if (a && a.cat === cat && a.start === m.start) a.list.forEach(function (x) { found[m.id].push(x); }); });
             publish(false);                                     // the channels named after the match, shown before the guide is read
             var test = function (s, e) { return e > from && s < to && e - s < 8 * 3600000; }, groups = [], g = 0;
             // the guide read in slices (all of it at once: up to 2 s on the M8 with a big playlist)
@@ -937,6 +960,36 @@
         }
         sliced(ms, index, function () { sliced(ms, broadcaster, byName); });
     }
+    /* (2.1, #92) The match page, for a kickoff the guide on the screen does not reach yet (a big playlist's keeps 12 hours,
+       the others about a day; a Champions League evening looked at in the morning): your provider's guide as the helper
+       keeps it, 3 days ahead, asked for the hour of the kickoff, titles only (js/epg.js ahead). A programme then whose
+       title names both teams ("Liverpool - Porto | UEFA Champions League"), as the guide's step above finds them. Once per
+       match and playlist, again after 30 minutes; nothing is asked when the guide here has those hours */
+    var AHEAD_MS = 3 * 86400000, ahead = {}, aheadN = 0;
+    function aheadFor(m, cat) {
+        var now = Date.now(), kick = m.start, a = ahead[m.id];
+        if (!TV.epg.ahead || m.state === "post" || /CANCEL|POSTPONED|ABANDON/.test(m.status) || kick > now + AHEAD_MS || kick + 60 * 60000 < now) return;
+        if (a && a.cat === cat && a.start === kick && (a.busy || now - a.at < 30 * 60000)) return;
+        if (++aheadN > 60) { ahead = {}; aheadN = 1; }
+        a = ahead[m.id] = { cat: cat, start: kick, at: now, busy: true, list: [] };
+        var idx = {}, asked = 0;
+        aliasInto(idx, m);
+        TV.epg.ahead(cat.live.chans, kick + 5 * 60000, kick + 60 * 60000, visibleChan).then(function (groups) {
+            groups.forEach(function (gr) {
+                asked += gr.chans.length;
+                gr.progs.forEach(function (pr) {
+                    if (pr[1] - pr[0] >= 8 * 3600000 || !(pr[0] < kick + 60 * 60000 && pr[1] > kick + 5 * 60000)) return;
+                    var ft = folded(pr[2]), h = !NOT_LIVE.test(ft) && hits(ft, idx), x = h && h[m.id];
+                    if (x && x.side === 3) gr.chans.forEach(function (ch) { a.list.push({ ch: ch, how: "guide", prog: pr }); });
+                });
+            });
+        }, function () {}).then(function () {
+            a.busy = false; a.at = Date.now();
+            if (!asked) return;
+            TV.log("sports: the helper's guide, " + asked + " channels at a kickoff in " + Math.round((kick - now) / 3600000) + " h: " + a.list.length + " show the match (" + (Date.now() - now) + " ms)");
+            if (a.list.length && ahead[m.id] === a) findSoon(50);
+        });
+    }
     /* One line per channel and quality, grouped by language, yours first */
     function arrange(list) {
         var byKey = {}, langs = {}, order = [], n = 0, now = Date.now();
@@ -956,7 +1009,13 @@
                 return bo - ao || HOW[b.how] - HOW[a.how] || S.qualityRank(b.ch.q) - S.qualityRank(a.ch.q) || (a.ch.num || 0) - (b.ch.num || 0);
             });
         });
-        order.sort(function (a, b) { return (b === TV.lang) - (a === TV.lang) || (b === "en") - (a === "en") || langs[b].length - langs[a].length; });
+        /* (2.1, #92) the screen's own language first (a Swedish TV: Swedish channels on top, though APL TV speaks English
+           there, having no Swedish), then the interface's, then English. An English screen says less (many are left so):
+           the interface's language leads then, as before */
+        var sys = sysLang(), mine = sys && sys !== "en" ? sys : null;          // never "" (the channels with no language)
+        // (2.1, #92) the language chosen in a match's Versions comes first of all, on every match (kept)
+        var chose = TV.pref("sportsLang") || null;
+        order.sort(function (a, b) { return (b === chose) - (a === chose) || (b === mine) - (a === mine) || (b === TV.lang) - (a === TV.lang) || (b === "en") - (a === "en") || langs[b].length - langs[a].length; });
         // (2.0, #69) your channels (Settings > Sports Channels) before every language, in your order, the best quality first:
         // the first one that has the match is the one OK plays
         var first = [];
@@ -970,12 +1029,19 @@
         return { langs: langs, order: order, n: n };
     }
     function yourChannels() { var p = TV.pref("sportsChannels"); return Array.isArray(p) ? p.filter(function (c) { return c && c.k; }) : []; }
+    // (2.1, #92) the screen's own language, as the channels' tags give it ("sv-SE" -> "sv"; Norwegian's nb and nn -> "no";
+    // Croatian, Bosnian, Serbian -> "sr", the lists' EXYU)
+    var SYS_AS = { nb: "no", nn: "no", hr: "sr", bs: "sr", sh: "sr", iw: "he" };
+    function sysLang() {
+        var l = String(global.navigator && (global.navigator.language || global.navigator.userLanguage) || "").slice(0, 2).toLowerCase();
+        return SYS_AS[l] || (/^[a-z]{2}$/.test(l) ? l : "");
+    }
     var LANGS = { fr: "French", en: "English", es: "Spanish", pt: "Portuguese", it: "Italian", de: "German", nl: "Dutch", sq: "Albanian", ar: "Arabic", tr: "Turkish",
                   pl: "Polish", ro: "Romanian", el: "Greek", ru: "Russian", sr: "Serbo-Croatian", hi: "Hindi", ur: "Urdu", fa: "Persian", sv: "Swedish", no: "Norwegian",
                   da: "Danish", fi: "Finnish", zh: "Chinese", ja: "Japanese", ko: "Korean", ku: "Kurdish", af: "Africa", multi: "Multi-Language" };
     function langName(l) { return l === "yours" ? T("Your Channels") : LANGS[l] ? T(LANGS[l]) : l ? l.toUpperCase() : T("Other"); }
     // your channels changed: every match's channels arranged again
-    TV.onPref(function (k) { if (k === "sportsChannels") findSoon(200); });
+    TV.onPref(function (k) { if (k === "sportsChannels" || k === "sportsLang") findSoon(200); });
 
     /* ---------- pictures and colours ---------- */
     function logo(u, w) {
@@ -1423,8 +1489,8 @@
     function build() {
         root = TV.$("v-sports");
         root.innerHTML = "";
-        page = el("div", "sports");
-        barEl = el("div", "sports__bar");
+        page = el("div", "sports" + (TV.NATIVE ? " nat-y nat-page" : ""));              // (2.1) a phone: the page scrolls itself (css/tv2.css .nat-page)
+        barEl = el("div", "sports__bar" + (TV.NATIVE ? " nat-x" : ""));   // (2.1) a phone: the days scroll themselves
         rowsEl = el("div", "sports__rows");
         msgEl = el("div", "empty sports__msg");
         page.appendChild(barEl); page.appendChild(rowsEl); page.appendChild(msgEl);
@@ -1942,12 +2008,21 @@
     function minutes(len) { var p = String(len || "").split(":").map(Number); return p.length === 3 ? p[0] * 60 + p[1] : p.length === 2 ? p[0] + p[1] / 60 : 0; }
     var DESK_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
     // Your country: the region of the screen's language ("fr-BE" -> BE), else your language's main country
+    var SCREEN_CC = { sv: "SE", da: "DK", nb: "NO", nn: "NO", no: "NO", fi: "FI", is: "IS", nl: "NL", de: "DE", fr: "FR", es: "ES", it: "IT", pt: "PT", pl: "PL",
+                      tr: "TR", el: "GR", ro: "RO", hu: "HU", cs: "CZ", sk: "SK", bg: "BG", hr: "HR", sr: "RS", sl: "SI", sq: "AL", et: "EE", lv: "LV", lt: "LT",
+                      uk: "UA", ru: "RU", he: "IL", ja: "JP", ko: "KR" };
     function viewerCountry() {
         if (testCC) return testCC;
         var p = TV.pref("ageRegion");
         if (p && p !== "auto") return p;
         var nl = String(global.navigator && (global.navigator.language || global.navigator.userLanguage) || ""), m = nl.match(/[-_]([A-Za-z]{2})$/);
-        if (m && nl.slice(0, 2).toLowerCase() === TV.lang) return m[1].toUpperCase();
+        /* (2.1, #92) the screen's region even when the interface speaks another language ("sv-SE" -> SE: APL TV has no
+           Swedish, so its interface is English there, and the country was the UK); an English screen's region only with
+           an English interface (a French interface on an "en-US" TV stays France) */
+        var nlang = nl.slice(0, 2).toLowerCase();
+        if (m && (nlang === TV.lang || nlang !== "en")) return m[1].toUpperCase();
+        // a screen that gives its language without a region ("sv"): that language's country, before the interface's
+        if (!m && nlang !== "en" && nlang !== TV.lang && SCREEN_CC[nlang]) return SCREEN_CC[nlang];
         return { fr: "FR", de: "DE", es: "ES", it: "IT", nl: "NL", pt: "PT", tr: "TR", en: "GB", sq: "AL", pl: "PL" }[TV.lang] || "US";
     }
     var rightsMemo = null;
@@ -2245,6 +2320,7 @@
         sheet.draw(true);
         tick();
         if (!where[m.id] && !finding && m.state !== "post") findSoon(50);
+        if (D.catalog()) aheadFor(m, D.catalog());       // (2.1, #92) a kickoff past the guide on the screen: the helper's copy
         summaryOf(m).then(function () { if (sheet.open && sheet.m === m) sheet.draw(); });
         if (m.state === "post" && !/CANCEL|POSTPONED/.test(m.status)) setTimeout(function () {
             findVideo(m).then(function (v) { if (v && sheet.open && sheet.m === m) sheet.draw(); });
@@ -2343,7 +2419,7 @@
         tabs.forEach(function (t) { var c = el("div", "chip" + (t[0] === sheet.tab ? " is-current" : ""), esc(t[1])); tabRow.appendChild(c); tabTiles.push(c); });
         if (tabs.length) inn.appendChild(tabRow);
         sheet.tabRow = tabs.length ? tabRow : null;
-        var body = el("div", "match__body");
+        var body = el("div", "match__body" + (TV.NATIVE ? " nat-y" : ""));   // (2.1) a phone: it scrolls itself
         inn.appendChild(body);
         sheet.body = body;
         sheet.strip = null;
@@ -2541,7 +2617,12 @@
         TV.menu(T("Versions"), w.order.map(function (l) {
             var n = w.langs[l].length;
             return { label: langName(l) + " · " + (n > 1 ? T("{n} channels", { n: n }) : T("1 channel")), check: l === sheet.lang, focus: l === sheet.lang,
-                     run: function () { sheet.lang = l; sheet.zone = "btns"; sheet.tab = "where"; sheet.draw(); } };
+                     run: function () {
+                         sheet.lang = l; sheet.zone = "btns"; sheet.tab = "where";
+                         // (2.1, #92) a language chosen here is kept: first on every match from now on (not Your Channels, not Other)
+                         if (l && l !== "yours" && TV.pref("sportsLang") !== l) { TV.setPref("sportsLang", l); TV.toast(T("{lang}: first on every match", { lang: langName(l) })); }
+                         sheet.draw();
+                     } };
         }));
     }
     var sheetScreen = {
@@ -2787,7 +2868,7 @@
             steps.appendChild(el("div", "sfav__step" + (i === step ? " is-on" : i < step ? " is-done" : ""), "<b>" + (i < step ? TV.icon("check", 20) : i + 1) + "</b>" + esc(s)));
         });
         inn.appendChild(steps);
-        var frame = el("div", "sfav__grid"), list = el("div", "sfav__list"), foot = el("div", "sfav__foot");
+        var frame = el("div", "sfav__grid" + (TV.NATIVE ? " nat-y" : "")), list = el("div", "sfav__list"), foot = el("div", "sfav__foot");
         frame.appendChild(list); inn.appendChild(frame); inn.appendChild(foot);
         list.appendChild(el("h1", "sfav__title", esc(searching ? FIND[step] : TITLES[step][0])));
         if (searching) list.appendChild(el("div", "sfav__field", TV.icon("search", 34) + "<span>" + (setup.q ? esc(setup.q) : "<span class='sfav__ph'>" + esc(step === 1 ? T("A competition, a country") : step === 2 ? T("A club, a city") : T("A country")) + "</span>") + "<i class='caret'></i></span>"));
@@ -3191,6 +3272,7 @@
             if (!fav()) openSetup();                     // the first time: your favourites
         },
         blur: function () { zone = -1; paint(false); },
+        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
         key: function (code) {
             var K = TV.KEY;
             if (code === K.UP) { if (zone === -1) return false; zone--; TV.sound.tick(); paint(true); return true; }

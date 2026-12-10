@@ -26,7 +26,7 @@
         var my = ++token;
         isOpen = true;
         root.innerHTML = "";
-        inner = el("div", "person__in");
+        inner = el("div", "person__in" + (TV.NATIVE ? " nat-y nat-page" : ""));
         var head = el("div", "person__head"), photo = el("div", "person__photo"), txt = el("div", "person__txt");
         photoInto(photo, p.photo, p.name);
         txt.innerHTML = "<div class='person__name'>" + esc(p.name) + "</div><div class='person__meta'>" + esc(p.role ? T("“{role}” in {title}", { role: p.role, title: (fromItem && (fromItem.title || fromItem.name)) || "" }) : "") +
@@ -87,7 +87,7 @@
         var my = ++token;
         isOpen = true;
         root.innerHTML = "";
-        inner = el("div", "person__in");
+        inner = el("div", "person__in" + (TV.NATIVE ? " nat-y nat-page" : ""));
         var head = el("div", "person__head"), logo = el("div", "person__photo person__photo--platform"), txt = el("div", "person__txt");
         logo.style.background = p.bg;
         logo.innerHTML = "<span style='color:" + p.fg + "'>" + esc(p.name) + "</span>";
@@ -126,7 +126,7 @@
         ++token;
         isOpen = true;
         root.innerHTML = "";
-        inner = el("div", "person__in");
+        inner = el("div", "person__in" + (TV.NATIVE ? " nat-y nat-page" : ""));
         var items = TV.collections.items(c, true);
         var head = el("div", "person__head"), pic = el("div", "person__photo person__photo--coll"), txt = el("div", "person__txt");
         var cov = c.cover && D.fromRef(c.cover) || items[0];
@@ -174,6 +174,7 @@
     }
 
     var screen = {
+        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js
         key: function (code) {
             var K = TV.KEY;
             if (TV.isBack(code)) { close(); return; }

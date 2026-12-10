@@ -94,7 +94,11 @@
     }
 
     /* The bar stays while you use it (buttons, a menu, the cursor, paused) */
-    function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || zone !== (mode === "live" ? "live" : "track") || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
+    /* (2.1) a button of the bar pressed with a finger left the focus on the bar's buttons, and the bar never went away
+       (Reddit: "the channel UI stays open after pressing its Info button"): the focus there keeps the bar only when it
+       was walked to with the keys */
+    var ptrAt = 0, keyIn = 0;
+    function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || (zone !== (mode === "live" ? "live" : "track") && keyIn >= ptrAt) || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
     function show(ms) {
         stillEnd("bar");
         root.classList.add("is-shown");
@@ -208,15 +212,17 @@
         fr: "fr fre fra french francais français vf vff vfq vfi", en: "en eng english anglais", es: "es spa spanish espanol español castellano spn", de: "de ger deu german deutsch allemand",
         it: "it ita italian italiano italien", pt: "pt por portuguese portugues português", pb: "pob pb ptbr pt-br", ar: "ar ara arabic arabe", tr: "tr tur turkish turc türkçe turkce",
         nl: "nl dut nld dutch nederlands", ru: "ru rus russian russe", ja: "ja jpn japanese japonais", ko: "ko kor korean coreen coréen", zh: "zh chi zho chinese chinois zht zhe",
-        hi: "hi hin hindi", pl: "pl pol polish polski", el: "el gre ell greek", ro: "ro rum ron romanian", sv: "sv swe swedish", he: "he heb hebrew", hu: "hu hun hungarian",
-        cs: "cs cze ces czech", da: "da dan danish", fi: "fi fin finnish", no: "no nor nob norwegian", uk: "uk ukr ukrainian", bg: "bg bul bulgarian", hr: "hr hrv croatian", bs: "bs bos bosnian",
+        hi: "hi hin hindi", pl: "pl pol polish polski", el: "el gre ell greek", ro: "ro rum ron romanian", sv: "sv swe swedish svenska", he: "he heb iw hebrew", hu: "hu hun hungarian magyar",
+        cs: "cs cze ces czech cestina čeština", da: "da dan danish dansk", fi: "fi fin finnish suomi", no: "no nor nob nb nno nn norwegian norsk bokmal", uk: "uk ukr ukrainian", bg: "bg bul bulgarian", hr: "hr hrv croatian", bs: "bs bos bosnian",
         sr: "sr srp scc serbian", sl: "sl slv slovenian", sk: "sk slo slk slovak", vi: "vi vie vietnamese", th: "th tha thai", id: "id ind indonesian", ms: "ms may msa malay",
-        fa: "fa per fas persian", lt: "lt lit", lv: "lv lav", sq: "sq alb sqi", ta: "ta tam", te: "te tel"
+        fa: "fa per fas persian", lt: "lt lit lithuanian", lv: "lv lav latvian", sq: "sq alb sqi albanian shqip", ta: "ta tam", te: "te tel",
+        et: "et est estonian eesti", is: "is ice isl icelandic islenska"
     };
     var LANG_NAMES = { fr: "Français", en: "English", es: "Español", de: "Deutsch", it: "Italiano", pt: "Português", pb: "Português (Brasil)", ar: "العربية", tr: "Türkçe", nl: "Nederlands",
                        ru: "Русский", ja: "日本語", ko: "한국어", zh: "中文", hi: "हिन्दी", pl: "Polski", el: "Ελληνικά", ro: "Română", sv: "Svenska", he: "עברית", hu: "Magyar",
                        cs: "Čeština", da: "Dansk", fi: "Suomi", no: "Norsk", uk: "Українська", bg: "Български", hr: "Hrvatski", bs: "Bosanski", sr: "Srpski", sl: "Slovenščina", sk: "Slovenčina",
-                       vi: "Tiếng Việt", th: "ไทย", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fa: "فارسی", lt: "Lietuvių", lv: "Latviešu", sq: "Shqip", ta: "தமிழ்", te: "తెలుగు" };
+                       vi: "Tiếng Việt", th: "ไทย", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fa: "فارسی", lt: "Lietuvių", lv: "Latviešu", sq: "Shqip", ta: "தமிழ்", te: "తెలుగు",
+                       et: "Eesti", is: "Íslenska" };
     var aliasOf = {};
     Object.keys(LANG_ALIASES).forEach(function (k) { LANG_ALIASES[k].split(" ").forEach(function (a) { aliasOf[a] = k; }); });
     function norm(code) { var c = String(code || "").toLowerCase().trim(); return aliasOf[c] || aliasOf[c.slice(0, 3)] || aliasOf[c.slice(0, 2)] || c; }
@@ -1669,7 +1675,9 @@
         if (!on) { pipEl.classList.remove("is-told", "is-paused"); return; }
         pipEl.style.left = PIP[0] + "px"; pipEl.style.top = PIP[1] + "px"; pipEl.style.width = PIP[2] + "px"; pipEl.style.height = PIP[3] + "px";
         pipEl.querySelector(".pip__t").textContent = pipTitle();
-        pipEl.querySelector(".pip__keys").innerHTML = TV.icon("playpause", 20) + "<span>" + esc(T("Pause")) + "</span><b>·</b>" + TV.icon("stop", 18) + "<span>" + esc(T("Close")) + "</span>";
+        // (2.1) no pill in the tabs any more: the corner says how it comes back full screen
+        pipEl.querySelector(".pip__keys").innerHTML = TV.icon("playpause", 20) + "<span>" + esc(T("Pause")) + "</span><b>·</b>" + TV.icon("stop", 18) + "<span>" + esc(T("Close")) + "</span>" +
+            (TV.PHONE ? "" : "<b>·</b><span>" + esc(T("Back: Full Screen")) + "</span>");
         pipPaint();
         // the title and the keys for a few seconds, then the picture alone
         pipEl.classList.add("is-told"); clearTimeout(pipShown);
@@ -1889,6 +1897,8 @@
             /* (2.0) Back with nothing on the screen no longer leaves at once: the bar shows and says so; Back again
                within 3 s leaves (a press by mistake stopped the movie) */
             if (Date.now() - backArmed <= 3000) { backArmed = 0; finish(); return; }
+            // (2.1) a phone: its back gesture or button leaves at once (Netflix, YouTube); a TV's remote is pressed by mistake
+            if (TV.PHONE) { finish(); return; }
             if (shown && TV.player.state() !== "PAUSED") { hideBar(); return; }
             if (!shown) { backArmed = Date.now(); drawVod(); show(); TV.toast(T("Press Back again to stop")); return; }
             finish();
@@ -2006,8 +2016,18 @@
         if (p.kind === "fast") { endFast(); return; }
         if (p.kind === "bar") { if (scrub && !scrub.pending) commitSeek(); return; }
         if (p.moved && p.kind === "pic" && !p.mouse) {
-            var sx = e.clientX - p.x, sy = e.clientY - p.y;
-            if (Math.abs(sx) > 50 && Math.abs(sx) > Math.abs(sy) * 1.2) finish();          // to the side: back, as a phone's gesture
+            var sx = e.clientX - p.x, sy = e.clientY - p.y, wd = global.innerWidth || 1920;
+            /* (2.1) to the side: back or forward, more the longer the swipe (10 s for each ninth of the screen, up to
+               2 min), as Nuvio and VLC (it left the movie, and a finger that slipped stopped it); down: the player
+               closes, as YouTube's. Not from the screen's edges (the phone's own back gesture) */
+            if (Math.abs(sx) > 60 && Math.abs(sx) > Math.abs(sy) * 1.2 && p.x > 24 && p.x < wd - 24) {
+                var dir = sx < 0 ? -1 : 1, n = TV.clamp(Math.round(Math.abs(sx) / (wd / 9)), 1, 12);
+                clearTimeout(tapPend);
+                for (var i = 0; i < n; i++) seek(dir);
+                ripN = n - 1; ripple(dir);
+                return;
+            }
+            if (sy > 160 && sy > Math.abs(sx) * 1.5 && p.y < (global.innerHeight || 1080) * 0.6) finish();
             return;
         }
         if (p.moved || p.kind === "done") return;
@@ -2031,6 +2051,7 @@
         if (side !== 0) tapPend = setTimeout(single, 300); else single();
     }
     function btnTap(t) {
+        ptrAt = Date.now();
         var b = within(t, "[data-t]");
         if (b) {
             var k = b.getAttribute("data-t");
@@ -2049,6 +2070,7 @@
         if (i >= 0) { zone = "tabs"; tabIndex = i; drawVod(); screen.ok(); }
     }
     function popTap(t) {
+        ptrAt = Date.now();
         if (!pop) return;
         if (!within(t, ".osd__pop")) { popKey(K.RETURN); return; }                // outside the menu: closes it
         var arrows = popEl.querySelectorAll(".osd__sync span, .osd__line span"), a = within(t, ".osd__sync span, .osd__line span");
@@ -2066,6 +2088,7 @@
        a line of a menu is chosen; the picture shows the bar, then the channel list. true: done here. */
     function liveTap(t) {
         if (!open || mode !== "live" || !t || !t.closest) return false;
+        ptrAt = Date.now();
         if (pauseOn) { hidePause(); show(); return true; }
         if (pop) {
             var it = t.closest(".osd__popitem");
@@ -2094,7 +2117,7 @@
 
     var screen = {
         key: function (code) {
-            autoRun = 0;
+            autoRun = 0; keyIn = Date.now();
             if (pauseOn) { hidePause(); if (TV.isBack(code) || code === K.DOWN || code === K.UP) { show(); return; } }
             if (pop) { popKey(code); return; }
             if (mode === "live") liveKey(code); else vodKey(code);
@@ -2168,7 +2191,10 @@
         pip: { on: function () { return pip; }, full: pipFull, end: pipEnd, title: pipTitle }
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs };
-    TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "hr", "bs", "sr"] };
+    // (2.1, #92) Swedish, Danish, Norwegian, Finnish, Greek, Romanian, Hungarian, Czech, Hebrew and Ukrainian too; then Icelandic,
+    // Estonian, Latvian, Lithuanian, Bulgarian, Slovak, Slovenian and Albanian (Settings > Playback: sound and subtitles)
+    TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "hr", "bs", "sr",
+                                                                         "sv", "da", "no", "fi", "is", "el", "ro", "hu", "cs", "sk", "sl", "bg", "sq", "et", "lv", "lt", "he", "uk"] };
     // (2.0.1) development: why the page isn't hidden over the video (js/dev.local.js builds)
     if (TV.DEV) TV.osd.stillWhy = function () {
         return { ok: stillOk(), for: stillFor, still: TV.STILL, android: TV.ANDROID, small: TV.SMALL, touchy: TOUCHY, bridge: !!(A && A.still), open: open, pip: pip,

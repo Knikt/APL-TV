@@ -37,7 +37,7 @@
         function build() {
             root = TV.$("v-m-" + srcId);
             root.innerHTML = "";
-            page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
+            page = el("div", "home" + (TV.NATIVE ? " nat-y nat-page" : "")); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
             page.appendChild(heroEl); page.appendChild(rowsEl);
             root.appendChild(page);
         }
@@ -186,6 +186,7 @@
             },
             hide: function () { visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
+            pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
             blur: function () { if (featured.length) zone = -1; paint(false); },
             key: function (code) {
                 var K = TV.KEY;

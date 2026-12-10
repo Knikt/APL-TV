@@ -224,7 +224,7 @@
     function build() {
         root = TV.$("v-home");
         root.innerHTML = "";
-        page = el("div", "home");
+        page = el("div", "home" + (TV.NATIVE ? " nat-y nat-page" : ""));                // (2.1) a phone: the page scrolls itself (css/tv2.css .nat-page)
         heroEl = el("div", "hero");
         rowsEl = el("div", "rows");
         /* (iPhone 08/12) a phone: the page's name, the trailer's sound and your profile above the banner, as the Apple TV
@@ -915,6 +915,7 @@
         },
         hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
+        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
         /* (iPhone 08/12) back on the featured title: its picture too (Home left from a row by a tab, then come back to by
            a tab: show() asked for it while a row still had the focus, and the page stayed black behind the title) */
         blur: function () {

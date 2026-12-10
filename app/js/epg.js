@@ -685,6 +685,46 @@
         }
     }
 
-    TV.epg = { plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices,
+    /* (2.1, #92) Sports' match page, for a kickoff the guide here does not reach: a big guide keeps 12 hours on the screen,
+       the others about a day, while the helper keeps the provider's whole guide 3 days ahead. The programmes of these
+       channels between from and to, asked to the helper: titles only (no plots), 1,500 guide ids a request, the channels
+       looked at in slices of 12 ms. keep(ch): the channels to look at. Resolves [{ chans, progs }] as scan gives them;
+       [] when the guide here already has those hours, or with no provider's guide or no helper */
+    function reach(srcId) { var w = win[srcId]; return w ? w.to : (loadedAt || Date.now()) + 23 * 3600 * 1000; }
+    function ahead(chans, from, to, keep) {
+        var cat = TV.data.catalog(), g = gen, urls = {}, n = 0;
+        if (off() || !cat || !cat.epg || !cat.epg.length || !TV.helper || !TV.helper.epg || (TV.helper.down && TV.helper.down())) return Promise.resolve([]);
+        cat.epg.forEach(function (e) { if (e.url && reach(e.src) < to) { urls[e.src] = e.url; n++; } });
+        if (!n) return Promise.resolve([]);
+        var ids = {};                            // source -> guide id -> its channels
+        return eachSliced(chans, function (ch) {
+            if (keep && !keep(ch)) return;
+            var k = keyOf(viaOther(ch)), i = k ? k.indexOf("|") : -1;
+            if (i < 0 || !urls[k.slice(0, i)]) return;
+            var m = ids[k.slice(0, i)] = ids[k.slice(0, i)] || {}, id = k.slice(i + 1);
+            (m[id] = m[id] || []).push(ch);
+        }).then(function () {
+            var out = [], failed = false;
+            return Object.keys(ids).reduce(function (p, src) {
+                var all = Object.keys(ids[src]), parts = [];
+                for (var i = 0; i < all.length; i += 1500) parts.push(all.slice(i, i + 1500));
+                return parts.reduce(function (p2, part, k) {
+                    return p2.then(function () {
+                        if (g !== gen || failed) return;
+                        return (k ? breathe() : Promise.resolve()).then(function () {
+                            return TV.helper.epg(urls[src], part, from, to, false, 0).then(function (j) {
+                                Object.keys((j && j.chans) || {}).forEach(function (id) {
+                                    var l = (j.chans[id] || []).filter(function (x) { return x[1] > from && x[0] < to; }).map(function (x) { return [x[0], x[1], unq(x[2]), ""]; });
+                                    if (l.length && ids[src][id]) out.push({ chans: ids[src][id], progs: l });
+                                });
+                            }, function (e) { failed = true; TV.log("guide ahead: " + e.message); });
+                        });
+                    });
+                }, p);
+            }, Promise.resolve()).then(function () { return g === gen ? out : []; });
+        });
+    }
+
+    TV.epg = { plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
                chosen: chosen, setChannelGuide: setChannelGuide, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
 })(window);

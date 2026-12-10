@@ -1800,5 +1800,40 @@ window.TV_LANG_FR = {
     /* 2.0.1: Tunneled Playback (Android) */
     "Smoother Video (Tunneling)": "Vidéo plus fluide (tunneling)",
     "The TV's own chip shows each picture in step with the sound: smoother movies on some Android TVs, 24 fps movies above all. Playback speed and Sound Delay don't work with it. If a video stays black or silent, turn it off.":
-        "La puce de la TV affiche elle-même chaque image en rythme avec le son : des films plus fluides sur certaines Android TV, surtout ceux en 24 images par seconde. La vitesse de lecture et le décalage du son ne marchent pas avec. Si une vidéo reste noire ou muette, désactive-le."
+        "La puce de la TV affiche elle-même chaque image en rythme avec le son : des films plus fluides sur certaines Android TV, surtout ceux en 24 images par seconde. La vitesse de lecture et le décalage du son ne marchent pas avec. Si une vidéo reste noire ou muette, désactive-le.",
+    /* 2.1: Jellyfin Quick Connect, Text Size */
+    "No password: a code to type in Jellyfin on your phone or computer (your picture, then Quick Connect).": "Sans mot de passe : un code à taper dans Jellyfin sur ton téléphone ou ton ordinateur (ta photo, puis Quick Connect).",
+    "Open Jellyfin where you are already signed in: its app on your phone, or its website on a computer.": "Ouvre Jellyfin là où tu es déjà connecté : son appli sur ton téléphone, ou son site sur un ordinateur.",
+    "Or With Your Password": "Ou avec ton mot de passe",
+    "Quick Connect did not work.": "Quick Connect n'a pas marché.",
+    "Quick Connect is a Jellyfin feature. On an Emby server, sign in with your password.": "Quick Connect est une fonction de Jellyfin. Sur un serveur Emby, connecte-toi avec ton mot de passe.",
+    "Quick Connect is turned off on this server. Its admin turns it on in Jellyfin's Dashboard, General. Or sign in with your password.": "Quick Connect est désactivé sur ce serveur. Son administrateur l'active dans le tableau de bord de Jellyfin, Général. Sinon, connecte-toi avec ton mot de passe.",
+    "Sign In with Quick Connect": "Se connecter avec Quick Connect",
+    "Sign in to Jellyfin": "Connexion à Jellyfin",
+    "Signed in with Quick Connect": "Connecté avec Quick Connect",
+    "Tap your picture, then Quick Connect, and type this code.": "Touche ta photo, puis Quick Connect, et tape ce code.",
+    "Text Size": "Taille du texte",
+    "The code expired. Ask for a new one.": "Le code a expiré. Demandes-en un nouveau.",
+    "The plots, the TV guide, what plays on a channel, the lists and Settings, larger to read from the sofa.": "Les résumés, le guide TV, ce qui passe sur une chaîne, les listes et les réglages, en plus grand pour lire depuis le canapé.",
+    "The server gave no code. Try again, or sign in with your password.": "Le serveur n'a pas donné de code. Réessaie, ou connecte-toi avec ton mot de passe.",
+    "The server refused the sign-in. Ask for a new code.": "Le serveur a refusé la connexion. Demande un nouveau code.",
+    "The server signed this screen out. Sign in again with Quick Connect, in Settings.": "Le serveur a déconnecté cet écran. Reconnecte-toi avec Quick Connect, dans les réglages.",
+    "The server's address, then Quick Connect (Jellyfin) or your user name and password.": "L'adresse du serveur, puis Quick Connect (Jellyfin) ou ton identifiant et ton mot de passe.",
+    "This screen signs in by itself, without your password.": "Cet écran se connecte tout seul, sans ton mot de passe.",
+    "Type your server's address first.": "Tape d'abord l'adresse de ton serveur.",
+    "Waiting for the code to be typed…": "En attente du code…",
+    /* 2.1: plot above the posters, series retry, video in the corner, old helper */
+    "A part of APL TV on this TV is still from before 2.0 and can't update itself, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). After that, it updates itself.": "Une partie d'APL TV sur cette TV date d'avant la 2.0 et ne peut pas se mettre à jour : les grosses playlists et les guides sont plus lents, et APL TV peut se fermer. Installe APL TV encore une fois comme la première fois (APL Launcher Setup, Apps2Samsung, ou son .ipk sur LG). Ensuite, il se met à jour tout seul.",
+    "This APL TV app is from before 2.0 and can't update itself, so big playlists are slower and APL TV can stop answering. Install the latest APL TV once, from aplsuite.com or its GitHub page.": "Cette app APL TV date d'avant la 2.0 et ne peut pas se mettre à jour : les grosses playlists sont plus lentes, et APL TV peut ne plus répondre. Installe une fois le dernier APL TV, depuis aplsuite.com ou sa page GitHub.",
+    "Back: Full Screen": "Retour : plein écran",
+    "In Movies and Series, the title, details and plot of the poster you are on, at the top of the screen once you go down into the posters.": "Dans Films et Séries, le titre, les infos et le résumé de l'affiche sélectionnée, en haut de l'écran dès que tu descends dans les affiches.",
+    "Install APL TV Once Again": "Installe APL TV encore une fois",
+    "Plot Above the Posters": "Résumé au-dessus des affiches",
+    "The episodes did not load: your provider's server did not answer.": "Les épisodes n'ont pas chargé : le serveur de ton fournisseur n'a pas répondu.",
+    "Try Again": "Réessayer",
+    /* 2.1 #84 */
+    "Refresh Channels Only": "Actualiser les chaînes seulement",
+    "Faster: the channels and their categories again, the movies and series stay as they are.": "Plus rapide : les chaînes et leurs catégories à nouveau, les films et les séries restent comme ils sont.",
+    /* 2.1 #92 */
+    "{lang}: first on every match": "{lang} : en premier sur chaque match"
 };

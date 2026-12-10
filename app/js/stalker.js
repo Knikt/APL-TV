@@ -196,6 +196,22 @@
         var portal = normPortal(src.portal), root = portal.replace(/\/(c|portal\.php|server\/load\.php)$/i, "").replace(/\/stalker_portal.*$/i, "");
         return root + (/\/stalker_portal/i.test(portal) || /stalker_portal/i.test(sessions[src.id] && sessions[src.id].api || "") ? "/stalker_portal" : "") + "/misc/logos/320/" + u;
     }
+    /* (2.1, #84) The other sizes of a logo in the portal's logos folder, to try when the 320 one does not load (some
+       portals keep 240, 160 or 120 only): [] for any other address. For the screens that draw the logos (js/ui.js) */
+    var LOGO_DIR = /(\/misc\/logos\/)320(\/[^\/?#]+)$/i;
+    function logoAlternatives(u) {
+        u = String(u || "");
+        if (!LOGO_DIR.test(u)) return [];
+        return ["240", "160", "120"].map(function (s) { return u.replace(LOGO_DIR, "$1" + s + "$2"); });
+    }
+    /* (2.1, #84) what the channels' logos look like, for a report (as the Xtream ones, js/data.js): how many channels
+       have one, how many in the portal's logos folder (a file name only), and the first one's kind of address, its
+       server left out */
+    function logoLine(chans) {
+        var withLogo = chans.filter(function (c) { return c.logo; }), inDir = withLogo.filter(function (c) { return LOGO_DIR.test(c.logo); }).length, l0 = withLogo[0] && withLogo[0].logo;
+        TV.log("stalker logos: " + withLogo.length + " of " + chans.length + " channels have a logo" + (inDir ? " (" + inDir + " given as a file name, read in the portal's logos folder)" : "") +
+               (l0 ? ", like " + String(l0).replace(/^(https?:\/\/)[^\/]+/i, "$1…").replace(/[?#].*$/, "").slice(0, 70) : ""));
+    }
     function img(src, u) {
         if (!u) return "";
         if (/^https?:\/\//i.test(u)) return u;
@@ -241,16 +257,35 @@
         });
     }
     /* done(): one page more, for the share loaded so far (Settings shows it, #36) */
+    /* (2.1, #84) A big portal refused some pages deep in its lists (57 of them on an LG, 800 titles missing until the next
+       full refresh): those are asked again at the end, one at a time, 1.2 s apart; ten refused in a row and it stops */
     function restPages(src, rest, add, full, done) {
+        var missed = [];
         return eachLimit(rest, JOBS, function (r) {
             if (full(r)) { if (done) done(); return; }
-            return page(src, r.params, r.p).then(function (j) { add((j && j.data) || [], r.ct); }, function (e) { TV.log("stalker: " + r.ct.name + " page " + r.p + ": " + e.message); })
-                .then(function () { if (done) done(); });
+            return page(src, r.params, r.p).then(function (j) { add((j && j.data) || [], r.ct); }, function (e) {
+                if (e && e.refused && missed.length < 500) { missed.push(r); return; }
+                TV.log("stalker: " + r.ct.name + " page " + r.p + ": " + e.message);
+            }).then(function () { if (done) done(); });
+        }).then(function () {
+            if (!missed.length) return;
+            TV.log("stalker: " + missed.length + " pages refused by the portal, asked again one at a time");
+            var came = 0, inRow = 0;
+            return missed.reduce(function (p, r) {
+                return p.then(function () {
+                    if (inRow >= 10 || full(r)) return;
+                    return new Promise(function (ok) { setTimeout(ok, 1200); }).then(function () { return page(src, r.params, r.p); })
+                        .then(function (j) { inRow = 0; came++; add((j && j.data) || [], r.ct); }, function () { inRow++; });
+                });
+            }, Promise.resolve()).then(function () { TV.log("stalker: refused pages asked again: " + came + " came" + (came < missed.length ? ", " + (missed.length - came) + " still missing" : "")); });
         });
     }
     /* The catalog. onFirst(out), when given, is called once the channels and the first page of every category
-       are in: the screen can be used while the other pages come (#19: a big portal took minutes). */
-    function load(src, progress, base, onFirst) {
+       are in: the screen can be used while the other pages come (#19: a big portal took minutes).
+       liveOnly (2.1, #84): its channels only (out.keptVod: js/data.js keeps the movies and series from before). A big
+       portal's movies and series are thousands of pages: read again at each refresh, they took 30 to 60 minutes on an
+       LG TV, and APL TV closed in the middle */
+    function load(src, progress, base, onFirst, liveOnly) {
         var out = base, vodCats = {};
         out.type = "stalker";
         /* A series filed among the movies (is_series): many portals keep their shows in the video club (#30). It goes to
@@ -366,12 +401,15 @@
             });
             return fill;
         }).then(function () {
+            logoLine(out.live.chans);
+            if (liveOnly) { out.keptVod = true; return; }
             progress(T("Loading movies…"));
             return call(src, "type=vod&action=get_categories").then(function (vc) {
                 out.movies.cats = cats(vc, src.id, "movie", "");
                 return firstPages(src, out.movies.cats, movieParams, addMovies).then(function (r) { restM = r; });
             }).catch(function (e) { TV.log("stalker movies: " + e.message); out.failed.movies = e.message; });
         }).then(function () {
+            if (liveOnly) return;
             progress(T("Loading series…"));
             return call(src, "type=series&action=get_categories").then(function (sc) {
                 /* Only the series module's own categories are asked to it. The ones found among the movies were asked
@@ -387,6 +425,7 @@
                 TV.log("stalker series: " + e.message); out.failed.series = e.message;
             });
         }).then(function () {
+            if (liveOnly) return;
             TV.log("stalker: " + out.live.chans.length + " channels, first pages: " + out.movies.items.length + " movies, " + out.series.items.length + " series; " + (restM.length + restS.length) + " pages left");
             if (onFirst && restM.length + restS.length) onFirst(out);
             var all = restM.length + restS.length, got = 0;
@@ -397,7 +436,7 @@
                 .then(function () { return restPages(src, restS, addSeries, function () { return out.series.items.length >= MAX_ITEMS; }, tick); });
         }).then(function () {
         }).then(function () {
-            TV.log("stalker: " + out.live.chans.length + " channels, " + out.movies.items.length + " movies, " + out.series.items.length + " series");
+            TV.log("stalker: " + out.live.chans.length + " channels" + (liveOnly ? " (its channels only: its movies and series stay)" : ", " + out.movies.items.length + " movies, " + out.series.items.length + " series"));
             return out;
         });
     }
@@ -669,5 +708,6 @@
         });
     }
 
-    TV.stalker = { MODELS: MODELS, modelOf: modelOf, load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates };
+    TV.stalker = { MODELS: MODELS, modelOf: modelOf, load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates,
+                   logoAlternatives: logoAlternatives };
 })(window);

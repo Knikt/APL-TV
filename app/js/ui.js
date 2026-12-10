@@ -64,6 +64,24 @@
         }, 380);
     };
 
+    /* (2.1) A phone or a tablet (TV.NATIVE): a list scrolls with the phone's own scrolling, its glide and its bounce,
+       and stops where the finger leaves it. Its frame scrolls (css/tv2.css .nat-y, .nat-x) instead of the list being
+       moved by the remote's steps, and what comes into view is made as it scrolls: fn(where it is now) */
+    function natScroll(clip, axis, move, end, pick) {
+        function ax() { return typeof axis === "function" ? axis() : axis; }
+        clip.classList.add(ax() === "y" ? "nat-y" : "nat-x");
+        clip._natList = true;                    // (js/touch.js: a list that keeps its own focus in sight)
+        clip._natPick = pick || null;            // a tap on one of its items: the focus straight to it (js/touch.js)
+        var t = null;
+        clip.addEventListener("scroll", function () {
+            move(ax() === "y" ? clip.scrollTop : clip.scrollLeft);
+            if (end) { clearTimeout(t); t = setTimeout(end, 160); }
+        }, { passive: true });
+    }
+    // the index of the item that holds el, in a list's own map of what it has made (rows, cards); -1: none
+    function natIndex(map, el) { for (var k in map) if (map[k] && map[k].contains(el)) return +k; return -1; }
+    TV.natScroll = natScroll;
+
     /* ---------- VList ----------
        Rows are placed at their own height (absolute positions): moving one row adds the one coming into view
        and removes the one leaving it, nothing else is rebuilt. Only the row that loses the focus and the one
@@ -84,7 +102,13 @@
         this.rows = {};
         this.marked = -1;
         this.viewH = opts.viewH || 900;
-        this.clip._tscroll = this.inner._tscroll = this.touchScroll();         // (2.0) js/touch.js
+        var self = this;
+        this.nat = !!TV.NATIVE;
+        if (this.nat) {
+            var ts = this.touchScroll();
+            natScroll(this.clip, "y", function (v) { ts.set(v); }, function () { ts.settle(); },
+                      function (el) { var i = self.active ? natIndex(self.rows, el) : -1; if (i < 0) return false; if (i !== self.index) self.focus(i); return true; });
+        } else this.clip._tscroll = this.inner._tscroll = this.touchScroll();  // (2.0) js/touch.js
     }
     VList.prototype.set = function (items, index) {
         this.items = items || [];
@@ -93,6 +117,7 @@
         this.rows = {}; this.marked = -1;
         this.inner.style.height = (this.top + this.items.length * this.rowH) + "px";
         this.scroll = Math.max(0, this.top + this.index * this.rowH - this.viewH / 3);
+        if (this.nat) { this.clip.scrollTop = this.scroll; this.scroll = this.clip.scrollTop; }
         this.draw();
     };
     VList.prototype.current = function () { return this.items[this.index]; };
@@ -106,13 +131,15 @@
     };
     VList.prototype.draw = function () {
         var n = this.items.length, rowH = this.rowH, y = this.top + this.index * rowH, s = this.scroll;
-        if (y - s > this.viewH - rowH * 2.2) s = y - this.viewH + rowH * 2.2;
-        if (y - s < rowH * 1.2) s = Math.max(0, y - rowH * 1.2);
+        if (!this.nat) {                                   // (a phone: where the finger left it)
+            if (y - s > this.viewH - rowH * 2.2) s = y - this.viewH + rowH * 2.2;
+            if (y - s < rowH * 1.2) s = Math.max(0, y - rowH * 1.2);
+        }
         this.scroll = s;
         var first = Math.max(0, Math.floor((s - this.top) / rowH) - 3), last = Math.min(n, Math.ceil((s + this.viewH - this.top) / rowH) + 3);
         for (var k in this.rows) { var i = +k; if (i < first || i >= last) { this.inner.removeChild(this.rows[k]); delete this.rows[k]; if (i === this.marked) this.marked = -1; } }
         for (var j = first; j < last; j++) if (!this.rows[j]) this.makeRow(j);
-        this.inner.style.transform = "translateY(" + (-s) + "px)";
+        if (!this.nat) this.inner.style.transform = "translateY(" + (-s) + "px)";
         this.mark();
     };
     VList.prototype.mark = function () {
@@ -188,25 +215,46 @@
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.onWindow = opts.onWindow || null;
         this.vert = !!opts.vert;          // (2.0, iPhone) down instead of across (Live TV on a phone held upright): step and viewW are heights
-        this.clip._tscroll = this.inner._tscroll = this.touchScroll();         // (2.0) js/touch.js
+        var self = this;
+        this.nat = !!TV.NATIVE;
+        if (this.nat) {
+            // (2.1) a phone: the channels stay as they are while they scroll (the one playing at the top changes only
+            // with a tap, not with the scroll); down or across, as the screen is held
+            natScroll(this.clip, function () { return self.vert ? "y" : "x"; }, function (v) { self.scroll = v; self.draw(); }, null,
+                      function (el) { var i = self.active ? natIndex(self.cards, el) : -1; if (i < 0) return false; if (i !== self.index) self.focus(i); return true; });
+        } else this.clip._tscroll = this.inner._tscroll = this.touchScroll();  // (2.0) js/touch.js
     }
     HList.prototype.at = function (v) { return (this.vert ? "translateY(" : "translateX(") + (-v) + "px)"; };
     HList.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
+        if (this.nat) {
+            // (2.1) a phone: the list as long as its cards, the one in use second from the top (or the left)
+            this.natSize();
+            var to = Math.max(0, (this.index - 1) * this.step);
+            if (this.vert) { this.clip.scrollTop = to; this.scroll = this.clip.scrollTop; } else { this.clip.scrollLeft = to; this.scroll = this.clip.scrollLeft; }
+        }
         this.draw();
+    };
+    HList.prototype.natSize = function () {
+        var v = this.vert, c = this.clip.classList, size = this.items.length * this.step + (v && TV.barRoom ? TV.barRoom() + 20 : 0) + "px";
+        c.toggle("nat-y", v); c.toggle("nat-x", !v);
+        if (this._natSz !== size + v) { this._natSz = size + v; this.inner.style.height = v ? size : ""; this.inner.style.width = v ? "" : size; }
     };
     HList.prototype.current = function () { return this.items[this.index]; };
     HList.prototype.draw = function () {
         var n = this.items.length, step = this.step;
-        // The focused card stays second from the left once the row has moved, as in the Apple TV app
-        this.scroll = Math.max(0, Math.min((this.index - 1) * step, n * step - this.viewW + step * 0.4));
-        if (this.scroll < 0 || n * step <= this.viewW) this.scroll = 0;
+        // The focused card stays second from the left once the row has moved, as in the Apple TV app (a phone: where
+        // the finger left it)
+        if (!this.nat) {
+            this.scroll = Math.max(0, Math.min((this.index - 1) * step, n * step - this.viewW + step * 0.4));
+            if (this.scroll < 0 || n * step <= this.viewW) this.scroll = 0;
+        }
         // The cards on screen now; spare cards on each side a moment later, once the move is drawn
         var first = Math.max(0, Math.floor(this.scroll / step)), last = Math.min(n, Math.ceil((this.scroll + this.viewW) / step) + 1);
         if (TV.mark) for (var m = first; m < last; m++) if (!this.cards[m]) { TV.mark("make"); break; }
         this.fill(first, last, false);
-        this.inner.style.transform = this.at(this.scroll);
+        if (!this.nat) this.inner.style.transform = this.at(this.scroll); else this.natSize();
         this.mark();
         var self = this;
         TV.uncalm(this.spare);
@@ -312,7 +360,15 @@
         this.root.appendChild(this.clipEl);
         this.cards = [];
         this.build();
-        this.clipEl._tscroll = this.strip._tscroll = this.touchScroll();       // (2.0) js/touch.js
+        var self = this;
+        this.nat = !!TV.NATIVE;
+        if (this.nat) {
+            // (2.1) a phone: the row scrolls itself; its next cards are made as they come, and its end keeps the margin
+            this.strip.style.paddingRight = this.left + "px";
+            var ts = this.touchScroll();
+            natScroll(this.clipEl, "x", function (x) { ts.set(x); }, function () { ts.settle(); },
+                      function (el) { if (!self.active) return false; for (var i = 0; i < self.cards.length; i++) if (self.cards[i].contains(el)) { if (i !== self.index) self.focus(i); return true; } return false; });
+        } else this.clipEl._tscroll = this.strip._tscroll = this.touchScroll(); // (2.0) js/touch.js
     }
     Strip.prototype.build = function () {
         this.strip.innerHTML = ""; this.cards = []; this._cw = 0;
@@ -354,9 +410,11 @@
         this.index = i;
         TV.lift(c);
         if (this.active) c.classList.add("is-focused");
-        if (x - this.scroll + w > right) this.scroll = x + w - right;
-        if (x - this.scroll < 0) this.scroll = x;
-        this.strip.style.transform = "translateX(" + (-this.scroll) + "px)";
+        if (!this.nat) {                                   // (a phone: the row stays where the finger left it)
+            if (x - this.scroll + w > right) this.scroll = x + w - right;
+            if (x - this.scroll < 0) this.scroll = x;
+            this.strip.style.transform = "translateX(" + (-this.scroll) + "px)";
+        }
         this.lazy();
         if (!silent) this.onFocus(i, this.items[i], c);
     };
@@ -391,7 +449,7 @@
                 var i = TV.clamp(self.index, Math.max(0, lo), Math.min(self.cards.length - 1, Math.max(lo, hi)));
                 self.scroll = x;
                 if (i !== self.index) self.focus(i, true);           // in sight: focus() leaves the row where it is
-                self.strip.style.transform = "translateX(" + (-x) + "px)";
+                if (!self.nat) self.strip.style.transform = "translateX(" + (-x) + "px)";
                 self.lazy();
             },
             prepare: function (a, b) {
@@ -405,6 +463,19 @@
             settle: function () { if (self.active) self.onFocus(self.index, self.items[self.index], self.cards[self.index]); } };
     };
     TV.Strip = Strip;
+    /* (2.1) A phone: a tap on a card of one of a page's rows takes the focus straight there, the page left where the
+       finger put it (js/touch.js byTile; arrow presses walked there one row a frame). list: the rows; go(i): the page
+       makes row i the one in use. true: done */
+    TV.pointStrips = function (list, el, go) {
+        if (!TV.NATIVE || !el) return false;
+        for (var i = 0; i < list.length; i++) {
+            var s = list[i];
+            if (!s || !s.root || !s.root.contains(el)) continue;
+            for (var j = 0; j < s.cards.length; j++) if (s.cards[j].contains(el)) { go(i); if (s.index !== j || !s.active) s.focus(j); return true; }
+            return false;
+        }
+        return false;
+    };
 
     /* ---------- Grid (covers, 7 columns) ---------- */
     function Grid(opts) {
@@ -418,21 +489,36 @@
         this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.viewH = opts.viewH || 840;
-        this.clip._tscroll = this.inner._tscroll = this.touchScroll();         // (2.0) js/touch.js
+        this.onScroll = opts.onScroll || null;
+        var self = this;
+        this.nat = !!TV.NATIVE;
+        if (this.nat) {
+            var ts = this.touchScroll();
+            natScroll(this.clip, "y", function (v) { ts.set(Math.max(0, v - (self.natTop || 0))); }, function () { ts.settle(); },
+                      function (el) { var i = self.active ? natIndex(self.cards, el) : -1; if (i < 0) return false; if (i !== self.index) self.focus(i); return true; });
+        } else this.clip._tscroll = this.inner._tscroll = this.touchScroll();  // (2.0) js/touch.js
     }
     Grid.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.scroll = 0; this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;     // as VList and HList do (#4)
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
+        if (this.nat) {
+            // (2.1) a phone: its last row can come up above the tab bar
+            this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + (TV.barRoom ? TV.barRoom() + 20 : 0) + "px";
+            this.clip.scrollTop = 0; this.natTop = this.inner.offsetTop || 0; this.natH = this.clip.clientHeight || this.viewH;
+        }
         this.draw();
     };
     Grid.prototype.draw = function () {
         var row = Math.floor(this.index / this.cols), y = row * this.ch;
-        if (y - this.scroll > this.viewH - this.ch * 1.1) this.scroll = y - this.viewH + this.ch * 1.1;
-        if (y - this.scroll < 0) this.scroll = y;
-        this.scroll = Math.max(0, this.scroll);
+        if (!this.nat) {                                   // (a phone: where the finger left it)
+            if (y - this.scroll > this.viewH - this.ch * 1.1) this.scroll = y - this.viewH + this.ch * 1.1;
+            if (y - this.scroll < 0) this.scroll = y;
+            this.scroll = Math.max(0, this.scroll);
+        }
         /* The rows on screen are made now; the spare rows above and below a moment later, once the move is drawn */
-        var seeFirst = Math.floor(this.scroll / this.ch), seeLast = Math.ceil((this.scroll + this.viewH) / this.ch);
+        var viewH = this.nat ? Math.max(this.natH || 0, this.viewH) : this.viewH;
+        var seeFirst = Math.floor(this.scroll / this.ch), seeLast = Math.ceil((this.scroll + viewH) / this.ch);
         this.fill(seeFirst, seeLast);
         var self = this;
         TV.uncalm(this.spare);
@@ -441,7 +527,9 @@
         if (this.cards[this.marked]) this.cards[this.marked].classList.remove("is-focused");
         if (this.cards[this.index]) this.cards[this.index].classList.toggle("is-focused", this.active);
         this.marked = this.index;
-        this.inner.style.transform = "translateY(" + (-this.scroll) + "px)";
+        if (!this.nat) this.inner.style.transform = "translateY(" + (-this.scroll) + "px)";
+        // (2.1) told where the grid is and which way it went (js/vod.js: a phone's categories go away going down)
+        if (this.onScroll && this.scroll !== this._sAt) { var d = this.scroll - (this._sAt || 0); this._sAt = this.scroll; this.onScroll(this.scroll, d); }
     };
     /* Spare cards made a couple per frame: the screen never has to make a whole row in one frame */
     Grid.prototype.fillSlowly = function (firstRow, lastRow) {
@@ -514,7 +602,7 @@
         for (var k in this.cards) if (items[k] !== old[k]) { this.inner.removeChild(this.cards[k]); delete this.cards[k]; }
         this.items = items;
         this.index = Math.max(0, idx);
-        this.scroll = Math.max(0, this.scroll + (Math.floor(this.index / this.cols) - oldRow) * this.ch);
+        if (!this.nat) this.scroll = Math.max(0, this.scroll + (Math.floor(this.index / this.cols) - oldRow) * this.ch);
         this.inner.style.height = Math.ceil(items.length / this.cols) * this.ch + "px";
         this.marked = -1;
         this.draw();
@@ -717,7 +805,12 @@
             c._art = function () {
                 c._shown = true;
                 loadShot();
-                if (ch.logo) { var im = new Image(); im.onload = function () { logo.style.backgroundImage = TV.cssUrl(ch.logo); }; im.onerror = function () { logo.className = "card__logo" + txt; logo.textContent = ch.name; }; im.src = ch.logo; }
+                if (ch.logo) {
+                    var u = ch.logo, im = new Image();
+                    im.onload = function () { logo.style.backgroundImage = TV.cssUrl(realLogo(u)); };
+                    im.onerror = function () { tryAlts(u, function (a) { if (a) logo.style.backgroundImage = TV.cssUrl(a); else { logo.className = "card__logo" + txt; logo.textContent = ch.name; } }); };
+                    im.src = realLogo(u);
+                }
             };
             // (2.0) the last picture seen on this channel (Recently Watched Channels, Android): read again each time Home comes
             // back; else a picture of what is on now (the guide's, or TMDB's for a movie or a series), on every TV
@@ -759,7 +852,20 @@
             return c;
         }
     };
-    var logoOk = {}, logoBad = {}, logoWait = {}, logoSaid = 0;
+    var logoOk = {}, logoBad = {}, logoWait = {}, logoSaid = 0, logoAlt = {};
+    /* (2.1, #84) A Stalker portal's logo that is not in its 320 folder: its 240, 160 and 120 ones (js/stalker.js) before
+       the channel's name. The one that worked is kept for the next cards */
+    function realLogo(u) { return logoAlt[u] || u; }
+    function tryAlts(u, done) {
+        var alts = TV.stalker && TV.stalker.logoAlternatives ? TV.stalker.logoAlternatives(u) : [];
+        (function next(i) {
+            if (i >= alts.length) { badLogo(u); done(null); return; }
+            var im = new Image();
+            im.onload = function () { logoAlt[u] = alts[i]; logoOk[u] = 1; done(alts[i]); };
+            im.onerror = function () { next(i + 1); };
+            im.src = alts[i];
+        })(0);
+    }
     /* The first logos the screen could not show, in the log (#66: a TV that showed no logo at all) */
     function badLogo(u) {
         logoBad[u] = 1;
@@ -790,7 +896,7 @@
             if (im.decode) im.decode().then(function () { logoOk[u] = 1; delete logoWait[u]; }, function () { logoOk[u] = 1; delete logoWait[u]; });
             else { logoOk[u] = 1; delete logoWait[u]; }
         };
-        im.onerror = function () { badLogo(u); delete logoWait[u]; };
+        im.onerror = function () { tryAlts(u, function () { delete logoWait[u]; }); };
         im.src = u;
     };
     TV.logoBox = function (node, ch) {
@@ -798,10 +904,10 @@
         node.style.backgroundImage = "";
         var u = ch.logo;
         if (!u || logoBad[u]) { node.textContent = ch.name; return; }
-        if (logoOk[u]) { node.style.backgroundImage = TV.cssUrl(u); return; }
+        if (logoOk[u]) { node.style.backgroundImage = TV.cssUrl(realLogo(u)); return; }
         var im = new Image();
         im.onload = function () { logoOk[u] = 1; node.style.backgroundImage = TV.cssUrl(u); };
-        im.onerror = function () { badLogo(u); node.textContent = ch.name; };
+        im.onerror = function () { tryAlts(u, function (a) { if (a) node.style.backgroundImage = TV.cssUrl(a); else node.textContent = ch.name; }); };
         im.src = u;
     };
 
@@ -1236,16 +1342,127 @@
         return close;
     };
 
+    /* ---------- (2.1) real text fields on a phone ----------
+       On an Android phone or tablet a field is a real <input>, typed where it is with the phone's own keyboard: its
+       caret, its selection, paste, suggestions and a password manager, as in any phone app. The page asks Android for
+       the keyboard while a field has the focus (APLAndroid.editing). Return, Back, or a tap anywhere else ends it
+       (js/touch.js): nothing waits for a Done any more. (2.0.3: Back closed the keyboard of the hidden field, its
+       typing never ended, and every tap after it did nothing.) A TV keeps the hidden field below. */
+    TV.REAL_TYPE = !!(TV.PHONE && !TV.IOS);
+    var editingOn = false, editOffT = null;
+    function androidEditing(on) {
+        clearTimeout(editOffT);
+        if (!TV.ANDROID) return;
+        if (!on) {
+            // a moment later: the focus going from one field to the next keeps the keyboard up
+            editOffT = setTimeout(function () { if (TV.typingField() || !editingOn) return; editingOn = false; try { global.APLAndroid.editing(false); } catch (e) {} }, 90);
+            return;
+        }
+        if (editingOn) return;
+        editingOn = true;
+        try { global.APLAndroid.editing(true); } catch (e) {}
+    }
+    TV.typingField = function () { var a = document.activeElement; return a && a.classList && a.classList.contains("tf__in") ? a : null; };
+    TV.endTyping = function () { var a = TV.typingField(); if (a) a.blur(); };
+    /* o: value, placeholder, kind ("text", "url", "secret", "email", "search", "number", "name"), icon, max, enter (the
+       keyboard's Return: "done", "next", "search", "go"), onInput(v), onDone(v) on Return, onFocus, onBlur(v) */
+    TV.textField = function (o) {
+        var kind = o.kind || (o.secret ? "secret" : o.url ? "url" : "text");
+        var wrap = el("div", "tf" + (o.cls ? " " + o.cls : "")), inp = document.createElement("input"), api;
+        inp.className = "tf__in";
+        // (2.1) "id": a user name, a MAC address: typed as an e-mail is, the only way an Android keyboard (SwiftKey, Gboard)
+        // puts no capital at its start nor corrects it (autocapitalize "off" was not enough: "moi" became "Moi")
+        inp.type = kind === "secret" ? "password" : kind === "url" ? "url" : kind === "email" || kind === "id" ? "email" : kind === "number" ? "tel" : "text";
+        inp.setAttribute("autocapitalize", kind === "name" ? "words" : "off");
+        inp.setAttribute("autocorrect", "off");
+        inp.setAttribute("spellcheck", "false");
+        inp.setAttribute("autocomplete", o.autocomplete || (kind === "secret" ? "current-password" : "off"));
+        inp.setAttribute("enterkeyhint", o.enter || (kind === "search" ? "search" : "done"));
+        if (kind === "search") inp.setAttribute("inputmode", "search");
+        inp.value = o.value || "";
+        inp.placeholder = o.placeholder || "";
+        if (o.max) inp.maxLength = o.max;
+        if (o.icon) wrap.appendChild(el("i", "tf__icon", TV.icon(o.icon, 34)));
+        wrap.appendChild(inp);
+        wrap.appendChild(el("i", "tf__x", TV.icon("close", 20)));
+        var eye = null;
+        if (kind === "secret") { eye = el("i", "tf__eye", TV.icon("eye", 30)); wrap.appendChild(eye); }
+        function has() { wrap.classList.toggle("has-text", !!inp.value); }
+        has();
+        inp.addEventListener("focus", function () { wrap.classList.add("is-on"); androidEditing(true); if (o.onFocus) o.onFocus(api); });
+        inp.addEventListener("blur", function () { wrap.classList.remove("is-on"); androidEditing(false); if (o.onBlur) o.onBlur(inp.value, api); });
+        inp.addEventListener("input", function () { has(); if (o.onInput) o.onInput(inp.value, api); });
+        inp.addEventListener("keydown", function (e) {
+            var c = e.keyCode;
+            // (Backspace is a Back for the remote's pages, never here: it erases)
+            if (c === 13) { e.preventDefault(); e.stopPropagation(); if (o.onDone) o.onDone(inp.value, api); if (!o.keepOpen) inp.blur(); }
+            else if (c === TV.KEY.RETURN || c === 27) { e.preventDefault(); e.stopPropagation(); inp.blur(); }
+        });
+        // a tap on the field's own parts (js/touch.js): the ✕ empties it, the eye shows the password, anywhere else types
+        wrap._tap = function (t) {
+            if (t.closest && t.closest(".tf__x")) { inp.value = ""; has(); if (o.onInput) o.onInput("", api); inp.focus(); return; }
+            if (eye && t.closest && t.closest(".tf__eye")) {
+                var shown = inp.type === "password";
+                inp.type = shown ? "text" : "password";
+                eye.innerHTML = TV.icon(shown ? "eyeOff" : "eye", 30);
+                inp.focus();
+                return;
+            }
+            inp.focus();
+        };
+        api = { el: wrap, input: inp, value: function () { return inp.value; }, set: function (v) { inp.value = v || ""; has(); },
+                focus: function () { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }, blur: function () { inp.blur(); } };
+        return api;
+    };
+    /* (2.1) A phone: what TV.editText types (a renamed group, an address, the guide's search…) in a bar at the top of the
+       screen, a real field under the status bar, the page's row showing what you type. Return or OK keeps it, Cancel
+       puts the text back; a tap elsewhere keeps it too. The remote's keys wait meanwhile, as on a TV. */
+    function typeSheet(o) {
+        var box = TV.$("typesheet");
+        if (!box) { box = el("div", "typesheet"); box.id = "typesheet"; document.body.appendChild(box); }
+        box.innerHTML = "";
+        var ended = false, before = o.value || "";
+        var tf = TV.textField({ value: before, kind: o.secret ? "secret" : o.url ? "url" : (o.kind || "text"), placeholder: o.placeholder || "", cls: "tf--sheet",
+            onInput: function (v) { if (o.onInput) o.onInput(v); },
+            onDone: function () { end(true); },
+            onBlur: function () { setTimeout(function () { if (!ended && !TV.typingField()) end(true); }, 0); } });
+        var cancel = el("div", "typesheet__btn", esc(T("Cancel"))), ok = el("div", "typesheet__btn typesheet__btn--ok", esc(T("OK")));
+        if (o.title) box.appendChild(el("div", "typesheet__title", esc(o.title)));
+        var line = el("div", "typesheet__line");
+        line.appendChild(tf.el); line.appendChild(cancel); line.appendChild(ok);
+        box.appendChild(line);
+        cancel._tap = function () { end(false); };
+        ok._tap = function () { end(true); };
+        var blocker = { key: function (code) { if (TV.isBack(code)) end(false); return true; } };
+        function end(keep) {
+            if (ended) return;
+            ended = true;
+            box.classList.remove("is-on");
+            TV.popNav(blocker);
+            var v = tf.value();
+            tf.blur();
+            if (keep) { if (o.onDone) o.onDone(v.trim()); }
+            else { if (o.onInput) o.onInput(before); if (o.onCancel) o.onCancel(); }
+        }
+        TV.pushNav(blocker);
+        box.classList.add("is-on");
+        setTimeout(function () { tf.focus(); }, 30);
+    }
+
     /* ---------- text input with the screen's keyboard ----------
        The hidden <input> takes the focus: the Samsung keyboard opens over the app.
        Done (or OK on it) keeps the text, Back / Cancel puts it back. */
     TV.editText = function (o) {
+        if (TV.REAL_TYPE) { typeSheet(o); return; }
         var inp = TV.$("ime"), before = o.value || "";
         inp.type = o.secret ? "password" : (o.url ? "url" : "text");
         inp.value = before;
         /* Nothing else moves while typing, but Back always ends it (#17): a keyboard that opens in full screen
            (Fire TV's) can take the field's focus before its blur is listened to, and Back then reached nothing. */
-        var blocker = { key: function (code) { if (TV.isBack(code) || code === TV.KEY.CANCEL) finish(code !== TV.KEY.CANCEL && code !== 27); return true; } };
+        var blocker = { key: function (code) { if (TV.isBack(code) || code === TV.KEY.CANCEL) finish(code !== TV.KEY.CANCEL && code !== 27); return true; },
+                        // (2.1) a touch anywhere (js/touch.js) ends it with the text: a keyboard closed by the phone's Back
+                        // told nobody, and every tap after it did nothing (an iPhone, a TV with a touch screen)
+                        endTyping: function () { finish(true); } };
         TV.pushNav(blocker);
         var finished = false;
         /* Android with a recent .apk: the keyboard types into a field of Android's own (MainActivity typeText), which
@@ -1296,6 +1513,31 @@
         root.innerHTML = "";
         var box = el("div", "alert__box");
         box.appendChild(el("h2", "alert__title", esc(o.title || "")));
+        /* (2.1) a phone: a real field in the box, the phone's keyboard up at once, Cancel and OK under it */
+        if (TV.REAL_TYPE) {
+            var closed = false, nav = null;
+            var tf = TV.textField({ value: o.value || "", placeholder: o.placeholder || "", kind: o.url ? "url" : "text", cls: "tf--box",
+                onDone: function () { finish(true); } });
+            box.appendChild(tf.el);
+            var bs = el("div", "alert__buttons"), bc = el("div", "alert__btn", esc(T("Cancel"))), bo = el("div", "alert__btn", esc(T("OK")));
+            bs.appendChild(bc); bs.appendChild(bo); box.appendChild(bs);
+            root.appendChild(box);
+            root.classList.add("is-open", "has-field");
+            var finish = function (keep) {
+                if (closed) return;
+                closed = true;
+                var v = String(tf.value() || "").trim();
+                tf.blur();
+                root.classList.remove("is-open", "has-field");
+                TV.popNav(nav);
+                if (keep && v && o.onDone) o.onDone(v); else if (o.onCancel) o.onCancel();
+            };
+            nav = new TV.Nav({ onSelect: function (i) { finish(i === 1); }, onBack: function () { finish(false); } });
+            TV.pushNav(nav);
+            nav.setTiles([bc, bo], 1);
+            setTimeout(function () { tf.focus(); }, 60);
+            return;
+        }
         var field = el("div", "alert__field");
         function show(v) { field.innerHTML = v ? esc(v) : "<span class='alert__ph'>" + esc(o.placeholder || "") + "</span>"; }
         show(o.value || "");

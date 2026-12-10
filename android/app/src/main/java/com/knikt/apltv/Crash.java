@@ -161,6 +161,12 @@ final class Crash {
             case 9: return "too much memory or processor"; // REASON_EXCESSIVE_RESOURCE_USAGE
             case 2: return "signaled";                    // REASON_SIGNALED
             case 0: return "unknown";                     // REASON_UNKNOWN
+            /* (2.1) the ones the reports left out (two Xiaomi phones on Android 16 closed with no reason said: their
+               system's own memory cleaner lands in "other", with its words in the description) */
+            case 8: return "a permission changed";        // REASON_PERMISSION_CHANGE
+            case 12: return "a part it needs stopped";    // REASON_DEPENDENCY_DIED
+            case 13: return "stopped by the system";      // REASON_OTHER
+            case 14: return "frozen by the system";       // REASON_FREEZER
             default: return null;                         // quit, stopped by the person, updated, …
         }
     }

@@ -10,7 +10,12 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
+    var root, heroIcon, heroDesc, listWrap, listEl, ptitle, nav, pages = [], visible = false, pollTimer = null;
+    /* (2.1) A phone, upright: Settings as an iPhone's. A page's name in big letters at its top, rows in rounded groups,
+       what each row does written under it, a green switch for what turns on and off (it said On or Off, and a tap
+       changed it with nothing to see), the first page a short list of categories, a form's fields typed in place. */
+    function phoneLook() { return !!TV.PORTRAIT; }
+    function switches() { return !!(TV.PORTRAIT || TV.TOUCH); }
 
     function build() {
         root = TV.$("v-settings");
@@ -22,7 +27,8 @@
         listWrap = el("div", "sheet__listwrap");
         listEl = el("div", "sheet__list");
         listWrap.appendChild(listEl);
-        root.appendChild(hero); root.appendChild(listWrap);
+        ptitle = el("div", "sheet__ptitle");
+        root.appendChild(ptitle); root.appendChild(hero); root.appendChild(listWrap);
     }
 
     /* ---------- pages ---------- */
@@ -42,6 +48,29 @@
     }
     function toggleRow(label, key, desc, after) {
         return { label: label, value: TV.pref(key) ? T("On") : T("Off"), desc: desc, run: function () { TV.setPref(key, !TV.pref(key)); if (after) after(); redraw(); } };
+    }
+    /* (2.1) the first page on a phone: your account and your playlists as they are, the rest a category each, its rows
+       on its own page (90 rows one under the other before). No coloured icons: no icon at all in a phone's rows */
+    var CATS = [["Playback", "play"], ["Display", "eye"], ["TV Guide", "calendar"], ["Movie and Series Information", "film"],
+                ["Voice", "speaker"], ["Profiles", "person"], ["Privacy", "lock"], ["Updates", "download"], ["About", "info"]];
+    function catOf(name) { for (var i = 0; i < CATS.length; i++) if (T(CATS[i][0]) === name) return CATS[i]; return null; }
+    function phoneRoot(rows) {
+        var out = [], cat = null, cats = [];
+        rows.forEach(function (r) {
+            if (r.section) { cat = catOf(r.section); if (cat) { if (cats.indexOf(cat) < 0) cats.push(cat); return; } out.push(r); return; }
+            if (!cat) out.push(r);
+        });
+        out.push({ section: "" });
+        cats.forEach(function (c) {
+            out.push({ label: T(c[0]), acc: "chevron", run: function () { push(catPage(T(c[0]))); } });
+        });
+        return out;
+    }
+    function catPage(name) {
+        var all = mainPage().rows, rows = [], on = false;
+        all.forEach(function (r) { if (r.section) { on = r.section === name; return; } if (on) rows.push(r); });
+        var c = catOf(name);
+        return { title: name, icon: c ? c[1] : "gear", rows: rows, rebuild: function () { return catPage(name); } };
     }
     function typeLabel(s) {
         return s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
@@ -150,6 +179,13 @@
         // (2.0) js/look.js: theme, accent colour, glass, cards, top bar, animated background
         if (TV.look) rows.push({ label: T("Appearance"), acc: "chevron", icon: "star", desc: T("The colours of APL TV, its glass, its cards and its top bar."),
             run: function () { push(TV.look.page(push, choose, redraw)); } });
+        // (2.1, asked on Reddit) the words you read a size or two larger: plots, the guide, Live TV, lists, Settings
+        rows.push(choiceRow(T("Text Size"), "textSize", [["m", T("Normal")], ["l", T("Large")], ["xl", T("Extra Large")]],
+            T("The plots, the TV guide, what plays on a channel, the lists and Settings, larger to read from the sofa."), applyTextSize));
+        // (2.1, asked on Reddit) Movies and Series on a TV: the plot of the poster you are on, at the top (js/vod.js)
+        if (!TV.PORTRAIT) rows.push({ label: T("Plot Above the Posters"), value: TV.pref("vodInfo") !== false ? T("On") : T("Off"),
+            desc: T("In Movies and Series, the title, details and plot of the poster you are on, at the top of the screen once you go down into the posters."),
+            run: function () { TV.setPref("vodInfo", TV.pref("vodInfo") === false); redraw(); } });
         // (2.0) Reduce Motion: no animations nor slides, solid panels instead of glass (slow TVs, or a calmer screen)
         rows.push(toggleRow(T("Reduce Motion"), "reduceMotion", T("No animations nor slides, and solid panels instead of glass. Lighter for a slow TV."), function () { document.body.classList.toggle("reduce", !!TV.pref("reduceMotion")); }));
         // js/core.js TV.SMALL: Automatic follows the memory of the device; a change restarts APL TV
@@ -887,6 +923,14 @@
         if (v === "off" || v === "none") return subs ? T("Off") : T("None");
         return TV.langs.name(v);
     }
+    // (2.1) a choice among a few: chips under its name on a phone, a menu elsewhere
+    function choiceRow(label, key, list, desc, after) {
+        var cur = TV.pref(key), v = list[0][1];
+        list.forEach(function (o) { if (o[0] === cur) v = o[1]; });
+        if (phoneLook()) return { label: label, desc: desc, chips: list.map(function (o) {
+            return { label: o[1], on: (cur === undefined || cur === null ? list[0][0] : cur) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } }; }) };
+        return { label: label, value: v, acc: "chevron", desc: desc, run: function () { choose(label, key, list, after); } };
+    }
     function choose(title, key, list, after) {
         TV.menu(title, list.map(function (o) {
             // opened on the value in use (the sound delay's list has 41 steps: "None" is in its middle)
@@ -895,7 +939,11 @@
     }
     function subStylePage() {
         var O = TV.subtitles.options;
+        var SW = { white: "#fff", yellow: "#ffd60a", cyan: "#64d2ff", green: "#30d158" };
         function row(label, key, list) {
+            // (2.1) a phone: every choice in sight under its name, the preview above changing at once (a menu over it hid it)
+            if (phoneLook()) return { label: label, chips: list.map(function (o) {
+                return { label: T(o[1]), swatch: key === "subColor" ? SW[o[0]] : "", on: TV.pref(key) === o[0], run: function () { TV.setPref(key, o[0]); TV.subtitles.apply(); redraw(); } }; }) };
             var v = ""; list.forEach(function (o) { if (o[0] === TV.pref(key)) v = T(o[1]); });
             return { label: label, value: v, acc: "chevron", run: function () { choose(label, key, list.map(function (o) { return [o[0], T(o[1])]; }), TV.subtitles.apply); } };
         }
@@ -1169,6 +1217,10 @@
                     loadWithProgress(s, function () { replaceTop(sourcePage(id)); });
                 } });
             } });
+            // (2.1) Quick Connect: signed in again without the password (js/media.js quickConnect)
+            if (s.kind !== "emby") rows.push({ label: T("Sign In with Quick Connect"), icon: "phone", acc: "chevron",
+                desc: T("No password: a code to type in Jellyfin on your phone or computer (your picture, then Quick Connect)."),
+                run: function () { push(qcPage({ server: s.server, name: s.name }, id)); } });
         } else if (s.type === "plex") {
             rows.push({ label: T("Server"), value: s.name });
             rows.push({ label: T("Link the Screen Again"), icon: "link", acc: "chevron", desc: T("If Plex asks for it, or after you changed your Plex password."), run: function () { push(plexPage(s.id)); } });
@@ -1235,6 +1287,11 @@
             if (s.type === "jellyfin" || s.type === "stremio") { s.refused = false; D.updateSource(id, { refused: false }); }
             loadWithProgress(s, function () { redraw(); });
         } });
+        /* (2.1, #84) a big account's channels again in a minute, without its movies and series (a Stalker portal's take
+           thousands of pages) */
+        if ((s.type === "xtream" || s.type === "stalker") && s.counts && (s.counts.movies || s.counts.series)) rows.push({ label: T("Refresh Channels Only"), icon: "refresh",
+            desc: T("Faster: the channels and their categories again, the movies and series stay as they are."),
+            run: function () { loadWithProgress(s, function () { redraw(); }, true); } });
         rows.push({ label: T("Delete This Playlist"), danger: true, run: function () {
             TV.alert({ title: T("Delete “{name}”?", { name: s.name }), message: T("Its channels, favorites and guide will be removed from APL TV."), buttons: [
                 { label: T("Cancel") }, { label: T("Delete"), danger: true, run: function () { D.removeSource(id); pop(); } }] });
@@ -1275,7 +1332,7 @@
     }
     function mediaPage() {
         return { title: T("Your Media Server"), icon: "film", desc: T("Your own movies and series, from the server where you keep them. They play straight from it."), rows: [
-            { label: "Jellyfin / Emby", icon: "film", acc: "chevron", desc: T("The server's address, your user name and your password."), run: function () { push(formPage({ type: "jellyfin" })); } },
+            { label: "Jellyfin / Emby", icon: "film", acc: "chevron", desc: T("The server's address, then Quick Connect (Jellyfin) or your user name and password."), run: function () { push(formPage({ type: "jellyfin" })); } },
             { label: "Plex", icon: "film", acc: "chevron", desc: T("A code appears on the screen: type it on plex.tv/link with your phone or computer."), run: function () { push(plexPage()); } },
             { label: T("Stremio Addons"), icon: "film", acc: "chevron", desc: T("No account and nothing else to install: APL TV keeps your addons. Cinemeta and OpenSubtitles to start with, then the ones you add."), run: addLocalStremio },
             { label: T("Stremio Account"), icon: "film", acc: "chevron", desc: T("A code appears on the screen: type it on link.stremio.com. The catalogs and streams of your Stremio addons."), run: function () { push(stremioPage()); } }
@@ -1782,43 +1839,117 @@
 
     /* ---------- typing with the remote ---------- */
     function formPage(f) {
-        var rows = [];
-        rows.push({ label: T("Type"), value: f.type === "xtream" ? "Xtream" : f.type === "stalker" ? T("Stalker Portal (MAG)") : f.type === "jellyfin" ? "Jellyfin / Emby" : "M3U", acc: "chevron",
-            desc: T("Xtream: server, username and password. M3U: one address. Stalker: the portal's address and a MAC address. Jellyfin and Emby: your server's address, user name and password."),
-            run: function () {
-                /* the address typed or pasted for one type follows to the next one, if that one has none yet */
-                var addrKey = { xtream: "server", m3u: "url", stalker: "portal", jellyfin: "server" }, addr = f[addrKey[f.type] || "url"];
-                f.type = { xtream: "m3u", m3u: "stalker", stalker: "jellyfin", jellyfin: "xtream" }[f.type] || "xtream";
-                if (addr && !f[addrKey[f.type]]) f[addrKey[f.type]] = addr;
-                replaceTop(formPage(f));
-            } });
+        var rows = [], PH = phoneLook() && TV.REAL_TYPE;
+        /* the address typed or pasted for one type follows to the next one, if that one has none yet */
+        function setType(t) {
+            var addrKey = { xtream: "server", m3u: "url", stalker: "portal", jellyfin: "server" }, addr = f[addrKey[f.type] || "url"];
+            f.type = t;
+            if (addr && !f[addrKey[f.type]]) f[addrKey[f.type]] = addr;
+            replaceTop(formPage(f));
+        }
+        var typeDesc = T("Xtream: server, username and password. M3U: one address. Stalker: the portal's address and a MAC address. Jellyfin and Emby: your server's address, user name and password.");
+        // (2.1) a phone: the four kinds side by side, one touch (it went round them one press at a time)
+        if (PH) rows.push({ label: T("Type"), desc: typeDesc, chips: [["xtream", "Xtream"], ["m3u", "M3U"], ["stalker", "Stalker"], ["jellyfin", "Jellyfin / Emby"]].map(function (o) {
+            return { label: o[1], on: f.type === o[0], run: function () { if (f.type !== o[0]) setType(o[0]); } }; }) });
+        else rows.push({ label: T("Type"), value: f.type === "xtream" ? "Xtream" : f.type === "stalker" ? T("Stalker Portal (MAG)") : f.type === "jellyfin" ? "Jellyfin / Emby" : "M3U", acc: "chevron",
+            desc: typeDesc, run: function () { setType({ xtream: "m3u", m3u: "stalker", stalker: "jellyfin", jellyfin: "xtream" }[f.type] || "xtream"); } });
         function field(label, key, opts) {
             opts = opts || {};
+            // (2.1) a phone: typed in place, under its name, with the phone's own keyboard (js/ui.js TV.textField)
+            if (PH) { rows.push({ field: { label: label, key: key, f: f, secret: opts.secret, url: opts.url, kind: opts.kind, desc: opts.desc, ph: opts.ph } }); return; }
             var shown = f[key] ? (opts.secret ? new Array(Math.min(f[key].length, 12) + 1).join("•") : f[key]) : T("Not set");
             rows.push({ label: label, value: shown, acc: "chevron", desc: opts.desc, run: function (row) {
                 edit(row, { value: f[key] || "", secret: opts.secret, url: opts.url, onDone: function (v) { f[key] = v; replaceTop(formPage(f)); } });
             } });
         }
         if (f.type === "xtream") {
-            field(T("Server"), "server", { url: true, desc: T("For example http://example.com:8080") });
-            field(T("Username"), "user");
+            field(T("Server"), "server", { url: true, ph: "http://example.com:8080", desc: T("For example http://example.com:8080") });
+            field(T("Username"), "user", { kind: "id" });
             field(T("Password"), "pass", { secret: true });
         } else if (f.type === "stalker") {
-            field(T("Portal Address"), "portal", { url: true, desc: T("For example http://example.com:8080/c/") });
-            field(T("MAC Address"), "mac", { desc: T("The one your provider registered, like 00:1A:79:12:34:56.") });
+            field(T("Portal Address"), "portal", { url: true, ph: "http://example.com:8080/c/", desc: T("For example http://example.com:8080/c/") });
+            field(T("MAC Address"), "mac", { kind: "id", ph: "00:1A:79:12:34:56", desc: T("The one your provider registered, like 00:1A:79:12:34:56.") });
             var dev = T("Only if your provider asks for it: the serial number and device IDs of the MAG box it registered.");
-            field(T("Serial Number (optional)"), "sn", { desc: dev });
-            field(T("Device ID 1 (optional)"), "id1", { desc: dev });
-            field(T("Device ID 2 (optional)"), "id2", { desc: dev });
+            field(T("Serial Number (optional)"), "sn", { kind: "id", desc: dev });
+            field(T("Device ID 1 (optional)"), "id1", { kind: "id", desc: dev });
+            field(T("Device ID 2 (optional)"), "id2", { kind: "id", desc: dev });
         } else if (f.type === "jellyfin") {
-            field(T("Server"), "server", { url: true, desc: T("Your server's address, for example http://192.168.1.20:8096") });
-            field(T("Username"), "user");
+            field(T("Server"), "server", { url: true, ph: "http://192.168.1.20:8096", desc: T("Your server's address, for example http://192.168.1.20:8096") });
+            // (2.1, asked on Reddit) Jellyfin's Quick Connect: no password typed (js/media.js quickConnect)
+            rows.push({ label: T("Sign In with Quick Connect"), icon: "phone", acc: "chevron",
+                desc: T("No password: a code to type in Jellyfin on your phone or computer (your picture, then Quick Connect)."),
+                run: function () {
+                    if (!String(f.server || "").trim()) { TV.toast(T("Type your server's address first.")); return; }
+                    push(qcPage(f));
+                } });
+            rows.push({ section: T("Or With Your Password") });
+            field(T("Username"), "user", { kind: "id" });
             field(T("Password"), "pass", { secret: true, desc: T("Leave it empty if this user has none.") });
-        } else field(T("Playlist Address"), "url", { url: true, desc: T("The address of your M3U playlist (http://…).") });
-        field(T("Name (optional)"), "name");
+        } else field(T("Playlist Address"), "url", { url: true, ph: "http://", desc: T("The address of your M3U playlist (http://…).") });
+        if (PH) rows.push({ section: "" });
+        field(T("Name (optional)"), "name", { kind: "name" });
         if (f.type !== "jellyfin") field(T("TV Guide Address (optional)"), "epg", { url: true, desc: T("An XMLTV address (.xml or .xml.gz), if your provider gives you one.") });
-        rows.push({ label: T("Add"), action: true, run: function () { submit(f); } });
-        return { title: T("With the Remote"), icon: "keyboard", desc: T("OK on a line opens the keyboard. Done to keep the text."), rows: rows, keep: true };
+        if (PH) rows.push({ section: "" });
+        rows.push({ label: T("Add"), action: true, need: PH ? function () { return formReady(f); } : null, run: function () { submit(f); } });
+        return PH ? { title: f.type === "jellyfin" ? "Jellyfin / Emby" : T("Add a Playlist"), icon: "plus", rows: rows, keep: true }
+                  : { title: T("With the Remote"), icon: "keyboard", desc: T("OK on a line opens the keyboard. Done to keep the text."), rows: rows, keep: true };
+    }
+    // (2.1) what Add needs before it is lit (a tap on it while grey still says what is missing)
+    function formReady(f) {
+        function has(k) { return !!String(f[k] || "").trim(); }
+        if (f.type === "xtream") return !!D.xtreamFromUrl(f.server) || (has("server") && has("user") && has("pass"));
+        if (f.type === "stalker") return has("portal") && has("mac");
+        if (f.type === "jellyfin") return has("server") && has("user");
+        return /^https?:\/\/./i.test(String(f.url || "").trim());
+    }
+    /* (2.1) Quick Connect's page: the code in big letters, where to type it, and this screen signed in by itself.
+       againId: a Jellyfin source already there, signed in again (its key changes, nothing else) */
+    var qcJob = null;
+    function stopQc() { if (qcJob) { qcJob.cancel(); qcJob = null; } }
+    function qcPage(f, againId) { return { title: "Quick Connect", custom: function () { drawQc(f, againId); }, onLeave: stopQc, rows: [] }; }
+    function drawQc(f, againId) {
+        root.innerHTML = "";
+        var box = el("div", "qr qc");
+        var code = el("div", "qc__code", "<i class='qc__wait'></i>"), state = el("div", "qr__state");
+        box.appendChild(el("div", "qc__title", esc(T("Sign in to Jellyfin"))));
+        box.appendChild(code);
+        var steps = el("div", "steps");
+        steps.innerHTML =
+            "<div class='step'><b>1</b><span>" + esc(T("Open Jellyfin where you are already signed in: its app on your phone, or its website on a computer.")) + "</span></div>" +
+            "<div class='step'><b>2</b><span>" + esc(T("Tap your picture, then Quick Connect, and type this code.")) + "</span></div>" +
+            "<div class='step'><b>3</b><span>" + esc(T("This screen signs in by itself, without your password.")) + "</span></div>";
+        var again = el("div", "btn", esc(T("New Code"))), back = el("div", "btn", esc(T("Cancel")));
+        steps.appendChild(state); steps.appendChild(again); steps.appendChild(back);
+        root.appendChild(box); root.appendChild(steps);
+        nav = new TV.Nav({ onSelect: function (i) { if (i === 0) { drawQc(f, againId); return; } stopQc(); pop(); }, onBack: function () { stopQc(); pop(); } });
+        nav.setTiles([again, back], 1);
+        if (TV.shell.focusOn() !== "view") nav.blur();
+        stopQc();
+        var job = qcJob = TV.media.quickConnect(f.server, function (c) {
+            if (qcJob !== job) return;
+            code.textContent = c;
+            state.innerHTML = "<i></i>" + esc(T("Waiting for the code to be typed…"));
+        });
+        job.done.then(function (res) {
+            if (qcJob !== job) return;
+            qcJob = null;
+            if (againId) {
+                var patch = { base: res.base, kind: res.kind, token: res.token, userId: res.userId, user: res.user, qc: true, refused: false, error: "" };
+                D.updateSource(againId, patch);
+                var src = D.sources().filter(function (x) { return x.id === againId; })[0];
+                TV.toast(T("Signed in with Quick Connect"));
+                if (src) loadWithProgress(src, function () { pages.pop(); replaceTop(sourcePage(againId)); });
+                else pop();
+                return;
+            }
+            addAndLoad({ type: "jellyfin", name: String(f.name || "").trim() || res.serverName || "", server: f.server, user: res.user, pass: "", qc: true,
+                         base: res.base, kind: res.kind, token: res.token, userId: res.userId, serverName: res.serverName });
+        }, function (e) {
+            if (qcJob !== job || (e && e.message === "cancelled")) return;
+            qcJob = null;
+            code.innerHTML = "<span class='qc__none'>" + esc("\u2013\u2013\u2013\u2013\u2013\u2013") + "</span>";
+            state.innerHTML = "<i></i>" + esc(e && e.message ? e.message : T("Quick Connect did not work."));
+        });
     }
     function submit(f) {
         var src = { type: f.type, name: f.name || "", epg: f.epg || "" };
@@ -1944,7 +2075,7 @@
     function stopPhone() { clearInterval(pollTimer); pollTimer = null; TV.helper.close(); }
 
     /* ---------- loading, with progress ---------- */
-    function loadWithProgress(src, done) {
+    function loadWithProgress(src, done, liveOnly) {
         var rootA = TV.$("alert");
         rootA.innerHTML = "";
         var box = el("div", "alert__box");
@@ -1954,7 +2085,7 @@
         var blocker = { key: function () {} };
         TV.pushNav(blocker);
         var msg = box.querySelector(".alert__msg");
-        D.loadSource(src, function (m) { msg.textContent = m; }, true).then(function () {
+        D.loadSource(src, function (m) { msg.textContent = m; }, !liveOnly, !!liveOnly).then(function () {
             rootA.classList.remove("is-open"); TV.popNav(blocker);
             D.rebuild();
             done(true);
@@ -1979,13 +2110,85 @@
         var r = row._el;
         r.classList.add("is-editing");
         var v = r.querySelector(".srow__value");
+        /* (2.1) a phone: the row's name keeps its width while the text typed shows at its right (the name was squeezed onto
+           a second line as the text grew, and the row grew under the finger) */
+        if (phoneLook() && v) {
+            var cols = String(getComputedStyle(r).gridTemplateColumns || "").split(" ");
+            if (cols.length === 3 && /px$/.test(cols[0])) r.style.gridTemplateColumns = cols[0] + " minmax(0, 1fr) auto";
+        }
+        function ended() { r.classList.remove("is-editing"); r.style.gridTemplateColumns = ""; }
         TV.editText({ value: o.value, secret: o.secret, url: o.url,
             onInput: function (t) { if (v) v.textContent = o.secret ? new Array(Math.min(t.length, 12) + 1).join("•") : t; },
-            onDone: function (t) { r.classList.remove("is-editing"); o.onDone(t); },
-            onCancel: function () { r.classList.remove("is-editing"); if (o.onCancel) o.onCancel(); } });
+            onDone: function (t) { ended(); o.onDone(t); },
+            onCancel: function () { ended(); if (o.onCancel) o.onCancel(); } });
     }
-    function push(p) { var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave(); pages.push(p); redraw(0); }
-    function pop() {
+    /* (2.1) a phone: a page opened slides in from the right over the one it leaves, which goes a third of the way to the
+       left and darkens; Back, the other way round (iOS). The page left is moved as it is into a layer of its own for the
+       time of the slide (leaving: the ghost, its page in sheet__ghostin), the next one is drawn as usual. Only push, pop
+       and toTop slide: a page drawn again after a change does not. No slide with Reduce Motion or Animations off, nor on
+       a TV */
+    var slide = null;
+    function canSlide() {
+        var b = document.body.classList;
+        // is-edging: the page already went with the finger from the left edge (js/touch.js edgeEnd), not a second time
+        return phoneLook() && visible && !!root && !!root.parentNode && typeof root.animate === "function" && !b.contains("reduce-motion") && !b.contains("reduce") &&
+            !b.contains("is-edging");
+    }
+    function leaving(fwd) {
+        endSlide();
+        if (!canSlide() || !root.firstChild) return null;
+        // where the page left was scrolled, kept for the way back: the next drawing starts from a new list (redraw)
+        if (drawnKey && listWrap && listWrap.parentNode === root) scrolls[drawnKey] = listWrap.scrollTop;
+        drawnKey = "";
+        var g = el("div", "sheet__ghost"), gin = el("div", "sheet__ghostin view--settings" + (root.classList.contains("is-ph") ? " is-ph" : "")), kids = [], tops = [], c;
+        g.style.cssText = "top:" + root.offsetTop + "px;left:" + root.offsetLeft + "px;width:" + root.offsetWidth + "px;height:" + root.offsetHeight + "px";
+        for (c = root.firstChild; c; c = c.nextSibling) { kids.push(c); if (c.nodeType === 1 && c.scrollTop) tops.push([c, c.scrollTop]); }
+        kids.forEach(function (k) { gin.appendChild(k); });
+        g.appendChild(gin);
+        // pushed: the new page comes over the one left; back: the one left goes away over the one below
+        root.parentNode.insertBefore(g, fwd ? root : root.nextSibling);
+        tops.forEach(function (t) { t[0].scrollTop = t[1]; });
+        build();
+        return g;
+    }
+    function slideIn(g, fwd) {
+        if (!g) return;
+        /* Both pages are see-through: the page under is cut where the page over begins, so that their rows never show
+           through each other. Its box (overflow hidden) goes a whole width to the left while what is in it comes back
+           0.7 of it: it moves 0.3 of a width, cut at the other page's edge. Transforms and opacity only (the phone's
+           compositor plays them; an animated clip-path drew the page again at every frame). Keyframes written for a
+           push, played the other way round for Back. */
+        var W = g.offsetWidth || root.offsetWidth, D = 380, o = { duration: D, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "both" };
+        var over = fwd ? root : g, under = fwd ? g : root, s = slide = { g: g, over: over, anims: [] };
+        var inner = fwd ? [g.firstChild] : Array.prototype.slice.call(root.children);
+        function x(v, op) { var k = { transform: "translateX(" + Math.round(v) + "px)" }; if (op !== undefined) k.opacity = op; return k; }
+        function play(e, a, b) { s.anims.push(e.animate(fwd ? [a, b] : [b, a], o)); }
+        try {
+            play(over, x(W), x(0));
+            play(under, x(0, 1), x(-W, 0.65));
+            inner.forEach(function (e) { play(e, x(0), x(0.7 * W)); });
+        } catch (e) { endSlide(); return; }
+        over.classList.add("is-over");
+        root.style.pointerEvents = "none";                   // a tap meanwhile opens nothing: the pages stay as they are
+        s.anims[0].onfinish = function () { if (slide === s) endSlide(); };
+        s.timer = setTimeout(function () { if (slide === s) endSlide(); }, D + 150);
+    }
+    function endSlide() {
+        var s = slide;
+        if (!s) return;
+        slide = null;
+        clearTimeout(s.timer);
+        s.anims.forEach(function (a) { try { a.cancel(); } catch (e) {} });
+        if (s.g.parentNode) s.g.parentNode.removeChild(s.g);
+        s.over.classList.remove("is-over");
+        root.style.pointerEvents = "";
+    }
+    function push(p) {
+        var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave(); p._fresh = true; pages.push(p);
+        var g = leaving(true);
+        try { redraw(0); } finally { slideIn(g, true); }
+    }
+    function popState() {
         var cur = pages.pop(); if (cur && cur.onLeave) cur.onLeave();
         if (!pages.length) pages = [mainPage()];
         // pages below are rebuilt (counts, names may have changed)
@@ -1993,35 +2196,150 @@
         pages = pages.map(function (pg) { if (!pg.rebuild) return pg; var n = pg.rebuild(); n._index = pg._index; return n; });
         var i0 = pages[0]._index;
         pages[0] = mainPage(); pages[0]._index = i0;
-        redraw(pages[pages.length - 1]._index || 0);
+        return cur;
+    }
+    function pop() {
+        popState();
+        var g = leaving(false);
+        try { redraw(pages[pages.length - 1]._index || 0); } finally { slideIn(g, false); }
+    }
+    /* (2.1) Back with the finger from the left edge (js/touch.js edgeStart): the page below is drawn at once, the page
+       left lies over it in its ghost, and both follow the finger as slideIn's frames would place them (move: how far
+       the finger went). Let go (finish): it leaves, or it comes back and is put back as it was, where it was scrolled */
+    function edgeBack() {
+        if (pages.length < 2 || !canSlide()) return null;
+        endSlide();
+        var idx = nav ? nav.index : 0, cur = popState();
+        var g = leaving(false);
+        try { redraw(pages[pages.length - 1]._index || 0); } catch (e) {}
+        if (!g) return null;
+        var W = g.offsetWidth || root.offsetWidth, inner = Array.prototype.slice.call(root.children), s = slide = { g: g, over: g, anims: [] };
+        g.classList.add("is-over");
+        root.style.pointerEvents = "none";
+        function at(p, T) {
+            var c = "ms cubic-bezier(0.2, 0.8, 0.2, 1)", tr = T ? "transform " + T + c + ", translate " + T + c + ", opacity " + T + c : "none";
+            g.style.transition = root.style.transition = tr;
+            g.style.transform = "translateX(" + Math.round(p * W) + "px)";
+            // (the view's box: translate, apart from the transform its own animations hold)
+            root.style.translate = Math.round(-(1 - p) * W) + "px 0";
+            root.style.opacity = String(0.65 + 0.35 * p);
+            inner.forEach(function (e) { e.style.transition = tr; e.style.transform = "translateX(" + Math.round(0.7 * (1 - p) * W) + "px)"; });
+        }
+        at(0);
+        return {
+            move: function (dx) { at(Math.max(0, Math.min(1, dx / W))); },
+            finish: function (go, T, after) {
+                at(go ? 1 : 0, T);
+                setTimeout(function () {
+                    if (slide === s) slide = null;
+                    if (g.parentNode) g.parentNode.removeChild(g);
+                    root.style.pointerEvents = root.style.opacity = root.style.translate = "";
+                    [g, root].concat(inner).forEach(function (e) { e.style.transition = ""; e.style.transform = ""; });
+                    if (!go) { pages.push(cur); redraw(idx); }
+                    if (after) after();
+                }, T + 20);
+            } };
     }
     function replaceTop(p, shift) { var idx = (nav ? nav.index : 0) + (shift || 0); pages[pages.length - 1] = p; redraw(Math.max(0, idx)); }
+    var swWas = {};                                     // (2.1) each switch's last state, to slide it when it changes
+    var drawnKey = "", scrolls = {};                    // (2.1) a phone: where each page's list was scrolled
+    function isSwitch(r) { return switches() && !r.acc && !r.chips && !r.field && (r.value === T("On") || r.value === T("Off")); }
     function redraw(index) {
         if (!root) build();
-        var p = pages[pages.length - 1];
+        var p = pages[pages.length - 1], fresh = !!p._fresh;
+        delete p._fresh;
         if (p.title === T("Settings")) { p = pages[pages.length - 1] = mainPage(); }
         else if (p.rebuild && !p.custom) { var idx0 = p._index; p = pages[pages.length - 1] = p.rebuild(); p._index = idx0; }
         if (p.custom) { p.custom(); return; }
         if (!heroIcon.parentNode || !listWrap.parentNode) build();
-        var keep = typeof index === "number" ? index : (nav ? nav.index : 0);
-        heroIcon.innerHTML = p.preview ? p.preview() : TV.icon(p.icon || "gear", 190);
+        var keep = typeof index === "number" ? index : (nav ? nav.index : 0), PH = phoneLook();
+        var key = pages.length + "|" + (p.title || ""), top0 = listWrap.scrollTop;
+        if (drawnKey && drawnKey !== key) scrolls[drawnKey] = top0;
+        var prows = PH && pages.length === 1 ? phoneRoot(p.rows) : p.rows;
+        root.classList.toggle("is-ph", PH);
+        // (2.1) a page below another: room at the left of its name for the Back button, set with the page (html.has-tback
+        // came a moment later, and the name jumped aside)
+        ptitle.className = "sheet__ptitle" + (PH && pages.length > 1 ? " is-sub" : "");
+        ptitle.innerHTML = PH ? "<span>" + esc(p.title || T("Settings")) + "</span>" : "";
+        heroIcon.innerHTML = PH ? "" : p.preview ? p.preview() : TV.icon(p.icon || "gear", 190);
         listEl.innerHTML = "";
-        var tiles = [], rows = [];
-        p.rows.forEach(function (r) {
-            if (r.section) { listEl.appendChild(el("div", "srow__section", esc(r.section))); return; }
-            var e = el("div", "srow" + (r.danger ? " srow--danger" : "") + (r.action ? " srow--action" : ""));
-            e.innerHTML = "<span class='srow__label'>" + (r.icon ? TV.icon(r.icon, 28) : "") + "<span>" + esc(r.label) + "</span></span>" +
-                (r.value !== undefined ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
-                (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "");
+        if (PH) listEl.style.transform = "";
+        var tiles = [], rows = [], group = null, fields = [], needs = [], flips = [];
+        // (2.1) a phone: what a page changes, seen at its top (Subtitle Style, Appearance), not shrunk in a corner
+        if (PH && p.preview) listEl.appendChild(el("div", "sheet__prev", p.preview()));
+        function holder() {
+            if (!PH) return listEl;
+            if (!group) { group = el("div", "sgroup"); listEl.appendChild(group); }
+            return group;
+        }
+        prows.forEach(function (r) {
+            if (r.section !== undefined) {
+                group = null;
+                if (r.section) listEl.appendChild(el("div", "srow__section", esc(r.section)));
+                return;
+            }
+            // (2.1) a field typed in place (a phone's form): its name, the field, what it is for
+            if (r.field) {
+                var fd = r.field, fr = el("div", "frow");
+                fr.appendChild(el("div", "frow__label", esc(fd.label)));
+                var tf = TV.textField({ value: fd.f[fd.key] || "", kind: fd.secret ? "secret" : fd.url ? "url" : fd.kind || "text", placeholder: fd.ph || "", cls: "tf--form",
+                    keepOpen: true,
+                    onInput: function (v) { fd.f[fd.key] = v; needs.forEach(function (n) { n(); }); },
+                    onDone: function () { var i = fields.indexOf(tf); if (fields[i + 1]) fields[i + 1].focus(); else tf.blur(); } });
+                fr.appendChild(tf.el);
+                if (fd.desc) fr.appendChild(el("div", "frow__desc", esc(fd.desc)));
+                fields.push(tf);
+                holder().appendChild(fr);
+                return;
+            }
+            var sw = isSwitch(r), on = r.value === T("On"), chips = PH && r.chips;
+            var e = el("div", "srow" + (r.danger ? " srow--danger" : "") + (r.action ? " srow--action" : "") + (sw ? " srow--sw" : "") + (chips ? " srow--chips" : ""));
+            if (PH) {
+                // (2.1) no icon on a phone: every row's name starts where the others', the section names and the lines do
+                e.innerHTML = "<span class='srow__label'>" + esc(r.label) + "</span>" +
+                    (sw ? "" : r.value !== undefined && r.value !== "" ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
+                    (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "") +
+                    (r.desc ? "<span class='srow__desc'>" + esc(r.desc) + "</span>" : "");
+            } else {
+                e.innerHTML = "<span class='srow__label'>" + (r.icon ? TV.icon(r.icon, 28) : "") + "<span>" + esc(r.label) + "</span></span>" +
+                    (r.value !== undefined && !sw ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
+                    (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "");
+            }
+            // (2.1) On and Off: a switch, green when on, that slides when it changes (iOS's)
+            if (sw) {
+                var k = (p.title || "") + "|" + r.label, was = swWas[k], swEl = el("span", "sw" + ((was === undefined ? on : was) ? " is-on" : ""), "<i></i>");
+                e.appendChild(swEl);
+                if (was !== undefined && was !== on) flips.push([swEl, on]);
+                swWas[k] = on;
+            }
+            if (r.need) { var need = r.need; needs.push(function () { e.classList.toggle("is-off", !need()); }); }
             r._el = e;
-            listEl.appendChild(e);
+            holder().appendChild(e);
+            if (chips) {
+                // (2.1) a few choices side by side under the row's name, one touch each (the subtitles' size, a form's type)
+                e.classList.add("is-head");
+                var line = el("div", "schips");
+                r.chips.forEach(function (c) {
+                    var ce = el("div", "schip" + (c.on ? " is-on" : ""), (c.swatch ? "<i style='background:" + c.swatch + "'></i>" : "") + esc(c.label));
+                    line.appendChild(ce);
+                    tiles.push(ce); rows.push({ run: c.run, desc: r.desc, _el: ce });
+                });
+                holder().appendChild(line);
+                return;
+            }
             tiles.push(e); rows.push(r);
         });
+        needs.forEach(function (n) { n(); });
+        if (PH) fitTitle();
+        if (PH) listWrap.scrollTop = key === drawnKey && !fresh ? top0 : fresh ? 0 : scrolls[key] || 0;
+        drawnKey = key;
+        if (flips.length) requestAnimationFrame(function () { requestAnimationFrame(function () { flips.forEach(function (f) { f[0].classList.toggle("is-on", f[1]); }); }); });
         nav = new TV.Nav({
             onFocus: function (i, t) {
                 var r = rows[i];
                 heroDesc.textContent = (r && r.desc) || p.desc || "";
                 p._index = i;
+                if (PH) return;                              // a phone's list scrolls under the finger (js/touch.js)
                 var y = t.offsetTop - 300;
                 listEl.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
             },
@@ -2031,8 +2349,30 @@
         if (TV.shell.focusOn() !== "view" || !visible) nav.blur();
         if (!tiles.length) heroDesc.textContent = p.desc || "";
     }
+    /* (2.1) a phone: a page's name too long for its line in smaller letters, then on two lines (css/tv2.css is-long,
+       is-longer; "Passer sur un autre écran" ran past the screen's edge) */
+    function fitTitle() {
+        var s = ptitle && ptitle.firstChild;
+        if (!s || s.nodeType !== 1 || !s.clientWidth) return;
+        ptitle.classList.remove("is-long"); ptitle.classList.remove("is-longer");
+        if (s.scrollWidth <= s.clientWidth + 1) return;
+        ptitle.classList.add("is-long");
+        if (s.scrollWidth <= s.clientWidth + 1) return;
+        ptitle.classList.remove("is-long"); ptitle.classList.add("is-longer");
+    }
+    if (TV.turned) TV.turned(function () { if (visible && phoneLook()) fitTitle(); });
     function applyMotion() { document.body.classList.toggle("reduce-motion", !TV.pref("motion")); }
     applyMotion();
+    // (2.1) Text Size: css/tv2.css's generated rules (tools/make-build.py text_size_css) read --tx
+    function applyTextSize() {
+        var k = { l: 1.15, xl: 1.3 }[TV.pref("textSize")] || 1, h = document.documentElement;
+        h.classList.toggle("has-tx", k !== 1);
+        if (k !== 1) h.style.setProperty("--tx", String(k)); else h.style.removeProperty("--tx");
+        // the lists laid out in figures (the guide's rows, Live TV's cards) are drawn again with the new words
+        var v = TV.shell && TV.shell.current && TV.views && TV.views[TV.shell.current()];
+        if (v && v.relayout) setTimeout(function () { v.relayout(); }, 0);
+    }
+    applyTextSize();
     // the tile beside the focused one is on the same line (a page's buttons), not a row further down the list
     function sideBySide(dir) {
         var n = nav.neighbour(dir), a = nav.current(), b = n >= 0 ? nav.tiles[n] : null;
@@ -2049,7 +2389,7 @@
             if (!pages.length) pages = [mainPage()];
             redraw();
         },
-        hide: function () { visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
+        hide: function () { endSlide(); visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
         enter: function () { if (nav) nav.refocus(); },
         blur: function () { if (nav) nav.blur(); },
         key: function (code) {
@@ -2066,7 +2406,12 @@
         backHandled: function () { if (pages.length > 1) { pop(); return true; } return false; },
         canBack: function () { return pages.length > 1; },                 // a page of Settings: the Back button shows (js/touch.js)
         // (2.0) its tab touched again while a page of Settings shows: back to Settings' first page, as a phone's tabs do (js/app.js tapTab)
-        toTop: function () { if (pages.length < 2) return; var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave(); pages = [mainPage()]; redraw(0); },
+        toTop: function () {
+            if (pages.length < 2) return;
+            var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave(); pages = [mainPage()];
+            var g = leaving(false);                                        // (2.1) a phone: back to it as Back goes
+            try { redraw(0); } finally { slideIn(g, false); }
+        },
         openPage: function (name) {
             pages = [mainPage(), addPage()];
             if (name === "phone") pages.push(phonePage());
@@ -2126,6 +2471,7 @@
 
     TV.views = TV.views || {};
     TV.views.settings = view;
+    TV.settings = { edgeBack: edgeBack };          // (2.1) js/touch.js
     TV.setup = {
         phone: function () { view.openPage("phone"); TV.shell.go("settings", true); },
         remote: function () { view.openPage("remote"); TV.shell.go("settings", true); },

@@ -17,7 +17,7 @@
     var PAGE = 2000, MAX_ITEMS = 60000;
 
     function deviceId() { var d = TV.load("deviceId", ""); if (!d) { d = "apltv-" + TV.uid(); TV.save("deviceId", d); } return d; }
-    function platform() { return TV.IOS ? (global.APLiOS.device === "pad" ? "iPad" : "iPhone") : TV.ANDROID ? "Android TV" : TV.WEBOS ? "LG webOS" : TV.TIZEN ? "Samsung Tizen" : "Web"; }
+    function platform() { return TV.IOS ? (global.APLiOS.device === "pad" ? "iPad" : "iPhone") : TV.ANDROID ? (TV.PHONE ? "Android" : "Android TV") : TV.WEBOS ? "LG webOS" : TV.TIZEN ? "Samsung Tizen" : "Web"; }
     function src0(id) { return TV.data.sources().filter(function (s) { return s.id === id; })[0]; }
     function save(src, patch) { Object.keys(patch).forEach(function (k) { src[k] = patch[k]; }); TV.data.updateSource(src.id, patch); }
     function catOf(srcId, id, name, kind) {
@@ -98,10 +98,54 @@
        itself (the server locks the user out, on every device, after a few tries) until the password is
        changed in Settings or Refresh Now is chosen there (js/settings.js) */
     function refused(src) {
-        var msg = T("The server refused this username or password.");
+        var msg = src.qc ? T("The server signed this screen out. Sign in again with Quick Connect, in Settings.") : T("The server refused this username or password.");
         // also shown under the source in Settings, even when found in the background (Home)
         save(src, { refused: true, error: msg });
         return new Error(msg);
+    }
+    /* (2.1, asked on Reddit) Jellyfin's Quick Connect: no password to type. The server gives a six-character code, you
+       type it in Jellyfin where you are already signed in (a phone, a computer: your picture, then Quick Connect), and
+       this screen is signed in. Jellyfin 10.8 or later, with Quick Connect turned on by the server's admin (Dashboard,
+       General). onCode(code) once the code is there; done: what the source keeps (its key, never a password). */
+    function quickConnect(server, onCode) {
+        var stop = false, timer = null, sv = null;
+        function fail(msg) { var e = new Error(msg); return e; }
+        function json(r) { try { return JSON.parse(r.text); } catch (e) { return null; } }
+        var done = findServer({ server: server }).then(function (s) {
+            sv = s;
+            if (s.kind !== "jellyfin") throw fail(T("Quick Connect is a Jellyfin feature. On an Emby server, sign in with your password."));
+            return TV.http(s.base + "/QuickConnect/Enabled", { headers: jfAuth({}, null), timeout: 8000 });
+        }).then(function (r) {
+            if (r.status !== 200 || json(r) !== true) throw fail(T("Quick Connect is turned off on this server. Its admin turns it on in Jellyfin's Dashboard, General. Or sign in with your password."));
+            return TV.http(sv.base + "/QuickConnect/Initiate", { method: "POST", headers: jfAuth({}, null), timeout: 10000 });
+        }).then(function (r) {
+            var j = json(r);
+            if (r.status !== 200 || !j || !j.Secret || !j.Code) throw fail(T("The server gave no code. Try again, or sign in with your password."));
+            if (stop) throw fail("cancelled");
+            if (onCode) onCode(String(j.Code));
+            return new Promise(function (resolve, reject) {
+                var t0 = Date.now();
+                (function poll() {
+                    if (stop) { reject(fail("cancelled")); return; }
+                    if (Date.now() - t0 > 10 * 60000) { reject(fail(T("The code expired. Ask for a new one."))); return; }
+                    TV.http(sv.base + "/QuickConnect/Connect?secret=" + encodeURIComponent(j.Secret), { headers: jfAuth({}, null), timeout: 8000 }).then(function (q) {
+                        if (stop) { reject(fail("cancelled")); return; }
+                        if (q.status === 404 || q.status === 401 || q.status === 403) { reject(fail(T("The code expired. Ask for a new one."))); return; }
+                        var c = json(q);
+                        if (c && c.Authenticated) resolve(j.Secret); else timer = setTimeout(poll, 2500);
+                    }, function () { timer = setTimeout(poll, 4000); });
+                })();
+            });
+        }).then(function (secret) {
+            var h = jfAuth({}, null); h["Content-Type"] = "application/json";
+            return TV.http(sv.base + "/Users/AuthenticateWithQuickConnect", { method: "POST", headers: h, body: JSON.stringify({ Secret: secret }), timeout: 15000 });
+        }).then(function (r) {
+            var j = json(r);
+            if (!j || !j.AccessToken || !j.User) throw fail(T("The server refused the sign-in. Ask for a new code."));
+            TV.log("jellyfin: signed in with Quick Connect on " + sv.base.replace(/^(https?:\/\/[^\/]+).*$/, "$1"));
+            return { base: sv.base, kind: "jellyfin", token: j.AccessToken, userId: j.User.Id, user: j.User.Name || "", serverName: sv.name };
+        });
+        return { done: done, cancel: function () { stop = true; clearTimeout(timer); } };
     }
     /* One sign-in at a time per server: calls sent together (jfFresh) that all get a 401 wait for
        the same one, then take its key. None at all after a refusal. */
@@ -109,6 +153,8 @@
     function jfRelogin(src) {
         var cur = src0(src.id);
         if (src.refused || (cur && cur.refused)) return Promise.reject(new Error(T("The server refused this username or password.")));
+        // (2.1) signed in with Quick Connect: no password to try (each wrong try counts toward the server's lock)
+        if (src.qc && !src.pass) return Promise.reject(refused(src));
         if (!logins[src.id]) logins[src.id] = jfLogin(src).then(function (s) { delete logins[src.id]; return s; }, function (e) { delete logins[src.id]; throw e; });
         return logins[src.id].then(function (s) {
             if (s !== src) ["base", "kind", "token", "userId", "serverName"].forEach(function (k) { src[k] = s[k]; });
@@ -473,6 +519,6 @@
         return (src && src.type === "jellyfin" ? jfMovie(src, item) : Promise.resolve(false)).then(function () { return d; });
     }
 
-    TV.media = { load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played,
+    TV.media = { quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played,
                  plex: { pin: plexPin, check: plexCheck, servers: plexServers } };
 })(window);

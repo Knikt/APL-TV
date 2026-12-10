@@ -51,7 +51,7 @@
     }
 
     function make(kind, viewId) {
-        var root, chipsEl, chipStrip, gridClip, countEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true;
+        var root, chipsEl, chipStrip, gridClip, countEl, infoEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true;
         var genreList = null, coverStale = false;
         var SORTS = [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]];
         var key = kind === "movies" ? "movies" : "series";
@@ -59,13 +59,21 @@
         function build() {
             root = TV.$(viewId);
             root.innerHTML = "";
-            chipsEl = el("div", "vod__chips");
+            chipsEl = el("div", "vod__chips" + (TV.NATIVE ? " nat-x" : ""));   // (2.1) a phone: the row scrolls itself
             chipStrip = el("div", "vod__chipstrip");
             chipsEl.appendChild(chipStrip);
             gridClip = el("div", "vod__grid");
             countEl = el("div", "vod__count");
-            root.appendChild(chipsEl); root.appendChild(gridClip); root.appendChild(countEl);
-            grid = new TV.Grid({ clip: gridClip, cols: 7, cw: 256, ch: 444, viewH: 820, onFocus: function (i, it) { bgFor(it); },
+            infoEl = el("div", "vod__info");
+            root.appendChild(chipsEl); root.appendChild(infoEl); root.appendChild(gridClip); root.appendChild(countEl);
+            grid = new TV.Grid({ clip: gridClip, cols: 7, cw: 256, ch: 444, viewH: 820, onFocus: function (i, it) { bgFor(it); paintInfo(); },
+                /* (2.1) a phone: the categories float over the posters (css/tv2.css), go away while you scroll down and
+                   come back as soon as you scroll up, as Netflix's do */
+                onScroll: function (sc, d) {
+                    if (!TV.PORTRAIT) return;
+                    var away = sc > 24 && (d > 2 ? true : d < -2 ? false : chipsEl.classList.contains("is-away"));
+                    chipsEl.classList.toggle("is-away", away);
+                },
                 // (2.0) Top 100: each cover with its rank
                 make: function (it, i) {
                     // (2.0, n°80) the Calendar: each cover with the day of its episode
@@ -88,7 +96,8 @@
         /* Sort, New, Top Rated, My List, then ONE chip for the rest: the genres (TMDB) and the provider's categories in a
            vertical list, like Live TV's Categories (a row of 30 chips to scroll through was too long). The chip shows
            the genre or category you are on. */
-        function inList(id) { return !!id && ["sort", "filter", "recent", "top", "mylist", "watched", "genres", "surprise", "calendar"].indexOf(String(id)) < 0; }
+        // (2.1, #95) All has its own chip now (it was only in Genres > Provider's Categories): not one of the list's
+        function inList(id) { return !!id && ["sort", "filter", "all", "recent", "top", "mylist", "watched", "genres", "surprise", "calendar"].indexOf(String(id)) < 0; }
         /* (2.0, #71) Filter: the quality and the audio language of the versions your playlists have (data.js versionInfo).
            A title stays when one of its versions fits both. Kept for Movies and for Series apart. */
         function filterNow() { var f = TV.pref(key + "Filter"); return f && typeof f === "object" ? f : {}; }
@@ -147,8 +156,10 @@
             var sort = sortNow(), sortName = sort === "default" ? T("Sort") : SORTS.filter(function (s) { return s[0] === sort; })[0][1];
             // (2.0) the genre or category right after Sort; Top 100: TMDB's best rated with many votes, in their rank
             var cur = TV.pref(key + "Cat"), here = inList(cur) ? nameOf(cur) : "";
+            /* (2.1, #95) All right after the list's chip: one press back to every title after a genre, New, Top 100 or My
+               List (the choice is kept after a restart, and the way back was hidden in Provider's Categories) */
             chips = [{ id: "sort", name: sortName }, { id: "filter", name: filterName() }, { id: "genres", name: here || (genreList && genreList.length ? T("Genres") : T("Categories")) },
-                     { id: "recent", name: T("New") }, { id: "top", name: T("Top 100") }, { id: "mylist", name: T("My List") }];
+                     { id: "all", name: T("All") }, { id: "recent", name: T("New") }, { id: "top", name: T("Top 100") }, { id: "mylist", name: T("My List") }];
             if (kind === "series" && TV.meta.enabled()) chips.push({ id: "calendar", name: T("Calendar") });
             if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
             chips.push({ id: "surprise", name: T("Surprise Me") });
@@ -160,12 +171,16 @@
                 chipStrip.appendChild(e);
                 return e;
             });
-            selectChip(TV.pref(key + "Cat") || "recent");
+            selectChip(TV.pref(key + "Cat") || firstCat());
         }
+        /* (2.1, #95) what opens when nothing was chosen yet: All (New before); still New on a big playlist, where all its
+           titles in one list (up to 300,000) weigh on a TV's memory each time the page is drawn */
+        function firstCat() { return D.big && D.big() ? "recent" : "all"; }
         function selectChip(want) {
             if (inList(want)) want = "genres";                 // a genre or a category: its chip is the list's
-            chipIndex = 0;                                     // by default New, never Sort nor Filter
-            for (var j = 0; j < chips.length; j++) if (chips[j].id === "recent") { chipIndex = j; break; }
+            chipIndex = 0;                                     // by default All or New (firstCat), never Sort nor Filter
+            var first = firstCat();
+            for (var j = 0; j < chips.length; j++) if (chips[j].id === first) { chipIndex = j; break; }
             for (var i = 0; i < chips.length; i++) if (chips[i].id === want && want !== "sort") { chipIndex = i; break; }
         }
         /* The list: the genres, then the provider's categories (by country when there are many, as in Live TV) */
@@ -180,10 +195,11 @@
             }
             if (!genreList || !genreList.length) { provider(); return; }
             var mine = String(cur).indexOf("g:") === 0;
-            TV.menu(T("Genres"), [{ id: "x:premium", name: T("IMAX and Dolby") }].concat(genreList).map(function (g) {
+            // (2.1, #95) All first: every title again, whatever genre or category you were on
+            TV.menu(T("Genres"), [{ label: T("All"), check: cur === "all", focus: cur === "all", run: function () { pick("all"); } }].concat([{ id: "x:premium", name: T("IMAX and Dolby") }].concat(genreList).map(function (g) {
                 var id = "g:" + g.id;
                 return { label: g.name, check: id === cur, focus: id === cur, run: function () { pick(id); } };
-            }).concat([{ label: T("Provider's Categories"), icon: "list", focus: inList(cur) && !mine, run: provider }]));
+            })).concat([{ label: T("Provider's Categories"), icon: "list", focus: inList(cur) && !mine, run: provider }]));
         }
 
         /* Sort (first chip): the same titles in another order, for every category. Remembered for Movies and Series apart. */
@@ -255,7 +271,58 @@
                 if (x - chipScroll < 0) chipScroll = Math.max(0, x - 40);
                 chipStrip.style.transform = "translateX(" + (-chipScroll) + "px)";
             }
+            showCurrentChip();
+            paintInfo();
         }
+        /* (2.1) a phone: the row of categories shows the one you are on, once for each category (My List, kept from the
+           last time, was off the screen on the right: nothing said what the page showed). The finger moves the row
+           after that (js/touch.js reads the same transform) */
+        var shownCat = null;
+        function showCurrentChip() {
+            if (!TV.PORTRAIT || !visible || catId === shownCat) return;
+            var cur = chipEls.filter(function (e) { return e.classList.contains("is-current"); })[0], vw = chipsEl.clientWidth - 2 * chipStrip.offsetLeft;
+            if (!cur || vw <= 0) return;
+            shownCat = catId;
+            var m = /translateX\((-?[\d.]+)px\)/.exec(chipStrip.style.transform || ""), now = TV.NATIVE ? chipsEl.scrollLeft : m ? -parseFloat(m[1]) : 0, to = now;
+            if (cur.offsetLeft + cur.offsetWidth - now > vw) to = cur.offsetLeft + cur.offsetWidth - vw;
+            if (cur.offsetLeft - now < 0) to = cur.offsetLeft;
+            to = TV.clamp(to, 0, Math.max(0, chipStrip.offsetWidth - vw));
+            if (to !== now) { if (TV.NATIVE) chipsEl.scrollLeft = Math.round(to); else chipStrip.style.transform = "translateX(" + (-Math.round(to)) + "px)"; }
+        }
+
+        /* (2.1, asked on Reddit) The plot of the poster you are on, at the top, as Netflix and tvOS show it: once you
+           are down in the posters, the tabs and the categories go away and the title, its details and its plot take
+           their place (the grid does not move); Up from the first row brings them back. A TV only (a finger opens the
+           title, a phone has no poster "selected"). Settings > Display > Plot Above the Posters turns it off. */
+        var infoFor = null;
+        function infoOn() { return !TV.PORTRAIT && TV.pref("vodInfo") !== false; }
+        function paintInfo() {
+            if (!root) return;
+            var on = visible && infoOn() && zone === "grid" && TV.shell.focusOn() === "view" && !!grid.current();
+            root.classList.toggle("has-info", on);
+            if (TV.shell.topAway) TV.shell.topAway(on);
+            if (on) infoSoon(); else infoFor = null;
+        }
+        var infoSoon = TV.debounce(function () {
+            var it = visible && root.classList.contains("has-info") && grid.current();
+            if (!it || it === infoFor) return;
+            infoFor = it;
+            infoEl.innerHTML = "<div class='vod__ititle'>" + esc(it.title || it.name || "") + "</div><div class='vod__imeta'>" +
+                (it.year ? "<span>" + esc(String(it.year)) + "</span>" : "") + "</div><div class='vod__iplot'>" + esc(it.plot || "") + "</div>";
+            var meta = infoEl.children[1], plot = infoEl.children[2];
+            TV.meta.lookup(it).then(function (m) {
+                if (!m || infoFor !== it) return;
+                var bits = [];
+                if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
+                if (m.year || it.year) bits.push("<span>" + esc(String(m.year || it.year)) + "</span>");
+                if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
+                if (m.runtime && it.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
+                if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
+                meta.innerHTML = bits.join("<span class='dot'></span>");
+                TV.trimDots(meta);
+                if (m.overview) plot.textContent = m.overview;
+            }, function () {});
+        }, 150);
         // the provider's category you are on, when the list's chip is the one focused (OK held: hide it)
         function provCat() {
             var c = chips[chipIndex];
@@ -285,9 +352,19 @@
             // (sideways or a wider screen in the phone layout: as many as its width holds, the grid centred between the island's sides)
             var land = TV.card.land(), tall = TV.PORTRAIT, room = TV.PW - 60 - TV.safe.left - TV.safe.right;
             var cw = land ? (tall ? 360 : 456) : (tall ? 240 : 256), cols = tall ? Math.max(land ? 2 : 3, Math.floor((room + 18) / cw)) : (land ? 4 : 7);
+            /* (2.1) a phone: the posters grow a little to fill the width, so the grid lines up with the page's title and
+               its categories on both sides (sideways, centred, it began 71 px further in than they did) */
+            var gw = 0, gh = 0;
+            if (tall) { cw = Math.floor((room + 18) / cols); gw = cw - 18; gh = Math.round(gw * (land ? 192 / 342 : 1.5)); }
             grid.inner.style.left = tall ? Math.round(30 + TV.safe.left + (room - (cols * cw - 18)) / 2) + "px" : "";
-            grid.viewH = tall ? Math.max(820, (gridClip.clientHeight || (global.innerHeight || 1080) - 140 - TV.safe.top - TV.barRoom()) - 30) : 820;
-            if (grid.cols !== cols || grid.cw !== cw) { grid.cols = cols; grid.cw = cw; grid.ch = land ? (tall ? 262 : 290) : (tall ? 440 : 444); grid.inner.classList.toggle("is-land", land); keep = false; }
+            grid.inner.style.setProperty("--gw", gw ? gw + "px" : "");
+            grid.inner.style.setProperty("--gh", gh ? gh + "px" : "");
+            /* (2.1) a phone: the posters start under the categories (the grid's own top is theirs, css/tv2.css) and the
+               last row stops above the tab bar (it ended under it) */
+            var clipH = gridClip.clientHeight || ((global.innerHeight || 1080) - TV.safe.top - (TV.headRoom ? TV.headRoom() : 0) + 96 - 140);
+            grid.viewH = tall ? Math.max((land ? 262 : 440) * 1.15, clipH - (grid.inner.offsetTop || 126) - TV.barRoom() - 10) : 820;
+            var ch = land ? (tall ? gh + 70 : 290) : (tall ? gh + 107 : 444);
+            if (grid.cols !== cols || grid.cw !== cw || grid.ch !== ch) { grid.cols = cols; grid.cw = cw; grid.ch = ch; grid.inner.classList.toggle("is-land", land); keep = false; }
             if (keep) grid.update(items); else grid.set(items, 0);
             grid.setActive(zone === "grid" && TV.shell.focusOn() === "view");
             
@@ -336,8 +413,8 @@
                 return;
             }
             buildChips();
-            var want = TV.pref(key + "Cat") || "recent";
-            load(want !== "sort" && want !== "genres" && exists(want) ? want : "recent", keep);
+            var want = TV.pref(key + "Cat") || firstCat();
+            load(want !== "sort" && want !== "genres" && exists(want) ? want : firstCat(), keep);
         }
 
         var view = {

@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.0.3";
+    TV.VERSION = "2.1.0";
     TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
@@ -24,7 +24,15 @@
         { id: "settings", icon: "gear", label: T("Settings") }
     ];
     var TABS = BASE.slice(), mediaIds = "";
-    var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null, prevTab = null, pipTab = null;
+    /* (2.1) A phone: the bar at the bottom has the five places you go to most, as the Apple TV app's: Home, Live TV,
+       Movies, Series, Search (and a media server's). The Guide and Sports go with Live TV, a switch at the top of those
+       three pages; Settings and the profiles are behind your picture at the top right of every page (paintHead). Eight
+       tabs side by side were too small for a finger, and their names cut. */
+    var BAR = { home: 1, live: 1, movies: 1, series: 1, search: 1 }, LIVE_GROUP = { live: 1, guide: 1, sports: 1 }, BASE_IDS = {};
+    BASE.forEach(function (t) { BASE_IDS[t.id] = 1; });
+    function inBar(t) { return !TV.PORTRAIT || !!BAR[t.id] || !BASE_IDS[t.id]; }
+    function barTab(id) { return TV.PORTRAIT && LIVE_GROUP[id] ? "live" : id; }
+    var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null, prevTab = null;
 
     /* The tabs, with one per media server (Plex, Jellyfin, Emby: js/library.js) after Series */
     function buildTabs() {
@@ -40,21 +48,35 @@
         TABS = base.slice(0, after).concat(media, base.slice(after));
         var nav = TV.$("tabs");
         nav.innerHTML = "";
+        // (2.1) a phone: the tabs in their capsule of glass, Search in its own circle beside it (iOS 26's bar)
+        var group = TV.PORTRAIT ? el("div", "tabs__glass") : null;
+        if (group) nav.appendChild(group);
+        nav.classList.toggle("is-split", !!group);
+        nav.classList.remove("is-mini");
         tabEls = TABS.map(function (t) {
             // (2.0) Settings > Display > Appearance > Top Bar (js/look.js): words, icons (the name shows on the tab you are on), or both
             var bar = TV.pref("topBar") || "words";
             // (2.0, iPhone 08/12) a phone held upright: the tabs at the bottom, as phone apps have them, each its icon over its name
-            if (TV.PORTRAIT) { nav.appendChild(el("div", "tab", TV.icon(t.icon || t.sym || "grid", 30) + "<span class='tab__name'>" + esc(t.short || t.label) + "</span>")); return nav.lastChild; }
+            if (TV.PORTRAIT) {
+                var pt = el("div", "tab" + (inBar(t) ? "" : " tab--off") + (t.id === "search" ? " tab--search" : ""), "<i class='tab__ic'>" + TV.icon(t.icon || t.sym || "grid", 30) + "</i><span class='tab__name'>" + esc(t.short || t.label) + "</span>");
+                (t.id === "search" ? nav : group).appendChild(pt);
+                return pt;
+            }
             var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : bar === "words" ? esc(t.label) : TV.icon(t.sym || "grid", 30) + "<span class='tab__name'>" + esc(t.label) + "</span>");
             nav.appendChild(e);
             return e;
         });
         /* (iPhone 08/12) a phone: the bar in Liquid Glass (css/tv2.css), a lens of lighter glass gliding to the page you are
            on; past 8 tabs (a media server's), the icons alone */
-        lens = null; lensAt = ""; barFit = ""; nav.style.paddingLeft = nav.style.paddingRight = "";
-        if (TV.PORTRAIT) { lens = el("i", "tabs__lens"); nav.insertBefore(lens, nav.firstChild); }
-        nav.classList.toggle("is-many", TV.PORTRAIT && TABS.length > 8);
-        pipTab = null; pipPill();
+        /* (2.1) the lens is back, as iOS 26's selection: the capsule of the page you are on, under the finger while it
+           touches the bar (it stuck there and showed twice in 2.0: now let go on every way the touch ends, and the tab has
+           no light of its own any more) */
+        lens = null; lensAt = ""; barFit = "";
+        if (group) { lens = el("i", "tabs__lens"); group.insertBefore(lens, group.firstChild); }
+        nav.classList.toggle("is-many", TV.PORTRAIT && TABS.filter(inBar).length > 6);
+        if (head) head._key = "";
+        pipPill();
+        fitTop();
     }
     var lens = null, lensAt = "", lensHeld = null, barFit = "", lensGap = 0, lensH = 0;
     /* (iPhone 08/12) The bar's geometry, as iOS 26's: the lens the same gap from the bar's edge all around, so at either
@@ -62,37 +84,57 @@
        until their middle is the middle of the bar's round end, and the lens is a circle on each tab; wide tabs (sideways,
        or fewer tabs): the lens is the tab's own width, a capsule. Before, the end tabs sat off the lens's middle and
        their name ran past its edge */
+    /* (2.1) the capsule of the tabs (iOS 26): the same gap between its edge and the lens all around, the lens's radius
+       the capsule's less that gap, so at either end the lens's round end follows the capsule's (concentric) */
     function fitBar() {
-        var nav = lens.parentNode, H = nav.offsetHeight, W = nav.offsetWidth;
-        var n = tabEls.filter(function (e) { return e.offsetWidth || e.style.display !== "none"; }).length;
-        var key = W + "," + H + "," + n;
-        if (!H || !W || !n || key === barFit) return;
+        var g = lens.parentNode, H = g.offsetHeight, W = g.offsetWidth;
+        var key = W + "," + H;
+        if (!H || !W || key === barFit) return;
         barFit = key;
-        lensGap = Math.round(H * 0.085); lensH = H - 2 * lensGap;
-        var p = lensGap;
-        if ((W - 2 * lensGap) / n < lensH && n > 1) p = Math.max(lensGap, H / 2 - (W - H) / (n - 1) / 2);
-        nav.style.paddingLeft = nav.style.paddingRight = p + "px";
+        lensGap = Math.max(5, Math.round(H * 0.06)); lensH = H - 2 * lensGap;
+        g.style.padding = lensGap + "px";
         lens.style.top = lens.style.bottom = lensGap + "px"; lens.style.borderRadius = lensH / 2 + "px";
     }
     /* Where the lens goes for a point of the bar (its middle there): a circle on a narrow tab, the tab's width on a wide
        one; never past the bar's inner edge */
     function lensBox(mid) {
-        var nav = lens.parentNode;
-        var w = Math.max(lensH, lensWidthFor(mid));
-        return { w: w, x: TV.clamp(mid - w / 2, lensGap, Math.max(lensGap, nav.clientWidth - lensGap - w)) };
+        var g = lens.parentNode, e = tabAtX(mid);
+        var w = Math.max(lensH, e ? e.offsetWidth : 0);
+        // a tab's own place when the lens is on it (not the finger's): its round ends on the capsule's at either end
+        var m = e && !lensHeld ? e.offsetLeft + e.offsetWidth / 2 : mid;
+        return { w: w, x: TV.clamp(m - w / 2, lensGap, Math.max(lensGap, g.clientWidth - lensGap - w)) };
     }
-    function lensWidthFor(mid) { var e = tabAtX(mid); return e ? e.offsetWidth : 0; }
+    function inGlass(e) { return !!lens && e.parentNode === lens.parentNode; }
     function tabAtX(x) {
-        for (var i = 0; i < tabEls.length; i++) { var e = tabEls[i]; if (e.offsetWidth && x >= e.offsetLeft && x < e.offsetLeft + e.offsetWidth) return e; }
-        var vis = tabEls.filter(function (e) { return e.offsetWidth; });
+        var vis = tabEls.filter(function (e) { return e.offsetWidth && inGlass(e); });
+        for (var i = 0; i < vis.length; i++) { var e = vis[i]; if (x >= e.offsetLeft && x < e.offsetLeft + e.offsetWidth) return e; }
         return !vis.length ? null : x < vis[0].offsetLeft ? vis[0] : vis[vis.length - 1];
+    }
+    /* (2.1) the lens on its way to a tab, stretched a moment as a drop of liquid glass (iOS 26); "scale", apart from
+       the transform it glides with, both drawn by the GPU while the page under is built */
+    function lensTo(e) {
+        if (!lens || lensHeld) return;
+        fitBar();
+        var from = lensAt;
+        lensPlace(lensBox(e.offsetLeft + e.offsetWidth / 2));
+        lensAt = e.offsetLeft + "," + e.offsetWidth;
+        if (from && from !== lensAt) lensStretch();
+    }
+    var goingT = 0;
+    function lensStretch() {
+        // on its way, a clearer drop of glass (css #tabs.is-going)
+        var nav = lens.parentNode.parentNode;
+        nav.classList.add("is-going"); clearTimeout(goingT); goingT = setTimeout(function () { nav.classList.remove("is-going"); }, 340);
+        if (!lens.animate || TV.pref("reduceMotion")) return;
+        try { lens.animate([{ scale: "1 1" }, { scale: "1.14 0.9", offset: 0.3 }, { scale: "0.97 1.03", offset: 0.65 }, { scale: "1 1" }], { duration: 520, easing: "ease-out" }); } catch (x) {}
     }
     function lensPlace(b, lifted) { lens.style.width = b.w + "px"; lens.style.transform = "translateX(" + b.x + "px)" + (lifted ? " scale(1.08)" : ""); lens.style.opacity = "1"; }
     function paintLens() {
         if (!lens || lensHeld) return;
         fitBar();
-        var e = tabEls[TABS.map(function (t) { return t.id; }).indexOf(current)];
-        if (!e || !e.offsetWidth) { lens.style.opacity = "0"; return; }
+        var e = tabEls[TABS.map(function (t) { return t.id; }).indexOf(barTab(current))];
+        // Search (its own circle), Settings (behind your picture), the capsule shrunk: no lens
+        if (!e || !e.offsetWidth || !inGlass(e) || lens.parentNode.parentNode.classList.contains("is-mini")) { lens.style.opacity = "0"; lensAt = ""; return; }
         var at = e.offsetLeft + "," + e.offsetWidth;
         if (at === lensAt) return;
         // the first time (and after the screen turned) it is there at once; then it glides
@@ -114,14 +156,15 @@
         return e;
     }
     function lensGrab(x) {
-        if (!lens || !lens.offsetHeight) return false;
+        if (!lens || !lens.offsetHeight || lens.parentNode.parentNode.classList.contains("is-mini")) return false;
         fitBar();
         var mid = lensX(x);
         lensHeld = { mid: mid }; lensOver = null;
         TV.haptic("light");
-        lens.parentNode.classList.add("is-held");
+        lens.parentNode.parentNode.classList.add("is-held");
         lens.style.transition = "transform 160ms cubic-bezier(0.25, 1.3, 0.4, 1), width 160ms ease, opacity 200ms ease";
-        lensPlace(lensBox(mid), true);
+        lensHeld = null; var b = lensBox(mid); lensHeld = { mid: mid };
+        lensPlace(b, true);
         lensUnder(mid);
         return true;
     }
@@ -133,40 +176,85 @@
         lensPlace(lensBox(mid), true);
         lensUnder(mid);
     }
-    /* go: open the tab under the lens (the finger moved along the bar); else the lens only goes back, for the tap */
+    /* go: open the tab under the lens (a tap, or the finger moved along the bar), straight from where the lens is; true
+       when it opened one. Else (the touch cancelled, or on the page you are on) the lens goes back to its tab */
     function lensDrop(go) {
-        if (!lensHeld) return;
+        if (!lensHeld) return false;
         var e = tabAtX(lensHeld.mid);
         lensHeld = null;
-        lens.parentNode.classList.remove("is-held");
+        lens.parentNode.parentNode.classList.remove("is-held");
         tabEls.forEach(function (t) { t.classList.remove("is-under"); });
         lens.style.transition = "";
         lensAt = "held";                                   // not "" (that would place it at once): it glides back
-        if (go && e && !e.classList.contains("is-current") && TV.shell.tapTab(e)) return;
+        if (go && e && !e.classList.contains("is-current") && TV.shell.tapTab(e)) return true;
         paintLens();
+        return false;
     }
     if (TV.turned) TV.turned(function () { lensAt = ""; barFit = ""; setTimeout(paintLens, 120); });
-    /* (2.0) A video in the corner (picture in picture, js/osd.js): its pill ends the tabs, OK brings it back full screen */
+    /* (2.1) As iOS 26's bars (Music, Photos, the Apple TV app): a page scrolled down, the capsule shrinks to a circle with
+       its page's icon, Search stays; scrolled back up, or the circle touched, it opens again (js/touch.js barFollow).
+       Not on Search (no tab of the capsule to show) */
+    var miniT = 0;
+    function barMini(on) {
+        var nav = TV.$("tabs");
+        if (!lens || !nav) return;
+        var cur = tabEls[TABS.map(function (t) { return t.id; }).indexOf(barTab(current))];
+        on = !!on && TV.PORTRAIT && !!cur && inGlass(cur) && !lensHeld;
+        if (on === nav.classList.contains("is-mini")) return;
+        nav.classList.toggle("is-mini", on);
+        clearTimeout(miniT);
+        if (on) { lens.style.opacity = "0"; lensAt = ""; }
+        // open again: the lens comes back on its tab once the capsule has its length again
+        else miniT = setTimeout(function () { lensAt = ""; barFit = ""; paintLens(); }, 420);
+    }
+    /* (2.0) A video in the corner (picture in picture, js/osd.js). (2.1) Its pill at the end of the tabs is gone: it
+       served no purpose and crowded the bar. Back from the tabs, or a touch or click on the video, brings it back full
+       screen (the corner says so). */
     function pipOn() { return !!(TV.osd && TV.osd.pip && TV.osd.pip.on()); }
     function pipPill() {
-        var on = pipOn(), nav = TV.$("tabs");
-        if (on && !pipTab) { pipTab = el("div", "tab tab--pip"); nav.appendChild(pipTab); }
-        if (pipTab) {
-            pipTab.style.display = on ? "" : "none";
-            if (on) pipTab.innerHTML = TV.icon("pip", 28) + "<span>" + esc(TV.osd.pip.title()) + "</span>";
-        }
-        if (!on && tabIndex >= TABS.length) tabIndex = Math.max(0, TABS.map(function (t) { return t.id; }).indexOf(current));
+        if (tabIndex >= TABS.length) tabIndex = Math.max(0, TABS.map(function (t) { return t.id; }).indexOf(current));
         paintTabs();
     }
     function paintTabs() {
+        var cb = barTab(current);
         tabEls.forEach(function (e, i) {
-            e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex);
-            e.classList.toggle("is-current", TABS[i].id === current);
+            e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex && !TV.PORTRAIT);
+            e.classList.toggle("is-current", TABS[i].id === cb);
         });
-        if (pipTab) pipTab.classList.toggle("is-focused", focusOn === "tabs" && tabIndex === TABS.length);
+        paintHead();
         paintLens();
     }
     function viewOf(id) { return TV.views[id]; }
+
+    /* (2.1) A phone: the top of each page, as the Apple TV app's: its name in big letters at the left, your picture at
+       the right (Settings, and the profiles in them). Live TV, the Guide and Sports: a switch between the three instead
+       of the name. Home has its own top (js/home.js), Settings its own (js/settings.js). The pages start under it
+       (css/tv2.css .has-phead, TV.headRoom). */
+    var head = null, HEAD_H = 112;
+    function paintHead() {
+        var on = TV.PORTRAIT && !!current && current !== "home" && current !== "settings";
+        var was = document.documentElement.classList.contains("has-phead");
+        document.documentElement.classList.toggle("has-phead", on);
+        if (!on) { if (head) head.classList.remove("is-on"); if (was) headMoved(); return; }
+        if (!head) { head = el("div", "phead"); head.id = "phead"; document.body.appendChild(head); }
+        var group = LIVE_GROUP[current] ? TABS.filter(function (t) { return LIVE_GROUP[t.id]; }) : null;
+        var key = current + "|" + (group ? group.map(function (t) { return t.id; }).join(",") : "") + "|" + TV.lang;
+        if (head._key !== key) {
+            head._key = key;
+            var t = TABS.filter(function (x) { return x.id === current; })[0];
+            head.innerHTML = (group && group.length > 1
+                ? "<div class='seg'>" + group.map(function (g) {
+                      return "<span class='seg__i" + (g.id === current ? " is-on" : "") + "' data-tab='" + g.id + "'>" + esc(g.id === "live" ? T("Channels") : g.label) + "</span>"; }).join("") + "</div>"
+                : "<span class='phead__title'>" + esc(t ? t.label : "") + "</span>") +
+                "<span class='phead__me' id='headMe'></span>";
+            paintProfile();
+        }
+        head.classList.add("is-on");
+        if (!was) headMoved();
+    }
+    // the pages under the top moved down or up: the ones laid out in figures follow (the video of Live TV, the Guide)
+    function headMoved() { var v = current && viewOf(current); if (v && v.relayout) setTimeout(function () { v.relayout(); }, 0); }
+    TV.headRoom = function () { return document.documentElement.classList.contains("has-phead") ? (TV.WIDE ? 84 : HEAD_H) : 0; };   // css/tv2.css --head-h
 
     function go(id, enter) {
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
@@ -174,10 +262,13 @@
         tabIndex = i;
         if (current !== id) {
             prevTab = current;
+            // (2.1) another page: the capsule opens again, as iOS's
+            if (TV.PORTRAIT) { barMini(false); if (TV.barShow) TV.barShow(); }
             if (current && viewOf(current)) viewOf(current).hide(id);     // the next tab: Live TV and the Guide hand their channel over
             document.querySelectorAll(".view").forEach(function (v) { v.classList.remove("is-on"); });
             TV.$("v-" + id).classList.add("is-on");
             current = id;
+            paintHead();                                  // (2.1) a phone: the page's top first, the page laid out under it
             var t0 = Date.now();
             viewOf(id).show();
             if (TV.DEV) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.log("page " + id + " shown in " + (Date.now() - t0) + " ms"); }); });
@@ -211,6 +302,7 @@
     }
     function toTabs() {
         focusOn = "tabs";
+        TV.$("top").classList.remove("is-hidden");
         viewOf(current).blur();
         paintTabs();
     }
@@ -226,7 +318,6 @@
                     TV.sound.edge();
                     return;
                 }
-                if (code === K.RIGHT && tabIndex === TABS.length - 1 && pipOn()) { clearTimeout(switchTimer); tabIndex = TABS.length; TV.sound.tick(); paintTabs(); return; }
                 if (code === K.LEFT || code === K.RIGHT) {
                     var n = tabIndex + (code === K.LEFT ? -1 : 1);
                     if (n < 0 || n >= TABS.length) { TV.sound.edge(); return; }
@@ -236,13 +327,22 @@
                     return;
                 }
                 if (code === K.DOWN) { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
-                if (TV.isBack(code)) { if (current !== "home") go("home"); else if (pipOn()) TV.osd.pip.full(); else askQuit(); return; }
+                // (2.1) a video in the corner: Back from the tabs, on any page, brings it back full screen
+                if (TV.isBack(code)) { if (pipOn()) TV.osd.pip.full(); else if (current !== "home") go("home"); else askQuit(); return; }
                 if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf("live").key(code); return; }
                 return;
             }
             var v = viewOf(current);
             if (TV.isBack(code)) {
                 if (v.backHandled && v.backHandled()) return;
+                /* (2.1) a phone has no focus on the tabs: Back goes back at once, Settings to the page you came from,
+                   any other page to Home, Home asks whether to quit (it took two presses, the first one doing nothing) */
+                if (TV.PORTRAIT) {
+                    if (current === "settings") { go(prevTab && prevTab !== "settings" ? prevTab : "home"); toView(); }
+                    else if (current !== "home") { go("home"); toView(); }
+                    else if (pipOn()) TV.osd.pip.full(); else askQuit();
+                    return;
+                }
                 toTabs();
                 return;
             }
@@ -250,7 +350,6 @@
             if (!handled && code === K.UP) { TV.sound.tick(); toTabs(); }
         },
         ok: function () {
-            if (focusOn === "tabs" && tabIndex >= TABS.length) { if (pipOn()) TV.osd.pip.full(); return; }
             if (focusOn === "tabs") { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
             viewOf(current).ok();
         },
@@ -311,6 +410,9 @@
     TV.shell = {
         screen: screen, go: go, toTabs: toTabs, toView: toView, step: step,
         focusOn: function () { return focusOn; },
+        /* (2.1) a TV page scrolled down (Movies' posters, with the plot at the top): the tabs and the clock go away,
+           as tvOS's do; they are back with the tabs' focus or another page */
+        topAway: function (on) { if (!TV.PORTRAIT) TV.$("top").classList.toggle("is-hidden", !!on && focusOn === "view"); },
         current: function () { return current; },
         // (2.0) in a tab's page, Back goes somewhere (a page of Settings, the guide over a channel): js/touch.js's Back button
         canBack: function () { var v = current && viewOf(current); return focusOn === "view" && !!(v && v.canBack && v.canBack()); },
@@ -318,13 +420,39 @@
         // (2.0) the pointer on an item a page focuses by itself (the guide's programmes): js/touch.js
         pointAt: function (el, click) { var v = current && viewOf(current); return TV.topNav() === screen && !!(v && v.pointAt && v.pointAt(el, click)); },
         // (2.0) a tab touched or clicked (js/touch.js): straight there, into its page (arrows across the tabs opened each one)
-        lensGrab: lensGrab, lensMove: lensMove, lensDrop: lensDrop,
+        lensGrab: lensGrab, lensMove: lensMove, lensDrop: lensDrop, barMini: barMini,
+        // (2.1) a phone's top: the switch Channels | Guide | Sports, and your picture (Settings)
+        openTab: function (id) {
+            if (TV.topNav() !== screen || TABS.map(function (t) { return t.id; }).indexOf(id) < 0) return false;
+            TV.sound.tick(); TV.haptic("select");
+            if (id !== current) go(id); else { var v = viewOf(current); if (v && v.toTop) v.toTop(); }
+            toView();
+            return true;
+        },
         tapTab: function (e) {
-            if (e === pipTab && pipOn()) { TV.osd.pip.full(); return true; }
             var i = tabEls.indexOf(e);
             if (i < 0 || TV.topNav() !== screen) return false;
+            // (2.1) the capsule shrunk to its circle: touched, it opens again (as iOS's), the page stays
+            if (TV.$("tabs").classList.contains("is-mini") && inGlass(e)) { TV.haptic("light"); if (TV.barShow) TV.barShow(); barMini(false); return true; }
             TV.sound.tick(); TV.haptic("select");
-            if (TABS[i].id !== current) go(TABS[i].id); else { tabIndex = i; paintTabs(); var v = viewOf(current); if (v && v.toTop) v.toTop(); }
+            // (2.1) a phone: the lens leaves for the tab at once, and the page opens as it gets there; the lens no longer
+            // waited for the page to be drawn (a third of a second on a Galaxy S7) and then jumped
+            if (TABS[i].id !== current && TV.PORTRAIT && inGlass(e)) {
+                tabEls.forEach(function (t) { t.classList.toggle("is-current", t === e); });
+                lensTo(e);
+                var id = TABS[i].id;
+                // (most of its way first: building a page held the phone's drawing too, and the lens jumped)
+                requestAnimationFrame(function () { setTimeout(function () { if (current !== id) go(id); toView(); }, 170); });
+                return true;
+            }
+            if (TABS[i].id !== current) go(TABS[i].id); else {
+                tabIndex = i; paintTabs(); var v = viewOf(current); if (v && v.toTop) v.toTop();
+                // (2.1) a phone: its tab touched again, the page glides back to its top, as an iPhone's apps do
+                var on = TV.NATIVE && document.querySelector(".view.is-on");
+                if (on) Array.prototype.forEach.call(on.querySelectorAll(".nat-y, .sheet__listwrap"), function (n) {
+                    if (n.scrollTop > 0) { if (n.scrollTo) n.scrollTo({ top: 0, behavior: "smooth" }); else n.scrollTop = 0; }
+                });
+            }
             toView();
             return true;
         },
@@ -486,6 +614,17 @@
     function busy() { return TV.osd.isOpen() || TV.detail.isOpen() || TV.player.state() !== "NONE"; }
     /* (2.0) A player that starts meanwhile (a title opened from the launcher's Top Shelf, a channel) closes the question:
        it stayed over the picture, and the remote no longer reached it */
+    /* (2.1) The helper of a TV updated from 1.4 stays 1.4's: a helper from before 2.0 never updates itself, and big
+       playlists and guides then fall back on the page (the crashes of #93, #98, #101). Installing APL TV once again
+       brings the new one. Asked once for that helper, never over a picture or another question */
+    function tellOldHelper(v, android) {
+        if (TV.pref("oldHelperTold") === String(v)) return;
+        if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { setTimeout(function () { tellOldHelper(v, android); }, 60000); return; }
+        TV.setPref("oldHelperTold", String(v));
+        TV.log("told: install APL TV once again (helper " + v + ")");
+        dropIfBusy(TV.alert({ title: T("Install APL TV Once Again"),
+            message: android ? T("This APL TV app is from before 2.0 and can't update itself, so big playlists are slower and APL TV can stop answering. Install the latest APL TV once, from aplsuite.com or its GitHub page.") : T("A part of APL TV on this TV is still from before 2.0 and can't update itself, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). After that, it updates itself.") }));
+    }
     function dropIfBusy(close) {
         var root = TV.$("alert"), box = root.firstChild, slow = Date.now() + 30000;
         // for as long as it is open (a channel started 36 s later stayed under it on a Samsung M8), slower after 30 s
@@ -535,14 +674,33 @@
         var st = TV.$("status"), b = TV.$("profileDot"), me = TV.$("homeMe");
         // (iPhone 08/12) a phone's Home shows the profile at its top right, one profile or several (js/home.js)
         if (me) me.innerHTML = TV.profileBadge(TV.profiles.current(), 84);
-        if (TV.profiles.visible().length < 2) { if (b) b.parentNode.removeChild(b); return; }
+        var hm = TV.$("headMe");
+        if (hm) hm.innerHTML = TV.profileBadge(TV.profiles.current(), 66);
+        if (TV.profiles.visible().length < 2) { if (b) { b.parentNode.removeChild(b); fitTop(); } return; }
         if (!b) { b = el("span", "status__profile"); b.id = "profileDot"; st.insertBefore(b, st.firstChild); }
         b.innerHTML = TV.profileBadge(TV.profiles.current(), 38);
+        fitTop();
+    }
+    /* (2.1) A TV: the tabs in the middle, unless they would run under the clock's pill on the right (a media server's
+       tabs, a long language, the video in the corner's pill, a profile's picture: Polish with both ran 88 px under it).
+       Then they start from the left, and if that is not enough the tabs come closer. Measured when the tabs or the
+       pill change, never on a key */
+    function fitTop() {
+        if (TV.PORTRAIT) return;
+        var top = TV.$("top"), nav = TV.$("tabs"), st = TV.$("status");
+        if (!top || !nav || !st) return;
+        top.classList.remove("is-tight", "is-tighter");
+        function hits() { var a = nav.getBoundingClientRect(), b = st.getBoundingClientRect(); return a.width > 0 && b.width > 0 && a.right > b.left - 24; }
+        if (!hits()) return;
+        top.classList.add("is-tight");
+        if (hits()) top.classList.add("is-tighter");
     }
     TV.paintProfile = paintProfile;
     function boot() {
         TV.registerKeys();
         buildTabs();
+        // the tabs' words are their own width once the font has come
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitTop, function () {});
         TV.pushNav(screen);
         // (2.0) whose profile: APL Launcher's, or Who's Watching when several and you want it asked, then the playlists
         earlyReq = requestNow();
@@ -568,7 +726,9 @@
         TV.log("APL TV " + TV.VERSION + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update, installed " + global.TV_UPDATE.installed + ")" : "") + " starting, " + (TV.PREVIEW ? "preview" : "screen") + ", avplay " + (TV.player.native ? "yes" : "no"));
         TV.heap("start");
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}
-        D.start(function (m) { bootMsg.textContent = m; }).then(function () {
+        /* (2.1, #84) a playlist loading at the start says so on screen: this version works (boot.js set a downloaded
+           update aside after 20 s of a big portal's loading, and the version installed loaded it all again) */
+        D.start(function (m) { bootMsg.textContent = m; global.TV_BOOT_OK = true; }).then(function () {
             D.loadKidTitles();
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
             var tab = TV.pref("startTab") || "home";
@@ -582,6 +742,12 @@
             // a stop without warning last time (js/crash.js): its box comes first
             if (TV.crash) TV.crash.check(offers); else offers();
             setTimeout(function () { TV.$("boot").classList.add("is-hidden"); document.body.classList.remove("is-booting"); global.TV_BOOT_OK = true; }, 150);
+            // (2.1) a Samsung or LG TV whose helper is still 1.4's (js/helper.js onOld): said once, a while after the start
+            if (TV.helper && TV.helper.onOld) TV.helper.onOld(function (v) { setTimeout(function () { tellOldHelper(v); }, 20000); });
+            /* (2.1) an Android box whose APL TV app is still 1.4's: the page is new, the app around it is not (a Shield on
+               1.4.7 stopped answering four times with a big playlist, crash report). Said once too. */
+            var inst = TV.updater && TV.updater.installed ? String(TV.updater.installed() || "") : "";
+            if (TV.ANDROID && !TV.IOS && /^1\./.test(inst)) setTimeout(function () { tellOldHelper("apk " + inst, true); }, 20000);
             var asked = readRequest();
             // (2.0) a channel when APL TV opens (Settings > Playback): the last one or one you chose
             var sp = TV.pref("startPlay"), startCh = !asked && hasData && sp ? D.channel(sp === "last" ? TV.pref("lastChannel") : sp) : null;

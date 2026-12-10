@@ -45,7 +45,7 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 
 ## What's new
 
-- **On every screen.** APL TV now runs on iPhone, iPad, Android phones and tablets, Windows, Mac, Linux and the Steam Deck, with the same features as on the TV. On a phone it is made for the finger: Home as in the Apple TV app, a Liquid Glass tab bar, upright or sideways. On a computer: the mouse, the keyboard and gamepads.
+- **On every screen.** APL TV now runs on iPhone, iPad, Android phones and tablets, Windows, Mac, Linux and the Steam Deck, with the same features as on the TV. On a phone it is made for the finger: Home as in the Apple TV app, a glass tab bar whose bubble follows your finger, native scrolling and a swipe from the edge to go back, upright or sideways. On a computer: the mouse, the keyboard and gamepads.
 - **An APL TV account, only if you want one.** Your profiles, Continue Watching, My List, history and settings on every screen, encrypted on your screen before they leave it. Your playlists and their passwords are never in it. A TV signs in with a QR code.
 - **Profiles and Who's Watching**, as on Netflix, each with its own list, history and recommendations, and **kids profiles** with only the channels, catalogs and titles you allow.
 - **Multiview, picture in picture and a backup channel.** Up to four channels at once, with saved layouts and the sound that follows the tile you choose; a match from Sports opens right in multiview. The video goes on in a corner while you browse. When a channel cuts out, the same channel from another playlist takes over.
@@ -53,8 +53,9 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 - **Watch Together.** Start a party from the player: friends type its 6-letter code and watch the same title at the same second, each from their own playlist. Pause, moves and the next episode go for everyone.
 - **Find something to watch.** Top 10 Today, Top Picks for You, Because You Watched, the Top 100, Surprise Me, three thumbs to rate, badges for new episodes and 4K, a calendar of your series' next episodes, and IMAX, Dolby Vision and Atmos versions told apart. Search suggests before you type and finds past programmes you can replay.
 - **Your Home, your way.** Collections of your own with a cover, rows you choose and order, a background theme, an accent color, the glass from see-through to solid, landscape cards.
+- **Text Size**, from normal to extra large, and on a TV the synopsis of the poster you are on, right above the row.
 - **The player.** Skip Intro (and recaps and credits, from IntroDB), two subtitles at once, subtitles remembered for each title, playback speed, What Did They Say?, a pause screen, and another copy of a movie tried by itself when one doesn't play.
-- **More sources.** Stremio addons without any account, Real-Debrid, AllDebrid and TorBox, and APL TV's own torrent engine, with the file's subtitles. Stream Filters leave out cinema copies, sizes or words you choose.
+- **More sources.** Stremio addons without any account, Real-Debrid, AllDebrid and TorBox, and APL TV's own torrent engine, with the file's subtitles. Stream Filters leave out cinema copies, sizes or words you choose. Jellyfin signs in with Quick Connect, no password needed.
 - **Move to Another Screen.** Everything of a screen, playlists included, taken by a new one with a 10-letter code.
 - **Reminders**, alerts on your phone through ntfy, Settings locked by a code, a private session, Reduce Motion, and a Beta channel for the new versions a few days early.
 - **In German and Brazilian Portuguese**, German thanks to @heeeedi.

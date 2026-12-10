@@ -38,11 +38,24 @@
        new versions a few days early). Back to Stable, a beta running from a download is set aside (leaving). */
     var leaving = false, left = false;
     function beta() { return TV.pref("updateChannel") === "beta"; }
-    function raw() { return global.TV_UPDATE_RAW || (beta() ? U.BETA : U.RAW); }      // a test build may point elsewhere (dev.local.js)
+    /* (2.1) no "beta" branch on GitHub yet: Beta found nothing (HTTP 404 at every check, a crash report of 2.0.3) and
+       never updated. A 404 there: the stable versions, until the next start. */
+    var betaGone = false;
+    function betaRaw() { return beta() && !betaGone ? U.BETA : ""; }
+    function raw() { return global.TV_UPDATE_RAW || betaRaw() || U.RAW; }      // a test build may point elsewhere (dev.local.js)
 
     function getText(url) {
         return global.fetch(url + (url.indexOf("?") > -1 ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" })
             .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); });
+    }
+    // a file of the update channel (Beta with nothing there: the stable one's)
+    function getRaw(name) {
+        return getText(raw() + name).catch(function (e) {
+            if (!betaRaw() || global.TV_UPDATE_RAW || !/HTTP 404/.test(e.message)) throw e;
+            betaGone = true;
+            TV.log("update channel Beta: nothing there yet (" + e.message + "), the stable versions");
+            return getText(raw() + name);
+        });
     }
     function save(bundle) {
         var text = JSON.stringify(bundle);
@@ -58,7 +71,7 @@
         if (TV.PREVIEW && !TV.DESKTOP) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
         busy = true;
         if (manual) TV.toast(T("Checking for an update…"));
-        return getText(raw() + "version.json").then(function (txt) {
+        return getRaw("version.json").then(function (txt) {
             var v = JSON.parse(txt);
             // back from Beta: the stable version comes back, even when it is older than the beta that runs
             var now = leaving ? U.installed : U.running;
@@ -134,7 +147,7 @@
         if (ipkReady) { if (manual) TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: ipkReady.version })); return Promise.resolve(true); }
         return hbcThere().then(function (yes) {
             if (!yes) { TV.log("ipk update: no Homebrew Channel"); return false; }
-            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || (beta() ? U.BETA : "")); }).then(function (r) {
+            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || betaRaw()); }).then(function (r) {
                 if (r && r.state === "error") TV.log("ipk update: " + r.error);
                 if (!r || r.state !== "ready" || U.cmp(r.version, U.installed) <= 0) return false;
                 ipkReady = r;
@@ -181,7 +194,7 @@
     function serviceUpdate(manual) {
         if (!TV.TIZEN || !TV.helper || !TV.helper.svcUpdate || (!manual && Date.now() - svcAsked < 3 * 3600000)) return Promise.resolve();
         svcAsked = Date.now();
-        return TV.helper.ready().then(function () { return TV.helper.svcUpdate(global.TV_UPDATE_RAW || (beta() ? U.BETA : "")); }).then(function (r) {
+        return TV.helper.ready().then(function () { return TV.helper.svcUpdate(global.TV_UPDATE_RAW || betaRaw()); }).then(function (r) {
             if (r.state === "error") TV.log("helper update: " + r.error);
             if (r.state === "bad") TV.log("helper update " + r.version + " set aside: " + r.bad);
             if (r.state !== "ready") return;
@@ -219,7 +232,7 @@
         // a manual check asks once (check() and TV.updater.check both come here: the .apk was downloaded twice at once)
         if (!TV.ANDROID || !apkOk() || Date.now() - apkAsked < (manual ? 15000 : 3 * 3600000)) return;
         apkAsked = Date.now();
-        Promise.all([getText(raw() + "update.json"), getText(raw() + "update.sig")]).then(function (r) {
+        getRaw("update.json").then(function (j) { return Promise.all([j, getText(raw() + "update.sig")]); }).then(function (r) {
             global.APLAndroid.apkFetch(r[0], r[1].trim());
         }).catch(function (e) { TV.log("apk update: " + e.message); });
     }
