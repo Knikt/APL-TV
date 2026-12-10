@@ -190,6 +190,13 @@
     function addr(src, kind, cmd, extra) { return "stalker:" + src.id + ":" + kind + ":" + encodeURIComponent(cmd || "") + (extra ? ":" + extra : ""); }
     /* (2.0, #88) A channel's logo given as a file name only ("1234.png"): it is in the portal's logos folder
        (misc/logos/320/, where Ministra keeps them and OTT Navigator looks), not at the portal's root */
+    /* (2.1.1, #84) A portal that leaves "logo" empty (none of 10,906 channels had one on an LG, while other players showed
+       them): the first other field that holds a picture's address or file name */
+    var IMG_RE = /\.(png|jpe?g|webp|gif|svg)(\?|$)/i;
+    function imgField(c) {
+        for (var k in c) if (c.hasOwnProperty(k) && k !== "logo" && typeof c[k] === "string" && IMG_RE.test(c[k])) return c[k];
+        return "";
+    }
     function chanLogo(src, u) {
         u = String(u || "").trim();
         if (!u || /^https?:\/\//i.test(u) || u.indexOf("/") >= 0) return img(src, u);
@@ -207,10 +214,12 @@
     /* (2.1, #84) what the channels' logos look like, for a report (as the Xtream ones, js/data.js): how many channels
        have one, how many in the portal's logos folder (a file name only), and the first one's kind of address, its
        server left out */
-    function logoLine(chans) {
+    function logoLine(chans, sample) {
         var withLogo = chans.filter(function (c) { return c.logo; }), inDir = withLogo.filter(function (c) { return LOGO_DIR.test(c.logo); }).length, l0 = withLogo[0] && withLogo[0].logo;
         TV.log("stalker logos: " + withLogo.length + " of " + chans.length + " channels have a logo" + (inDir ? " (" + inDir + " given as a file name, read in the portal's logos folder)" : "") +
                (l0 ? ", like " + String(l0).replace(/^(https?:\/\/)[^\/]+/i, "$1…").replace(/[?#].*$/, "").slice(0, 70) : ""));
+        // none: the names of the fields a channel has (no values), to see where such a portal keeps them
+        if (!withLogo.length && sample) TV.log("stalker logos: a channel's fields: " + Object.keys(sample).slice(0, 40).join(","));
     }
     function img(src, u) {
         if (!u) return "";
@@ -280,13 +289,49 @@
             }, Promise.resolve()).then(function () { TV.log("stalker: refused pages asked again: " + came + " came" + (came < missed.length ? ", " + (missed.length - came) + " still missing" : "")); });
         });
     }
+    /* (2.1.1, #84) The refresh of a big portal: its new titles only. Each category is read from its newest page on
+       (sortby=added) until a page brings a title already there, or 25 pages, instead of its thousands of pages again
+       (an LG closed 2 minutes into Refresh Now, with the 196,000 titles from before still in memory). known(ct): the ids
+       of that category's titles from before; key(m): a title's id as the catalog writes it. */
+    function newPages(src, list, paramsOf, add, known, key) {
+        var asked = 0, found = 0;
+        return eachLimit(list, JOBS, function (ct) {
+            var had = known(ct), params = paramsOf(ct), n = 1;
+            return (function next() {
+                return page(src, params, n).then(function (j) {
+                    asked++;
+                    var d = (j && j.data) || [], fresh = d.filter(function (m) { return m && !had[key(m)]; });
+                    var total = parseInt(j && j.total_items, 10) || d.length, per = parseInt(j && j.max_page_items, 10) || d.length || 14;
+                    found += fresh.length;
+                    add(fresh, ct);
+                    if (fresh.length < d.length || !d.length || n >= 25 || n >= Math.ceil(total / Math.max(1, per))) return;
+                    n++;
+                    return next();
+                }, function (e) { TV.log("stalker: " + ct.name + " page " + n + ": " + e.message); });
+            })();
+        }).then(function () { return { pages: asked, found: found }; });
+    }
     /* The catalog. onFirst(out), when given, is called once the channels and the first page of every category
        are in: the screen can be used while the other pages come (#19: a big portal took minutes).
        liveOnly (2.1, #84): its channels only (out.keptVod: js/data.js keeps the movies and series from before). A big
        portal's movies and series are thousands of pages: read again at each refresh, they took 30 to 60 minutes on an
        LG TV, and APL TV closed in the middle */
-    function load(src, progress, base, onFirst, liveOnly) {
+    function load(src, progress, base, onFirst, liveOnly, prev) {
         var out = base, vodCats = {};
+        /* prev (2.1.1, #84): the catalog from before, for a refresh of the new titles only (newPages): the ids of its
+           titles by category, made once */
+        var byCat = null;
+        function knownIn() {
+            var cs = Array.prototype.slice.call(arguments), had = {};
+            if (!byCat) {
+                byCat = {};
+                [prev.movies.items, prev.series.items].forEach(function (list) {
+                    for (var i = 0; i < list.length; i++) { var it = list[i]; (byCat[it.cat] = byCat[it.cat] || []).push(it.id); }
+                });
+            }
+            cs.forEach(function (c) { (byCat[c] || []).forEach(function (id) { had[id] = 1; }); });
+            return had;
+        }
         out.type = "stalker";
         /* A series filed among the movies (is_series): many portals keep their shows in the video club (#30). It goes to
            Series, in a category of the same name. Its episodes come with it when the portal lists them there, or are
@@ -332,7 +377,7 @@
         }
         function movieParams(ct) { return "type=vod&action=get_ordered_list&category=" + encodeURIComponent(ct.id.split(":").pop()) + "&genre=*&sortby=added&fav=0"; }
         function seriesParams(ct) { return "type=series&action=get_ordered_list&category=" + encodeURIComponent(ct.id.split(":").pop().replace(/^s/, "")) + "&genre=*&sortby=added&fav=0"; }
-        var restM = [], restS = [];
+        var restM = [], restS = [], newM = null, newS = null, sampleChan = null;
         progress(T("Connecting to {name}…", { name: src.name }));
         /* The session of a few minutes ago when there is one (same portal, same MAC): a new handshake at each refresh
            ended the token a channel or a movie was using, whose requests then made one more, ending this one's (#30:
@@ -355,6 +400,7 @@
         }).then(function (r) {
             out.live.cats = cats(r[0], src.id, "live", "");
             var list = (r[1] && r[1].data) || (Array.isArray(r[1]) ? r[1] : []), num = 0, seen = {}, guessed = 0;
+            sampleChan = list[0] || null;
             /* A channel: its link is its cmd, or the first of its cmds (newer portals leave cmd empty and give a list), or
                the portal's usual form for its id ("ffrt http://localhost/ch/<id>_", which create_link turns into a link).
                Channels without a cmd were left out, and with them whole categories (#58: English USA, Canada, UK empty
@@ -370,7 +416,7 @@
                 num++;
                 out.live.chans.push({
                     id: src.id + "|" + key, src: src.id, sid: c.id, url: addr(src, "itv", cmd), num: parseInt(c.number, 10) || num, name: info.name, raw: c.name !== info.name ? c.name : undefined,
-                    q: info.quality, key: info.key, logo: chanLogo(src, c.logo), cat: src.id + ":" + (gid || c.tv_genre_id), epg: c.xmltv_id || "", arch: 0
+                    q: info.quality, key: info.key, logo: chanLogo(src, c.logo || imgField(c)), cat: src.id + ":" + (gid || c.tv_genre_id), epg: c.xmltv_id || "", arch: 0
                 });
                 return true;
             }
@@ -401,11 +447,13 @@
             });
             return fill;
         }).then(function () {
-            logoLine(out.live.chans);
+            logoLine(out.live.chans, sampleChan);
             if (liveOnly) { out.keptVod = true; return; }
             progress(T("Loading movies…"));
             return call(src, "type=vod&action=get_categories").then(function (vc) {
                 out.movies.cats = cats(vc, src.id, "movie", "");
+                if (prev) return newPages(src, out.movies.cats, movieParams, addMovies, function (ct) { var g = ct.id.split(":").pop(); return knownIn(ct.id, src.id + ":v" + g); },
+                    function (m) { return src.id + (m.is_series == 1 ? "|v" : "|m") + m.id; }).then(function (r) { newM = r; });
                 return firstPages(src, out.movies.cats, movieParams, addMovies).then(function (r) { restM = r; });
             }).catch(function (e) { TV.log("stalker movies: " + e.message); out.failed.movies = e.message; });
         }).then(function () {
@@ -417,6 +465,8 @@
                    pages more, and then said 429 to everything (1.4.1, #30). */
                 var own = cats(sc, src.id, "series", "s");
                 out.series.cats = own.concat(out.series.cats);                       // before the ones found among the movies
+                if (prev) return newPages(src, own, seriesParams, addSeries, function (ct) { return knownIn(ct.id); }, function (m) { return src.id + "|s" + m.id; })
+                    .then(function (r) { newS = r; });
                 return firstPages(src, own, seriesParams, addSeries).then(function (r) { restS = r; });
             }).catch(function (e) {
                 /* Nothing at all for the series section, even with a new token: a portal without one (its shows are among
@@ -425,7 +475,21 @@
                 TV.log("stalker series: " + e.message); out.failed.series = e.message;
             });
         }).then(function () {
-            if (liveOnly) return;
+            if (liveOnly || !prev) return;
+            /* the new titles first, then the ones from before; the categories as the portal gives them now, and the ones
+               made for its series filed among the movies */
+            var nm = out.movies.items.length, ns = out.series.items.length, seen = {};
+            out.movies.items = out.movies.items.concat(prev.movies.items);
+            out.series.items = out.series.items.concat(prev.series.items);
+            out.series.cats.forEach(function (c) { seen[c.id] = 1; });
+            prev.series.cats.forEach(function (c) { if (!seen[c.id] && c.id.indexOf(":v") > 0) out.series.cats.push(c); });
+            if (!out.movies.cats.length && prev.movies.cats.length) out.movies.cats = prev.movies.cats;
+            if (!out.series.cats.length && prev.series.cats.length) out.series.cats = prev.series.cats;
+            TV.log("stalker: new titles only, " + nm + " movies and " + ns + " series new in " + ((newM ? newM.pages : 0) + (newS ? newS.pages : 0)) + " pages (" +
+                   prev.movies.items.length + " movies and " + prev.series.items.length + " series from before)");
+            out.newOnly = true;
+        }).then(function () {
+            if (liveOnly || prev) return;
             TV.log("stalker: " + out.live.chans.length + " channels, first pages: " + out.movies.items.length + " movies, " + out.series.items.length + " series; " + (restM.length + restS.length) + " pages left");
             if (onFirst && restM.length + restS.length) onFirst(out);
             var all = restM.length + restS.length, got = 0;

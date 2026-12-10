@@ -912,6 +912,8 @@
             heroPicture();
             // what you watched on your Jellyfin or Emby server from another device: the rows are drawn again when it comes
             if (TV.media && TV.media.fresh) TV.media.fresh();
+            // (2.1.1) and in your Stremio account's library (js/stremio.js libFresh)
+            if (TV.stremio && TV.stremio.libFresh) TV.stremio.libFresh();
         },
         hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },

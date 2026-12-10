@@ -6,9 +6,11 @@
    - the data key (random, made at sign up) encrypts everything synced (AES-GCM): the profiles and, for each one,
      what was watched and where it stopped (Continue Watching, the history), favorites, My List, likes, reminders,
      hidden titles and channels, groups, settings; the server stores it and cannot read it;
-   - NEVER a playlist nor a key: no provider's login, no debrid, Plex or TMDB key. Each screen keeps its own playlists;
-     the same playlist on two screens is recognised by its address and user name (never its password), so a movie
-     stopped on the TV is found on the phone;
+   - no playlist nor key, unless you ask (2.1.1, Sync Playlists and Accounts, off at first, each screen its own
+     choice): then your playlists, your Plex, Jellyfin and Stremio accounts and your debrid and TMDB keys go too,
+     encrypted like the rest. MAC portals never (a provider ties them to one device). Either way the same playlist on
+     two screens is recognised by its address and user name (never its password), so a movie stopped on the TV is
+     found on the phone;
    - a recovery code shown once at sign up keeps a second copy of the data key: a forgotten password keeps the data.
    A TV signs in from the phone: it shows a code and a QR code; the phone signs in on the server's page and sends
    this TV its data key encrypted for it alone (a one-time ECDH key made here).
@@ -25,10 +27,16 @@
 
     /* ---------- what is synced: the person's own data, not this screen's (caches, picture mode, light mode…) ---------- */
     // (the playlists, "sources", and the keys, "debrid", "tmdbKey", "plexTv", stay on each screen)
-    var SYNC = /^(prefs|profiles|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|kidsPick)(@[A-Za-z0-9_-]+)?$/;
-    var RELOAD = /^(profiles|hidden|hiddenChans|chanGroups)(@|$)/;    // read at start: a restart shows them
+    var SYNC = /^(prefs|profiles|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick)(@[A-Za-z0-9_-]+)?$/;
+    var RELOAD = /^(profiles|hidden|hiddenChans|chanGroups|sources|debrid|tmdbKey)(@|$)/;    // read at start: a restart shows them
+    /* (2.1.1) Your playlists, accounts and keys, only on the screens where Sync Playlists and Accounts is on (a setting of
+       each screen, off at first). A screen with it off neither sends nor takes them: what the others sent stays on the
+       account as it is. MAC portals (Stalker) stay on their screen. */
+    var CONN = /^(sources|debrid|tmdbKey)$/;
+    function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
+    function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1 };
+    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1 };
     var PFX = "apltv.";
 
     /* ---------- this screen's sign in (never synced) ---------- */
@@ -314,9 +322,10 @@
                 var k = global.localStorage.key(i);
                 if (k.indexOf(PFX) !== 0) continue;
                 var key = k.slice(PFX.length);
-                if (!SYNC.test(key)) continue;
+                if (!syncs(key)) continue;
                 var v = JSON.parse(global.localStorage.getItem(k));
                 if (v === null) continue;
+                if (key === "sources" && Array.isArray(v)) v = v.filter(function (x) { return x && x.type !== "stalker"; });
                 if (/^prefs(@|$)/.test(key) && v && typeof v === "object") { v = Object.assign({}, v); Object.keys(DEVICE_PREFS).forEach(function (p) { delete v[p]; }); }
                 out[key] = swap(v, m.toMark);
             }
@@ -359,7 +368,16 @@
             (Array.isArray(b) ? b : []).forEach(function (x) { inB[itemId(x)] = 1; });
             l.forEach(function (x) { inL[itemId(x)] = 1; });
             r.forEach(function (x) { inR[itemId(x)] = 1; });
-            l.forEach(function (x) { var id = itemId(x); if (!(inB[id] && !inR[id])) res.push(x); });          // not removed there
+            // (2.1.1) not removed there; an entry with an id changed there only (a playlist's new password) taken from there
+            var bById = {}, rById = {};
+            (Array.isArray(b) ? b : []).forEach(function (x) { if (isObj(x) && x.id !== undefined) bById[x.id] = x; });
+            r.forEach(function (x) { if (isObj(x) && x.id !== undefined) rById[x.id] = x; });
+            l.forEach(function (x) {
+                var id = itemId(x);
+                if (inB[id] && !inR[id]) return;
+                if (isObj(x) && x.id !== undefined && bById[x.id] && rById[x.id] && same(x, bById[x.id]) && !same(x, rById[x.id])) x = rById[x.id];
+                res.push(x);
+            });
             r.forEach(function (x) { var id = itemId(x); if (!inL[id] && !inB[id]) res.push(x); });            // added there
             return res;
         }
@@ -375,9 +393,17 @@
     }
     var applying = false;
     function apply(key, v, m) {
+        if (CONN.test(key) && (v === null || v === undefined)) return;          // (2.1.1) never emptied by a sync
         applying = true;
         try {
             v = swap(v, m.toLocal);
+            if (key === "sources" && Array.isArray(v)) {
+                // a playlist new here takes a number of its own (the mark it came with names it on every screen); this
+                // screen's MAC portals stay
+                v = v.map(function (x) { if (isObj(x) && /^~/.test(String(x.id))) { x = Object.assign({}, x); x.id = TV.uid(); } return x; });
+                var mineS = TV.load("sources", []) || [];
+                mineS.forEach(function (x) { if (x && x.type === "stalker" && !v.some(function (y) { return y && y.id === x.id; })) v.push(x); });
+            }
             if (/^prefs(@|$)/.test(key) && (v === null || isObj(v))) {       // this screen's own settings stay (even when the rest goes)
                 var mine = TV.load(key, {}) || {}, gone = v === null;
                 v = Object.assign({}, v);
@@ -423,13 +449,16 @@
                         else Object.keys(o.keys || {}).forEach(function (k2) { var e = o.keys[k2]; if (e && e.v !== null) { remote[k2] = e.v; rt[k2] = e.t; } });   // (the first test accounts)
                     }) : Promise.resolve();
                     return got.then(function () {
-                        var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {};
+                        var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {}, notHere = {};
                         if (a.fresh && !a.aside) {      // another account's history: not merged, put aside
                             local = putAside(a, here);
                             if (here.prefs && !remote.prefs && !local.prefs) local.prefs = here.prefs;    // (its settings stay if the account has none yet)
                         }
                         [local, remote, b0].forEach(function (o) { Object.keys(o).forEach(function (k2) { ks[k2] = 1; }); });
                         Object.keys(ks).forEach(function (k2) {
+                            // (2.1.1) not this screen's to take (its playlists with Sync Playlists and Accounts off): kept as it is
+                            // (and left out of this screen's base: taken later, they are new here, not removed)
+                            if (!syncs(k2)) { notHere[k2] = 1; if (remote[k2] !== undefined) { merged[k2] = remote[k2]; mt[k2] = rt[k2] || 1; } return; }
                             var v = merge3(b0[k2], local[k2], remote[k2], (rt[k2] || 0) > (t[k2] || 0));
                             if (v === undefined) return;
                             merged[k2] = v;
@@ -437,13 +466,14 @@
                         });
                         // here: what came from there (and for another account, what the screen held goes)
                         Object.keys(Object.assign({}, here, ks)).forEach(function (k2) {
+                            if (!syncs(k2)) return;
                             if (same(merged[k2], here[k2]) && !holdsMark(k2, m)) return;
                             apply(k2, merged[k2] === undefined ? null : merged[k2], m);
                             changed.push(k2);
                         });
                         // there: when it differs from what the server has
                         var pushNeeded = !r.data || Object.keys(ks).some(function (k2) { return !same(merged[k2], remote[k2]); });
-                        var done = function (version) { setBase(merged); Object.keys(mt).forEach(function (k2) { t[k2] = mt[k2]; }); setTimes(t); return version; };
+                        var done = function (version) { var nb = {}; Object.keys(merged).forEach(function (k2) { if (!notHere[k2]) nb[k2] = merged[k2]; }); setBase(nb); Object.keys(mt).forEach(function (k2) { t[k2] = mt[k2]; }); setTimes(t); return version; };
                         if (!pushNeeded) return done(r.version);
                         return seal(key, te.encode(JSON.stringify({ v: 2, keys: merged, times: mt }))).then(function (blob) {
                             return api("/v1/sync", { method: "PUT", body: { base: r.version, data: blob } }, a.token).then(function (w) { sent = true; return done(w.version); }, function (e) {
@@ -504,7 +534,7 @@
         // signed in only: without an account the times serve nothing (a first sign in merges both sides)
         if (!applying && acct()) {
             var full = TV.fullKey ? TV.fullKey(key) : key;
-            if (SYNC.test(full)) {
+            if (syncs(full)) {
                 var t = times(); t[full] = Date.now(); setTimes(t); dirty = true;
                 if (!/^resume(@|$)/.test(full) || !playing()) syncSoon(3000);
                 else if (Date.now() - lastPush > 120000) { lastPush = Date.now(); syncSoon(1000); }

@@ -764,7 +764,16 @@
         return vMemo.list;
     }
     var vMemo = {};
-    function hasQuality() { return (mode === "live" && variantsOf(ch).length > 1) || !!(streamQ && streamQ.list.length > 1); }
+    /* (2.1.1, #84) What your Stremio addons found for the movie or episode playing (asked for its page, kept 10 minutes):
+       another one played from the same moment, without going back to the page */
+    function addonStreams() {
+        if (mode === "live" || !vod || !vod.item || !TV.stremio || !TV.stremio.foundFor || !TV.detail || !TV.detail.playVersion) return null;
+        var u = /^stremio:/.test(String(vod.url || "")) ? vod.url : !vod.ep && vod.item._sUrl || "", r = u && TV.stremio.foundFor(u);
+        return r && r.playable && r.playable.length > (/^stremio:/.test(String(vod.url || "")) ? 1 : 0) ? { url: u, list: r.playable, from: /^stremio:/.test(String(vod.url || "")) } : null;
+    }
+    // the button's name: Versions when the addons' streams are all it holds
+    function qLabel() { return addonStreams() && !(streamQ && streamQ.list.length > 1) ? T("Versions") : T("Quality"); }
+    function hasQuality() { return (mode === "live" && variantsOf(ch).length > 1) || !!(streamQ && streamQ.list.length > 1) || !!addonStreams(); }
     function watchQualities() {
         var pc = TV.player.current();
         if (pc !== qFor) { qFor = pc; streamQ = null; qAsked = false; }
@@ -799,6 +808,24 @@
             var pick = function (id) { return function () { closePop(); streamQ.current = id; stateBox.classList.add("is-on"); TV.player.setQuality(id); show(); }; };
             items.push({ label: T("Automatic"), sub: T("The best your connection allows"), check: streamQ.current === "auto", run: pick("auto") });
             streamQ.list.forEach(function (q) { items.push({ label: qName(q), sub: q.bw ? mbps(q.bw) : "", check: streamQ.current === q.id, run: pick(q.id) }); });
+        }
+        var as = addonStreams();
+        if (as) {
+            if (items.length) items.push({ head: T("Versions") });          // alone, the pop-up's own title says it
+            var cur = TV.stremio.chosen(as.url);
+            as.list.forEach(function (x, i) {
+                var on = as.from && (cur ? x.link === cur : i === 0);
+                items.push({ label: x.label, check: on, run: function () {
+                    closePop();
+                    if (on) return;
+                    var pos = TV.player.position(), it = vod.item, ep = vod.ep;
+                    TV.stremio.choose(as.url, x);
+                    TV.log("version switched in the player: " + x.label);
+                    TV.toast(T("Version changed: {name}", { name: x.label }));
+                    finish(true);
+                    setTimeout(function () { TV.detail.playVersion(it, ep, pos); }, 0);
+                } });
+            });
         }
         if (!items.length) items.push({ label: T("Only one quality"), run: function () { closePop(); } });
         return items;
@@ -906,7 +933,7 @@
         var items = pop.items = itemsFor(pop.kind);
         if (pop.index >= items.length) pop.index = items.length - 1;
         while (items[pop.index] && items[pop.index].head) pop.index++;
-        var html = "<div class='osd__pophead'>" + esc(T(POP_TITLE[pop.kind] || "Audio")) + "</div><div class='osd__poplist'>";
+        var html = "<div class='osd__pophead'>" + esc(pop.kind === "quality" ? qLabel() : T(POP_TITLE[pop.kind] || "Audio")) + "</div><div class='osd__poplist'>";
         items.forEach(function (it, i) {
             if (it.head) { html += "<div class='osd__popsec'>" + esc(it.head) + "</div>"; return; }
             html += "<div class='osd__popitem" + (i === pop.index ? " is-focused" : "") + "' data-i='" + i + "'><span class='osd__popcheck'>" + (it.check ? TV.icon("check", 24) : "") + "</span>" +
@@ -1064,7 +1091,7 @@
         ]);
         if (liveIcons().indexOf("subs") >= 0) items.push({ label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } });
         items.push({ label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } });
-        if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
+        if (hasQuality()) items.push({ label: qLabel(), icon: "quality", run: function () { openPop("quality"); } });
         if (pipCan()) items.push({ label: T("Picture in Picture"), icon: "pip", run: function () { pipStart(); } });
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         // the provider's replay: the programme on now, from its start (issue #10)
@@ -1297,7 +1324,7 @@
     }
     /* (2.0) Your Trakt account, when linked (js/trakt.js): what you watch, paused, stopped */
     function trakt(event) { if (mode === "vod" && vod && TV.trakt && TV.trakt.linked()) TV.trakt.watch(vod, event, TV.player.position(), TV.player.duration()); }
-    /* Your Jellyfin or Emby server hears where you are: once the picture moves, every 10 s, and once when
+    /* Your Jellyfin, Emby or Plex server hears where you are: once the picture moves, every 10 s, and once when
        the video stops (other sources: js/media.js sends nothing). A video that never started tells nothing. */
     function tell(event) {
         if (!vod || !TV.media || !TV.media.report || vod.told === "stop") return;
@@ -1307,8 +1334,10 @@
         // the resume point stays, so the server is told where the video started, never 0
         if (event !== "start" && !vod.ended && pos < 5) { if (event === "progress") return; pos = vod.start || 0; }
         vod.told = event === "stop" ? "stop" : "start";
+        // (2.1.1) your Stremio account's library too, when it plays from its streams (js/stremio.js libWatch)
+        if (TV.stremio && TV.stremio.libWatch) TV.stremio.libWatch(vod, event, vod.ended && dur ? dur : pos, dur);
         // finished: its whole length, so the server counts it as watched with its own settings
-        TV.media.report(vod.url, event, vod.ended && dur ? dur : pos).then(function (ok) {
+        TV.media.report(vod.url, event, vod.ended && dur ? dur : pos, vod).then(function (ok) {
             // the server has where you stopped: marked unwatched there later, it goes here too (js/data.js)
             if (ok && event === "stop" && D.serverHas) D.serverHas([key]);
         });
@@ -1602,7 +1631,7 @@
         var items = [{ label: T("Start Over"), icon: "restart", run: function () { scrub = null; TV.player.seekTo(0); show(); } },
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
                      { label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } }];
-        if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
+        if (hasQuality()) items.push({ label: qLabel(), icon: "quality", run: function () { openPop("quality"); } });
         // (2.0) playback speed
         if (TV.player.canSpeed()) {
             var sp = TV.player.speed();

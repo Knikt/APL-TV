@@ -1,8 +1,8 @@
 {
- "version": "2.1.0",
+ "version": "2.1.1",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Phones and tablets redone, Text Size, the synopsis above the posters, Jellyfin Quick Connect, and very big playlists that start in seconds.",
+ "notes": "Plex and Stremio library in step with APL TV, optional sync of playlists and accounts, Stalker refresh of new titles only, versions in the player, computer fixes",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -564,11 +564,11 @@
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
         // (2.0) shown as soon as one addon found something (3 s at most), then completed as the others answer: a slow
         // addon (WebStreamrMBG on the M8) kept the list closed 15 s
-        if (sUrl) items.unshift({ label: T("Versions"), icon: "quality", run: function () {
+        if (sUrl) items.unshift({ label: T("Versions"), icon: "quality", run: function askVersions() {
             var shown = false, latest = null, timer;
             function open(r, pending) {
                 if (!r || (pending && !r.playable.length && !(r.others || []).length)) return;
-                epVersions(ep, sUrl, r.playable, r.others || [], shown, pending);
+                epVersions(ep, sUrl, r.playable, r.others || [], shown, pending, askVersions);
                 shown = true;
             }
             TV.toast(T("Asking your addons…"));
@@ -579,7 +579,7 @@
         TV.menu(T("S{s} E{e}", { s: ep.season, e: ep.episode }) + " · " + (ep._name || ep.title || ""), items);
     }
     var verMenu = null;          // the episode's Versions on screen: { url, close, keys } (filled as the addons answer)
-    function epVersions(ep, sUrl, st, others, refresh, pending) {
+    function epVersions(ep, sUrl, st, others, refresh, pending, again) {
         others = others || [];
         var keep = null;
         if (refresh) {
@@ -614,6 +614,8 @@
         }
         items = items.concat(othersItems(others));
         if (pending) items.push({ header: T("Other addons are still searching…") });
+        // (2.1.1, #84) the addons asked again: their links age
+        else if (again) items.push({ label: T("Search Your Addons Again"), icon: "refresh", run: function () { TV.stremio.uncache(sUrl); setTimeout(again, 0); } });
         var keys = [];
         items.forEach(function (x) { if (x.header) return; var k = x._key || x.label; keys.push(k); if (keep) x.focus = k === keep; });
         verMenu = { url: sUrl, close: TV.menu(T("Versions"), items), keys: keys, list: TV.$("menu").querySelector(".menu__list") };
@@ -719,6 +721,14 @@
                 return x.link ? { label: x.label, run: function () { TV.stremio.choose(url, x); TV.toast(T("Version changed: {name}", { name: x.label })); draw(); } }
                               : othersItems([x])[0];
             }));
+        } });
+        // (2.1.1, #84) the addons asked again: their links age (a source gone since the last time)
+        if (url) items.push({ label: T("Search Your Addons Again"), icon: "refresh", run: function () {
+            var my = token;
+            TV.stremio.uncache(url); it._streams = null; it._others = null; it._hidden = null;
+            TV.toast(T("Asking your addons…")); drawSoon();
+            function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || []; drawSoon(); }
+            TV.stremio.versions(url, got).then(got, function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; drawSoon(); });
         } });
         TV.menu(T("Versions"), items);
     }

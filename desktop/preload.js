@@ -14,5 +14,7 @@ contextBridge.exposeInMainWorld("APLDesktop", {
     fullscreen: (on) => ipcRenderer.send("apl:fullscreen", on),
     minimize: () => ipcRenderer.send("apl:minimize"),
     copy: (text) => ipcRenderer.send("apl:copy", String(text)),
+    // (2.1) the name a server's streams are asked with ("" = APL TV's own again), js/player.js deskUa
+    userAgent: (origin, ua) => ipcRenderer.send("apl:ua", String(origin || ""), String(ua || "")),
     quit: () => ipcRenderer.send("apl:quit")
 });

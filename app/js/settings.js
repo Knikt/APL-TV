@@ -85,7 +85,7 @@
         if (TV.account) {
             var A = TV.account;
             rows.push(A.signedIn()
-                ? { label: A.email(), value: syncedLabel(), acc: "chevron", icon: "person", desc: T("Your APL TV account. Continue Watching, your history, favorites, My List, profiles and settings are the same on all your screens. Your playlists stay on each screen."), run: function () { push(accountPage()); } }
+                ? { label: A.email(), value: syncedLabel(), acc: "chevron", icon: "person", desc: TV.pref("syncSources") ? T("Your APL TV account. Continue Watching, your history, favorites, My List, profiles, settings and playlists are the same on all your screens.") : T("Your APL TV account. Continue Watching, your history, favorites, My List, profiles and settings are the same on all your screens. Your playlists stay on each screen, unless you turn on Sync Playlists and Accounts."), run: function () { push(accountPage()); } }
                 : { label: T("APL TV Account"), value: T("Not Signed In"), acc: "chevron", icon: "person", desc: T("Sign in, and Continue Watching, your history, favorites and settings follow you on all your screens: start on the TV, go on on your phone."), run: function () { push(accountPage()); } });
         }
         // (2.0) Trakt, for this profile: the watchlist, the history, what you watch (js/trakt.js)
@@ -701,6 +701,9 @@
             } });
         rows.push({ label: T("Sync Now"), value: syncedLabel(), icon: "refresh", desc: A.lastError() || T("Your screens sync by themselves: as soon as a video stops and when APL TV opens. Stop on the TV, go on on your phone."),
             run: function () { busyToast(T("Syncing…")); A.syncNow().then(function () { TV.toast(T("Synced")); redraw(); }, function (e) { TV.toast(A.why(e), true); redraw(); }); } });
+        // (2.1.1) your playlists and accounts on your other screens too, when you ask (js/account.js syncs)
+        rows.push(toggleRow(T("Sync Playlists and Accounts"), "syncSources", T("Your playlists, your Plex, Jellyfin and Stremio accounts and your debrid and TMDB keys on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses. MAC portals stay on their screen."),
+            function () { if (TV.pref("syncSources")) { busyToast(T("Syncing…")); A.syncNow().then(function () { TV.toast(T("Synced")); redraw(); }, function (e) { TV.toast(A.why(e), true); redraw(); }); } }));
         rows.push({ label: T("Your Screens"), icon: "tv", acc: "chevron", desc: T("The screens signed in to your account. Sign one out from here."), run: function () { push(screensPage()); } });
         rows.push({ label: T("Sign In Another TV"), icon: "phone", acc: "chevron", desc: T("On the other TV: Settings > APL TV Account > Sign In With Your Phone, then scan its code."), run: function () {
             TV.alert({ title: T("Sign In Another TV"), message: T("On the other TV: Settings > APL TV Account > Sign In With Your Phone, then scan its code."), buttons: [{ label: T("OK") }] }); } });

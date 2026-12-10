@@ -268,11 +268,13 @@
     /* Marked by hand (js/data.js markWatched): a movie, or episodes (one, a season, the whole series). The server
        hears it too (its PlayedItems), so every client shows the same: watched, or not watched and back to the
        start. One episode after the other, stopping at the first the server does not take (a whole series with
-       the server down would otherwise wait 10 s per episode). Only Jellyfin and Emby. */
+       the server down would otherwise wait 10 s per episode). Jellyfin and Emby here, Plex in plexPlayed. */
     function played(item, eps, on) {
         var src = item && src0(item.src);
+        var ids = (eps && eps.length ? eps.map(function (e) { return e && e.id; }) : [item && item.sid]).filter(function (id) { return !!id; });
+        if (src && src.type === "plex" && src.token && ids.length) return plexPlayed(src, ids, on);
         if (!src || src.type !== "jellyfin" || !src.token || !src.base || !src.userId) return Promise.resolve(false);
-        var ids = (eps && eps.length ? eps.map(function (e) { return e && e.id; }) : [item.sid]).filter(function (id) { return !!id; }), h = jfAuth(src, src.token);
+        var h = jfAuth(src, src.token);
         if (!ids.length) return Promise.resolve(false);
         return ids.reduce(function (p, id) {
             return p.then(function (ok) {
@@ -334,7 +336,7 @@
     }
     /* Every Jellyfin and Emby source (Home), or only one (its tab) */
     function fresh(srcId) {
-        return Promise.all(TV.data.sources().filter(function (s) { return s.type === "jellyfin" && (!srcId || s.id === srcId); }).map(jfFresh));
+        return Promise.all(TV.data.sources().filter(function (s) { return (s.type === "jellyfin" || s.type === "plex") && !s.off && (!srcId || s.id === srcId); }).map(function (s) { return s.type === "plex" ? plexFresh(s) : jfFresh(s); }));
     }
     function jfSeries(src, item) {
         var asOf = Date.now();
@@ -363,10 +365,12 @@
     }
     /* Where you are, told to the server: started, every 10 s, stopped. Other clients then show the same
        resume point, and the server decides with its own resume settings when a video counts as watched.
-       Only Jellyfin and Emby: any other address sends nothing. A server that does not answer changes
+       Jellyfin and Emby here, Plex in plexReport: any other address sends nothing. A server that does not answer changes
        nothing either (no message): playback goes on and the position stays in APL TV. */
     var REPORT = { start: "/Sessions/Playing", progress: "/Sessions/Playing/Progress", stop: "/Sessions/Playing/Stopped" };
-    function report(url, event, pos) {
+    function report(url, event, pos, v) {
+        var p = String(url || "").match(/^media:([^:]+):plex:/), ps = p && src0(p[1]);
+        if (ps && REPORT[event]) return plexReport(ps, event, pos, v);
         var m = String(url || "").match(/^media:([^:]+):jf:(.+)$/), src = m && src0(m[1]);
         if (!src || !src.token || !src.base || !REPORT[event]) return Promise.resolve(false);
         var id = decodeURIComponent(m[2]), h = jfAuth(src, src.token);
@@ -448,8 +452,24 @@
     }
     function plexTmdb(x) { var g = (x.Guid || []).map(function (o) { return o.id || ""; }).filter(function (id) { return /^tmdb:\/\//.test(id); })[0]; return g ? g.replace("tmdb://", "") : ""; }
     function plexPart(x) { var m = (x.Media || [])[0], p = m && (m.Part || [])[0]; return p && p.key ? p.key : ""; }
+    /* (2.1.1) Where the server says you are (its viewOffset, viewCount, lastViewedAt), for js/data.js syncResumes, as
+       jfSeen: half watched (viewOffset, even on a title watched before), watched, started then marked unwatched there
+       (a date left), or never played there */
+    function plexSeen(x, key, itemId, epId, epLabel, asOf) {
+        var at = (x.lastViewedAt || 0) * 1000, pos = Math.round((x.viewOffset || 0) / 1000), dur = Math.round((x.duration || 0) / 1000);
+        var e = { key: key, at: at, item: itemId, ep: epId || null, asOf: asOf || 0 };
+        if (pos > 0) { e.pos = pos; e.dur = dur; if (epLabel) e.epLabel = epLabel; }
+        else if (x.viewCount > 0) { e.pos = dur || 1; e.dur = dur || 1; e.done = true; }
+        else if (at) e.gone = true;
+        else e.none = true;
+        return e;
+    }
+    function plexLabel(x) {
+        return T("S{s} E{e}", { s: x.parentIndex !== undefined ? x.parentIndex : 1, e: x.index || 0 }) + (x.title ? " · " + x.title : "");
+    }
     function plexLoad(src, progress, out) {
         progress(T("Connecting to {name}…", { name: src.name }));
+        var seen = [];
         return plexBase(src).then(function () { return plexGet(src, "/library/sections"); }).then(function (j) {
             var dirs = ((j && j.MediaContainer && j.MediaContainer.Directory) || []).filter(function (d) { return d.type === "movie" || d.type === "show"; });
             return dirs.reduce(function (p, d) {
@@ -459,6 +479,7 @@
                     progress(series ? T("Loading series…") : T("Loading movies…"));
                     var start = 0;
                     function page() {
+                        var asOf = Date.now();
                         return plexGet(src, "/library/sections/" + encodeURIComponent(d.key) + "/all?" + qs({ type: series ? 2 : 1, includeGuids: 1, sort: "addedAt:desc", "X-Plex-Container-Start": start, "X-Plex-Container-Size": PAGE }), 120000).then(function (r) {
                             var mc = (r && r.MediaContainer) || {}, items = mc.Metadata || [], total = mc.totalSize || mc.size || items.length;
                             items.forEach(function (x) {
@@ -466,7 +487,14 @@
                                 var it = { src: src.id, name: x.title || "", year: x.year || 0, poster: plexImg(src, x.thumb, 400, 600), backdrop: plexImg(src, x.art, 1280, 720) || undefined, cat: cat.id,
                                            rating: x.audienceRating || x.rating || 0, added: x.addedAt || 0, plot: x.summary || "", tmdb: plexTmdb(x) };
                                 if (series) { it.id = src.id + "|s" + x.ratingKey; it.seriesId = x.ratingKey; it.kind = "series"; }
-                                else { var pk = plexPart(x); if (!pk) return; it.id = src.id + "|m" + x.ratingKey; it.sid = x.ratingKey; it.kind = "movie"; it.url = "media:" + src.id + ":plex:" + encodeURIComponent(pk); it.dur = Math.round((x.duration || 0) / 1000); }
+                                else {
+                                    var pk = plexPart(x); if (!pk) return; it.id = src.id + "|m" + x.ratingKey; it.sid = x.ratingKey; it.kind = "movie"; it.url = "media:" + src.id + ":plex:" + encodeURIComponent(pk); it.dur = Math.round((x.duration || 0) / 1000);
+                                    // (2.1.1) as Jellyfin's: what is half watched comes in, the rest only updates what APL TV has
+                                    var w = plexSeen(x, it.id, it.id, null, null, asOf);
+                                    if (w.done) it.srvDone = true;
+                                    if (!(w.pos && !w.done)) w.onlyKnown = true;
+                                    seen.push(w);
+                                }
                                 part.items.push(it);
                             });
                             start += items.length;
@@ -479,22 +507,89 @@
             }, Promise.resolve());
         }).then(function () {
             out.account = { server: src.name, kind: "plex" };
+            if (seen.length && TV.data.syncResumes) TV.data.syncResumes(seen);
             return out;
         });
     }
     function plexSeries(src, item) {
+        var asOf = Date.now();
         return plexGet(src, "/library/metadata/" + encodeURIComponent(item.seriesId) + "/allLeaves", 60000).then(function (j) {
-            var seasons = {};
+            var seasons = {}, seen = [];
             ((j && j.MediaContainer && j.MediaContainer.Metadata) || []).forEach(function (x) {
                 var pk = plexPart(x);
                 if (!pk) return;
                 var s = x.parentIndex !== undefined ? x.parentIndex : 1;
+                // (2.1.1) as jfSeries: the episodes started elsewhere come in, the watched ones get their tick
+                var w = plexSeen(x, item.id + "|" + x.ratingKey, item.id, x.ratingKey, plexLabel(x), asOf);
+                if (!(w.pos && !w.done)) w.onlyKnown = true;
+                seen.push(w);
                 (seasons[s] = seasons[s] || []).push({ id: x.ratingKey, season: s, episode: x.index || 0, title: x.title || "", url: "media:" + src.id + ":plex:" + encodeURIComponent(pk),
-                    image: plexImg(src, x.thumb, 640, 360), plot: x.summary || "", dur: Math.round((x.duration || 0) / 1000) });
+                    image: plexImg(src, x.thumb, 640, 360), plot: x.summary || "", dur: Math.round((x.duration || 0) / 1000), srvDone: !!w.done });
             });
+            if (seen.length && TV.data.syncResumes) TV.data.syncResumes(seen);
             Object.keys(seasons).forEach(function (s) { seasons[s].sort(function (a, b) { return a.episode - b.episode; }); });
             return { seasons: seasons, info: { plot: item.plot || "", tmdb: item.tmdb || "" } };
         });
+    }
+
+    function plexMovie(src, item) {
+        if (!src.token || !item.sid) return Promise.resolve(false);
+        var asOf = Date.now();
+        return (src.base ? Promise.resolve() : plexBase(src)).then(function () {
+            return getJSON(src.base + "/library/metadata/" + encodeURIComponent(item.sid) + "?" + plexQ(src.token), JSONH, 4000);
+        }).then(function (j) {
+            var x = j && j.MediaContainer && (j.MediaContainer.Metadata || [])[0];
+            if (!x || String(x.ratingKey) !== String(item.sid) || !TV.data.syncResumes) return false;
+            var w = plexSeen(x, item.id, item.id, null, null, asOf);
+            item.srvDone = !!w.done;
+            if (!(w.pos && !w.done)) w.onlyKnown = true;
+            return TV.data.syncResumes([w]);
+        }).catch(function () { return false; });
+    }
+    /* (2.1.1) Continue Watching from Plex when Home opens (its On Deck: what is half watched, and each series' next
+       episode), at most once a minute; quietly nothing when the server does not answer, then not for 10 minutes */
+    function plexFresh(src) {
+        if (!src.token || Date.now() - (freshAt[src.id] || 0) < FRESH_MS) return Promise.resolve(false);
+        var asOf = freshAt[src.id] = Date.now();
+        return (src.base ? Promise.resolve() : plexBase(src)).then(function () {
+            return getJSON(src.base + "/library/onDeck?" + plexQ(src.token, { "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 50 }), JSONH, 20000);
+        }).then(function (j) {
+            var seen = [];
+            ((j && j.MediaContainer && j.MediaContainer.Metadata) || []).forEach(function (x) {
+                if (x.type === "movie") { var mid = src.id + "|m" + x.ratingKey, m = plexSeen(x, mid, mid, null, null, asOf); if (m.pos) seen.push(m); return; }
+                if (x.type !== "episode" || !x.grandparentRatingKey) return;
+                var sid = src.id + "|s" + x.grandparentRatingKey, label = plexLabel(x), e = plexSeen(x, sid + "|" + x.ratingKey, sid, x.ratingKey, label, asOf);
+                if (e.pos) { seen.push(e); seen.push({ key: sid, at: e.at, item: sid, ep: x.ratingKey, pos: e.pos, dur: e.dur, epLabel: label, series: true }); return; }
+                // the next one: On Deck gives the date the series was last watched on it (none: left out)
+                var at = (x.lastViewedAt || x.grandparentLastViewedAt || 0) * 1000;
+                if (at && !(x.viewCount > 0)) seen.push({ key: sid, at: at, item: sid, ep: x.ratingKey, pos: 0, dur: 0, epLabel: label, series: true, upNext: true });
+            });
+            return seen.length && TV.data.syncResumes ? TV.data.syncResumes(seen) : false;
+        }).catch(function () { freshAt[src.id] = Date.now() + FRESH_FAIL_MS - FRESH_MS; return false; });
+    }
+    /* (2.1.1) Where you are, told to the Plex server (its timeline): started and every 10 s "playing", then "stopped".
+       Plex then shows the same resume point in its own apps, and counts the video as watched with its own settings.
+       Its id (ratingKey) is the episode's or the movie's, from the video playing (js/osd.js tell). */
+    function plexReport(src, event, pos, v) {
+        var rk = v && (v.ep ? v.ep.id : v.item && v.item.sid);
+        if (!rk || !src.token) return Promise.resolve(false);
+        var dur = Math.round(((v.ep ? v.ep.dur : v.item.dur) || TV.player.duration() || 0) * 1000);
+        return (src.base ? Promise.resolve() : plexBase(src)).then(function () {
+            var q = { ratingKey: rk, key: "/library/metadata/" + rk, state: event === "stop" ? "stopped" : "playing", time: Math.max(0, Math.round((pos || 0) * 1000)), duration: dur };
+            return TV.http(src.base + "/:/timeline?" + plexQ(src.token, q), { headers: JSONH, timeout: 10000 });
+        }).then(function (r) { return r.status >= 200 && r.status < 300; }, function () { return false; });
+    }
+    /* (2.1.1) Marked by hand: the Plex server hears it too (scrobble, unscrobble), one after the other as Jellyfin's */
+    function plexPlayed(src, ids, on) {
+        return (src.base ? Promise.resolve() : plexBase(src)).then(function () {
+            return ids.reduce(function (p, id) {
+                return p.then(function (ok) {
+                    if (!ok) return false;
+                    return TV.http(src.base + "/:/" + (on ? "scrobble" : "unscrobble") + "?" + plexQ(src.token, { identifier: "com.plexapp.plugins.library", key: id }), { headers: JSONH, timeout: 10000 })
+                        .then(function (r) { return r.status >= 200 && r.status < 300; }, function () { return false; });
+                });
+            }, Promise.resolve(true));
+        }, function () { return false; });
     }
 
     /* ---------- for js/data.js and js/player.js ---------- */
@@ -516,7 +611,7 @@
        state is fresh (Jellyfin and Emby: one small request) */
     function info(item) {
         var src = src0(item.src), d = { info: { plot: item.plot || "", tmdb_id: item.tmdb || "", duration_secs: item.dur || 0, backdrop_path: item.backdrop ? [item.backdrop] : [] } };
-        return (src && src.type === "jellyfin" ? jfMovie(src, item) : Promise.resolve(false)).then(function () { return d; });
+        return (src && src.type === "jellyfin" ? jfMovie(src, item) : src && src.type === "plex" ? plexMovie(src, item) : Promise.resolve(false)).then(function () { return d; });
     }
 
     TV.media = { quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played,

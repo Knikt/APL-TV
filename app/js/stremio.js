@@ -1049,7 +1049,87 @@
 
     /* (2.0) the torrent engine changed (Settings): the versions and what plays are asked again */
     function reset() { cache = {}; Object.keys(has).forEach(function (k) { if (!has[k][0]) delete has[k]; }); keepSoon(); }
-    TV.stremio = { reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
+    /* (2.1.1, #84) a title's streams asked again (Search Your Addons Again: a link gone since), and the ones already found
+       for it, for the player (another one from the same moment) */
+    function uncache(url) { delete cache[url]; }
+    function foundFor(url) { return cache[url] ? cache[url].r : null; }
+    /* ---------- (2.1.1) your Stremio account's library: the same Continue Watching in Stremio and APL TV ----------
+       What you watch from your Stremio account's streams goes to its library, Stremio's own way (a title you never
+       added is kept "temp": it shows in Continue Watching only): where you are, at most once a minute, and when the
+       video stops. When Home opens (at most once a minute), what the library says you are watching comes back: on the
+       title APL TV played it from (noted in "stremioLib"), or as a title of its own played from your addons. IMDb
+       titles only (tt…), the ids Stremio's apps know. Not for a list of addons without an account. */
+    var LIB_MS = 60000, LIB_FAIL_MS = 600000, libAt = 0, libMap = TV.load("stremioLib", {}) || {}, libLast = {}, libItems = {};
+    function libSrc() { var a = account(); return a && a.authKey ? a : null; }
+    function libIdOf(url) {
+        var m = String(url || "").match(/^stremio:([^:]+):(movie|series):(.+)$/), id = m ? decodeURIComponent(m[3]) : "";
+        if (!m || !/^tt\d+/.test(id)) return null;
+        return { src: m[1], type: m[2], id: id.split(":")[0], video: id };
+    }
+    function libLabel(video) { var p = String(video).split(":"); return p.length >= 3 ? T("S{s} E{e}", { s: +p[1], e: +p[2] }) : ""; }
+    function libWatch(v, event, pos, dur) {
+        var a = libSrc(), w = v && v.item && libIdOf(v.url);
+        if (!a || !w || w.src !== a.id || event === "start") return;
+        var now = Date.now(), last = libLast[w.video] || 0;
+        if (event === "progress" && now - last < 60000) return;
+        libLast[w.video] = now;
+        // where APL TV played it from, so what Stremio says later comes back to the same title
+        var k = Object.keys(libMap);
+        if (k.length > 300) delete libMap[k[0]];
+        libMap[w.video] = { k: v.resumeKey, i: v.item.id, e: v.ep ? v.ep.id : null, l: v.ep ? v.sub || "" : "" };
+        TV.save("stremioLib", libMap);
+        (libItems[w.id] ? Promise.resolve([libItems[w.id]]) : api("datastoreGet", { authKey: a.authKey, collection: "libraryItem", ids: [w.id], all: false })).then(function (r) {
+            var old = (r && r[0]) || null, st = (old && old.state) || {}, iso = new Date(now).toISOString();
+            var ms = Math.max(0, Math.round((pos || 0) * 1000)), dms = Math.round((dur || 0) * 1000), done = event === "stop" && dms > 0 && ms >= dms * 0.9;
+            var it = old ? JSON.parse(JSON.stringify(old)) : { _id: w.id, name: v.item.title || v.item.name || "", type: w.type, poster: /^https?:/.test(v.item.poster || "") ? v.item.poster : "",
+                posterShape: "poster", removed: true, temp: true, _ctime: iso, behaviorHints: { defaultVideoId: w.type === "movie" ? w.id : null, featuredVideoId: null, hasScheduledVideos: false } };
+            var spent = last ? Math.min(now - last, 120000) : 0;
+            it.state = { lastWatched: iso, timeWatched: (st.video_id === w.video ? st.timeWatched || 0 : 0) + spent, timeOffset: done ? 0 : ms, overallTimeWatched: (st.overallTimeWatched || 0) + spent,
+                         timesWatched: (st.timesWatched || 0) + (done ? 1 : 0), flaggedWatched: done && w.type === "movie" ? 1 : st.flaggedWatched || 0, duration: dms || st.duration || 0,
+                         video_id: w.video, watched: st.watched || "", noNotif: !!st.noNotif };
+            it._mtime = iso;
+            libItems[w.id] = it;
+            return api("datastorePut", { authKey: a.authKey, collection: "libraryItem", changes: [it] });
+        }).then(function () { if (event === "stop") TV.log("stremio library: where you stopped noted"); }, function (e) { TV.log("stremio library: not noted (" + ((e && e.message) || e) + ")"); });
+    }
+    function libFresh() {
+        var a = libSrc();
+        if (!a || Date.now() - libAt < LIB_MS) return Promise.resolve(false);
+        var asOf = libAt = Date.now();
+        return api("datastoreGet", { authKey: a.authKey, collection: "libraryItem", ids: [], all: true }).then(function (list) {
+            var seen = [];
+            (list || []).forEach(function (x) {
+                if (!x || !/^tt\d+$/.test(x._id || "") || (x.type !== "movie" && x.type !== "series")) return;
+                libItems[x._id] = x;
+                var st = x.state || {}, at = Date.parse(st.lastWatched || "") || 0;
+                if (!at) return;
+                var video = st.video_id || x._id, pos = Math.round((st.timeOffset || 0) / 1000), dur = Math.round((st.duration || 0) / 1000);
+                var mine = libMap[video], cw = pos > 0 && (!x.removed || x.temp);           // cw: in Stremio's Continue Watching
+                if (!mine && !cw) return;
+                var key, item, ep = null, label = "";
+                if (mine) { key = mine.k; item = mine.i; ep = mine.e; label = mine.l; }
+                else {
+                    // a title of its own, played from your addons, kept like the ones of their search
+                    var it = TV.data.addVirtual(itemOf(a, { id: x._id, name: x.name || "", poster: x.poster || "", background: x.background || undefined, year: x.year }, x.type, a.id + ":library", 0));
+                    item = it.id;
+                    if (TV.data.keepVirtual) TV.data.keepVirtual(item);
+                    if (x.type === "series") { ep = video; key = item + "|" + video; label = libLabel(video); } else key = item;
+                }
+                var e = { key: key, at: at, item: item, ep: ep, asOf: asOf };
+                if (pos > 0) { e.pos = pos; e.dur = dur; if (label) e.epLabel = label; }
+                // finished there: only the title APL TV has gets its tick (nothing is taken away: Stremio keeps no trace
+                // of a video stopped at its start)
+                else if (st.flaggedWatched || st.timesWatched > 0 || x.type === "series") { e.pos = dur || 1; e.dur = dur || 1; e.done = true; e.onlyKnown = true; }
+                else return;
+                seen.push(e);
+                if (x.type === "series" && pos > 0) seen.push({ key: item, at: at, item: item, ep: ep, pos: pos, dur: dur, epLabel: label, series: true });
+            });
+            if (seen.length) TV.log("stremio library: " + seen.length + " resume points read");
+            return seen.length && TV.data.syncResumes ? TV.data.syncResumes(seen) : false;
+        }).catch(function (e) { libAt = Date.now() + LIB_FAIL_MS - LIB_MS; TV.log("stremio library: not read (" + ((e && e.message) || e) + ")"); return false; });
+    }
+
+    TV.stremio = { libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,

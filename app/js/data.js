@@ -244,7 +244,7 @@
        end). */
     var loading = {};            // source id -> { text, share } while a Stalker portal loads
     function count(c) { return c ? (c.movies && c.movies.items ? c.movies.items.length : 0) + (c.series && c.series.items ? c.series.items.length : 0) : 0; }
-    function loadStalker(src, progress, onFirst, liveOnly) {
+    function loadStalker(src, progress, onFirst, liveOnly, prev) {
         if (!TV.stalker) return Promise.reject(new Error("no Stalker support"));
         var out = { id: src.id, v: CATALOG_V, at: Date.now(), type: "stalker", live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} };
         var before = count(cats[src.id]), savedN = 0, timer = null;
@@ -265,7 +265,7 @@
             if (onFirst) onFirst(c);
             snap();
             timer = setInterval(snap, 3 * 60000);
-        }, liveOnly);
+        }, liveOnly, prev);
         p.then(function () { clearInterval(timer); delete loading[src.id]; }, function () { clearInterval(timer); delete loading[src.id]; });
         return p;
     }
@@ -474,6 +474,7 @@
        newest titles of every category are in, and the rest arrives in the background. */
     function loadSource(src, progress, early, liveOnly) {
         if (behind[src.id]) return behind[src.id];
+        if (src.type === "stalker" && !liveOnly && newOnly(src)) return loadFull(src, progress, false, true);
         if (!early || src.type !== "stalker") return loadFull(src, progress, liveOnly);
         return new Promise(function (resolve, reject) {
             var first = false, done = null;
@@ -510,8 +511,15 @@
             done.then(function (c) { delete behind[src.id]; if (!first) resolve(c); }, function (e) { delete behind[src.id]; reject(e); });
         });
     }
-    function loadFull(src, progress, liveOnly) {
-        return (src.type === "xtream" ? loadXtream(src, progress, liveOnly) : src.type === "stalker" ? loadStalker(src, progress, null, liveOnly && hasVod(cats[src.id])) : isMedia(src) ? loadMedia(src, progress) : loadM3U(src, progress)).then(function (c) { return took(src, c); }, function (e) {
+    /* (2.1.1, #84) A big Stalker portal whose movies and series all came before: Refresh Now and the refreshes bring its
+       new titles only (js/stalker.js newPages), in a few hundred pages instead of thousands, the ones from before kept.
+       Read in full again only when unfinished or of an older shape. */
+    function newOnly(src) {
+        var c = cats[src.id];
+        return hasVod(c) && !c.unfinished && (c.v || 1) >= CATALOG_V && count(c) >= 20000;
+    }
+    function loadFull(src, progress, liveOnly, upd) {
+        return (src.type === "xtream" ? loadXtream(src, progress, liveOnly) : src.type === "stalker" ? loadStalker(src, progress, null, liveOnly && hasVod(cats[src.id]), upd ? cats[src.id] : null) : isMedia(src) ? loadMedia(src, progress) : loadM3U(src, progress)).then(function (c) { return took(src, c); }, function (e) {
             updateSource(src.id, { error: e.message });
             throw e;
         });
@@ -525,6 +533,7 @@
         var vodKept = !!(c.keptVod && prev);
         if (vodKept) { c.movies = prev.movies; c.series = prev.series; }      // a refresh of the channels only (liveOnly)
         delete c.keptVod;
+        delete c.newOnly;
         ["movies", "series"].forEach(function (k) {
             var had = prev && prev[k] && prev[k].items && prev[k].items.length || 0;
             if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio")) {
@@ -1669,7 +1678,8 @@
         if (!x || virtKept[id]) return;
         var k = Object.keys(virtKept);
         if (k.length > 300) delete virtKept[k[0]];
-        virtKept[id] = { src: x.src, kind: x.kind, name: x.name, title: x.title, year: x.year, tmdb: x.tmdb, seriesId: x.seriesId, sid: x.sid, url: x.url, _ref: x._ref };
+        virtKept[id] = { src: x.src, kind: x.kind, name: x.name, title: x.title, year: x.year, tmdb: x.tmdb, seriesId: x.seriesId, sid: x.sid, url: x.url, _ref: x._ref,
+                         poster: /^https?:/.test(x.poster || "") ? x.poster : undefined };          // (2.1.1) an addon's picture kept too
         TV.save("virtItems", virtKept);
     }
     function virtualById(id) {
@@ -1677,7 +1687,7 @@
         var k = virtKept[id];
         if (!k || !TV.stremio || !TV.stremio.account()) return null;
         var x = {}; Object.keys(k).forEach(function (f) { x[f] = k[f]; });
-        x.id = id; x.virtual = true; x.poster = ""; x.cat = x.src + ":tmdb"; x.rating = 0; x.added = 0;
+        x.id = id; x.virtual = true; x.poster = k.poster || ""; x.cat = x.src + ":tmdb"; x.rating = 0; x.added = 0;
         virt[id] = x;
         return x;
     }
@@ -2071,7 +2081,7 @@
         isHidden: isHidden, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         itemsIn: itemsIn, versionsOf: versionsOf, vodUrl: vodUrl, vodInfo: vodInfo, seriesInfo: seriesInfo, search: search,
-        xApi: xApi, parseM3U: parseM3U, pack: pack, unpack: unpack, findTitles: findTitles, titleIndex: titleIndex, genreItems: genreItems, addVirtual: addVirtual,
+        xApi: xApi, parseM3U: parseM3U, pack: pack, unpack: unpack, findTitles: findTitles, titleIndex: titleIndex, genreItems: genreItems, addVirtual: addVirtual, keepVirtual: keepVirtual,
         genreReady: function (kind, gid) { return !!genreLists[kind + ":" + gid]; }, topReady: function (kind) { return !!topLists[kind]; }
     };
 })(window);

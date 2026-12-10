@@ -46,7 +46,7 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 ## What's new
 
 - **On every screen.** APL TV now runs on iPhone, iPad, Android phones and tablets, Windows, Mac, Linux and the Steam Deck, with the same features as on the TV. On a phone it is made for the finger: Home as in the Apple TV app, a glass tab bar whose bubble follows your finger, native scrolling and a swipe from the edge to go back, upright or sideways. On a computer: the mouse, the keyboard and gamepads.
-- **An APL TV account, only if you want one.** Your profiles, Continue Watching, My List, history and settings on every screen, encrypted on your screen before they leave it. Your playlists and their passwords are never in it. A TV signs in with a QR code.
+- **An APL TV account, only if you want one.** Your profiles, Continue Watching, My List, history and settings on every screen, encrypted on your screen before they leave it. Your playlists and accounts stay on each screen, unless you turn on Sync Playlists and Accounts: then they are on your other screens too, encrypted the same way. A TV signs in with a QR code.
 - **Profiles and Who's Watching**, as on Netflix, each with its own list, history and recommendations, and **kids profiles** with only the channels, catalogs and titles you allow.
 - **Multiview, picture in picture and a backup channel.** Up to four channels at once, with saved layouts and the sound that follows the tile you choose; a match from Sports opens right in multiview. The video goes on in a corner while you browse. When a channel cuts out, the same channel from another playlist takes over.
 - **Recordings.** A channel now, a programme of the guide at its time, every airing of a programme, or a match from Sports, to a USB drive (TV) or your Videos folder (computer).
@@ -55,7 +55,7 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 - **Your Home, your way.** Collections of your own with a cover, rows you choose and order, a background theme, an accent color, the glass from see-through to solid, landscape cards.
 - **Text Size**, from normal to extra large, and on a TV the synopsis of the poster you are on, right above the row.
 - **The player.** Skip Intro (and recaps and credits, from IntroDB), two subtitles at once, subtitles remembered for each title, playback speed, What Did They Say?, a pause screen, and another copy of a movie tried by itself when one doesn't play.
-- **More sources.** Stremio addons without any account, Real-Debrid, AllDebrid and TorBox, and APL TV's own torrent engine, with the file's subtitles. Stream Filters leave out cinema copies, sizes or words you choose. Jellyfin signs in with Quick Connect, no password needed.
+- **More sources.** Stremio addons without any account, Real-Debrid, AllDebrid and TorBox, and APL TV's own torrent engine, with the file's subtitles. Stream Filters leave out cinema copies, sizes or words you choose. Jellyfin signs in with Quick Connect, no password needed. Plex, Jellyfin and your Stremio account's library hear where you stopped, so their own apps show the same.
 - **Move to Another Screen.** Everything of a screen, playlists included, taken by a new one with a 10-letter code.
 - **Reminders**, alerts on your phone through ntfy, Settings locked by a code, a private session, Reduce Motion, and a Beta channel for the new versions a few days early.
 - **In German and Brazilian Portuguese**, German thanks to @heeeedi.
@@ -325,7 +325,7 @@ Ask on [r/APLSuite](https://www.reddit.com/r/APLSuite/), the subreddit of APL TV
 
 ## Privacy and security
 
-- Your playlists and accounts stay on your screen, in APL TV's own storage. They are only sent to your provider, and never written in logs.
+- Your playlists and accounts stay on your screen, in APL TV's own storage. They are only sent to your provider, and never written in logs. With an APL TV account you can choose to have them on your other screens too (Sync Playlists and Accounts, off at first): they are then encrypted on your screen first, and the server can't read them. MAC portals always stay on their screen.
 - APL TV talks to your provider; to TMDB, Stremio's Cinemeta and APL TV's data server (on Cloudflare) to look titles up; to IMDb's public datasets for ratings; to the guide sources; to OpenSubtitles through Stremio's public add-on when you look for subtitles; to IntroDB for Skip Intro; to your own Jellyfin, Emby or Plex server; for Sports to ESPN, 365Scores, the LFP and Wikipedia; to YouTube for trailers and video summaries; and to GitHub every 6 hours to look for an update (Settings › Updates turns it off). Only when you use them: Trakt, Stremio and your addons, your debrid service, the Internet Archive and Wikimedia Commons, ntfy.sh, the Alexa skill's private topic, the APL TV account server, and its crash relay when you send a report.
 - **The APL TV account** is end-to-end encrypted: your password never leaves your screen, and what is synced is encrypted there with a key the server never sees. Watch Together keeps a party's title, position and first names on the same server for 12 hours, with no account needed.
 - The helper on the TV only answers APL TV itself, and the phone pages while their code is shown; what the phone and the TV say on the Wi-Fi is sealed. Websites opened in the TV's browser are refused.

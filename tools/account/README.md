@@ -15,8 +15,10 @@ What it holds, and only that:
   it a forgotten password does not lose the data);
 - the screens signed in (a name and when) and the plan (free; Supporter later).
 
-**Never a playlist nor a key**: no provider's login, no debrid, Plex or TMDB key, not even encrypted. Each screen
-keeps its own playlists. The same playlist on two screens is recognised by a mark made from its kind, address and
+**No playlist nor key unless the person asks**: by default no provider's login, no debrid, Plex or TMDB key, not even
+encrypted, and each screen keeps its own playlists. With Sync Playlists and Accounts on (2.1.1, each screen's own
+choice, off at first), the playlists, accounts and keys go in the same encrypted blob, never readable here; MAC
+portals never. The same playlist on two screens is recognised by a mark made from its kind, address and
 user name (never its password), so what was watched on the TV's playlist is found in the phone's.
 
 No address, no IP, no history. A TV signs in without typing a password: it shows a code and a QR code, the phone

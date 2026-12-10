@@ -109,6 +109,34 @@ ipcMain.on("apl:minimize", () => { if (win) win.minimize(); });
 // (2.0, n°30) text the page copies (the list of your addons): the page itself may not write to the clipboard
 ipcMain.on("apl:copy", (e, text) => { if (typeof text === "string" && text.length <= 100000) clipboard.writeText(text); });
 
+/* (2.1) A server that only lets some players in (core.js remembered which name it lets in, or you gave one in the
+   playlist's settings): its streams are asked with that name, as Samsung's and Android's players do. The page names
+   the server before it plays (js/player.js deskUa); a server it sends the player on to (a redirect) gets the same
+   name. Nothing is changed for the other servers; the hook is set only once a name is given. */
+const uaOfHost = new Map();
+let uaHooked = false;
+function hostKey(u) { try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : "http://" + u).host.toLowerCase(); } catch (e) { return ""; } }
+function hookUa() {
+    if (uaHooked) return;
+    uaHooked = true;
+    const wr = session.defaultSession.webRequest, filter = { urls: ["http://*/*", "https://*/*"] };
+    wr.onBeforeSendHeaders(filter, (d, cb) => {
+        const ua = uaOfHost.get(hostKey(d.url));
+        if (ua) d.requestHeaders["User-Agent"] = ua;
+        cb({ requestHeaders: d.requestHeaders });
+    });
+    wr.onBeforeRedirect(filter, (d) => {
+        const ua = uaOfHost.get(hostKey(d.url)), to = hostKey(d.redirectURL || "");
+        if (ua && to && !uaOfHost.has(to)) uaOfHost.set(to, ua);
+    });
+}
+ipcMain.on("apl:ua", (e, origin, ua) => {
+    const h = hostKey(String(origin || ""));
+    if (!h || h.length > 300) return;
+    if (typeof ua === "string" && ua && ua.length <= 300 && !/[\r\n]/.test(ua)) { uaOfHost.set(h, ua); hookUa(); }
+    else uaOfHost.delete(h);
+});
+
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
     // Only what the page asks for, nothing more (no camera, no location…)
