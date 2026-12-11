@@ -302,7 +302,7 @@
         show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); paint();
             // the suggestions once you stay on Search, not when its tab is only passed over
             clearTimeout(sugSoon); if (!query) sugSoon = setTimeout(function () { if (visible && !query) { run(); paint(); } }, 400); clearTimeout(foldSoon); foldSoon = setTimeout(function () { if (visible && D.prefold) D.prefold(); }, 1500); },
-        hide: function () { visible = false; scope = ""; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
+        hide: function () { visible = false; scope = ""; if (D.perfFlush) D.perfFlush(); TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
         enter: function () { zone = home(); kbDel = false; paint(); },
         blur: function () { paint(); },
         pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js

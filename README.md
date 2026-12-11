@@ -311,6 +311,22 @@ Back returns to where you were.
 
 ![The Guide](docs/images/search-lens-guide.jpg)
 
+### Field measurements (Beta)
+
+Search is timed on the device: every 25 searches, and when you leave Search, one line goes to the log: how many, the median and the worst time, how many took over 100 ms, the size of the catalog, little memory or not, the heap where the engine tells it. A line for the time the saved catalog took to read at start-up too. Never what was typed, nor a title. The lines come with **Settings › About › Send a Report** and with crash reports, to learn from real devices whether big catalogs need a faster search.
+
+
+Optional, but recommended on a TV: a free [TMDB API key](https://www.themoviedb.org/settings/api) of your own (APL TV › Settings › TMDB Key). Without one, APL TV still shows posters and plots through its own data server.
+
+## Account and Supporter
+
+**APL TV is free, and everything in it today stays free.** No account is needed.
+
+- **An APL TV account** is only useful to sync your screens and to unlock Supporter. Sign up in Settings › APL TV Account or on [aplsuite.com](https://aplsuite.com). Your profiles, Continue Watching, history, My List, favorites and settings are encrypted on your screen before they are sent: the server keeps them but cannot read them. Your playlists, their passwords and your keys (debrid, Plex, TMDB) never go to it: each screen keeps its own, and the same playlist on two screens is recognised by its address, so a movie stopped on the TV is found on the phone. A TV signs in by scanning its QR code with your phone. A recovery code, shown once, keeps your data if you forget your password.
+- **Supporter** keeps APL TV going and adds profiles 4 to 6, kids profiles and the map of episode ratings, on all the screens of your account: **$2.49 a month** or **$14.99 a year**, or **Lifetime at $29.99**, once (plus your country's VAT). Only on [aplsuite.com/supporter](https://aplsuite.com/supporter); APL TV never asks for a card.
+
+APL TV sells no channels, no playlists and no subscriptions to content.
+
 ## From the maker of APL Launcher
 
 APL TV is made by Knikt (Gero Corp.), who also makes **[APL Launcher](https://github.com/Knikt/APL-Launcher)**: an Apple TV style home screen for Samsung, LG and Android TV, with a live Top Shelf for every app, a glass dock, a Control Center over any app, Apple TV style Settings and Sources, and household profiles with Memoji.
