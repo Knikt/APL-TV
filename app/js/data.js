@@ -2085,6 +2085,27 @@
         return { live: live, movies: mineFirst(groupVersions(scan(merged.movies.items, true))), series: mineFirst(groupVersions(scan(merged.series.items, true))) };
     }
 
+    /* The letters that follow what is typed, in the titles found: { letter: weight }, "space" for a word's end (Search
+       Suggestions). Counted in the searchable forms (js/smart.js fold: accents and case gone, the original names too,
+       whatever the language of the title), at the start of a word twice as much. Only the first titles found count. */
+    function nextChars(q, limit) {
+        var fq = S.fold(q), cnt = {};
+        if (!fq || !merged) return cnt;
+        if (/\s$/.test(q)) fq += " ";                      // fold() trims: the space just typed counts
+        var r = search(q, limit || 80);
+        [r.live, r.movies, r.series].forEach(function (l) {
+            for (var i = 0; i < l.length; i++) {
+                var t = folded(l[i]), at = t.indexOf(fq);
+                while (at !== -1) {
+                    var c = t.charAt(at + fq.length), w = at === 0 || t.charAt(at - 1) === " " ? 2 : 1;
+                    if (c) { if (c === " ") c = "space"; cnt[c] = (cnt[c] || 0) + w; }
+                    at = t.indexOf(fq, at + 1);
+                }
+            }
+        });
+        return cnt;
+    }
+
     /* Every channel whose variants' key is this name ("tf1"), all qualities and countries (voice: "mets TF1") */
     function channelsNamed(name) {
         if (!merged || !name) return [];
@@ -2108,7 +2129,7 @@
             return "";
         },
         sources: sources, addSource: addSource, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
-        loadSource: loadSource, finished: finished, start: start, refresh: refresh, prefold: prefold, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
+        loadSource: loadSource, finished: finished, start: start, refresh: refresh, prefold: prefold, nextChars: nextChars, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
         stillComing: function (id) { return !!behind[id]; },
         catalog: function () { return merged; },
         channelsIn: channelsIn, channelsNamed: channelsNamed, channel: channel, streamUrl: streamUrl, catOf: catOf, sourceOf: sourceOf,

@@ -51,7 +51,7 @@
     }
 
     function make(kind, viewId) {
-        var root, chipsEl, chipStrip, gridClip, countEl, infoEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true;
+        var root, chipsEl, chipStrip, gridClip, countEl, infoEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true, lens = false, lensEl = null;
         var genreList = null, coverStale = false;
         var SORTS = [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]];
         var key = kind === "movies" ? "movies" : "series";
@@ -168,6 +168,10 @@
             chips.push({ id: "surprise", name: T("Surprise Me") });
             if (!genreList) TV.meta.genres(kind === "movies" ? "movie" : "tv").then(function (l) { genreList = l; if (visible) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } });
             chipStrip.innerHTML = "";
+            // the magnifier, left of the chips: opens the quick search (the one of the Search tab) from here
+            lensEl = el("div", "chip chip--lens", TV.icon("search", 26));
+            chipStrip.appendChild(lensEl);
+            lens = false;
             chipEls = chips.map(function (c) {
                 var e = el("div", "chip" + ((c.id === "sort" && sort !== "default") || (c.id === "filter" && filterOn()) ? " is-on" : ""),
                     (c.id === "sort" ? TV.icon("sort", 24) + "&nbsp;&nbsp;" : c.id === "genres" ? TV.icon("list", 24) + "&nbsp;&nbsp;" : c.id === "filter" ? TV.icon("quality", 24) + "&nbsp;&nbsp;" : "") + esc(c.name));
@@ -258,11 +262,13 @@
             TV.detail.open(pool[Math.floor(Math.random() * pool.length)]);
         }
         function paintChips() {
+            var here = zone === "chips" && TV.shell.focusOn() === "view";
+            if (lensEl) lensEl.classList.toggle("is-focused", lens && here);
             chipEls.forEach(function (e, i) {
-                e.classList.toggle("is-focused", i === chipIndex && zone === "chips" && TV.shell.focusOn() === "view");
+                e.classList.toggle("is-focused", i === chipIndex && !lens && here);
                 e.classList.toggle("is-current", chips[i].id === catId || (chips[i].id === "genres" && inList(catId)));
             });
-            var c = chipEls[chipIndex];
+            var c = lens ? lensEl : chipEls[chipIndex];
             if (c) TV.lift(c);
             /* The row follows the focused chip only while the chips have the focus. Reading a chip's place right after
                the grid was built forced the layout of the whole page: Movies froze 1.9 s on the M8 when it opened. Its
@@ -429,13 +435,13 @@
                 TV.bg("", "dark");
             },
             hide: function () { visible = false; TV.meta.clearQueue(); TV.$("bg").classList.remove("is-dark"); },
-            enter: function () { zone = grid.items.length ? "grid" : "chips"; paintChips(); grid.setActive(zone === "grid"); },
+            enter: function () { zone = grid.items.length ? "grid" : "chips"; lens = false; paintChips(); grid.setActive(zone === "grid"); },
             /* Back (#56): deep in the grid, to its first row; on the first row, up to the categories (My List, New…);
                there, out to the tabs as before */
             backHandled: function () {
                 if (zone !== "grid") return false;
                 if (grid.index >= grid.cols) { grid.focus(0); TV.sound.tick(); return true; }
-                zone = "chips"; TV.sound.tick(); grid.setActive(false); paintChips(); return true;
+                zone = "chips"; lens = false; TV.sound.tick(); grid.setActive(false); paintChips(); return true;
             },
             blur: function () { grid.setActive(false); paintChips(); },
             /* (2.1.2) a tap (js/touch.js byTile): the focus straight to the category or the title it touches. It walked
@@ -459,7 +465,9 @@
                 var K = TV.KEY;
                 if (zone === "chips") {
                     if (code === K.LEFT || code === K.RIGHT) {
+                        if (lens) { if (code === K.LEFT) TV.sound.edge(); else { lens = false; TV.sound.tick(); paintChips(); } return true; }
                         var n = chipIndex + (code === K.LEFT ? -1 : 1);
+                        if (n < 0 && lensEl) { lens = true; TV.sound.tick(); paintChips(); return true; }
                         if (n < 0 || n >= chips.length) { TV.sound.edge(); return true; }
                         // moving along the row opens nothing: the category you are on stays until OK or Down
                         // (before, each category passed loaded itself, so going back to Sort left yours)
@@ -467,7 +475,8 @@
                         return true;
                     }
                     if (code === K.DOWN) {
-                        var c = chips[chipIndex];
+                        var c = lens ? null : chips[chipIndex];
+                        lens = false;
                         if (c && c.id !== "sort" && c.id !== "filter" && c.id !== "genres" && c.id !== "surprise" && c.id !== catId) load(c.id);     // Genres: down to the one you are on
                         if (grid.items.length) { zone = "grid"; TV.sound.tick(); paintChips(); grid.setActive(true); } else TV.sound.edge();
                         return true;
@@ -478,21 +487,22 @@
                 var dir = { 37: "left", 38: "up", 39: "right", 40: "down" }[code];
                 if (!dir) return false;
                 if (!grid.move(dir)) {
-                    if (dir === "up") { zone = "chips"; TV.sound.tick(); grid.setActive(false); paintChips(); }
+                    if (dir === "up") { zone = "chips"; lens = false; TV.sound.tick(); grid.setActive(false); paintChips(); }
                     else TV.sound.edge();
                 }
                 return true;
             },
             ok: function () {
+                if (zone === "chips" && lens) { TV.openSearch(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "sort") { clearTimeout(loadTimer); chooseSort(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "filter") { clearTimeout(loadTimer); chooseFilter(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "genres") { clearTimeout(loadTimer); openGenres(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "surprise") { surprise(); return; }
-                if (zone === "chips") { clearTimeout(loadTimer); load(chips[chipIndex].id); if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); } return; }
+                if (zone === "chips") { clearTimeout(loadTimer); lens = false; load(chips[chipIndex].id); if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); } return; }
                 var it = grid.current();
                 if (it) TV.detail.open(it);
             },
-            canHold: function () { return zone === "grid" ? !!grid.current() : zone === "chips" && !!provCat(); },
+            canHold: function () { return zone === "grid" ? !!grid.current() : zone === "chips" && !lens && !!provCat(); },
             longOk: function () {
                 if (zone === "chips") {             // OK held on the list's chip, on one of the provider's categories: hide it, or its whole country
                     TV.categoryMenu(provCat(), function () {
