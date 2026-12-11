@@ -2270,7 +2270,9 @@
         playing: function () { return open; }, pipYield: pipYield,
         // (2.0) js/party.js: the movie or episode playing ({ item, ep }), in the corner too
         vodNow: function () { return open && mode === "vod" && vod ? { item: vod.item, ep: vod.ep || null } : null; },
-        pip: { on: function () { return pip; }, full: pipFull, end: pipEnd, title: pipTitle }
+        pip: { on: function () { return pip; }, full: pipFull, end: pipEnd, title: pipTitle,
+               // (2.2) APL Launcher's Home (js/app.js homeKey): into the corner when it can; false when it can't
+               start: function () { pipStart(); return pip; } }
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs };
     // (2.1, #92) Swedish, Danish, Norwegian, Finnish, Greek, Romanian, Hungarian, Czech, Hebrew and Ukrainian too; then Icelandic,
