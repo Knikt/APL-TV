@@ -780,6 +780,8 @@ window.TV_LANG_FR = {
     "in {n} s": "dans {n} s",
     "Automatic Preview": "Aperçu automatique",
     "In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.": "Dans TV en direct, rester sur une chaîne la lance derrière la liste. Désactivé : une chaîne ne démarre que quand tu appuies sur OK.",
+    "Back Keeps Playing": "Retour continue la lecture",
+    "Back in the player keeps the movie or channel playing in a corner while you browse. Stop closes it. Off: Back stops it, as before.": "Retour dans le lecteur garde le film ou la chaîne dans un coin pendant que vous naviguez. Stop le ferme. Désactivé : Retour arrête la lecture, comme avant.",
     "Autoplay Next Episode": "Lecture auto de l'épisode suivant",
     "Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).": "Désactivé : vers la fin d'un épisode, le suivant est seulement proposé (avec l'image de la série, jamais un spoiler).",
     "Violence and Torture": "Violence et torture",

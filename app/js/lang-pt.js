@@ -828,6 +828,8 @@ window.TV_LANG_PT = {
     "Automatic Preview": "Prévia automática",
     "In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.":
         "Na TV ao vivo, ao ficar em um canal, ele é reproduzido atrás da lista. Desativado: um canal só é reproduzido quando você pressiona OK.",
+    "Back Keeps Playing": "Voltar continua a reproduzir",
+    "Back in the player keeps the movie or channel playing in a corner while you browse. Stop closes it. Off: Back stops it, as before.": "Voltar no reprodutor mantém o filme ou o canal num canto enquanto navega. Parar fecha-o. Desligado: Voltar para a reprodução, como antes.",
     "Autoplay Next Episode": "Reproduzir automaticamente o próximo episódio",
     "Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).":
         "Desativado: perto do fim de um episódio, o próximo só é sugerido (com a imagem da série, nunca um spoiler).",
