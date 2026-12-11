@@ -591,9 +591,13 @@
             });
             var watched = D.recentlyWatched().slice(0, 12).map(function (it) { return { title: it.title || it.name, kind: it.kind, poster: TV.sized(it.poster || "", "w342"), data: { title: it.id } }; });
             var lc = D.channel(TV.pref("lastChannel")), ln = lc && TV.epg.now(lc), lcur = ln && ln.cur;
-            var last = lc ? { name: lc.name, num: lc.num, logo: lc.logo || "", now: lcur ? lcur[2] : "", progress: lcur ? Math.round(TV.epg.progress(lcur) * 100) / 100 : 0, data: { channel: lc.id } } : null;
-            send({ v: 1, app: "APLTVMedia.TV", at: Date.now(), lang: TV.lang, continueWatching: cont, lastChannel: last, channels: chans, recentlyWatched: watched,
-                   favorites: !!D.favChannels().length });
+            // a picture of what is on now (the same one the Favorite Channels row shows, js/ui.js card.channel),
+            // not just the small logo: a programme without one (the news, sport…) leaves the logo as it was
+            (lc && lcur && TV.epg.artOf ? TV.epg.artOf(lc, lcur) : Promise.resolve("")).then(function (art) {
+                var last = lc ? { name: lc.name, num: lc.num, logo: lc.logo || "", image: art || "", now: lcur ? lcur[2] : "", progress: lcur ? Math.round(TV.epg.progress(lcur) * 100) / 100 : 0, data: { channel: lc.id } } : null;
+                send({ v: 1, app: "APLTVMedia.TV", at: Date.now(), lang: TV.lang, continueWatching: cont, lastChannel: last, channels: chans, recentlyWatched: watched,
+                       favorites: !!D.favChannels().length });
+            });
         } catch (e) { TV.log("shelf: " + e.message); }
     }
     setInterval(function () { if (!document.hidden) pushShelf(); }, 5 * 60 * 1000);
