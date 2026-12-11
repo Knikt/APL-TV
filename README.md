@@ -286,16 +286,44 @@ cd desktop; npm install; npm start   # Windows, Mac, Linux (Electron)
 
 **On a TV:** APL TV › Settings › Playlists › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi), type or paste your M3U link, your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. **On a phone or a computer:** type or paste it right in APL TV. For Plex, choose **Your Media Server** › Plex and type the code on plex.tv/link. Several playlists can be added.
 
-Optional, but recommended on a TV: a free [TMDB API key](https://www.themoviedb.org/settings/api) of your own (APL TV › Settings › TMDB Key). Without one, APL TV still shows posters and plots through its own data server.
+## Quick search and remote keys
 
-## Account and Supporter
+One key does the right search where you are: the **search key** (the yellow key of the remote, on Android also its search key) and the magnifier left of the filters (Movies, Series, Live TV, Guide).
 
-**APL TV is free, and everything in it today stays free.** No account is needed.
+| Where you are | The search key opens |
+| --- | --- |
+| Movies, Series, Live TV, Guide | the quick search of that tab: the same one-row keyboard, its row only (Movies, Series or Channels) |
+| Home, Sports, Settings, any other tab | the main search, in its own tab (channels, movies, series) |
+| the Search tab | the TV's own keyboard (what OK held on the field does) |
 
-- **An APL TV account** is only useful to sync your screens and to unlock Supporter. Sign up in Settings › APL TV Account or on [aplsuite.com](https://aplsuite.com). Your profiles, Continue Watching, history, My List, favorites and settings are encrypted on your screen before they are sent: the server keeps them but cannot read them. Your playlists, their passwords and your keys (debrid, Plex, TMDB) never go to it: each screen keeps its own, and the same playlist on two screens is recognised by its address, so a movie stopped on the TV is found on the phone. A TV signs in by scanning its QR code with your phone. A recovery code, shown once, keeps your data if you forget your password.
-- **Supporter** keeps APL TV going and adds profiles 4 to 6, kids profiles and the map of episode ratings, on all the screens of your account: **$2.49 a month** or **$14.99 a year**, or **Lifetime at $29.99**, once (plus your country's VAT). Only on [aplsuite.com/supporter](https://aplsuite.com/supporter); APL TV never asks for a card.
+Back returns to where you were.
 
-APL TV sells no channels, no playlists and no subscriptions to content.
+**Typing.** The Search tab has a one-row keyboard: Left and Right along the letters, OK types. **Space** and **Delete** float in a glass capsule at the right end of the field, there as soon as the search opens: Up goes to them (Delete first, Left for Space), OK repeats the one you are on, Down goes back to the letter. On the remote, the **red key deletes** and the **green key adds a space** from anywhere on the keyboard. The TV's own keyboard opens when OK is held on the field.
+
+| | |
+|---|---|
+| ![Space and Delete in a glass capsule](docs/images/search-keys-capsule.jpg) The glass capsule with **Space** and **Delete**; **Up** from a letter goes to it (Delete here). | ![Space](docs/images/search-keys-space.jpg) **Left**: Space. OK adds one (never two in a row). |
+
+| | |
+|---|---|
+| ![The magnifier](docs/images/search-lens-movies.jpg) **The magnifier**, first in the row of filters. | ![Quick search in Movies](docs/images/search-quick-movies.jpg) **The quick search of Movies:** one row of letters, Movies only. |
+| ![The main search](docs/images/search-key-home.jpg) **From Home** the search key opens the main search. | ![Live TV](docs/images/search-lens-live.jpg) **Live TV** and the **Guide** (below) have the magnifier too. |
+
+![The Guide](docs/images/search-lens-guide.jpg)
+
+Every such function has a name, so any key can run any of them:
+
+- Opened from outside, as the app control data (Samsung), launch parameter (LG) or Intent extra (Android) `action=<name>`, like `search=`, `tab=` or `channel=`.
+- In the page: `TV.action("<name>")`, the names in `TV.actions()`, and `TV.mapKey(<key code>, "<name>")` for a key of your own (`""` gives a key back, `null` the default again; OK, Back and the arrows cannot be remapped).
+
+| Name | Does |
+| --- | --- |
+| `search` | the search of the table above |
+| `last-channel` | plays the last channel |
+| `home` | the Home tab |
+| `tab:<id>` | a tab: `tab:live`, `tab:guide`, `tab:sports`, `tab:movies`, `tab:series`, `tab:search`, `tab:settings` |
+
+**Vetro** (Samsung): its Remapper turns a button into a key APL TV understands (a rule's actions are: open an app, press a key, screen off, nothing, MQTT), so make the button you want press a colour key, and `TV.mapKey` gives that key the function. A Remapper rule cannot start an app with data (it runs `app_launcher -s <app>` only), so `action=` is for tools that can: Vetro's `POST /exec` with `{"cmd": "..."}` runs a command on the TV, which could carry the data with `app_launcher`'s `__APP_SVC_OP_TYPE__ <operation> <key> <value>` arguments (not tried here).
 
 ## From the maker of APL Launcher
 
