@@ -701,8 +701,13 @@
     function emptyVod(c) { c.movies = c.movies || { cats: [], items: [] }; c.series = c.series || { cats: [], items: [] }; }
 
     /* At start-up: what is saved shows at once, sources older than 6 hours are refreshed after */
+    function readNote(t0) {
+        var n = 0, mem = global.performance && global.performance.memory;
+        Object.keys(cats).forEach(function (k) { var c = cats[k]; n += (c.live && c.live.chans.length || 0) + (c.movies && c.movies.items && c.movies.items.length || 0) + (c.series && c.series.items && c.series.items.length || 0); });
+        return " (" + n + " titles in " + (Date.now() - t0) + " ms since start" + (TV.SMALL ? ", little memory" : "") + (mem ? ", heap " + Math.round(mem.usedJSHeapSize / 1048576) + " MB" : "") + ")";
+    }
     function start(progress) {
-        var list = sources(), reads = [], gaps = {};
+        var list = sources(), reads = [], gaps = {}, t00 = Date.now();
         return (TV.epg && TV.epg.prune ? TV.epg.prune() : Promise.resolve()).then(function () { return Promise.all(list.map(function (s) {
             return readHead(s.id).then(function (c) {
                 if (!c) return;
@@ -730,11 +735,11 @@
                 }, 4000);
             }
             return Promise.race([vod.then(function () { inTime = true; }), new Promise(function (ok) { setTimeout(ok, 6000); })]).then(function () {
-                if (inTime) gotVod();
+                if (inTime) { gotVod(); if (reads.length) TV.log("saved catalog read" + readNote(t00)); }
                 else {
                     TV.log("movies and series: still reading their saved copies (" + reads.length + "), the screen first");
                     list.forEach(function (s) { if (cats[s.id]) emptyVod(cats[s.id]); });
-                    vod.then(function () { TV.log("movies and series: saved copies read"); gotVod(); rebuild(); });
+                    vod.then(function () { TV.log("movies and series: saved copies read" + readNote(t00)); gotVod(); rebuild(); });
                 }
                 rebuild();
                 if (!missing.length) return;
@@ -2044,7 +2049,7 @@
         return all.filter(function (x) { return (adult || !catOf(x).adult) && (!hid || !isHidden(x)); });
     }
 
-    function search(q, limit) {
+    function searchRun(q, limit) {
         q = S.fold(q);
         if (!q || !merged) return { live: [], movies: [], series: [] };
         var words = q.split(" "), adult = TV.pref("showAdult"), hid = anyHidden();
@@ -2085,6 +2090,59 @@
         return { live: live, movies: mineFirst(groupVersions(scan(merged.movies.items, true))), series: mineFirst(groupVersions(scan(merged.series.items, true))) };
     }
 
+    /* (beta) What search costs on real devices, to learn from the field whether big catalogs need more than the plain scan
+       (a search index, a smaller memory form). Each search and each suggestion is timed; every 25, and when you leave
+       Search, one line goes to the log (the lines of Settings > Send a Report and of crash reports): the number, the
+       median and the worst time, those over 100 ms, the size of the catalog, the memory class, the heap where the
+       engine tells it. Never what was typed, nor a title. */
+    var PERF = {};
+    function perfNote(kind, ms) {
+        var p = PERF[kind] || (PERF[kind] = { win: [], total: 0, slow: 0 });
+        p.win.push(ms); p.total++;
+        if (ms > 100) p.slow++;
+        if (p.win.length >= 25) perfFlush(kind);
+    }
+    function perfFlush(kind) {
+        var kinds = kind ? [kind] : Object.keys(PERF);
+        kinds.forEach(function (k) {
+            var p = PERF[k];
+            if (!p || !p.win.length) return;
+            var w = p.win.slice().sort(function (a, b) { return a - b; }), over = w.filter(function (x) { return x > 100; }).length, mem = global.performance && global.performance.memory;
+            var n = merged ? merged.live.chans.length + merged.movies.items.length + merged.series.items.length : 0;
+            TV.log("perf " + k + ": " + w.length + " in this window, median " + Math.round(w[w.length >> 1]) + " ms, worst " + Math.round(w[w.length - 1]) + " ms, over 100 ms: " + over +
+                   " (all since start " + p.total + ", " + p.slow + " slow); " + n + " titles" + (TV.SMALL ? ", little memory" : "") + (mem ? ", heap " + Math.round(mem.usedJSHeapSize / 1048576) + " MB" : ""));
+            p.win = [];
+        });
+    }
+    function now() { return global.performance && global.performance.now ? global.performance.now() : Date.now(); }
+    function search(q, limit) {
+        var t0 = now(), r = searchRun(q, limit);
+        perfNote("search", now() - t0);
+        return r;
+    }
+
+    /* The letters that follow what is typed, in the titles found: { letter: weight }, "space" for a word's end (Search
+       Suggestions). Counted in the searchable forms (js/smart.js fold: accents and case gone, the original names too,
+       whatever the language of the title), at the start of a word twice as much. Only the first titles found count. */
+    function nextChars(q, limit) {
+        var fq = S.fold(q), cnt = {};
+        if (!fq || !merged) return cnt;
+        if (/\s$/.test(q)) fq += " ";                      // fold() trims: the space just typed counts
+        var t0 = now(), r = searchRun(q, limit || 80);
+        [r.live, r.movies, r.series].forEach(function (l) {
+            for (var i = 0; i < l.length; i++) {
+                var t = folded(l[i]), at = t.indexOf(fq);
+                while (at !== -1) {
+                    var c = t.charAt(at + fq.length), w = at === 0 || t.charAt(at - 1) === " " ? 2 : 1;
+                    if (c) { if (c === " ") c = "space"; cnt[c] = (cnt[c] || 0) + w; }
+                    at = t.indexOf(fq, at + 1);
+                }
+            }
+        });
+        perfNote("suggest", now() - t0);
+        return cnt;
+    }
+
     /* Every channel whose variants' key is this name ("tf1"), all qualities and countries (voice: "mets TF1") */
     function channelsNamed(name) {
         if (!merged || !name) return [];
@@ -2108,7 +2166,7 @@
             return "";
         },
         sources: sources, addSource: addSource, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
-        loadSource: loadSource, finished: finished, start: start, refresh: refresh, prefold: prefold, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
+        loadSource: loadSource, finished: finished, start: start, refresh: refresh, prefold: prefold, nextChars: nextChars, perfFlush: perfFlush, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
         stillComing: function (id) { return !!behind[id]; },
         catalog: function () { return merged; },
         channelsIn: channelsIn, channelsNamed: channelsNamed, channel: channel, streamUrl: streamUrl, catOf: catOf, sourceOf: sourceOf,

@@ -1,6 +1,6 @@
 /* ============================================================
    search.js: search across channels, movies and series, tvOS style.
-   OK on the field opens the TV's own keyboard (Samsung's, LG's, Gboard),
+   A one-row keyboard (a to z, left and right). The TV's own keyboard (Samsung's, LG's, Gboard) stays closed; it opens only when OK is held on the field,
    results as you type: channels first, then movies, then series. Accents
    and case do not matter ("cine" finds "Ciné+"). With a Stremio account,
    the Movies and Series rows also get the titles TMDB finds in your
@@ -11,6 +11,15 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, field, realField = null, results, resIn, strips = [], zone = "field", query = "", visible = false, first = "";
+    var scope = "";                 // "": the main search; "live", "movies", "series": the quick search of that tab (only its row)
+    /* The one-row keyboard (a to z, left and right only). Up on a letter: the Space and Delete capsule at the end of the field. */
+    var kb, acts, spEl, delEl, kbKeys = [], kbIdx = 0, kbDel = false, kbAct = "del", kbLayer = 0, sysKb = false;     // kbDel: on the capsule at the end of the field (Space, Delete); kbAct: which of the two
+    var LAYERS = [
+        "abcdefghijklmnopqrstuvwxyz".split(""),
+        "0123456789äöüßéèêàçñ".split("")
+    ];
+    function home() { return realField ? "field" : "kb"; }
+    var DEL_SVG = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>';
 
     function build() {
         root = TV.$("v-search");
@@ -29,13 +38,67 @@
         results = el("div", "search__results" + (TV.NATIVE ? " nat-y" : ""));   // (2.1) a phone: the results scroll themselves
         resIn = el("div", "search__in");
         results.appendChild(resIn);
-        root.appendChild(field); root.appendChild(results);
-        drawField();
+        root.appendChild(field);
+        if (!realField) {                                                            // a phone types in its own field, no keyboard of ours
+            kb = el("div", "search__kb"); root.appendChild(kb);
+            // Space and Delete: a glass capsule that floats at the right end of the field, there as soon as the search opens (no room of its own)
+            acts = el("div", "kb1__acts"); spEl = el("div", "kb1__act kb1__act--space", esc(T("Space"))); delEl = el("div", "kb1__act kb1__act--del"); delEl.innerHTML = DEL_SVG;
+            acts.appendChild(spEl); acts.appendChild(delEl); root.appendChild(acts);
+        }
+        root.appendChild(results);
+        zone = home();
+        drawField(); if (kb) drawKb();
+    }
+    function drawKb() {
+        kb.innerHTML = "";
+        var row = el("div", "kb1__row");
+        // 123 at the left, then the letters
+        var keys = [{ t: kbLayer ? "abc" : "123", k: "layer", c: "kb1__key--alt" }];
+        LAYERS[kbLayer].forEach(function (ch) { keys.push({ t: ch, k: ch, c: "" }); });
+        kbKeys = keys.map(function (x) {
+            var d = el("div", "kb1__key " + x.c, x.t); d.__k = x.k; row.appendChild(d); return d;
+        });
+        if (kbIdx >= kbKeys.length) kbIdx = kbKeys.length - 1;
+        if (!kbIdx) kbIdx = 1;                                  // the first letter, not 123
+        kb.appendChild(row);
+        paintKb();
+    }
+    function paintKb() {
+        if (!kb || !kbKeys.length) return;
+        var on = zone === "kb" && !sysKb && TV.shell.focusOn() === "view";
+        kbKeys.forEach(function (d, i) { d.classList.toggle("is-on", on && i === kbIdx && !kbDel); });
+        spEl.classList.toggle("is-on", on && kbDel && kbAct === "space");
+        delEl.classList.toggle("is-on", on && kbDel && kbAct === "del");
+        acts.classList.toggle("is-shown", visible);
+    }
+    function kbPress() {
+        var k = kbKeys[kbIdx] && kbKeys[kbIdx].__k;
+        if (kbDel) { type(kbAct); suggest(); return; }
+        if (k === "layer") { kbLayer = kbLayer ? 0 : 1; kbIdx = 0; drawKb(); return; }
+        type(k); suggest();
+    }
+    /* Search Suggestions (Settings): the cursor goes to the letter most titles continue with. Counted at once from the
+       titles found (D.nextChars, the index makes it quick), not after the pause of the search, so it never moves under
+       a finger that has already moved on. A letter that is not on the keyboard (another alphabet) leaves it where it is. */
+    function suggest() {
+        if (!TV.pref("searchSuggest") || !query.trim()) return;
+        var cnt = D.nextChars(query, 80), best = "", n = 0, c;
+        for (c in cnt) if (cnt[c] > n) { n = cnt[c]; best = c; }
+        for (var i = 0; best && i < kbKeys.length; i++) if (kbKeys[i].__k === best) { kbIdx = i; paintKb(); return; }
+    }
+    function kbGo(i) {
+        i = Math.max(0, Math.min(kbKeys.length - 1, i));
+        if (i === kbIdx) return false;
+        kbIdx = i; paintKb(); TV.sound.tick(); return true;
     }
     /* The TV's own keyboard (Gboard, Samsung's, LG's): what you type there searches as you type */
     function tvKeyboard() {
+        if (sysKb) return;
         var before = query;
         if (D.prefold) D.prefold();                         // typing at once: the forms are made now (once)
+        /* One keyboard at a time: while the TV's own is open, the keys of the page are off (nothing is typed twice) */
+        sysKb = true; root.classList.add("is-sys"); paintKb();
+        var close = function () { sysKb = false; root.classList.remove("is-sys"); zone = home(); kbDel = false; paintKb(); };
         TV.editText({ value: query,
             onInput: function (v) { query = String(v || "").slice(0, 60); drawField(); runSoon(); },
             // done: straight into the results
@@ -43,17 +106,18 @@
                keyboard's area stayed black a moment after OK while the same results were made a second time); else
                once the keyboard has gone */
             onDone: function (v) {
+                close();
                 query = String(v || "").slice(0, 60); drawField(); addRecent(query);
                 var into = function () { if (strips.length) zone = 0; paint(); };
                 runSoon.cancel();
                 if (ranFor === query) { into(); return; }
                 setTimeout(function () { run(); into(); }, 60);
             },
-            onCancel: function () { query = before; drawField(); run(); paint(); } });
+            onCancel: function () { close(); query = before; drawField(); run(); paint(); } });
     }
     function drawField() {
         if (realField) { if (realField.value() !== query) realField.set(query); return; }
-        field.innerHTML = TV.icon("search", 36) + "<span>" + (query ? "<bdi>" + esc(query) + "</bdi>" : "<span class='search__ph'>" + esc(T("Channels, movies, series")) + "</span>") + "<i class='caret'></i></span>";
+        field.innerHTML = TV.icon("search", 36) + (scope ? "<em class='search__scope'>" + esc(scope === "live" ? T("Channels") : scope === "movies" ? T("Movies") : T("Series")) + "</em>" : "") + "<span>" + (query ? "<bdi>" + esc(query) + "</bdi>" : "<span class='search__ph'>" + esc(scope ? "" : T("Channels, movies, series")) + "</span>") + "<i class='caret'></i></span>";
     }
     /* A real keyboard (PC, Bluetooth) types into the field too */
     function type(k) {
@@ -98,6 +162,7 @@
         var r = D.search(query, 40);
         // Asked by voice for movies (or series, or channels): that row comes first
         var rows = [[T("Channels"), r.live, "channel", "live"], [T("Movies"), r.movies, "poster", "movies"], [T("Series"), r.series, "poster", "series"]];
+        if (scope) rows = rows.filter(function (x) { return x[3] === scope; });          // the quick search of a tab: its row only
         if (first) rows = rows.filter(function (x) { return x[3] === first; }).concat(rows.filter(function (x) { return x[3] !== first; }));
         rows.forEach(function (x) { add(x[0], x[1], x[2], x[3]); });
         if (!strips.length) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("No results for “{q}”", { q: query })) + "</div></div>";
@@ -150,6 +215,7 @@
         var lr = lastRemote;
         if (!lr || lr.my !== asked) return;
         ["movies", "series"].forEach(function (kind) {
+            if (scope && kind !== scope) return;
             var list = lr.list.filter(function (x) { return x.kind === kind; });
             if (!list.length) return;
             D.findTitles(kind, list).then(function (found) {
@@ -222,8 +288,9 @@
         strips.forEach(function (s, i) { s.setActive(active && i === si); s.root.classList.toggle("is-above", si >= 0 && i < si); });
         field.classList.toggle("is-focused", zone === "field" && active);
         root.classList.toggle("is-results", si >= 0);
+        paintKb();
         document.body.classList.toggle("in-results", si >= 0 && visible);
-        var y = 0;
+        var y = realField ? 0 : 106;                      // the results start under the keyboard (a phone: under its field)
         // (2.0) a phone: the field stays where it is (going up, it ran under the clock), the list starts under it
         if (si >= 0) y = (TV.PORTRAIT ? 0 : 170 - 290) - (strips[si].root.offsetTop - strips[0].root.offsetTop);
         resIn.style.transform = "translateY(" + y + "px)";
@@ -235,30 +302,52 @@
         show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); paint();
             // the suggestions once you stay on Search, not when its tab is only passed over
             clearTimeout(sugSoon); if (!query) sugSoon = setTimeout(function () { if (visible && !query) { run(); paint(); } }, 400); clearTimeout(foldSoon); foldSoon = setTimeout(function () { if (visible && D.prefold) D.prefold(); }, 1500); },
-        hide: function () { visible = false; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
-        enter: function () { zone = "field"; paint(); },
+        hide: function () { visible = false; scope = ""; if (D.perfFlush) D.perfFlush(); TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
+        enter: function () { zone = home(); kbDel = false; paint(); },
         blur: function () { paint(); },
         pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js
         key: function (code) {
             var K = TV.KEY;
+            if (sysKb) return true;                                   // the TV's own keyboard has the keys
             if (code >= 65 && code <= 90) { type(String.fromCharCode(code + 32)); return true; }          // a real keyboard (PC, Bluetooth)
             if (code >= 48 && code <= 57) { type(String.fromCharCode(code)); return true; }
             if (code === 32) { type("space"); return true; }
+            // the red and the green key of the remote: Delete and Space, wherever you are on the keyboard
+            if (!realField && (code === K.RED || code === K.GREEN) && zone !== "field") { type(code === K.RED ? "del" : "space"); suggest(); return true; }
             if (code === 8) { type("del"); return true; }
             if (zone === "field") {
                 if (code === K.UP) return false;
-                if (code === K.DOWN) { if (strips.length) { zone = 0; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
+                if (code === K.DOWN) { if (realField) { if (strips.length) { zone = 0; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; } zone = "kb"; kbDel = false; TV.sound.tick(); paint(); return true; }
                 return code === K.LEFT || code === K.RIGHT;
+            }
+            if (zone === "kb") {
+                if (kbDel && (code === K.LEFT || code === K.RIGHT)) {        // Space is left of Delete
+                    var to = code === K.LEFT ? "space" : "del";
+                    if (kbAct === to) TV.sound.edge(); else { kbAct = to; TV.sound.tick(); paintKb(); }
+                    return true;
+                }
+                if (code === K.LEFT || code === K.RIGHT) { if (!kbGo(kbIdx + (code === K.LEFT ? -1 : 1))) TV.sound.edge(); return true; }
+                if (code === K.UP) { if (!kbDel) { kbDel = true; kbAct = "del"; } else { kbDel = false; zone = "field"; } TV.sound.tick(); paint(); return true; }
+                if (code === K.DOWN) {
+                    if (kbDel) kbDel = false;
+                    else if (strips.length) { zone = 0; kbDel = false; } else { TV.sound.edge(); return true; }
+                    TV.sound.tick(); paint(); return true;
+                }
+                if (TV.isBack(code) && kbDel) { kbDel = false; paint(); return true; }
+                return false;
             }
             var s = strips[zone];
             if (code === K.LEFT || code === K.RIGHT) { if (!s.move(code === K.LEFT ? -1 : 1)) TV.sound.edge(); return true; }
-            if (code === K.UP) { if (zone === 0) zone = "field"; else zone--; TV.sound.tick(); paint(); return true; }
+            if (code === K.UP) { if (zone === 0) zone = home(); else zone--; TV.sound.tick(); paint(); return true; }
             if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
-            if (TV.isBack(code)) { zone = "field"; paint(); return true; }
+            if (TV.isBack(code)) { zone = home(); paint(); return true; }
             return false;
         },
         ok: function () {
-            if (zone === "field") { if (realField) realField.focus(); else tvKeyboard(); return; }
+            if (sysKb) return;
+            // the TV's own keyboard stays closed: OK on the field goes to the keys (it opens only when OK is held, see longOk)
+            if (zone === "field") { if (realField) realField.focus(); else { zone = "kb"; kbDel = false; TV.sound.tick(); paint(); } return; }
+            if (zone === "kb") { kbPress(); return; }
             var s = strips[zone], it = s.current();
             if (!it) return;
             if (s.kindOf === "recent") { query = it.name; drawField(); run(); zone = strips.length ? 0 : "field"; paint(); return; }
@@ -266,12 +355,13 @@
             if (s.kindOf === "replay") { TV.catchup.play(it.ch, it.p); return; }
             if (s.kindOf === "channel") TV.live.play(it, s.items); else TV.detail.open(it);
         },
-        backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return true; } return false; },
+        backHandled: function () { if (zone === "kb" && kbDel) { kbDel = false; paint(); return true; } if (zone !== home()) { zone = home(); kbDel = false; paint(); return true; } return false; },
         // in the results (the tab bar hidden): the Back button shows (js/touch.js), it brings the field and the tabs
         // back; with a finger only, a tap there opened the keyboard again and the tabs never came back
         canBack: function () { return typeof zone === "number" && !TV.PHONE; },   // (2.1) a phone: its field is right there
-        canHold: function () { return typeof zone === "number" && strips[zone] && strips[zone].kindOf !== "replay" && !!strips[zone].current(); },
+        canHold: function () { return (zone === "field" && !realField) || typeof zone === "number" && strips[zone] && strips[zone].kindOf !== "replay" && !!strips[zone].current(); },
         longOk: function () {
+            if (zone === "field") { tvKeyboard(); return; }                 // held on the field: the TV's own keyboard, on purpose
             var s = strips[zone], it = s && s.current();
             if (!it) return;
             if (s.kindOf === "channel") {
@@ -286,17 +376,26 @@
        with the asked kind first, the focus on the first result, ready to choose */
     function ask(q, kind) {
         if (!root) build();
+        scope = "";
         query = String(q || "").toLowerCase().slice(0, 60);
         first = kind || "";
         drawField();
         run();
         first = "";
-        zone = strips.length ? 0 : "field";
+        zone = strips.length ? 0 : home();
         paint();
     }
 
     TV.views = TV.views || {};
     TV.views.search = view;
-    // (2.0) a computer's keyboard (desktop/keys.js): the letters as typed, accents too (é is not a digit there)
-    TV.search = { ask: ask, type: function (k) { if (!root) build(); type(k); }, query: function () { return query; } };
+    /* The quick search of a tab (Movies, Series, Live TV, the Guide): the same search and keyboard, its row only; a new
+       area starts empty. The search key inside the Search tab: the TV's own keyboard (what OK held on the field does). */
+    function openScoped(area) {
+        if (!root) build();
+        if (area !== scope) { scope = area || ""; query = ""; }
+        drawField(); run();
+        zone = home(); kbDel = false;
+    }
+    function keyboard() { if (!visible || sysKb || realField) return false; zone = "field"; tvKeyboard(); return true; }
+    TV.search = { ask: ask, scoped: openScoped, keyboard: keyboard, type: function (k) { if (!root) build(); type(k); }, query: function () { return query; } };
 })(window);

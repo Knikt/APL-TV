@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
         KEYS.put(KeyEvent.KEYCODE_PROG_GREEN, 404);
         KEYS.put(KeyEvent.KEYCODE_PROG_YELLOW, 405);
         KEYS.put(KeyEvent.KEYCODE_PROG_BLUE, 406);
+        KEYS.put(KeyEvent.KEYCODE_SEARCH, 170);          // a remote's or keyboard's search key: the quick search
         for (int i = 0; i <= 9; i++) KEYS.put(KeyEvent.KEYCODE_0 + i, 48 + i);
     }
 

@@ -286,6 +286,36 @@ cd desktop; npm install; npm start   # Windows, Mac, Linux (Electron)
 
 **On a TV:** APL TV › Settings › Playlists › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi), type or paste your M3U link, your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. **On a phone or a computer:** type or paste it right in APL TV. For Plex, choose **Your Media Server** › Plex and type the code on plex.tv/link. Several playlists can be added.
 
+## Quick search and remote keys
+
+One key does the right search where you are: the **search key** (the yellow key of the remote, on Android also its search key) and the magnifier left of the filters (Movies, Series, Live TV, Guide).
+
+| Where you are | The search key opens |
+| --- | --- |
+| Movies, Series, Live TV, Guide | the quick search of that tab: the same one-row keyboard, its row only (Movies, Series or Channels) |
+| Home, Sports, Settings, any other tab | the main search, in its own tab (channels, movies, series) |
+| the Search tab | the TV's own keyboard (what OK held on the field does) |
+
+Back returns to where you were.
+
+**Typing.** The Search tab has a one-row keyboard: Left and Right along the letters, OK types. **Space** and **Delete** float in a glass capsule at the right end of the field, there as soon as the search opens: Up goes to them (Delete first, Left for Space), OK repeats the one you are on, Down goes back to the letter. On the remote, the **red key deletes** and the **green key adds a space** from anywhere on the keyboard. The TV's own keyboard opens when OK is held on the field.
+
+| | |
+|---|---|
+| ![Space and Delete in a glass capsule](docs/images/search-keys-capsule.jpg) The glass capsule with **Space** and **Delete**; **Up** from a letter goes to it (Delete here). | ![Space](docs/images/search-keys-space.jpg) **Left**: Space. OK adds one (never two in a row). |
+
+| | |
+|---|---|
+| ![The magnifier](docs/images/search-lens-movies.jpg) **The magnifier**, first in the row of filters. | ![Quick search in Movies](docs/images/search-quick-movies.jpg) **The quick search of Movies:** one row of letters, Movies only. |
+| ![The main search](docs/images/search-key-home.jpg) **From Home** the search key opens the main search. | ![Live TV](docs/images/search-lens-live.jpg) **Live TV** and the **Guide** (below) have the magnifier too. |
+
+![The Guide](docs/images/search-lens-guide.jpg)
+
+### Field measurements (Beta)
+
+Search is timed on the device: every 25 searches, and when you leave Search, one line goes to the log: how many, the median and the worst time, how many took over 100 ms, the size of the catalog, little memory or not, the heap where the engine tells it. A line for the time the saved catalog took to read at start-up too. Never what was typed, nor a title. The lines come with **Settings › About › Send a Report** and with crash reports, to learn from real devices whether big catalogs need a faster search.
+
+
 Optional, but recommended on a TV: a free [TMDB API key](https://www.themoviedb.org/settings/api) of your own (APL TV › Settings › TMDB Key). Without one, APL TV still shows posters and plots through its own data server.
 
 ## Account and Supporter
