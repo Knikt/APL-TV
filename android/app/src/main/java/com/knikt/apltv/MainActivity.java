@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
        opens APL TV with resume=<title> or channel=<channel> (js/app.js readRequest). Opened again while
        running: the page hears "appcontrol", as on Samsung. */
     // (2.0) profile, profileName, profileColor: APL Launcher's profile in use (js/app.js launcherProfile)
-    private static final String[] REQUEST_KEYS = { "resume", "title", "channel", "tab", "search", "play", "profile", "profileName", "profileColor", "profileKid" };
+    private static final String[] REQUEST_KEYS = { "resume", "title", "channel", "tab", "search", "play", "profile", "profileName", "profileColor", "profileKid", "action" };
     private boolean takeRequest(Intent i) {
         if (i == null || i.getExtras() == null) return false;
         JSONObject o = new JSONObject();

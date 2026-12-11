@@ -311,6 +311,20 @@ Back returns to where you were.
 
 ![The Guide](docs/images/search-lens-guide.jpg)
 
+Every such function has a name, so any key can run any of them:
+
+- Opened from outside, as the app control data (Samsung), launch parameter (LG) or Intent extra (Android) `action=<name>`, like `search=`, `tab=` or `channel=`.
+- In the page: `TV.action("<name>")`, the names in `TV.actions()`, and `TV.mapKey(<key code>, "<name>")` for a key of your own (`""` gives a key back, `null` the default again; OK, Back and the arrows cannot be remapped).
+
+| Name | Does |
+| --- | --- |
+| `search` | the search of the table above |
+| `last-channel` | plays the last channel |
+| `home` | the Home tab |
+| `tab:<id>` | a tab: `tab:live`, `tab:guide`, `tab:sports`, `tab:movies`, `tab:series`, `tab:search`, `tab:settings` |
+
+**Vetro** (Samsung): its Remapper turns a button into a key APL TV understands (a rule's actions are: open an app, press a key, screen off, nothing, MQTT), so make the button you want press a colour key, and `TV.mapKey` gives that key the function. A Remapper rule cannot start an app with data (it runs `app_launcher -s <app>` only), so `action=` is for tools that can: Vetro's `POST /exec` with `{"cmd": "..."}` runs a command on the TV, which could carry the data with `app_launcher`'s `__APP_SVC_OP_TYPE__ <operation> <key> <value>` arguments (not tried here).
+
 ## From the maker of APL Launcher
 
 APL TV is made by Knikt (Gero Corp.), who also makes **[APL Launcher](https://github.com/Knikt/APL-Launcher)**: an Apple TV style home screen for Samsung, LG and Android TV, with a live Top Shelf for every app, a glass dock, a Control Center over any app, Apple TV style Settings and Sources, and household profiles with Memoji.
