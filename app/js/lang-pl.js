@@ -803,6 +803,8 @@ window.TV_LANG_PL = {
     "in {n} s": "za {n} s",
     "Automatic Preview": "Automatyczny podgląd",
     "In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.": "W TV na żywo zatrzymanie się na kanale odtwarza go za listą. Wyłączone: kanał startuje dopiero po naciśnięciu OK.",
+    "Back Keeps Playing": "Wstecz nie przerywa",
+    "Back in the player keeps the movie or channel playing in a corner while you browse. Stop closes it. Off: Back stops it, as before.": "Wstecz w odtwarzaczu zostawia film lub kanał w rogu, gdy przeglądasz. Stop go zamyka. Wyłączone: Wstecz zatrzymuje odtwarzanie, jak dotąd.",
     "Autoplay Next Episode": "Autoodtwarzanie następnego odcinka",
     "Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).": "Wyłączone: pod koniec odcinka następny jest tylko proponowany (z obrazem serialu, bez spoilerów).",
     "Violence and Torture": "Przemoc i tortury",
