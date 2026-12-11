@@ -2134,6 +2134,7 @@
        1.1 from the automatic updates: the YouTube app straight away, not 9 s of waiting first */
     function ytHere() { var U = global.TV_UPDATE; return !U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0; }
     function openVideo(v) {
+        if (TV.osd && TV.osd.pip.on()) TV.osd.pip.end();  // the corner player's box would otherwise stay over this video
         if (!(TV.helper && TV.helper.PORT && ytHere() && !ytFailed[v.id])) { openVideoApp(v); return; }
         if ((yt.pre && yt.pre.id === v.id) || !TV.helper.ready) { ytPlay(v); return; }
         /* The helper's page must answer first (#64: a TV where the helper never starts showed the browser's
