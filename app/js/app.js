@@ -258,9 +258,11 @@
     function headMoved() { var v = current && viewOf(current); if (v && v.relayout) setTimeout(function () { v.relayout(); }, 0); }
     TV.headRoom = function () { return document.documentElement.classList.contains("has-phead") ? (TV.WIDE ? 84 : HEAD_H) : 0; };   // css/tv2.css --head-h
 
+    var searchFrom = null;          // the tab the quick search was opened from (the magnifier, the remote's key): Back goes there
     function go(id, enter) {
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
         if (i < 0) return;
+        if (id !== "search") searchFrom = null;
         tabIndex = i;
         if (current !== id) {
             prevTab = current;
@@ -345,6 +347,7 @@
                     else if (pipOn()) TV.osd.pip.full(); else askQuit();
                     return;
                 }
+                if (current === "search" && searchFrom && TABS.some(function (t) { return t.id === searchFrom; })) { var back = searchFrom; go(back, true); return; }
                 toTabs();
                 return;
             }
@@ -407,6 +410,25 @@
         if (TV.osd && TV.osd.isOpen()) { var k = new KeyboardEvent("keydown", { bubbles: true }); var c = code === 1201 ? TV.KEY.CH_DOWN : TV.KEY.CH_UP;
             Object.defineProperty(k, "keyCode", { get: function () { return c; } }); global.dispatchEvent(k); return true; }
         return step(code === 1201 ? -1 : 1) || true;
+    });
+
+    /* The quick search from any tab (the magnifier left of the filters, the yellow key of the remote): the Search tab with
+       its one-row keyboard ready; Back returns to where you were. Only from a tab's own screen, never over a menu or a video; not on a phone (its own field). */
+    var AREA = { movies: "movies", series: "series", live: "live", guide: "live" };      // the tabs whose quick search is theirs alone
+    TV.openSearch = function () {
+        if (TV.REAL_TYPE || TV.topNav() !== screen || !current || current === "search" || !TABS.some(function (t) { return t.id === "search"; })) return false;
+        var from = current;
+        if (TV.search && TV.search.scoped) TV.search.scoped(AREA[from] || "");
+        TV.sound.select();
+        go("search", true);
+        searchFrom = from;
+        return true;
+    };
+    /* The search key (the yellow key of the remote, Android's search key): the quick search of the tab you are on, the main
+       search from any other tab, the TV's own keyboard inside the Search tab. Not over a menu or a video. */
+    TV.addHotkey(function (code) {
+        if ((code !== TV.KEY.YELLOW && code !== 170) || TV.topNav() !== screen) return false;
+        return current === "search" ? !!(TV.search && TV.search.keyboard()) : TV.openSearch();
     });
 
     TV.shell = {

@@ -1807,5 +1807,8 @@ window.TV_LANG_DE = {
     "Refresh Channels Only": "Nur Sender aktualisieren",
     "Faster: the channels and their categories again, the movies and series stay as they are.": "Schneller: Sender und ihre Kategorien neu, Filme und Serien bleiben, wie sie sind.",
     /* 2.1 #92 */
-    "{lang}: first on every match": "{lang}: zuerst bei jedem Spiel"
+    "{lang}: first on every match": "{lang}: zuerst bei jedem Spiel",
+    /* 2.2 search */
+    "Search Suggestions": "Suchvorschläge",
+    "In Search, after each letter the cursor moves to the letter most titles continue with (any language). Off: it stays on the letter you typed.": "In der Suche springt der Cursor nach jedem Buchstaben auf den Buchstaben, mit dem die meisten Titel weitergehen (in jeder Sprache). Aus: Er bleibt auf dem getippten Buchstaben."
 };

@@ -26,7 +26,7 @@
         if (TV.WIDE) { var vw = Math.round((TV.PW - TV.safe.left - TV.safe.right) * 0.56); return [TV.safe.left, top, vw, Math.round(vw * 9 / 16)]; }
         return [0, top, TV.PW, Math.round(TV.PW * 9 / 16)];
     }
-    var root, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
+    var root, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0, lens = false, lensEl = null;
     var zone = "cards", playing = null, playOpts = null, visible = false, built = false, previewTimer = null, chipTimer = null;
 
     function build() {
@@ -124,6 +124,10 @@
         if (sig === chipsSig && chipEls.length) return;
         chipsSig = sig;
         chipStrip.innerHTML = "";
+        // the magnifier, left of the categories: opens the quick search (the one of the Search tab) from here
+        lensEl = el("div", "chip chip--lens", TV.icon("search", 24));
+        chipStrip.appendChild(lensEl);
+        lens = false;
         chipEls = cats.map(function (c) {
             var icon = c.id === "fav" ? TV.icon("star", 22) + "&nbsp;&nbsp;" : c.id === "pick" ? TV.icon("list", 22) + "&nbsp;&nbsp;" : c.mine ? TV.icon("tv", 22) + "&nbsp;&nbsp;" :
                        isPinned(c) ? TV.icon("pin", 22) + "&nbsp;&nbsp;" : "";
@@ -134,11 +138,12 @@
     }
     function paintChips() {
         var focusOn = zone === "chips" && TV.shell.focusOn() === "view";
+        if (lensEl) lensEl.classList.toggle("is-focused", focusOn && lens);
         chipEls.forEach(function (e, i) {
-            e.classList.toggle("is-focused", focusOn && i === catIndex);
+            e.classList.toggle("is-focused", focusOn && !lens && i === catIndex);
             e.classList.toggle("is-current", i === catIndex);
         });
-        var c = chipEls[catIndex];
+        var c = lens ? lensEl : chipEls[catIndex];
         if (c) TV.lift(c);
         if (c) {
             var x = c.offsetLeft, w = c.offsetWidth;
@@ -567,7 +572,7 @@
             if (next === "guide" && current()) return;
             if (!TV.osd.playing() && !TV.multiview.isOpen()) { TV.player.stop(); playing = null; markPlaying(); }     // (a channel in the corner goes on)
         },
-        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current()); },
+        enter: function () { lens = false; zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current()); },
         blur: function () { cards.setActive(false); paintChips(); },
         /* (2.1.2) a tap (js/touch.js byTile): the focus straight to the category or the channel it touches. It walked
            there with the arrows, one channel at a time up the list, at most 60: from a channel far down, a tap on a
@@ -589,17 +594,19 @@
         key: function (code) {
             var K = TV.KEY, d = TV.digit(code);
             if (d >= 0) { TV.osd.number(d, function (num) { var at = cards && cards.current && cards.current(), ch = findNumber(num, at && at.src); if (ch) { select(ch.id); fullScreen(ch); } else TV.toast(T("No channel {n}", { n: num })); }); return true; }
-            if (code === K.CH_UP || code === K.CH_DOWN) { zone = "cards"; cards.setActive(true); paintChips(); if (!cards.move(code === K.CH_UP ? -1 : 1)) TV.sound.edge(); return true; }
+            if (code === K.CH_UP || code === K.CH_DOWN) { lens = false; zone = "cards"; cards.setActive(true); paintChips(); if (!cards.move(code === K.CH_UP ? -1 : 1)) TV.sound.edge(); return true; }
             if (zone === "chips") {
                 if (code === K.LEFT || code === K.RIGHT) {
+                    if (lens) { if (code === K.LEFT) TV.sound.edge(); else { lens = false; TV.sound.tick(); paintChips(); } return true; }
                     var n = catIndex + (code === K.LEFT ? -1 : 1);
+                    if (n < 0 && lensEl) { lens = true; clearTimeout(chipTimer); TV.sound.tick(); paintChips(); return true; }
                     if (n < 0 || n >= cats.length) { TV.sound.edge(); return true; }
                     catIndex = n; TV.sound.tick(); paintChips();
                     clearTimeout(chipTimer);
                     chipTimer = setTimeout(function () { loadCategory(); }, 380);
                     return true;
                 }
-                if (code === K.DOWN) { if (cards.items.length) { zone = "cards"; cards.setActive(true); paintChips(); TV.sound.tick(); } else TV.sound.edge(); return true; }
+                if (code === K.DOWN) { if (cards.items.length) { lens = false; zone = "cards"; cards.setActive(true); paintChips(); TV.sound.tick(); } else TV.sound.edge(); return true; }
                 if (code === K.UP) return false;
                 return true;
             }
@@ -618,6 +625,7 @@
             return false;
         },
         ok: function () {
+            if (zone === "chips" && lens) { TV.openSearch(); return; }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") {
                 var cur = TV.pref("liveCat");
                 pickCategory(cur, function (c) {
@@ -633,10 +641,10 @@
             if (ch && TV.PORTRAIT && !(playing && playing.id === ch.id && TV.player.state() !== "NONE")) { clearTimeout(previewTimer); playChannel(ch, rectNow()); return; }
             if (ch) fullScreen(ch);
         },
-        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine)); },
+        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine)); },
         longOk: function () {
-            if (zone === "chips" && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
-            if (zone === "chips") {                 // OK held on a category: pin it to the front (#48), hide it, or its whole country
+            if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
+            if (zone === "chips" && !lens) {                 // OK held on a category: pin it to the front (#48), hide it, or its whole country
                 var hc = cats[catIndex];
                 TV.categoryMenu(hc, function () {
                     var keep = hc && hc.id;

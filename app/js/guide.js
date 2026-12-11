@@ -21,7 +21,7 @@
         // (iPhone 08/12) down to the tabs at the bottom, from under the status bar (css/tv2.css .is-portrait .guide__grid)
         VIS = TV.PORTRAIT ? Math.max(260, (global.innerHeight || 1080) - (TV.WIDE ? 222 : 336) - TV.safe.top - TV.barRoom() - (TV.headRoom ? TV.headRoom() : 0)) : 580;
     }
-    var root, top, gridBody, rowsEl, ruler, nowLine, catBtn, findBtn, catAt = 0;
+    var root, top, gridBody, rowsEl, ruler, nowLine, catBtn, findBtn, lensEl, lens = false, catAt = 0;
     var chans = [], row = 0, focusTime = 0, t0 = 0, scrollY = 0, cells = {}, visible = false, zone = "grid", previewTimer = null, playingId = null;
     var catId = null, overlay = null;     // overlay: the guide was opened from the full-screen player (GUIDE key, ▶ in its list): Back returns there
 
@@ -164,8 +164,10 @@
     }
     function markFocus() {
         Object.keys(cells).forEach(function (k) { cells[k].forEach(function (c) { c.classList.remove("is-focused"); }); });
-        if (catBtn) catBtn.classList.toggle("is-focused", zone === "cat" && catAt === 0 && TV.shell.focusOn() === "view");
-        if (findBtn) findBtn.classList.toggle("is-focused", zone === "cat" && catAt === 1 && TV.shell.focusOn() === "view");
+        var here = zone === "cat" && TV.shell.focusOn() === "view";
+        if (lensEl) lensEl.classList.toggle("is-focused", here && lens);
+        if (catBtn) catBtn.classList.toggle("is-focused", here && !lens && catAt === 0);
+        if (findBtn) findBtn.classList.toggle("is-focused", here && !lens && catAt === 1);
         var c = focusedCell();
         if (c && zone === "grid" && TV.shell.focusOn() === "view") c.classList.add("is-focused");
         describe(c ? c._p : null, chans[row]);
@@ -175,7 +177,10 @@
         var cat = catId === "fav" ? { name: T("Favorites") } : catId === "all" ? { name: T("All Channels") } : String(catId).indexOf("grp:") === 0 ? (D.chanGroupOf(catId) || {}) : D.catOf({ cat: catId });
         top.innerHTML = "";
         var cr = el("div", "guide__cat");
-        catBtn = el("div", "chip" + (zone === "cat" && catAt === 0 && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("list", 24) + "&nbsp;&nbsp;" + esc(cat.name || T("Channels")));
+        // the magnifier, left of the category: opens the quick search (the one of the Search tab) from here
+        lensEl = el("div", "chip chip--lens" + (zone === "cat" && lens && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("search", 24));
+        cr.appendChild(lensEl);
+        catBtn = el("div", "chip" + (zone === "cat" && !lens && catAt === 0 && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("list", 24) + "&nbsp;&nbsp;" + esc(cat.name || T("Channels")));
         cr.appendChild(catBtn);
         findBtn = el("div", "chip" + (zone === "cat" && catAt === 1 && TV.shell.focusOn() === "view" ? " is-focused" : ""), TV.icon("search", 24) + "&nbsp;&nbsp;" + esc(T("Search the Guide")));
         findBtn.style.marginLeft = "16px";
@@ -283,7 +288,7 @@
             if (next === "live" && TV.live.current()) return;
             if (!TV.osd.playing() && !TV.multiview.isOpen()) { TV.player.stop(); playingId = null; }
         },
-        enter: function () { zone = "grid"; markFocus(); schedulePreview(); },
+        enter: function () { zone = "grid"; lens = false; markFocus(); schedulePreview(); },
         // back from full screen (js/live.js): the channel that goes on, and the Guide's line on it (zapped in full screen,
         // the preview went back to the line left)
         playing: function (id) {
@@ -294,14 +299,20 @@
         key: function (code) {
             var K = TV.KEY;
             if (zone === "cat") {
-                if (code === K.DOWN) { zone = "grid"; TV.sound.tick(); markFocus(); return true; }
-                if (code === K.LEFT || code === K.RIGHT) { var n = catAt + (code === K.LEFT ? -1 : 1); if (n < 0 || n > 1) { TV.sound.edge(); return true; } catAt = n; TV.sound.tick(); markFocus(); return true; }
+                if (code === K.DOWN) { zone = "grid"; lens = false; TV.sound.tick(); markFocus(); return true; }
+                if (code === K.LEFT || code === K.RIGHT) {
+                    if (lens) { if (code === K.LEFT) { TV.sound.edge(); return true; } lens = false; catAt = 0; TV.sound.tick(); markFocus(); return true; }
+                    var n = catAt + (code === K.LEFT ? -1 : 1);
+                    if (n < 0) { lens = true; TV.sound.tick(); markFocus(); return true; }       // left of the category: the magnifier
+                    if (n > 1) { TV.sound.edge(); return true; }
+                    catAt = n; TV.sound.tick(); markFocus(); return true;
+                }
                 if (code === K.UP) return false;
                 TV.sound.edge(); return true;
             }
             switch (code) {
                 case K.UP:
-                    if (row === 0) { zone = "cat"; TV.sound.tick(); markFocus(); return true; }
+                    if (row === 0) { zone = "cat"; lens = false; TV.sound.tick(); markFocus(); return true; }
                     row--; TV.sound.tick(); drawRows(); schedulePreview(); return true;
                 case K.DOWN: case K.CH_DOWN:
                     if (row >= chans.length - 1) { TV.sound.edge(); return true; }
@@ -329,7 +340,7 @@
             return false;
         },
         ok: function () {
-            if (zone === "cat") { if (catAt === 1) searchGuide(); else pickCategory(); return; }
+            if (zone === "cat") { if (lens) TV.openSearch(); else if (catAt === 1) searchGuide(); else pickCategory(); return; }
             var ch = chans[row], c = focusedCell(), p = c && c._p;
             if (!ch) return;
             overlay = null;

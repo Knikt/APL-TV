@@ -227,6 +227,7 @@
             run: function () { push(hiddenChansPage()); } });
         rows.push(toggleRow(T("Interface Sounds"), "sounds", T("The sounds of APL Launcher when you move and press OK.")));
         rows.push(toggleRow(T("Animations"), "motion", T("Off: everything appears at once."), applyMotion));
+        rows.push(toggleRow(T("Search Suggestions"), "searchSuggest", T("In Search, after each letter the cursor moves to the letter most titles continue with (any language). Off: it stays on the letter you typed.")));
         if (TV.saver) {
             var scr = TV.saver.screen(), sp = TV.pref("screenSaver"), om = TV.pref("oledMode");
             // (2.0) true black, on every screen: on by itself for the OLED screens APL TV knows (the Steam Deck OLED too)

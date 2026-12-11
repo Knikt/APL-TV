@@ -1502,6 +1502,8 @@
         }
         function onKey(e) {
             var c = e.keyCode;
+            // OK still held from the press that opened this keyboard: its repeats are not a "Done"
+            if (c === 13 && e.repeat) { e.preventDefault(); return; }
             if (c === 13 || c === TV.KEY.DONE) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); finish(true); }
             else if (c === TV.KEY.CANCEL || c === TV.KEY.RETURN || c === 27) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); finish(c === TV.KEY.RETURN ? true : false); }
         }

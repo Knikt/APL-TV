@@ -1865,5 +1865,8 @@ window.TV_LANG_PL = {
     "Refresh Channels Only": "Odśwież tylko kanały",
     "Faster: the channels and their categories again, the movies and series stay as they are.": "Szybciej: kanały i ich kategorie od nowa, filmy i seriale zostają bez zmian.",
     /* 2.1 #92 */
-    "{lang}: first on every match": "{lang}: na pierwszym miejscu w każdym meczu"
+    "{lang}: first on every match": "{lang}: na pierwszym miejscu w każdym meczu",
+    /* 2.2 search */
+    "Search Suggestions": "Podpowiedzi wyszukiwania",
+    "In Search, after each letter the cursor moves to the letter most titles continue with (any language). Off: it stays on the letter you typed.": "W wyszukiwaniu po każdej literze kursor przechodzi na literę, którą kontynuuje najwięcej tytułów (w dowolnym języku). Wyłączone: zostaje na wpisanej literze."
 };
