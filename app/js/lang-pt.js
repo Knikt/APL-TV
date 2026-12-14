@@ -1310,6 +1310,7 @@ window.TV_LANG_PT = {
     "Normal speed": "Velocidade normal",
     "Speed {n}": "Velocidade {n}",
     "Press Back again to stop": "Pressione Voltar de novo para parar",
+    "The paused programme will be lost. Press again to continue.": "O programa em pausa será perdido. Pressione de novo para continuar.",
     "Its series and movies that your playlists have": "As séries e filmes dele que estão nas suas listas",
     "Popular Series": "Séries populares",
     "Popular Movies": "Filmes populares",

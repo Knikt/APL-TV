@@ -1203,6 +1203,7 @@ window.TV_LANG_PL = {
     "Hide Watched": "Ukryj obejrzane",
     "Surprise Me": "Zaskocz mnie",
     "Press Back again to stop": "Naciśnij Wstecz ponownie, aby zatrzymać",
+    "The paused programme will be lost. Press again to continue.": "Wstrzymany program zostanie utracony. Naciśnij ponownie, aby kontynuować.",
     "Are you still watching?": "Czy nadal oglądasz?",
     "Stop": "Zatrzymaj",
     "Because You Watched {title}": "Ponieważ oglądałeś {title}",

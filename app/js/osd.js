@@ -1890,6 +1890,8 @@
         if (tsh && code === K.STOP) { tsLive(); return; }
         if (tsh && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(0); return; }
         if (code === K.RW && tsOn()) { TV.toast(T("Pause the channel first: APL TV keeps it from that moment.")); return; }
+        // paused live TV: another channel would lose what was kept, the first press only warns
+        if ((code === K.DOWN || code === K.CH_UP || code === K.CH_DOWN || code === K.PREV_CH || code === K.PREV) && tsAsk(code)) return;
         switch (code) {
             // CH+ and CH- as on every TV: the next and the previous channel. The arrows go up and down the list, or (#63:
             // Settings > Up Arrow: Next Channel) Up to the next channel, as on many remotes
@@ -1906,10 +1908,23 @@
             case K.CH_LIST: openList(); return;
         }
         if (TV.isBack(code)) {
-            if (shown) { hideBar(); return; }
-            if (cornerOnBack()) { pipStart(); return; }
+            if (shown && !tsArmed(code)) { hideBar(); return; }
+            if (cornerOnBack()) { pipStart(); return; }        // the corner keeps the paused channel
+            if (tsAsk(code)) return;
             finish();
         }
+    }
+    /* Paused live TV (timeshift): leaving it or another channel loses what was kept. The first such press only warns;
+       the same key again within 3 s does it. */
+    var tsWarn = { code: 0, at: 0 };
+    function tsArmed(code) { return !!tsh && tsWarn.code === code && Date.now() - tsWarn.at <= 3000; }
+    function tsAsk(code) {
+        if (!tsh) return false;
+        if (tsArmed(code)) { tsWarn.at = 0; return false; }
+        tsWarn = { code: code, at: Date.now() };
+        drawLive(); show();
+        TV.toast(T("The paused programme will be lost. Press again to continue."));
+        return true;
     }
     function vodKey(code) {
         var d = TV.digit(code), shown = root.classList.contains("is-shown");

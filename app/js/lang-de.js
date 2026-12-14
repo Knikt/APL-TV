@@ -1413,6 +1413,7 @@ window.TV_LANG_DE = {
     "Normal speed": "Normale Geschwindigkeit",
     "Speed {n}": "Geschwindigkeit {n}",
     "Press Back again to stop": "Drück noch einmal „Zurück“, um die Wiedergabe zu beenden",
+    "The paused programme will be lost. Press again to continue.": "Die pausierte Sendung geht verloren. Zum Fortfahren noch einmal drücken.",
     "Its series and movies that your playlists have": "Die Serien und Filme des Dienstes, die in deinen Playlists vorkommen",
     "Popular Series": "Beliebte Serien",
     "Popular Movies": "Beliebte Filme",

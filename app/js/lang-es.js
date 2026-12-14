@@ -1276,6 +1276,7 @@ window.TV_LANG_ES = {
     "Hide Watched": "Ocultar lo visto",
     "Surprise Me": "Sorpréndeme",
     "Press Back again to stop": "Pulsa Atrás otra vez para parar",
+    "The paused programme will be lost. Press again to continue.": "Se perderá el programa en pausa. Pulsa otra vez para continuar.",
     "Are you still watching?": "¿Sigues viendo?",
     "Stop": "Parar",
     "Because You Watched {title}": "Porque viste {title}",

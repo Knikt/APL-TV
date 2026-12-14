@@ -1180,6 +1180,7 @@ window.TV_LANG_FR = {
     "Hide Watched": "Cacher les titres vus",
     "Surprise Me": "Surprends-moi",
     "Press Back again to stop": "Appuie encore sur Retour pour arrêter",
+    "The paused programme will be lost. Press again to continue.": "Le programme en pause sera perdu. Appuie encore pour continuer.",
     "Are you still watching?": "Tu regardes toujours ?",
     "Stop": "Arrêter",
     "Because You Watched {title}": "Parce que tu as regardé {title}",
