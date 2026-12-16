@@ -218,13 +218,16 @@
        showed every logo with them): the channels page by page (get_ordered_list, as OTT Navigator reads a category)
        often have theirs. One page asked first; with logos in it, every page, 3 at a time, while the movies load. The
        logos of the catalog from before are taken first, without asking anything, when they cover nearly all channels */
+    /* (2.3.3, #84) also when the list has the logos of only a few channels (20 % on an LG, the others empty): the
+       pages asked only when it had none at all, so 80 % of the channels stayed without one. Now: under 90 % */
     function portalLogos(src, chans, old) {
-        if (!chans.length || chans.some(function (c) { return c.logo; })) return Promise.resolve();
+        var own = chans.filter(function (c) { return c.logo; }).length;
+        if (!chans.length || own >= chans.length * 0.9) return Promise.resolve();
         var bySid = {}, had = 0;
         ((old && old.live && old.live.chans) || []).forEach(function (c) { if (c.logo && c.sid != null) bySid[c.sid] = c.logo; });
-        chans.forEach(function (c) { if (bySid[c.sid]) had++; });
+        chans.forEach(function (c) { if (c.logo || bySid[c.sid]) had++; });
         if (had >= chans.length * 0.9) {
-            chans.forEach(function (c) { if (bySid[c.sid]) c.logo = bySid[c.sid]; });
+            chans.forEach(function (c) { if (!c.logo && bySid[c.sid]) c.logo = bySid[c.sid]; });
             TV.log("stalker logos: " + had + " of " + chans.length + " kept from before");
             return Promise.resolve();
         }

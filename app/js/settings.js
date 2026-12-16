@@ -2549,6 +2549,9 @@
             if (name === "move") pages = [mainPage(), movePage()];         // (2.0, n°128) a new TV, from the old one
             if (name === "account") pages = [mainPage(), accountPage()];
             if (name === "friends" && TV.friends) pages = [mainPage(), TV.friends.page(friendsKit)];      // (2.3)
+            // (2.3.2) asked from a page of the Settings themselves (Friends > Sign In): TV.shell.go has nothing to
+            // switch, so the page is drawn here (it was set and never shown: the tap did nothing)
+            if (visible && root) redraw(0);
         }
     };
 
