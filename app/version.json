@@ -1,8 +1,8 @@
 {
- "version": "2.3.0",
+ "version": "2.3.1",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Friends and invitations to watch together, your data kept when you change provider, the phone as a remote, Simple TV, Tonight, Trakt both ways, scores over the video and more sports.",
+ "notes": "The streaming services on Home show their own logos.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -42,6 +42,7 @@
   "js/player.js",
   "js/ui.js",
   "js/look.js",
+  "js/platforms.js",
   "js/home.js",
   "js/live.js",
   "js/guide.js",

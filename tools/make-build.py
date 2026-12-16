@@ -16,7 +16,7 @@ A = os.path.join(ROOT, "app")
 # Load order (boot.js loads them one by one, in this order). *.local.js are never downloaded.
 SCRIPTS = [
     "js/lang-fr.js", "js/lang-es.js", "js/lang-pl.js", "js/lang-it.js", "js/lang-pt.js", "js/lang-de.js", "js/i18n.js", "js/keys.local.js", "js/dev.local.js", "js/core.js", "js/android.js", "js/nav.js", "js/touch.js", "js/qr.js", "js/helper.js",
-    "js/smart.js", "js/stalker.js", "js/media.js", "js/stremio.js", "js/freefilms.js", "js/data.js", "js/epg.js", "js/meta.js", "js/mkv.js", "js/player.js", "js/ui.js", "js/look.js", "js/home.js", "js/live.js", "js/guide.js",
+    "js/smart.js", "js/stalker.js", "js/media.js", "js/stremio.js", "js/freefilms.js", "js/data.js", "js/epg.js", "js/meta.js", "js/mkv.js", "js/player.js", "js/ui.js", "js/look.js", "js/platforms.js", "js/home.js", "js/live.js", "js/guide.js",
     "js/sports.js", "js/vod.js", "js/library.js", "js/detail.js", "js/person.js", "js/search.js", "js/settings.js", "js/multiview.js", "js/osd.js", "js/party.js", "js/scores.js", "js/friends.js", "js/reactions.js", "js/simpletv.js", "js/tonight.js", "js/idle.js", "js/margins.js", "js/mediasession.js", "js/whyfailed.js", "js/recordings.js", "js/voice.js",
     "js/saver.js", "js/updater.js", "js/crash.js", "js/trakt.js", "js/account.js", "js/remote.js", "js/cast.js", "js/app.js",
 ]

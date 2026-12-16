@@ -569,9 +569,14 @@
     function platformCard(p) {
         var c = el("div", "card card--wide card--platform"), art = el("div", "card__art");
         art.style.background = p.bg;
-        var name = el("div", "card__pname", esc(p.name));
-        name.style.color = p.fg;
-        art.appendChild(name);
+        // (2.3) the service's own logo (js/platforms.js), its name in letters where there is none
+        var logo = TV.PLATFORM_ART && TV.PLATFORM_ART[p.id];
+        if (logo) { art.style.backgroundImage = "url(" + logo + ")"; art.className += " card__art--logo"; art.setAttribute("aria-label", p.name); }
+        else {
+            var name = el("div", "card__pname", esc(p.name));
+            name.style.color = p.fg;
+            art.appendChild(name);
+        }
         c.appendChild(art);
         c._item = p;
         c._art = function () {};
