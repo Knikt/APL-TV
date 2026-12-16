@@ -129,6 +129,8 @@ public class MainActivity extends Activity {
         helper = new Helper(this);
         helper.start();
         Crash.use(helper);
+        // (2.3) the phone widget is offered on phones and tablets only (HomeWidget.java)
+        new Thread(() -> HomeWidget.onlyOnPhones(getApplicationContext()), "apl-widget").start();
 
         web.loadUrl(PAGE);
         web.requestFocus();
@@ -199,7 +201,7 @@ public class MainActivity extends Activity {
        The old WebView can't be used again: it goes, the video stops (the new page starts from Home), and a new one
        opens; at once when the app is on screen, otherwise when it comes back. A fourth time with less than two minutes
        between each: closed, as before, rather than starting again without end. */
-    private boolean visible = false, pageWanted = false;
+    private volatile boolean visible = false, pageWanted = false;     // (2.3) volatile: read by Notify from the page's thread
     private int pageRestarts = 0;
     private long pageRestartAt = 0;
     private void pageGone(WebView dead, boolean crashed) {
@@ -471,8 +473,16 @@ public class MainActivity extends Activity {
         }
         // What APL TV was opened for, once ("" when nothing)
         @JavascriptInterface public String request() { String r = request; request = ""; return r; }
-        // APL Launcher's Top Shelf (ShelfProvider.java)
-        @JavascriptInterface public void shelf(String json) { ShelfProvider.write(MainActivity.this, json); }
+        /* (2.3) a friend's invitation or request while APL TV is in the background (js/friends.js, Notify.java); never
+           while it is on screen, where its banner says it */
+        @JavascriptInterface public boolean notify(String key, String title, String text, String channel) { return !visible && Notify.show(MainActivity.this, key, title, text, channel); }
+        @JavascriptInterface public boolean notifyCan() { return Notify.can(MainActivity.this); }
+        @JavascriptInterface public void notifyCancel(String key) { Notify.cancel(MainActivity.this, key); }
+        @JavascriptInterface public void notifyAsk() { runOnUiThread(() -> Notify.ask(MainActivity.this)); }
+        // APL Launcher's Top Shelf (ShelfProvider.java); (2.3) and Android's own Home and widget (HomeScreen.java)
+        @JavascriptInterface public void shelf(String json) { ShelfProvider.write(MainActivity.this, json); HomeScreen.push(MainActivity.this, json, away); }
+        /* (2.3) whether the TV's Home can show Play Next and the APL TV channel (Settings > Privacy) */
+        @JavascriptInterface public boolean homeScreen() { return HomeScreen.supported(MainActivity.this); }
         @JavascriptInterface public void editing(boolean on) {
             editing = on;
             runOnUiThread(() -> {
@@ -552,6 +562,10 @@ public class MainActivity extends Activity {
         /* (2.0) The main video's sound (js/player.js setMuted) and the multiview's other tiles (Tiles.java, js/multiview.js) */
         @JavascriptInterface public void volume(double v) { player.volume((float) Math.max(0, Math.min(1, v))); }
         @JavascriptInterface public void mvPlay(int i, String url, double x, double y, double w, double h) { tiles.play(i, url, x, y, w, h); }
+        // (2.3) a movie or an episode in a tile: from a moment (s), and where it is now
+        @JavascriptInterface public void mvPlayAt(int i, String url, double x, double y, double w, double h, double start) { tiles.play(i, url, x, y, w, h, start); }
+        @JavascriptInterface public double mvPos(int i) { return tiles.pos(i); }
+        @JavascriptInterface public double mvDur(int i) { return tiles.dur(i); }
         @JavascriptInterface public void mvVolume(int i, boolean on) { tiles.volume(i, on); }
         @JavascriptInterface public void mvStop(int i) { tiles.stop(i); }
         @JavascriptInterface public void landscape(boolean on) {
@@ -575,8 +589,11 @@ public class MainActivity extends Activity {
         }
     }
 
+    // (2.3) APL TV left the screen: the Home gets its lists in a moment (HomeScreen.push)
+    private volatile boolean away = false;
     @Override protected void onPause() {
         super.onPause();
+        away = true;
         if (web == null) return;
         wake();                     // (2.0.1) a still page is shown again: it then hears that APL TV leaves the screen
         // the page told it leaves the screen before its timers stop: a stop in the background is then no "Oops" (js/core.js)
@@ -585,7 +602,7 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
         web.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
+    @Override protected void onResume() { super.onResume(); away = false; if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
     @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }
     @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); if (tiles != null) tiles.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */

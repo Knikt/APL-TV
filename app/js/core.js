@@ -40,9 +40,17 @@
     TV.PREVIEW = !TV.TIZEN && !TV.WEBOS && !TV.ANDROID;
     // (2.0) APL TV for Linux, Windows and macOS (desktop/, Electron): the same page, its helper inside the app
     TV.DESKTOP = TV.PREVIEW && !!global.APLDesktop;
+    /* (2.3) APL TV in a web browser (web.aplsuite.com, web/build.js): the same page without a helper of its own;
+       js/web.js reads what a provider does not let a web page read through APL TV's relay (text only, never a video).
+       TV.WEB_TOUCH: a phone or a tablet's browser, laid out as in the iPhone app (fitPhone below) */
+    TV.WEB = TV.PREVIEW && !TV.DESKTOP && !!global.APLWeb;
+    TV.WEB_TOUCH = false;
+    try { TV.WEB_TOUCH = TV.WEB && global.matchMedia("(hover: none) and (pointer: coarse)").matches; } catch (e) {}
     // (2.0) a touch screen: a computer, or an Android phone or tablet (not a TV): js/touch.js
-    TV.TOUCH = TV.DESKTOP || (TV.ANDROID && typeof global.APLAndroid.touchScreen === "function" && !!global.APLAndroid.touchScreen());
-    TV.PLATFORM = TV.TIZEN ? "tizen" : TV.WEBOS ? "webos" : TV.ANDROID ? "android" : TV.DESKTOP ? "desktop" : "preview";
+    TV.TOUCH = TV.DESKTOP || TV.WEB || (TV.ANDROID && typeof global.APLAndroid.touchScreen === "function" && !!global.APLAndroid.touchScreen());
+    TV.PLATFORM = TV.TIZEN ? "tizen" : TV.WEBOS ? "webos" : TV.ANDROID ? "android" : TV.DESKTOP ? "desktop" : TV.WEB ? "web" : "preview";
+    // (2.3) a page that plays with hls.js and mpegts.js in a <video>: a computer (desktop/) or a web browser
+    TV.MSE_PLAYER = TV.DESKTOP || TV.WEB;
     /* (2.0) APL TV for iPhone and iPad (ios/): the iOS app gives the page the Android app's link (window.APLAndroid,
        so TV.ANDROID) and its own (window.APLiOS). Its App Store build has no torrents and no debrid service. */
     TV.IOS = TV.ANDROID && !!global.APLiOS;
@@ -70,29 +78,31 @@
     if (TV.PREVIEW) { document.body.classList.add("is-preview"); document.documentElement.style.background = "#000"; }
     if (TV.TOUCH) document.documentElement.classList.add("is-touch");
     // (2.0) a phone or a tablet: the same look with less for its graphics chip to draw (css/tv2.css .is-phone, js/ui.js TV.bg)
-    TV.PHONE = !!(TV.ANDROID && TV.TOUCH);
+    TV.PHONE = !!(TV.ANDROID && TV.TOUCH) || TV.WEB_TOUCH;
     if (TV.PHONE) document.documentElement.classList.add("is-phone");
+    if (TV.WEB) document.documentElement.classList.add("is-web");
     /* (2.1) a phone or a tablet scrolls with its own scrolling (its glide, its bounce, stopped where the finger leaves it),
        not the remote's moves played under the finger (js/ui.js natScroll, js/touch.js, css/tv2.css .is-native) */
     TV.NATIVE = TV.PHONE;
     if (TV.NATIVE) document.documentElement.classList.add("is-native");
     /* A computer's window of any size: the 1920 x 1080 page zoomed to it (letterboxed when the window is not 16:9) */
-    if (TV.DESKTOP) {
+    /* The page fills a window of another shape (the Steam Deck's 16:10: the rows go on lower), and the video the
+       whole window (TV.player.FULL), letterboxed inside it. (2.3) Also a phone's browser held sideways for a video. */
+    var fitDesk = function () {
+        var w = global.innerWidth || 1920, h = global.innerHeight || 1080;
+        var z = Math.round(Math.min(w / 1920, h / 1080) * 1000) / 1000;
+        document.documentElement.style.zoom = String(z);
+        /* the page as big as the window: the OLED screen's shift (js/saver.js) moves the body, and a moved body holds
+           the page's fixed layers; at 1080 high, a Steam Deck OLED had a black band under every page */
+        var pw = Math.max(1920, Math.round(w / z)), ph = Math.max(1080, Math.round(h / z));
+        document.documentElement.style.width = document.body.style.width = pw + "px";
+        document.documentElement.style.height = document.body.style.height = ph + "px";
+        var F = TV.player && TV.player.FULL;
+        if (F) { F[2] = pw; F[3] = ph; }
+        TV.fitN = (TV.fitN || 0) + 1;                   // (2.3) the rows read their width again (js/ui.js Strip)
+    };
+    if (TV.DESKTOP || (TV.WEB && !TV.PHONE)) {
         document.documentElement.classList.add("is-desktop");
-        /* The page fills a window of another shape (the Steam Deck's 16:10: the rows go on lower), and the video the
-           whole window (TV.player.FULL), letterboxed inside it */
-        var fitDesk = function () {
-            var w = global.innerWidth || 1920, h = global.innerHeight || 1080;
-            var z = Math.round(Math.min(w / 1920, h / 1080) * 1000) / 1000;
-            document.documentElement.style.zoom = String(z);
-            /* the page as big as the window: the OLED screen's shift (js/saver.js) moves the body, and a moved body holds
-               the page's fixed layers; at 1080 high, a Steam Deck OLED had a black band under every page */
-            var pw = Math.max(1920, Math.round(w / z)), ph = Math.max(1080, Math.round(h / z));
-            document.documentElement.style.width = document.body.style.width = pw + "px";
-            document.documentElement.style.height = document.body.style.height = ph + "px";
-            var F = TV.player && TV.player.FULL;
-            if (F) { F[2] = pw; F[3] = ph; }
-        };
         fitDesk();
         global.addEventListener("resize", fitDesk);
         global.addEventListener("load", fitDesk);
@@ -117,21 +127,31 @@
     var turnFns = [];
     TV.turned = function (fn) { turnFns.push(fn); };
     if (TV.PHONE) {
-        var vpTag = document.querySelector("meta[name=viewport]"), fitDone = false, lastShape = "";
+        var vpTag = document.querySelector("meta[name=viewport]"), fitDone = false, lastShape = "", webVideo = false;
+        // (2.3) a phone's browser follows the iPhone app's rules (the page's width from the screen's, in points)
+        var IOSLIKE = TV.IOS || TV.WEB;
         var fitPhone = function () {
             var A = global.APLAndroid, tall = false, sz = [0, 0];
-            try { tall = !!A.portrait(); sz = String(A.screenSize() || "").split("x").map(Number); } catch (e) {}
+            if (TV.WEB) {
+                /* (2.3) a browser: the screen's side across as the phone is held, in CSS pixels (an iPhone's points), and
+                   the height the browser's bars leave. innerWidth and innerHeight follow the page's own width once it is
+                   set (below), but keep the shape */
+                var iw = global.innerWidth || 1, ih = global.innerHeight || 1, sw = (global.screen && global.screen.width) || iw, sh = (global.screen && global.screen.height) || ih;
+                tall = ih > iw;
+                var across = tall ? Math.min(sw, sh) : Math.max(sw, sh);
+                sz = [across, Math.round(across * ih / iw)];
+            } else try { tall = !!A.portrait(); sz = String(A.screenSize() || "").split("x").map(Number); } catch (e) {}
             /* (a stage of exactly 16:9 sideways is iOS's box for a video playing: the player is laid out for the TV's 1920.
                APLAndroid.videoStage() says it outright where the app has it, so a 16:9 iPhone (SE, 8) held sideways for
-               the menus keeps the phone layout) */
-            var box = A && typeof A.videoStage === "function" ? !!A.videoStage() : !tall && sz[1] > 0 && Math.abs(sz[0] / sz[1] - 16 / 9) < 0.02;
+               the menus keeps the phone layout) (2.3) A browser: a video playing while the phone is held sideways */
+            var box = TV.WEB ? webVideo && !tall : A && typeof A.videoStage === "function" ? !!A.videoStage() : !tall && sz[1] > 0 && Math.abs(sz[0] / sz[1] - 16 / 9) < 0.02;
             /* (Android 08/12) a phone held sideways: the phone layout too, as on an iPhone, where the app says when a video
                has the screen (videoStage) and the screen's density (its size in dp). An older app keeps the TV's layout. */
             var dens = 0;
             try { if (!TV.IOS && A && typeof A.videoStage === "function" && typeof A.density === "function") dens = +A.density() || 0; } catch (e) {}
-            var side = TV.IOS || (!tall && dens > 0), pt = TV.IOS || !dens ? sz : [sz[0] / dens, sz[1] / dens];
-            var compact = tall || (side && !box && pt[0] > 0 && pt[1] > 0 && Math.min(pt[0], pt[1]) < 600);
-            var w = !compact ? 1920 : (TV.IOS || !tall) && pt[0] > 0 ? Math.max(700, Math.round(pt[0] * PX_PT)) : 760;
+            var side = IOSLIKE || (!tall && dens > 0), pt = IOSLIKE || !dens ? sz : [sz[0] / dens, sz[1] / dens];
+            var compact = (tall && !(TV.WEB && webVideo)) || (side && !box && pt[0] > 0 && pt[1] > 0 && Math.min(pt[0], pt[1]) < 600);
+            var w = !compact ? 1920 : (IOSLIKE || !tall) && pt[0] > 0 ? Math.max(700, Math.round(pt[0] * PX_PT)) : 760;
             var h = compact && sz[0] > 0 ? Math.round(w * sz[1] / sz[0]) : 1080;
             /* (iPad 09/12) an iPad held sideways keeps the TV's layout, but its screen is not 16:9 (an iPad mini is 1133 x 744
                points). Told width=1920 and height=1080, iOS kept the 1080 and made the page 1645 wide: the top bar sat off
@@ -143,6 +163,12 @@
             if (TV.IOS) [document.documentElement, document.body].forEach(function (n) { if (n) n.style.height = tallTV > 1080 ? tallTV + "px" : ""; });
             var F = TV.player && TV.player.FULL;
             if (F) { F[2] = w; F[3] = h; }
+            /* (2.3) a browser on the TV's layout (a tablet sideways, a video on a phone): the 1920 x 1080 page zoomed to the
+               window, as on a computer; the phone layout takes the window's own scale back */
+            if (TV.WEB) {
+                if (!compact) fitDesk();
+                else [document.documentElement, document.body].forEach(function (n) { if (n) { n.style.zoom = ""; n.style.width = ""; n.style.height = ""; } });
+            }
             /* (2.0, iPhone) the page under the status bar and the home bar: their room (APLAndroid.safeInsets(), "top,right,
                bottom,left" in the unit of screenSize) as --safe-top... in page pixels, for css/tv2.css .is-portrait */
             var ins = [0, 0, 0, 0], k = compact && sz[0] > 0 ? w / sz[0] : 0, rs = document.documentElement.style;
@@ -158,8 +184,9 @@
                whose letters are small on screen, and the page's real fields (js/ui.js TV.REAL_TYPE) would have pulled
                the whole page bigger and sideways under the finger */
             var lock = "";
-            if (TV.IOS && sz[0] > 0) { var sc = (sz[0] / (compact ? w : 1920)).toFixed(6); lock = ", initial-scale=" + sc + ", minimum-scale=" + sc + ", maximum-scale=" + sc; }
-            if (vpTag) vpTag.setAttribute("content", compact ? "width=" + w + lock + ", user-scalable=no" : TV.IOS ? "width=1920" + lock + ", user-scalable=no" : "width=1920, height=1080, user-scalable=no");
+            if (IOSLIKE && sz[0] > 0) { var sc = (sz[0] / (compact ? w : 1920)).toFixed(6); lock = ", initial-scale=" + sc + ", minimum-scale=" + sc + ", maximum-scale=" + sc; }
+            if (vpTag) vpTag.setAttribute("content", TV.WEB && !compact ? "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no"
+                : compact ? "width=" + w + lock + ", user-scalable=no" : TV.IOS ? "width=1920" + lock + ", user-scalable=no" : "width=1920, height=1080, user-scalable=no");
             document.documentElement.classList.toggle("is-portrait", compact);
             document.documentElement.classList.toggle("is-wide", TV.WIDE);
             try { A.pageWidth(w); } catch (e) {}
@@ -173,6 +200,18 @@
            (videoStage); a phone already sideways does not turn, so the page is laid out again at once */
         TV.videoTurn = function (on) {
             var A = global.APLAndroid;
+            /* (2.3) a browser: the whole screen and sideways where the browser lets a page ask (Android's Chrome); on an
+               iPhone, Safari keeps its bars and the phone is turned by hand. Held sideways, the video has the TV's layout */
+            if (TV.WEB) {
+                webVideo = !!on;
+                var de = document.documentElement, so = global.screen && global.screen.orientation;
+                try {
+                    if (on && de.requestFullscreen && !document.fullscreenElement) de.requestFullscreen({ navigationUI: "hide" }).then(function () { if (so && so.lock) return so.lock("landscape"); }).catch(function () {});
+                    if (!on) { if (so && so.unlock) so.unlock(); if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {}); }
+                } catch (e) {}
+                fitPhone();
+                return;
+            }
             try { if (A && A.landscape) A.landscape(on); } catch (e) {}
             if (!TV.IOS) fitPhone();
         };
@@ -261,7 +300,7 @@
     var PFX = "apltv.";
     /* (2.0) Profiles: these are kept for each profile ("resume@p2"); the first profile ("main") keeps the names it
        always had, so nothing moves for a screen with one profile */
-    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1 };
+    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1 };     // (2.3) traktMore: js/trakt.js titles
     var profileId = "main";
     try { profileId = JSON.parse(global.localStorage.getItem(PFX + "profileNow")) || "main"; } catch (e) {}
     function sk(key) { return PER_KEY[key] && profileId !== "main" ? key + "@" + profileId : key; }
@@ -285,7 +324,10 @@
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
     var DEFAULTS = { whoAtStart: true, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
-                     audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto" };
+                     audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
+                     phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
+    // (2.3) live TV stops after this many hours without a key (js/idle.js; 0: never), the interface's margins (js/margins.js)
+    DEFAULTS.idleStop = 4; DEFAULTS.screenMargin = 0;
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
@@ -336,6 +378,7 @@
         pprefs = id !== "main" ? (TV.load("prefs@" + id, {}) || {}) : null;
         kidNow = !!cur().kid;
         document.documentElement.classList.toggle("is-kid", kidNow);
+        document.documentElement.classList.toggle("is-simple", simpleNow());
     }
     kidNow = !!cur().kid;
     /* (2.0) Supporter (js/account.js TV.supporter): profiles 4 to 6. Without it the first three are shown and the
@@ -344,6 +387,8 @@
     var FREE_PROFILES = 3;
     function supporter() { return !!(TV.supporter && TV.supporter()); }
     function visible() { var l = plist(); return supporter() ? l : l.slice(0, FREE_PROFILES); }
+    // (2.3) never the first profile: it is the way out (js/simpletv.js)
+    function simpleNow() { var p = cur(); return !!(p.simple && p.simple.length && p.id !== "main"); }
     TV.profiles = {
         COLORS: COLORS,
         FREE: FREE_PROFILES,
@@ -353,6 +398,8 @@
         canAdd: function () { var n = plist().length; return n < 6 && (supporter() || n < FREE_PROFILES); },
         current: cur,
         isKid: function () { return kidNow; },
+        // (2.3) Simple TV (js/simpletv.js): { simple: [channel ids] }, only those channels, full screen, nothing else
+        isSimple: simpleNow,
         kidAge: function () { return kidNow ? (+cur().kid || 12) : 0; },
         save: function (l) { TV.save("profiles", l); },
         add: function (o) {
@@ -360,6 +407,7 @@
             do { id = "p" + (++n); } while (l.some(function (p) { return p.id === id; }));
             var p = { id: id, name: o.name || "", color: o.color || COLORS[l.length % COLORS.length] };
             if (o.kid) p.kid = o.kid;
+            if (o.simple) p.simple = o.simple;
             if (o.launcher) p.launcher = o.launcher;
             l.push(p); TV.save("profiles", l);
             return p;
@@ -384,6 +432,7 @@
         wasPicked: function () { try { return global.sessionStorage.getItem(PFX + "picked") === "1"; } catch (e) { return false; } }
     };
     document.documentElement.classList.toggle("is-kid", kidNow);
+    document.documentElement.classList.toggle("is-simple", simpleNow());
     TV.onPref = function (fn) { prefListeners.push(fn); };
     /* A Fire TV (Amazon's sticks and cubes): live channels in HLS by default (Settings > Playback > Live Stream Format).
        Its MPEG-TS playback stuttered or froze where HLS played. A choice made in Settings stays, an Xtream account that
@@ -391,7 +440,8 @@
     TV.FIRETV = false;
     try { TV.FIRETV = TV.ANDROID && /^amazon\b/i.test(global.APLAndroid.model ? global.APLAndroid.model() : ""); } catch (e) {}
     // (2.0) iPhone and iPad: AVPlayer reads HLS, not a bare MPEG-TS stream (the app turns one into HLS when it must)
-    if (TV.FIRETV || TV.IOS) DEFAULTS.liveFormat = "m3u8";
+    // (2.3) a browser: HLS plays everywhere (Safari on its own, the others with hls.js), MPEG-TS only where mpegts.js does
+    if (TV.FIRETV || TV.IOS || TV.WEB) DEFAULTS.liveFormat = "m3u8";
     /* (2.0.1) The page hidden by APL TV itself over a playing video (js/osd.js still, Light Mode on an Android TV) is not the
        app leaving the screen: what pauses or waits when APL TV goes to the background asks this, not document.hidden */
     TV.STILL = false;
@@ -403,8 +453,25 @@
     TV.memoryLow = function (level) {
         var freed = [];
         lowHandlers.forEach(function (fn) { try { var w = fn(+level || 0); if (w) freed.push(w); } catch (e) {} });
-        TV.log("memory: Android asked to free some (" + level + ")" + (freed.length ? ": " + freed.join(", ") : ""));
+        TV.log("memory: " + (TV.ANDROID ? "Android" : "the TV") + " asked to free some (" + level + ")" + (freed.length ? ": " + freed.join(", ") : ""));
     };
+    /* (2.2.1) a Samsung TV says nothing when its memory runs short (crash reports #186 and #157: 42 and 41 MB free, then
+       closed): its free memory read every 30 s, and under 90 MB each part lets go of what it can make again, as Android
+       asks it (at most once in 2 minutes) */
+    if (TV.TIZEN) (function () {
+        var freedAt = 0;
+        setInterval(function () {
+            try {
+                if (TV.pageHidden() || !global.tizen.systeminfo || !global.tizen.systeminfo.getAvailableMemory) return;
+                var mb = global.tizen.systeminfo.getAvailableMemory() / 1048576;
+                if (mb > 0 && mb < 90 && Date.now() - freedAt > 120000) {
+                    freedAt = Date.now();
+                    TV.log("memory: " + Math.round(mb) + " MB free on this TV");
+                    TV.memoryLow(mb < 50 ? 15 : 10);
+                }
+            } catch (e) {}
+        }, 30000);
+    })();
     /* Light Mode (Settings > Display): Automatic (the device's memory, TV.LOW_RAM), On (a TV that lags with 2 GB), Off.
        (2.1.3) Automatic is also on for a TV or a box (no touch screen) of 2.5 GB or less (#125: a TCL Smart TV Pro of
        2 GB, 5 to 7 times slower than a Shield, closed on a 4K channel with Light Mode off), and for one that proved slow
@@ -547,13 +614,14 @@
        restart, the background, the TV's standby) is written too: at the next start, js/crash.js knows whether the
        previous session stopped while it was on screen, and what it was doing. */
     TV.blackbox = (function () {
-        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false;
+        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0;
         try { prev = JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) {}
         /* (2.0.1) read once: the same stop was reported again at the next starts (three times on a RealtekATV, crash
            report #70) when this session's first save failed (storage full) or the app stopped before it */
         try { global.localStorage.removeItem(KEY); } catch (e) {}
         function playing() {
-            try { var c = TV.player && TV.player.current && TV.player.current(); return c ? (c.opts && c.opts.live ? "live" : "video") : ""; } catch (e) { return ""; }
+            // (2.2.1) a stream given up (its tries all failed) plays nothing: it made a TV gone to standby a "crash" (#177)
+            try { var c = TV.player && TV.player.current && TV.player.current(); return c && !c.failed ? (c.opts && c.opts.live ? "live" : "video") : ""; } catch (e) { return ""; }
         }
         /* (2.1.2) the memory left, for a report from a Samsung or an LG (they said "Memory ?": a TV that closed after hours
            of channels could not be told from one out of memory): the TV's free memory, and the page's own */
@@ -564,7 +632,7 @@
             return out.join(", ");
         }
         function save() {
-            changed = false;
+            changed = false; savedAt = Date.now();
             try {
                 /* idle: how long without the remote; saver: the screen saver on; away: Android paused the app (Home, another
                    app: its page may not hear it leave). A stop then is the TV's standby or Android's own, not a crash. */
@@ -574,7 +642,9 @@
                     screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) }));
             } catch (e) {}
         }
-        setInterval(function () { if (changed) save(); }, 5000);
+        /* (2.2.1) and once a minute even with nothing new (a film writes nothing for 2 hours): "at" is then when it
+           stopped, and "idle" how long the remote had slept, for the next start to tell a TV's standby from a stop */
+        setInterval(function () { if (changed || Date.now() - savedAt > 60000) save(); }, 5000);
         document.addEventListener("visibilitychange", save);
         // a reload (an update, a new language) or the page closed by the screen: not a stop without warning
         global.addEventListener("pagehide", function () { if (!end) end = "unload"; save(); });
@@ -672,6 +742,7 @@
         var said = serverSays(body);
         if (said) e.message += " " + T("The server says: “{text}”", { text: said });
         e.status = status;
+        if (said) e.said = said;                // (2.3) kept with a message made clearer (js/whyfailed.js)
         return e;
     }
     function askAgain(url, opts, status, body, ownDone) {
@@ -708,11 +779,29 @@
             return askAgain(url, opts, e.status, e.body, true);
         });
     }
+    /* (2.3) A browser: the servers that don't let a web page read them (no CORS) go through APL TV's relay at once the
+       next times (js/web.js), instead of a refused request first each time */
+    var relayHosts = null;
+    function hostOf(url) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(url)); return m ? m[1].toLowerCase() : ""; }
+    function viaRelayFirst(url) {
+        if (!TV.WEB) return false;
+        if (!relayHosts) relayHosts = TV.load("webRelayHosts", {}) || {};
+        return !!relayHosts[hostOf(url)];
+    }
+    function relayFirst(url) {
+        if (!TV.WEB || viaRelayFirst(url)) return;
+        var k = Object.keys(relayHosts);
+        if (k.length > 60) delete relayHosts[k[0]];
+        relayHosts[hostOf(url)] = 1;
+        TV.save("webRelayHosts", relayHosts);
+    }
     function direct(url, opts, proxy) {
+        if (proxy && viaRelayFirst(url)) return viaHelper(url, opts);
         return TV.http(url, opts).then(function (r) {
             if (r.status >= 200 && r.status < 300 && r.text !== null) return r.text;
             if (r.status === 0 && proxy) {
                 TV.log("direct fetch refused, through the helper: " + url.split("?")[0]);
+                relayFirst(url);
                 return viaHelper(url, opts);
             }
             if (refused(r.status, opts) && proxy) {
@@ -821,7 +910,7 @@
         TV.formatsOf(text).forEach(function (f) {
             if (f === "Dolby Vision" && TV.TIZEN) return;                // not shown by Samsung's screens
             // (2.1.2, #113) a computer (Windows, macOS, Linux) shows neither Dolby Vision nor the cinema sound formats
-            if (TV.DESKTOP && /Dolby|DTS|TrueHD/.test(f)) return;
+            if (TV.MSE_PLAYER && /Dolby|DTS|TrueHD/.test(f)) return;
             for (var i = 0; i < FORMATS.length; i++) if (FORMATS[i][0] === f) n += FORMATS[i][2];
         });
         return n;
@@ -897,6 +986,7 @@
         } catch (e) {}
     }
     function loadSounds() {
+        if (TV.WEB) return;                // (2.3) the web version has no sound files (never published): the synthesized clicks
         Object.keys(FILES).forEach(function (k) {
             var c = ctx(); if (!c) return;
             try {
@@ -934,7 +1024,9 @@
         tick: function () { if (!play("navigate")) blip(2100, 0.022, 0.045); },
         select: function () { if (!play("click")) blip(1250, 0.06, 0.07); },
         back: function () { if (!play("back")) blip(900, 0.05, 0.06); },
-        edge: function () { if (!play("navigate", 0.72, 0.6)) blip(420, 0.05, 0.05); }
+        edge: function () { if (!play("navigate", 0.72, 0.6)) blip(420, 0.05, 0.05); },
+        // (2.3) a friend's invitation (js/friends.js): two soft notes
+        chime: function () { blip(880, 0.22, 0.05); setTimeout(function () { blip(1320, 0.34, 0.04); }, 150); }
     };
     setTimeout(loadSounds, 400);
     /* (iPhone 08/12) A light tap of the phone's vibration, as iOS's own tab bars give: "select" (a tab passed or chosen),
@@ -1003,6 +1095,7 @@
         film: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21"/>',
         pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
         restart: '<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5"/>',
+        recall: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
         eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
         thumbUp: '<path d="M7 10.5V20H3.5v-9.5z"/><path d="M7 10.5L11 3c1.6 0 2.6 1.1 2.3 2.7L12.7 9.5H19a2 2 0 0 1 2 2.3l-1.2 6.6A2 2 0 0 1 17.8 20H7"/>',
         thumbDown: '<path d="M7 13.5V4H3.5v9.5z"/><path d="M7 13.5L11 21c1.6 0 2.6-1.1 2.3-2.7L12.7 14.5H19a2 2 0 0 0 2-2.3l-1.2-6.6A2 2 0 0 0 17.8 4H7"/>',
@@ -1020,7 +1113,18 @@
         series: '<rect x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M6.5 4.5h11"/><path d="M10.4 11v5.5l4.6-2.75z" fill="currentColor" stroke="none"/>',
         // (2.0, n°128) to another screen
         upload: '<path d="M12 15V4"/><path d="M7 9l5-5 5 5"/><path d="M5 15v4h14v-4"/>',
-        download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 15v4h14v-4"/>'
+        download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 15v4h14v-4"/>',
+        // (2.3) the phone as a remote (js/remote.js), to a TV, AirPlay and Cast (js/cast.js)
+        remote: '<rect x="7" y="2.5" width="10" height="19" rx="3"/><circle cx="12" cy="8" r="2.2"/><path d="M10 13.5h.01M14 13.5h.01M10 17h.01M14 17h.01"/>',
+        toTv: '<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 20.5h8"/><path d="M10 8.2v4.6l4-2.3z" fill="currentColor" stroke="none"/>',
+        airplay: '<path d="M6 17H4.5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H18"/><path d="M12 14.5 17 21H7z" fill="currentColor" stroke="none"/>',
+        cast: '<path d="M2.5 8V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H14"/><path d="M2.5 12a8 8 0 0 1 8 8M2.5 15.5A4.5 4.5 0 0 1 7 20"/><path d="M2.5 19.5h.01"/>',
+        castOn: '<path d="M2.5 8V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H14"/><path d="M2.5 12a8 8 0 0 1 8 8M2.5 15.5A4.5 4.5 0 0 1 7 20"/><path d="M2.5 19.5h.01"/><path d="M6 7.5h11.5v9H13" fill="currentColor" stroke="none" opacity=".5"/>',
+        up: '<path d="M5 15l7-7 7 7"/>',
+        down: '<path d="M5 9l7 7 7-7"/>',
+        // (2.3) js/friends.js and js/reactions.js
+        friends: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19c.9-3 3.2-4.6 6-4.6s5.1 1.6 6 4.6"/><circle cx="16.6" cy="9.4" r="2.6"/><path d="M15.8 14.6c2.4 0 4.3 1.3 5.2 3.9"/>',
+        smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8 14.2c1 1.5 2.4 2.3 4 2.3s3-.8 4-2.3"/><circle cx="9" cy="9.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.6" r="1.1" fill="currentColor" stroke="none"/>'
     };
     TV.icon = function (name, size, extra) { return svg(P[name] || "", size, extra); };
 
@@ -1053,11 +1157,13 @@
         }
         if (TV.ANDROID) { try { global.APLAndroid.exit(); } catch (e) {} return; }
         if (TV.DESKTOP) { try { global.APLDesktop.quit(); } catch (e) {} return; }          // (2.0) a computer: the app closes
+        if (TV.WEB) return;                         // (2.3) a browser: its tab stays (closed by the person)
         try { global.tizen.application.getCurrentApplication().exit(); } catch (e) { TV.toast("Exit (preview)"); }
     };
     TV.hide = function () {
         if (TV.ANDROID) { try { global.APLAndroid.background(); } catch (e) { TV.exit(); } return; }
         if (TV.DESKTOP) { try { global.APLDesktop.minimize(); } catch (e) {} return; }
+        if (TV.WEB) return;
         if (TV.WEBOS) {
             var S = global.webOSSystem || global.PalmSystem;
             try { S.platformBack(); } catch (e) { TV.exit(); }

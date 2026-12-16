@@ -11,8 +11,8 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.2.0";
-    TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
+    TV.VERSION = "2.3.0";
+    TV.DONATE = "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
         { id: "live", sym: "tv", label: T("Live TV"), short: T("Live") },        // short: under its icon on a phone
@@ -374,6 +374,7 @@
         longOk: function () { viewOf(current).longOk(); }
     };
     function askQuit() {
+        if (TV.WEB) return;            // (2.3) a browser: nothing to quit, the tab stays
         TV.alert({ title: T("Quit APL TV?"), buttons: [{ label: T("Quit"), run: function () { TV.player.stop(); TV.exit(); } }, { label: T("Cancel") }], focus: 1 });
     }
 
@@ -476,6 +477,10 @@
     TV.shell = {
         screen: screen, go: go, toTabs: toTabs, toView: toView, step: step,
         focusOn: function () { return focusOn; },
+        // (2.3) Home from the phone's remote (js/remote.js): APL TV's Home as the remote's Home key, never out to the launcher
+        home: function () { if (!atRest()) homeKey(); },
+        // (2.3) the page can take the keys without a question first (Settings locked by a code, a kid's profile): js/touch.js
+        canEnter: function () { return !(current === "settings" && settingsShut()); },
         // (2.1.3) the arrow presses made by fn never take the focus up to the tabs (js/touch.js stepToward)
         inPage: function (fn) { inPage++; try { return fn(); } finally { inPage--; } },
         /* (2.1) a TV page scrolled down (Movies' posters, with the plot at the top): the tabs and the clock go away,
@@ -595,14 +600,22 @@
         if (Object.keys(fix).length) TV.profiles.update(p.id, fix);
         return p;
     }
+    /* (2.2.1) what the last request said, to tell a new one from the same one read again */
+    var lastReqSig = "";
+    function reqSig(m) {
+        try { return JSON.stringify(Object.keys(m || {}).sort().map(function (k) { return [k, m[k]]; })); } catch (e) { return ""; }
+    }
     function readRequest(params, launched) {
         try {
             var m = earlyReq || requestNow(params);
             earlyReq = null;
+            lastReqSig = reqSig(m);
             // another profile of APL Launcher while APL TV was open (opened again by the launcher, not just back in
             // front: Samsung gives the same app control again then): it starts again on its own
             var lp = launched ? launcherProfile(m) : null;
             if (lp && (lp.id !== TV.profiles.current().id || lp._kidChanged) && D.catalog()) { TV.profiles.switchTo(lp.id); return true; }
+            // (2.3) Simple TV (js/simpletv.js): one of its channels; APL Launcher's Home goes on to the launcher at rest
+            if (TV.simple && TV.simple.on()) { if (TV.simple.request(m, launched)) toLauncher(m.back); return true; }
             if (m.channel) { var ch = D.channel(m.channel); if (ch) { TV.live.play(ch); return true; } }
             // From APL Launcher's Top Shelf: a title's page, or straight back into it
             var cat = D.catalog(), byId = function (id) { return cat && (cat.movies.byId[id] || cat.series.byId[id]); };
@@ -665,8 +678,27 @@
         } catch (e) { TV.log("home key: " + e.message); }
     }
 
-    // Opened again while already in front (APL Launcher's Top Shelf): Tizen says so with "appcontrol"
-    global.addEventListener("appcontrol", function () { setTimeout(function () { readRequest(undefined, true); }, 100); });
+    /* Opened again while already in front (APL Launcher's Top Shelf, Home in APL TV): Tizen says so with "appcontrol".
+       (2.2.1) On a Samsung M8 APL TV did nothing then (Home in APL TV, tab=movies): the request read may still be the
+       one before for a moment, so it is read again until it changes (1 s at most, then taken as it is: the same request
+       twice is still a request); and, in case the event doesn't come, a new request is looked for while APL TV is in
+       front (a different one only: Home pressed twice needs the event, or APL Launcher's "at"). Said in the log. */
+    function takeRequest(why) {
+        var tries = 0;
+        (function read() {
+            var m = requestNow();
+            if (reqSig(m) === lastReqSig && why === "event" && tries++ < 4) { setTimeout(read, 250); return; }
+            TV.log("request (" + why + "): " + (Object.keys(m).filter(function (k) { return k !== "profileName"; }).map(function (k) { return k + "=" + String(m[k]).slice(0, 24); }).join(" ") || "none"));
+            earlyReq = m;
+            readRequest(undefined, true);
+        })();
+    }
+    global.addEventListener("appcontrol", function () { setTimeout(function () { takeRequest("event"); }, 100); });
+    if (TV.TIZEN) setInterval(function () {
+        if (document.hidden || !lastReqSig || !TV.$("boot").classList.contains("is-hidden")) return;
+        var sig = reqSig(requestNow());
+        if (sig && sig !== lastReqSig) takeRequest("seen");
+    }, 1500);
     // LG: opened again while running (its icon, a voice request): the new parameters, then to the front
     document.addEventListener("webOSRelaunch", function (e) {
         var S = global.webOSSystem || global.PalmSystem;
@@ -693,17 +725,27 @@
                 var it = x.item, r = x.resume;
                 return { title: it.title || it.name, sub: r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || ""), kind: it.kind,
                          image: TV.sized(it.backdrop || it.poster || "", "w780"), poster: TV.sized(it.poster || "", "w342"),
-                         progress: r.upNext || !r.dur ? 0 : Math.round(100 * r.pos / r.dur) / 100, data: { resume: it.id } };
+                         progress: r.upNext || !r.dur ? 0 : Math.round(100 * r.pos / r.dur) / 100, data: { resume: it.id },
+                         // (2.3) Android TV's Play Next row (HomeScreen.java): the minute and length (s), when, a wide picture or a poster
+                         pos: Math.round(r.pos || 0), dur: Math.round(r.dur || 0), at: r.at || 0, next: !!r.upNext, wide: !!it.backdrop };
             });
             var chans = (D.favChannels().length ? D.favChannels() : D.recentChannels()).slice(0, 16).map(function (c) {
                 var n = TV.epg.now(c), cur = n && n.cur;
-                return { name: c.name, num: c.num, logo: c.logo || "", now: cur ? cur[2] : "", data: { channel: c.id } };
+                // (2.3) start and end: Android's home screen and widget drop a programme that is over
+                return { name: c.name, num: c.num, logo: c.logo || "", now: cur ? cur[2] : "", start: cur ? cur[0] : 0, end: cur ? cur[1] : 0, data: { channel: c.id } };
             });
             var watched = D.recentlyWatched().slice(0, 12).map(function (it) { return { title: it.title || it.name, kind: it.kind, poster: TV.sized(it.poster || "", "w342"), data: { title: it.id } }; });
             var lc = D.channel(TV.pref("lastChannel")), ln = lc && TV.epg.now(lc), lcur = ln && ln.cur;
             var last = lc ? { name: lc.name, num: lc.num, logo: lc.logo || "", now: lcur ? lcur[2] : "", progress: lcur ? Math.round(TV.epg.progress(lcur) * 100) / 100 : 0, data: { channel: lc.id } } : null;
             var shelfNow = { v: 1, app: "APLTVMedia.TV", at: Date.now(), lang: TV.lang, continueWatching: cont, lastChannel: last, channels: chans, recentlyWatched: watched,
                              favorites: !!D.favChannels().length };
+            /* (2.3) Android's own home screen too (HomeScreen.java, HomeWidget.java): the same lists, whether the TV's
+               Home shows them (Settings > Privacy) and the words of the phone widget in the screen's language */
+            if (TV.ANDROID) {
+                shelfNow.home = !TV.pref("homeOff");
+                shelfNow.labels = { continueWatching: T("Continue Watching"), channels: D.favChannels().length ? T("Favorite Channels") : T("Recently Watched Channels"),
+                                    empty: T("Your channels and what you're watching show up here.") };
+            }
             send(shelfNow);
             /* (2.1.4, heeeedi's PR #109) APL Launcher's Top Shelf: a picture of what is on now for the last channel (the one
                the Favorite Channels row shows, js/ui.js card.channel), not just its small logo; a programme without one (the
@@ -746,6 +788,26 @@
         TV.log("told: install APL TV once again (helper " + v + ")");
         dropIfBusy(TV.alert({ title: T("Install APL TV Once Again"),
             message: android ? T("This APL TV app is from before 2.0 and can't update itself, so big playlists are slower and APL TV can stop answering. Install the latest APL TV once, from aplsuite.com or its GitHub page.") : T("A part of APL TV on this TV is still from before 2.0 and can't update itself, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). After that, it updates itself.") }));
+    }
+    /* (2.2.1) Now and then (one start after about 7 days of use), a word on what keeps APL TV going and the Supporter
+       page as a code to scan. Only Close: on purpose, nothing switches it off. Never for a Supporter or Lifetime account,
+       never on a kid's profile, during the first setup, over a picture or over another question (it waits, then gives up). */
+    function supportNote(tries) {
+        tries = tries || 0;
+        if (!TV.DONATE || !TV.qr || (TV.supporter && TV.supporter()) || (TV.profiles && TV.profiles.isKid && TV.profiles.isKid())) return;
+        if (TV.pref("setupDone") !== 1 || !D.sources().length) return;
+        var st = TV.load("supportNote", null) || { day: "", days: 0 }, today = new Date().toDateString();
+        if (st.day !== today) { st.day = today; st.days = (st.days || 0) + 1; TV.save("supportNote", st); }
+        if (st.days < 7) return;
+        if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { if (tries < 30) setTimeout(function () { supportNote(tries + 1); }, 60000); return; }
+        st.days = 0; TV.save("supportNote", st);
+        TV.log("support note shown");
+        var qr = el("div", "alert__qr");
+        qr.appendChild(TV.qr.canvas(TV.DONATE, 360));
+        qr.appendChild(el("div", "alert__qrurl", esc(TV.DONATE.replace(/^https?:\/\//, ""))));
+        dropIfBusy(TV.alert({ title: T("Support APL TV"),
+            message: T("APL TV is free, with no ads, and made by one person. Its guides, sports, account sync and updates run on servers paid for every month. Becoming a Supporter keeps them running and new versions coming: scan the code with your phone's camera. Thank you!"),
+            node: qr, buttons: [{ label: T("Close") }] }));
     }
     function dropIfBusy(close) {
         var root = TV.$("alert"), box = root.firstChild, slow = Date.now() + 30000;
@@ -831,7 +893,8 @@
         // (2.0) the profile of the last time, hidden since (Supporter off): the first one
         if (!lp && TV.profiles.hidden(TV.profiles.current().id)) { TV.profiles.use("main"); TV.log("profile hidden without Supporter: back to the first one"); }
         if (lp) { TV.profiles.use(lp.id); TV.profiles.picked(); TV.log("profile from APL Launcher: " + lp.id); }
-        if (!lp && TV.profiles.visible().length > 1 && TV.pref("whoAtStart") !== false && !TV.profiles.wasPicked()) {
+        // (2.3) a Simple TV profile opens straight on its channels: leaving it is its list's Switch Profile
+        if (!lp && TV.profiles.visible().length > 1 && TV.pref("whoAtStart") !== false && !TV.profiles.wasPicked() && !TV.profiles.isSimple()) {
             TV.$("boot").classList.add("is-hidden");
             /* (2.0) the version on screen works: a downloaded update is not set aside while you choose (boot.js gives it
                20 s to show something; Who's Watching left 20 s on screen put a good update aside, Android TV 07/12) */
@@ -870,8 +933,12 @@
             var tab = TV.pref("startTab") || "home";
             if (tab === "settings" || tab === "search" || !TV.views[tab] || !TABS.some(function (t) { return t.id === tab; })) tab = "home";
             go(hasData ? tab : "home", true);
+            // (2.3) Simple TV: its channels full screen, nothing else offered (js/simpletv.js)
+            var simple = !!(TV.simple && TV.simple.on());
+            if (simple) TV.simple.start();
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
+                if (simple) return;
                 if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(function () { if (hasData) setTimeout(maybeResume, 800); }); }, 700);
                 else if (hasData) setTimeout(maybeResume, 1200);
             }
@@ -884,14 +951,15 @@
                1.4.7 stopped answering four times with a big playlist, crash report). Said once too. */
             var inst = TV.updater && TV.updater.installed ? String(TV.updater.installed() || "") : "";
             if (TV.ANDROID && !TV.IOS && /^1\./.test(inst)) setTimeout(function () { tellOldHelper("apk " + inst, true); }, 20000);
-            var asked = readRequest();
+            var asked = simple || readRequest();
             // (2.0) a channel when APL TV opens (Settings > Playback): the last one or one you chose
             var sp = TV.pref("startPlay"), startCh = !asked && hasData && sp ? D.channel(sp === "last" ? TV.pref("lastChannel") : sp) : null;
             if (startCh) { TV.startedOnChannel = true; setTimeout(function () { TV.log("start on " + startCh.name); TV.live.play(startCh); }, 300); }
-            if (TV.voice) TV.voice.start();
+            if (TV.voice && !simple) TV.voice.start();
             TV.heap("catalog loaded");
             setTimeout(function () { TV.epg.loadAll(); }, 1500);
             setTimeout(warnExpiry, 20000);
+            setTimeout(supportNote, 45000);
         }, function (e) {
             TV.log("start failed: " + e.message);
             global.TV_BOOT_OK = true;

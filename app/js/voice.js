@@ -134,10 +134,10 @@
         if (!want) return null;
         var r = D.channelsNamed(want).slice();
         if (!r.length) return null;
-        var fav = D.favIds(), rec = TV.load("recent", []) || [];
+        var rec = TV.load("recent", []) || [];
         function score(c) {
             var ri = rec.indexOf(c.id), mine = String(c.key).indexOf(TV.lang + ":") === 0 || D.catOf(c).lang === TV.lang;
-            return (fav.indexOf(c.id) !== -1 ? 1000 : 0) + (ri !== -1 ? 500 - ri : 0) +
+            return (D.isFav(c.id) ? 1000 : 0) + (ri !== -1 ? 500 - ri : 0) +
                    (mine ? 100 : 0) + TV.smart.qualityRank(c.q) * 10 - (c.num || 0) / 100000;
         }
         r.sort(function (a, b) { return score(b) - score(a); });

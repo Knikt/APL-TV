@@ -281,7 +281,7 @@
     /* ---------- where a series starts again: the episode in progress, or the next one after a watched one ---------- */
     function allEps() { var all = []; seasonKeys.forEach(function (k) { all = all.concat(seasons[k]); }); return all; }
     function startEp() {
-        var r = D.resumeOf(item.id), ep = r && r.ep ? findEp(r.ep) : null;
+        var r = D.resumeOf(item.id), ep = r && r.ep ? findEp(r.ep) || epByNum(r.sn, r.en) : null;
         if (!ep) return null;
         if (r.upNext) return { ep: ep, pos: 0, next: true };                 // set when the episode before was finished
         var er = D.resumeOf(item.id + "|" + ep.id);
@@ -364,10 +364,21 @@
         } else if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl && (it._hidden || []).length)) {
             add("", TV.icon("quality", 28) + esc(T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () { versionsMenu(it, plVers, stVers, stOthers); });
         }
+        // (2.3) a phone: what Play starts, on the TV of the account (js/remote.js), at this phone's resume point
+        if (TV.remote && TV.remote.canSend({ item: it })) {
+            var tvEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null, tvPos = it.kind === "movie" ? (r && r.pos > 60 && !r.done ? r.pos : 0) : (start && !start.next && start.pos > 60 ? start.pos : 0);
+            if (it.kind === "movie" || tvEp) add("", TV.icon("toTv", 28) + esc(T("Watch on TV")), function () { TV.remote.watchOnTv({ item: it, ep: tvEp, pos: tvPos }); });
+        }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
             TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
         });
+        // (2.3) js/friends.js: friends invited to watch it with you, each from their own playlists (it waits for them, paused)
+        if (TV.friends && TV.friends.canInvite()) {
+            var fEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null;
+            var fPos = it.kind === "movie" ? (r && r.pos > 60 && !r.done ? r.pos : 0) : (start && !start.next && start.pos > 60 ? start.pos : 0);
+            if (it.kind === "movie" || fEp) add("", TV.icon("friends", 28) + esc(T("Watch With a Friend")), function () { TV.friends.inviteFor(it, fEp, fPos); });
+        }
         // (2.0) every episode's rating in a grid, season by season
         // (2.0) the map of episode ratings: Supporter
         if (it.kind === "series" && m.tmdbId && m.seasons) add("", TV.icon(TV.supporter() ? "grid" : "lock", 28) + esc(T("Ratings")), function () {
@@ -646,6 +657,8 @@
     }
     function firstEp() { var k = seasonKeys[0]; return k ? seasons[k][0] : null; }
     function findEp(id) { for (var i = 0; i < seasonKeys.length; i++) { var l = seasons[seasonKeys[i]]; for (var j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; } return null; }
+    // (2.3) a resume point kept with another playlist: its episode by season and number
+    function epByNum(sn, en) { if (sn === undefined) return null; var l = seasons[sn] || seasons[String(sn)] || []; for (var j = 0; j < l.length; j++) if (+l[j].episode === +en) return l[j]; return null; }
     function nextEp(ep) { var all = allEps(), i = all.indexOf(ep); return i >= 0 ? all[i + 1] || null : null; }
 
     /* ---------- OK held ---------- */
@@ -659,6 +672,9 @@
             items.push({ label: allDone ? T("Mark Series as Unwatched") : T("Mark Series as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, all, !allDone); draw(); } });
         }
         items = items.concat(TV.kidsItems ? TV.kidsItems(it, null) : []);
+        // (2.3) in a multiview tile beside channels (js/multiview.js)
+        var mv = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(it, null, function () { close(); }) : null;
+        if (mv) items.push(mv);
         items.push({ label: T("Hide This Title"), icon: "eyeOff", run: function () { hide(it); } });
         TV.menu(it.title || it.name, items);
     }
@@ -669,6 +685,9 @@
             { label: done ? T("Mark as Unwatched") : T("Mark as Watched"), icon: "eyeCheck", run: function () { D.markWatched(item, [ep], !done); draw(); } },
             { label: sd ? T("Mark Season {n} as Unwatched", { n: k }) : T("Mark Season {n} as Watched", { n: k }), icon: "eyeCheck", run: function () { D.markWatched(item, seasons[k], !sd); draw(); } }
         ];
+        // (2.3) this episode in a multiview tile (js/multiview.js); a Stremio episode plays from Stremio there too
+        var mvi = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(item, { ep: ep, url: ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(item) && epStremioUrl(ep) || "" }, function () { close(); }) : null;
+        if (mvi) items.push(mvi);
         // its versions: the playlist's, then the streams of your Stremio addons (the next episodes then take the same)
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
         // (2.0) shown as soon as one addon found something (3 s at most), then completed as the others answer: a slow
@@ -685,6 +704,9 @@
             TV.stremio.versions(sUrl, function (part) { latest = part; if (shown || part.playable.length) { clearTimeout(timer); open(part, true); } })
                 .then(function (r) { clearTimeout(timer); open(r, false); }, function (e) { clearTimeout(timer); TV.toast(e.message); });
         } });
+        // (2.3) a phone: this episode on the TV (js/remote.js)
+        var toTv = TV.remote && TV.remote.item({ item: item, ep: ep, pos: 0 });
+        if (toTv) items.unshift(toTv);
         TV.menu(T("S{s} E{e}", { s: ep.season, e: ep.episode }) + " · " + (ep._name || ep.title || ""), items);
     }
     var verMenu = null;          // the episode's Versions on screen: { url, close, keys } (filled as the addons answer)

@@ -62,6 +62,7 @@
     }
     function hostName(u) { var m = String(u || "").match(/^https?:\/\/([^\/:?#]+)/i); return m ? m[1].replace(/^www\./, "") : ""; }
     function removeSource(id) {
+        keepAllNames();                         // (2.3) the names of what you keep, while its channels and titles are still here
         saveSources(sources().filter(function (s) { return s.id !== id; }));
         TV.idb.del("cat:" + id); TV.idb.del("catm:" + id); TV.idb.del("cats:" + id); TV.idb.del("epg:" + id);
         delete cats[id];
@@ -401,11 +402,11 @@
                             var title = afterComma(l);
                             cur = { title: title.trim() || attr(l, "tvg-name"), id: attr(l, "tvg-id"), logo: attr(l, "tvg-logo"), group: attr(l, "group-title"),
                                     chno: attr(l, "tvg-chno"), type: attr(l, "tvg-type"), catchup: attr(l, "catchup-days") || attr(l, "tvg-rec") || attr(l, "timeshift") || head.days,
-                                    cx: attr(l, "catchup") || attr(l, "catchup-type") || head.cx, cs: attr(l, "catchup-source") || head.cs };
+                                    cx: attr(l, "catchup") || attr(l, "catchup-type") || head.cx, cs: attr(l, "catchup-source") || head.cs, sh: attr(l, "tvg-shift") || head.sh };
                             grp = "";
                         } else if (/^#EXTGRP:/i.test(l)) grp = l.slice(8).trim();
                         // the playlist's own line: a replay for every channel ("catchup", "catchup-source", "catchup-days")
-                        else if (/^#EXTM3U/i.test(l)) head = { cx: attr(l, "catchup") || attr(l, "catchup-type"), cs: attr(l, "catchup-source"), days: attr(l, "catchup-days") || attr(l, "tvg-rec") || attr(l, "timeshift") };
+                        else if (/^#EXTM3U/i.test(l)) head = { cx: attr(l, "catchup") || attr(l, "catchup-type"), cs: attr(l, "catchup-source"), days: attr(l, "catchup-days") || attr(l, "tvg-rec") || attr(l, "timeshift"), sh: attr(l, "tvg-shift") };
                         continue;
                     }
                     if (!cur) continue;
@@ -421,7 +422,7 @@
                         num++;
                         out.live.chans.push({ id: liveId(url, cur.title), src: src.id, url: url, num: parseInt(cur.chno, 10) || num, name: info.name, raw: cur.title, q: info.quality,
                                               key: info.key, logo: cur.logo, cat: cat("live", group), epg: cur.id || "", arch: parseInt(cur.catchup, 10) || (cur.cx && cur.cx !== "none" ? 7 : 0),
-                                              cx: cur.cx || undefined, cs: cur.cs || undefined });
+                                              cx: cur.cx || undefined, cs: cur.cs || undefined, tsh: shiftHours(cur.sh) });
                     } else if (kind === "movie") {
                         var t = S.title(cur.title);
                         out.movies.items.push({ id: src.id + "|" + hash(url), src: src.id, kind: "movie", url: url, name: cur.title, title: t.title, year: t.year,
@@ -557,7 +558,9 @@
             verIndex = null; TV.uncalm(verWarm); verWarm = TV.calm(function () { warmVersions(m); }, 4000);
         }
         fire("catalog");
+        clearTimeout(namesT); namesT = setTimeout(keepAllNames, 8000);        // (2.3)
     }
+    var namesT = 0;
     /* (2.0.3) Each title's id made the very text byId keeps as its key: the screen kept two copies of every id (300,000
        titles: about 15 MB). Once the screen is calm, in slices. */
     function shareIds(m) {
@@ -614,7 +617,7 @@
                     return c2;
                 });
             }, function (e) {
-                if (!first) { updateSource(src.id, { error: e.message }); throw e; }
+                if (!first) { if (TV.whyFailed) TV.whyFailed(e, src); updateSource(src.id, { error: e.message }); throw e; }      // (2.3) said clearly (js/whyfailed.js)
                 TV.log("background " + src.name + ": " + e.message);
                 return cats[src.id] || null;
             });
@@ -630,6 +633,7 @@
     }
     function loadFull(src, progress, liveOnly, upd) {
         return (src.type === "xtream" ? loadXtream(src, progress, liveOnly) : src.type === "stalker" ? loadStalker(src, progress, null, liveOnly && hasVod(cats[src.id]), upd ? cats[src.id] : null, cats[src.id]) : isMedia(src) ? loadMedia(src, progress) : loadM3U(src, progress)).then(function (c) { return took(src, c); }, function (e) {
+            if (TV.whyFailed) TV.whyFailed(e, src);          // (2.3) what is wrong and what to do (js/whyfailed.js)
             updateSource(src.id, { error: e.message });
             throw e;
         });
@@ -703,12 +707,14 @@
        every field name, the source and the category written once. The screen gives the app 80 MB in all:
        a big Xtream account (27,000 channels, 100,000 movies) fits only this way. */
     var FIELDS = {
-        live: ["id", "sid", "url", "num", "name", "raw", "q", "key", "logo", "cat", "epg", "arch", "cx", "cs"],
+        live: ["id", "sid", "url", "num", "name", "raw", "q", "key", "logo", "cat", "epg", "arch", "cx", "cs", "tsh"],
         // srvDone (watched on your Jellyfin or Emby server) last: the other sources' rows end before it, no bigger
         movies: ["id", "sid", "url", "name", "title", "year", "poster", "cat", "rating", "added", "ext", "srvDone", "tmdb"],
         series: ["id", "seriesId", "name", "title", "year", "poster", "cat", "rating", "added", "backdrop", "eps"]
     };
     var PICS = { logo: 1, poster: 1, backdrop: 1 };
+    // (2.3) an M3U's tvg-shift ("+1", "-2", "1.5"): the hours its guide is off, -12 to +12; nothing when 0
+    function shiftHours(v) { var h = parseFloat(v); return h && h >= -12 && h <= 12 ? h : undefined; }
     function pack(part, kind, srcId) {
         var list = kind === "live" ? part.chans : part.items, idx = {}, F = FIELDS[kind], cut = srcId.length + 1, dirs = [], dirIdx = {};
         part.cats.forEach(function (c, i) { idx[c.id] = i; });
@@ -862,6 +868,11 @@
                 // the ones whose movies or series were not saved (or not read): loaded again in the background
                 var partial = list.filter(function (s) { return !s.off && cats[s.id] && (gaps[s.id] || !cats[s.id].movies || !cats[s.id].series); });
                 list.forEach(function (s) { if (cats[s.id]) emptyVod(cats[s.id]); });
+                /* (2.2.1) not right after APL TV stopped within minutes of its start: with the TV's storage full (nothing
+                   saved), every start loaded all of it again and closed again 1 to 5 min later (crash report #181: 7
+                   playlists, 580,000 titles, 10 stops in 1 h 30). Their channels now, the rest at the next start. */
+                var bb = TV.blackbox && TV.blackbox.prev, quick = !!(bb && bb.v === 1 && bb.shown && !bb.end && bb.at && bb.started && bb.at - bb.started < 5 * 60000);
+                if (partial.length && quick) { TV.log("movies and series: not loaded again (" + partial.length + "): APL TV stopped soon after its last start"); partial = []; }
                 if (partial.length) setTimeout(function () {
                     TV.log("movies and series: loading again in the background (" + partial.length + ")");
                     sequence(partial, function (s) { return loadSource(s, function () {}).catch(function (e) { TV.log("background " + s.name + ": " + e.message); }); }).then(rebuild);
@@ -967,7 +978,7 @@
         var src;
         if (catId === "fav") src = favChannels();
         else if (catId === "recent") src = recentChannels();
-        else if (String(catId).indexOf("grp:") === 0) { var cg = chanGroupOf(catId); src = cg ? cg.ids.map(channel).filter(Boolean) : []; }
+        else if (String(catId).indexOf("grp:") === 0) { var cg = chanGroupOf(catId); src = cg ? uniqueChans(cg.ids) : []; }
         else if (catId === "all") src = merged ? merged.live.chans.filter(function (c) { var ct = catOf(c); return (TV.pref("showAdult") || !ct.adult) && !ct.off; }) : [];
         else src = merged && !catOf({ cat: catId }).off && merged.live.byCat[catId] || [];
         // a channel you hid: out of every list but your favorites and your own groups (you put it there)
@@ -1013,7 +1024,200 @@
         if (!merged._catMap) { merged._catMap = {}; ["live", "movies", "series"].forEach(function (k) { merged[k].cats.forEach(function (c) { merged._catMap[c.id] = c; }); }); }
         return merged._catMap[ch.cat] || {};
     }
-    function channel(id) { return merged && merged.live.byId[id] || null; }
+    function channel(id) {
+        var c = merged && merged.live.byId[id] || null, rec;
+        if (!merged || id === undefined || id === null) return c;
+        rec = nameMap()[id];
+        if (!rec || !rec.c || (c && bareKey(c.key) === bareKey(rec.c))) return c;
+        return chanByName(rec) || c;
+    }
+
+    /* ---------- (2.3) what you keep, found again by its name ----------
+       Your favorites, groups, Recent, My List, likes, reminders and where you stopped are kept by the number each playlist
+       gives a channel or a title. Another provider (another Xtream, another M3U) and every number changes, but TF1 stays
+       TF1 and Breaking Bad stays Breaking Bad. So beside each number APL TV keeps the name it stood for ("names", synced
+       with your account: { c: channel key, q: quality } or { k: title key, d: TMDB id }), and a number this playlist does
+       not have (or that is now another channel) is read as the channel or the title of that name. Nothing is rewritten:
+       a screen with the other provider still finds its own, and the old playlist back finds everything as it was. */
+    var NOMAP = {}, namesSaveT = 0, chanIdx = null, titleIdx = null, epNums = {};
+    function nameMap() { return TV.load("names", null) || NOMAP; }
+    function remember(id, rec) {
+        if (id === undefined || id === null || TV.privateSession) return;
+        var m = TV.load("names", null), old;
+        if (!m) { m = {}; TV.save("names", m); }
+        old = m[id];
+        if (old && old.c === rec.c && old.k === rec.k && old.q === rec.q && old.d === rec.d) return;
+        delete m[id]; m[id] = rec;                      // the latest last: the oldest go first when there are too many
+        if (!namesSaveT) namesSaveT = setTimeout(function () {
+            namesSaveT = 0;
+            var cur = TV.load("names", null) || {}, keys = Object.keys(cur);
+            if (keys.length > 6000) keys.slice(0, keys.length - 6000).forEach(function (k) { delete cur[k]; });
+            TV.save("names", cur);
+        }, 3000);
+    }
+    function keepChan(c) { if (c && c.key) remember(c.id, c.q ? { c: c.key, q: c.q } : { c: c.key }); }
+    function keepTitle(x) {
+        if (!x || x.virtual || (x.kind !== "movie" && x.kind !== "series")) return;
+        var r = { k: hideKey(x) };
+        if (x.tmdb) r.d = String(x.tmdb);
+        remember(x.id, r);
+    }
+    function bareKey(k) { k = String(k || ""); return k.slice(k.indexOf(":") + 1); }
+    // the channel of that name here: the same quality if there is one, the same country first ("fr:tf1", then "tf1")
+    function chanByName(rec) {
+        if (!chanIdx || chanIdx.m !== merged) {
+            chanIdx = { m: merged, full: {}, bare: {} };
+            merged.live.chans.forEach(function (c) {
+                if (!c.key) return;
+                (chanIdx.full[c.key] = chanIdx.full[c.key] || []).push(c);
+                var b = bareKey(c.key);
+                if (b.length > 1) (chanIdx.bare[b] = chanIdx.bare[b] || []).push(c);
+            });
+        }
+        var l = chanIdx.full[rec.c], i;
+        if (!l) {
+            l = chanIdx.bare[bareKey(rec.c)];
+            var lang = rec.c.slice(0, Math.max(0, rec.c.indexOf(":")));
+            if (l && lang) { var same = l.filter(function (c) { return c.key.indexOf(lang + ":") === 0; }); if (same.length) l = same; }
+        }
+        if (!l || !l.length) return null;
+        for (i = 0; i < l.length; i++) if (l[i].q === rec.q) return l[i];
+        return l[0];
+    }
+    /* A movie or a series by its number, or else by the name and year (or TMDB id) it stood for. The titles looked for
+       are the few whose number this playlist does not have: one pass over the catalog finds them all (no index of
+       400,000 names kept in the screen's memory) */
+    function titleById(id) {
+        if (!merged || id === undefined || id === null) return null;
+        var x = merged.movies.byId[id] || merged.series.byId[id], rec = nameMap()[id];
+        // its own number, unless that number is now another title here (a provider that numbered its list again)
+        if (x && (!rec || !rec.k || hideKey(x) === rec.k)) return x;
+        if (!x && (x = virtualById(id))) return x;
+        return (rec && rec.k && titleByName(rec)) || x || null;
+    }
+    function yearless(vk) { return vk.slice(0, vk.lastIndexOf(":")); }
+    function titleByName(rec) {
+        var m = nameMap();
+        if (!titleIdx || titleIdx.m !== merged || titleIdx.ref !== m) {
+            var want = { m: {}, s: {} }, n = 0;
+            Object.keys(m).forEach(function (id) {
+                var r = m[id];
+                var x0 = merged.movies.byId[id] || merged.series.byId[id];
+                if (!r || !r.k || (x0 && hideKey(x0) === r.k)) return;
+                var w = want[r.k.charAt(0)];
+                if (!w) return;
+                w[r.k.slice(2)] = 1; w["t:" + yearless(r.k.slice(2))] = 1; if (r.d) w["d:" + r.d] = 1; n++;
+            });
+            titleIdx = { m: merged, ref: m, m_: {}, s_: {} };
+            if (n) [["movies", "m"], ["series", "s"]].forEach(function (p) {
+                var w = want[p[1]], out = titleIdx[p[1] + "_"];
+                merged[p[0]].items.forEach(function (x) {
+                    var vk = vkOf(x), t;
+                    if (w[vk] && !out[vk]) out[vk] = x;
+                    if (x.tmdb && w["d:" + x.tmdb] && !out["d:" + x.tmdb]) out["d:" + x.tmdb] = x;
+                    t = "t:" + yearless(vk);
+                    if (w[t]) (out[t] = out[t] || []).length < 4 && out[t].push(x);
+                });
+            });
+        }
+        var kind = rec.k.charAt(0), ix = titleIdx[kind + "_"], vk = rec.k.slice(2), y = vk.slice(vk.lastIndexOf(":") + 1), l, i;
+        if (!ix) return null;
+        if (ix[vk]) return ix[vk];
+        if (rec.d && ix["d:" + rec.d]) return ix["d:" + rec.d];
+        // the same name, a year on one side only (a playlist without years); two different years: another film (a remake)
+        l = ix["t:" + yearless(vk)] || [];
+        for (i = 0; i < l.length; i++) { var ly = vkOf(l[i]).slice(vkOf(l[i]).lastIndexOf(":") + 1); if (!y || !ly || ly === y) return l[i]; }
+        return null;
+    }
+    /* Everything you keep, its name noted while this playlist still has it (at each start, and before a playlist goes):
+       the favorites, groups and the rest of every profile, the last channel and the one to start on, the reminders */
+    function keepAllNames() {
+        try { keepNames(); } catch (e) { TV.log("names: " + e.message); }
+    }
+    function keepNames() {
+        if (!merged) return;
+        var ids = {}, chans = {};
+        function add(o, id) { if (id !== undefined && id !== null && id !== "") o[id] = 1; }
+        try {
+            for (var i = 0; i < global.localStorage.length; i++) {
+                var k = global.localStorage.key(i), base = k && k.indexOf("apltv.") === 0 ? k.slice(6).replace(/@.*$/, "") : "", v;
+                if (!/^(favs|recent|mylist|resume|likes|reminders|chanGroups|lastWatch)$/.test(base)) continue;
+                try { v = JSON.parse(global.localStorage.getItem(k)); } catch (e) { continue; }
+                if (!v) continue;
+                if (base === "favs" || base === "recent") v.forEach(function (id) { add(chans, id); });
+                else if (base === "chanGroups") v.forEach(function (g) { (g && g.ids || []).forEach(function (id) { add(chans, id); }); });
+                else if (base === "reminders") v.forEach(function (r) { add(chans, r && r.id); });
+                else if (base === "mylist") v.forEach(function (id) { add(ids, id); });
+                else if (base === "likes") Object.keys(v).forEach(function (id) { add(ids, id); });
+                else if (base === "resume") Object.keys(v).forEach(function (k2) { add(ids, v[k2] && v[k2].item); });
+                else if (base === "lastWatch") { if (v.kind === "live") add(chans, v.id); else add(ids, v.item); }
+            }
+        } catch (e) {}
+        add(chans, TV.pref("lastChannel")); add(chans, TV.pref("startPlay"));
+        var m = nameMap();
+        Object.keys(chans).forEach(function (id) { var c = merged.live.byId[id]; if (c && !m[id]) keepChan(c); });
+        Object.keys(ids).forEach(function (id) { var x = merged.movies.byId[id] || merged.series.byId[id]; if (x && !m[id]) keepTitle(x); });
+    }
+    /* Resume points of a title this playlist knows by another number (the old provider's, or another screen's): the
+       same movie, or the same episode of the same series (its season and number) */
+    var aliasIx = null;
+    function epOf(e) {
+        if (!e || !e.ep) return "";
+        if (e.sn !== undefined) return e.sn + "x" + e.en;
+        var m = /(\d+)\D+(\d+)/.exec(e.epLabel || "");
+        return m ? (+m[1]) + "x" + (+m[2]) : "?";
+    }
+    function aliases() {
+        var r = resumes(), m = nameMap();
+        if (aliasIx && aliasIx.r === r && aliasIx.m === merged && aliasIx.n === m && aliasIx.v === resumeVer) return aliasIx.by;
+        var by = {};
+        Object.keys(r).forEach(function (k) {
+            var e = r[k], rec, it;
+            if (!e || !e.item || merged.movies.byId[e.item] || merged.series.byId[e.item]) return;
+            rec = m[e.item];
+            // the title it is here (its name, a year on one side only, its TMDB id: titleById)
+            if (!rec || !rec.k || !(it = titleByName(rec))) return;
+            var a = it.id + "|" + (k === e.item ? "" : e.ep ? epOf(e) : "?");
+            if (!by[a] || by[a].at < e.at) by[a] = { key: k, at: e.at || 0 };
+        });
+        aliasIx = { r: r, m: merged, n: m, v: resumeVer, by: by };
+        return by;
+    }
+    // the key of the resume point of "item" (or of its episode "ep") kept under another number, if any
+    function aliasKey(item, ep) {
+        if (!merged || !item || item.virtual) return null;
+        var by = aliases(), any = false, a;
+        for (a in by) { any = true; break; }
+        if (!any) return null;
+        var n = ep ? epNums[item.id + "|" + ep.id] || (ep.season !== undefined ? [ep.season, ep.episode] : null) : null;
+        if (ep && !n) return null;
+        a = by[item.id + "|" + (ep ? n[0] + "x" + n[1] : "")];
+        return a ? a.key : null;
+    }
+    /* That resume point, as this playlist's: its title's number here, and the episode's season and number (the page
+       finds the episode by them: its number was the other playlist's) */
+    function aliasResume(item, ep) {
+        var k = aliasKey(item, ep);
+        return k ? asHere(resumes()[k], item) : null;
+    }
+    function asHere(e, item) {
+        var out, m;
+        if (!e) return null;
+        out = {};
+        Object.keys(e).forEach(function (f) { out[f] = e[f]; });
+        out.item = item.id; out.alias = true;
+        if (e.ep && out.sn === undefined && (m = /(\d+)\D+(\d+)/.exec(e.epLabel || ""))) { out.sn = +m[1]; out.en = +m[2]; }
+        return out;
+    }
+    // every key kept for this title under another number (taken out with it: Continue Watching, the history, unticked)
+    function aliasKeys(item) {
+        if (!merged || !item || item.virtual) return [];
+        var r = resumes(), m = nameMap(), it;
+        return Object.keys(r).filter(function (k) {
+            var e = r[k], rec = e && e.item && e.item !== item.id && m[e.item];
+            return !!rec && !!rec.k && !(merged.movies.byId[e.item] || merged.series.byId[e.item]) && !!(it = titleByName(rec)) && it.id === item.id;
+        });
+    }
     function streamUrl(ch) {
         if (ch.url) return ch.url;
         var src = sourceOf(ch);
@@ -1029,18 +1233,49 @@
 
     /* ---------- favorites, recents, My List, resume points ---------- */
     function favIds() { return TV.load("favs", []) || []; }
-    function isFav(id) { return favIds().indexOf(id) !== -1; }
+    /* (2.3) Which kept number stands for each channel here: its own, or another playlist's of the same name (above) */
+    var favMemo = null, listMemo = null;
+    function favHere() {
+        var f = favIds(), nm = nameMap();
+        if (favMemo && favMemo.f === f && favMemo.n === f.length && favMemo.m === merged && favMemo.nm === nm) return favMemo.by;
+        var by = {};
+        f.forEach(function (id) { var c = channel(id); if (c && by[c.id] === undefined) by[c.id] = id; });
+        favMemo = { f: f, n: f.length, m: merged, nm: nm, by: by };
+        return by;
+    }
+    function favOf(id) { return merged ? favHere()[id] : (favIds().indexOf(id) !== -1 ? id : undefined); }
+    function isFav(id) { return favOf(id) !== undefined; }
+    // the kept numbers that are this channel here (its own, and another playlist's of the same name)
+    function sameChan(id) { var c0 = channel(id); return function (x) { if (x === id) return true; var c = c0 && channel(x); return !!c && c.id === c0.id; }; }
     function toggleFav(id) {
-        var f = favIds(), i = f.indexOf(id);
-        if (i === -1) f.push(id); else f.splice(i, 1);
+        var f = favIds(), on = favOf(id) === undefined, same;
+        if (on) { f.push(id); keepChan(channel(id)); }
+        else { same = sameChan(id); f = f.filter(function (x) { return !same(x); }); }
         TV.save("favs", f);
         delete groupCache.fav;
         fire("favs");
-        return i === -1;
+        return on;
     }
-    function favChannels() { return favIds().map(channel).filter(Boolean); }
+    function uniqueChans(ids) {
+        var seen = {};
+        return ids.map(channel).filter(function (c) { if (!c || seen[c.id]) return false; seen[c.id] = 1; return true; });
+    }
+    function favChannels() { return uniqueChans(favIds()); }
+    /* (2.2.1) a whole category at once (OK held on it in Live TV): on adds the ones missing at the end, in the
+       category's order; off takes them all out. Returns how many changed. */
+    function setFavs(ids, on) {
+        var f = favIds(), n = 0, drop = [];
+        ids.forEach(function (id) {
+            var had = favOf(id) !== undefined;
+            if (on && !had) { f.push(id); keepChan(channel(id)); n++; }
+            else if (!on && had) { drop.push(sameChan(id)); n++; }
+        });
+        if (drop.length) f = f.filter(function (x) { return !drop.some(function (same) { return same(x); }); });
+        if (n) { TV.save("favs", f); delete groupCache.fav; fire("favs"); }
+        return n;
+    }
     function moveFav(id, delta) {
-        var f = favIds(), i = f.indexOf(id), j = i + delta;
+        var f = favIds(), i = f.indexOf(favOf(id)), j = i + delta;
         if (i < 0 || j < 0 || j >= f.length) return false;
         f.splice(j, 0, f.splice(i, 1)[0]);
         TV.save("favs", f);
@@ -1057,9 +1292,21 @@
     function addChanGroup(name) { var g = chanGroups(), id = TV.uid(); g.push({ id: id, name: String(name).slice(0, 40), ids: [] }); saveGroups(g); return id; }
     function renameChanGroup(id, name) { var g = chanGroups(); g.forEach(function (x) { if (x.id === id) x.name = String(name).slice(0, 40); }); saveGroups(g); }
     function deleteChanGroup(id) { saveGroups(chanGroups().filter(function (x) { return x.id !== id; })); }
+    // (2.3) where this channel is in a group: its own number, or another playlist's of the same name
+    function posIn(ids, chId) {
+        var i = ids.indexOf(chId), same;
+        if (i >= 0 || !merged) return i;
+        same = sameChan(chId);
+        for (i = 0; i < ids.length; i++) if (same(ids[i])) return i;
+        return -1;
+    }
     function toggleChanGroup(id, chId) {
         var g = chanGroups(), on = false;
-        g.forEach(function (x) { if (x.id !== id) return; var i = x.ids.indexOf(chId); if (i < 0) { x.ids.push(chId); on = true; } else x.ids.splice(i, 1); });
+        g.forEach(function (x) {
+            if (x.id !== id) return;
+            var i = posIn(x.ids, chId);
+            if (i < 0) { x.ids.push(chId); keepChan(channel(chId)); on = true; } else { var same = sameChan(chId); x.ids = x.ids.filter(function (y) { return !same(y); }); }
+        });
         saveGroups(g);
         return on;
     }
@@ -1067,7 +1314,7 @@
         var g = chanGroups(), moved = false;
         g.forEach(function (x) {
             if (x.id !== id) return;
-            var i = x.ids.indexOf(chId), j = i + delta;
+            var i = posIn(x.ids, chId), j = i + delta;
             if (i < 0 || j < 0 || j >= x.ids.length) return;
             x.ids.splice(j, 0, x.ids.splice(i, 1)[0]); moved = true;
         });
@@ -1077,21 +1324,32 @@
     function chanGroupOf(catId) { var id = String(catId).replace(/^grp:/, ""); return chanGroups().filter(function (x) { return x.id === id; })[0] || null; }
     function pushRecent(id) {
         if (TV.privateSession) return;
-        var r = (TV.load("recent", []) || []).filter(function (x) { return x !== id; });
+        var same = sameChan(id), r = (TV.load("recent", []) || []).filter(function (x) { return !same(x); });
         r.unshift(id);
+        keepChan(channel(id));
         TV.save("recent", r.slice(0, 30));
     }
-    function recentChannels() { return (TV.load("recent", []) || []).map(channel).filter(function (c) { return c && (!TV.profiles.isKid() || kidOK(c)); }); }
+    function recentChannels() { return uniqueChans(TV.load("recent", []) || []).filter(function (c) { return !TV.profiles.isKid() || kidOK(c); }); }
 
     function myList() { return TV.load("mylist", []) || []; }
-    function inMyList(id) { return myList().indexOf(id) !== -1; }
+    // (2.3) which kept number stands for each title here (as favHere)
+    function listHere() {
+        var l = myList(), nm = nameMap();
+        if (listMemo && listMemo.l === l && listMemo.n === l.length && listMemo.m === merged && listMemo.nm === nm) return listMemo.by;
+        var by = {};
+        l.forEach(function (id) { var t = titleById(id); if (t && by[t.id] === undefined) by[t.id] = id; });
+        listMemo = { l: l, n: l.length, m: merged, nm: nm, by: by };
+        return by;
+    }
+    function inMyList(id) { return merged ? listHere()[id] !== undefined : myList().indexOf(id) !== -1; }
     function toggleMyList(id) {
         keepVirtual(id);
-        var l = myList(), i = l.indexOf(id);
-        if (i === -1) l.unshift(id); else l.splice(i, 1);
+        var l = myList(), on = !inMyList(id), t0;
+        if (on) { l.unshift(id); keepTitle(titleById(id)); }
+        else { t0 = titleById(id); l = l.filter(function (x) { if (x === id) return false; var t = t0 && titleById(x); return !(t && t.id === t0.id); }); }
         TV.save("mylist", l);
         fire("mylist");
-        return i === -1;
+        return on;
     }
 
     /* Channels hidden by you (OK held on a channel > Hide This Channel): every quality of it, out of the channel lists,
@@ -1423,25 +1681,41 @@
 
     /* Resume points: id -> { pos, dur, at, item id, series episode } (seconds) */
     function resumes() { return TV.load("resume", {}) || {}; }
+    var resumeVer = 0;
+    function saveResume(r) { resumeVer++; TV.save("resume", r); }
     function setResume(id, info) {
         if (TV.privateSession) return;                 // (2.0) Private Session: nothing kept until APL TV closes
         if (info && info.item) keepVirtual(info.item);
-        var r = resumes();
+        var r = resumes(), en;
         if (!info) delete r[id];
-        else { info.at = Date.now(); r[id] = info; }
+        else {
+            info.at = Date.now(); r[id] = info;
+            // (2.3) its title's name, and the episode's season and number: found again with another playlist
+            keepTitle(titleById(info.item || id));
+            en = info.ep ? epNums[(info.item || id) + "|" + info.ep] : null;
+            if (en) { info.sn = en[0]; info.en = en[1]; }
+        }
         trimResumes(r);
-        TV.save("resume", r);
+        saveResume(r);
     }
     function trimResumes(r) {
         var keys = Object.keys(r);
         if (keys.length > 1500) keys.sort(function (a, b) { return r[a].at - r[b].at; }).slice(0, keys.length - 1500).forEach(function (k) { delete r[k]; });
     }
-    function resumeOf(id) { return resumes()[id] || null; }
+    function resumeOf(id) {
+        var r = resumes()[id], it, en;
+        if (r || !merged) return r || null;
+        // (2.3) kept under another playlist's number: the same movie, or the same episode of the same series
+        it = merged.movies.byId[id] || merged.series.byId[id];
+        if (it) return aliasResume(it, null);
+        en = epNums[id];
+        return en && (it = merged.series.byId[en[2]]) ? aliasResume(it, { season: en[0], episode: en[1] }) : null;
+    }
     function isDone(id) { var e = resumes()[id]; return !!(e && e.done); }
     /* A movie's or an episode's tick: APL TV's own resume point when it has one, else what the media server
        said (js/media.js srvDone: the catalog and the movie's page for a movie, the series page for an episode) */
     function watched(item, ep) {
-        var r = resumes(), e = r[ep ? item.id + "|" + ep.id : item.id];
+        var r = resumes(), e = r[ep ? item.id + "|" + ep.id : item.id] || aliasResume(item, ep);
         if (e ? e.done : (ep || item).srvDone) return true;
         // a movie watched in one of its versions (HD, FHD, 4K) is watched: Home's banner no longer offers it (#57)
         if (!ep && item.kind === "movie" && item.versions && item.versions.length > 1 &&
@@ -1452,17 +1726,21 @@
     /* Marked by hand (OK held): watched or not, a movie, an episode, or many episodes at once */
     function markWatched(item, eps, on) {
         var r = resumes(), list = eps && eps.length ? eps : [null], keys = [];
+        if (on) keepTitle(item);
         // a movie ticked from the server's answer (js/media.js srvDone, kept in the saved catalog): unticked
         // there too, so it does not come back when the app starts again
         var resave = !on && !(eps && eps.length) && item.srvDone && cats[item.src];
         list.forEach(function (ep) {
             var k = ep ? item.id + "|" + ep.id : item.id;
             keys.push(k);
-            if (on) r[k] = { pos: 1, dur: 1, item: item.id, ep: ep ? ep.id : null, done: true, manual: true, at: Date.now() };
-            else { delete r[k]; (ep || item).srvDone = false; }
+            if (on) {
+                r[k] = { pos: 1, dur: 1, item: item.id, ep: ep ? ep.id : null, done: true, manual: true, at: Date.now() };
+                if (ep && ep.season !== undefined) { r[k].sn = +ep.season; r[k].en = +ep.episode; }    // (2.3) found again with another playlist
+            }
+            else { delete r[k]; (ep || item).srvDone = false; var ak = aliasKey(item, ep); if (ak) delete r[ak]; }
         });
         trimResumes(r);
-        TV.save("resume", r);
+        saveResume(r);
         fire("resume");
         if (resave) TV.idb.set("catm:" + item.src, pack(cats[item.src].movies, "movies", item.src));
         // the same on your Jellyfin or Emby server (js/media.js; other sources: nothing)
@@ -1474,13 +1752,14 @@
     function serverHas(keys) {
         var r = resumes(), any = false;
         keys.forEach(function (k) { if (r[k] && !r[k].srv) { r[k].srv = true; any = true; } });
-        if (any) TV.save("resume", r);
+        if (any) saveResume(r);
     }
     /* Out of "Continue Watching" (OK held): where you were is forgotten, what you finished stays ticked */
     function forget(item, quiet) {
         var r = resumes();
         Object.keys(r).forEach(function (k) { if ((k === item.id || k.indexOf(item.id + "|") === 0) && !(r[k] && r[k].done && k !== item.id)) delete r[k]; });
-        TV.save("resume", r);
+        aliasKeys(item).forEach(function (k) { if (!(r[k] && r[k].done && k !== r[k].item)) delete r[k]; });       // (2.3) and under another playlist's number
+        saveResume(r);
         // only a media server's resume points can bring it back (syncResumes): nothing to keep for the others
         var src = sourceOf(item);
         if (src && src.type === "jellyfin") {
@@ -1502,12 +1781,13 @@
     /* (2.0, n°69) OK held on a series in Continue Watching: its episode marked watched, and the line moves on to the next
        one ("Up Next"); after the last one, the series is finished and leaves the row */
     function finishEpisode(item) {
-        var r = resumes()[item.id];
+        var r = resumes()[item.id] || aliasResume(item, null);
         if (!r || !r.ep) return Promise.resolve(false);
         return seriesInfo(item).then(function (info) {
             var seasons = (info && info.seasons) || {}, all = [], i = -1;
             Object.keys(seasons).sort(function (a, b) { return a - b; }).forEach(function (k) { all = all.concat(seasons[k] || []); });
             all.forEach(function (e, j) { if (i < 0 && e && String(e.id) === String(r.ep)) i = j; });
+            if (i < 0 && r.sn !== undefined) all.forEach(function (e, j) { if (i < 0 && e && +e.season === +r.sn && +e.episode === +r.en) i = j; });
             if (i < 0) return false;
             var ep = all[i], n = all[i + 1] || null;
             markWatched(item, [ep], true);
@@ -1554,7 +1834,7 @@
         });
         if (!changed) return false;
         trimResumes(r);
-        TV.save("resume", r);
+        saveResume(r);
         fire("resume");
         return true;
     }
@@ -1565,8 +1845,8 @@
             .sort(function (a, b) { return b.at - a.at; }).forEach(function (e) {
                 if (seen[e.item] || !merged) return;
                 seen[e.item] = 1;
-                var it = (kind !== "series" && merged.movies.byId[e.item]) || (kind !== "movies" && merged.series.byId[e.item]);
-                if (!it) { var v = virtualById(e.item); if (v && (kind === "series" ? v.kind === "series" : kind === "movies" ? v.kind === "movie" : true)) it = v; }
+                var it = titleById(e.item);           // (2.3) or the title of that name in this playlist
+                if (it && (kind === "series" ? it.kind !== "series" : kind === "movies" ? it.kind !== "movie" : false)) it = null;
                 if (it && !isHidden(it) && firstOfTitle(it, titles)) out.push(it);
             });
         return out.slice(0, 80);
@@ -1580,21 +1860,22 @@
             var cur = by[e.item];
             if (!cur || e.at > cur.at) by[e.item] = { at: e.at, ep: e.epLabel ? String(e.epLabel).split(" · ")[0] : "", done: !!e.done };
         });
-        return Object.keys(by).map(function (id) { var h = by[id]; h.item = (merged && (merged.movies.byId[id] || merged.series.byId[id])) || virtualById(id); return h; })
+        return Object.keys(by).map(function (id) { var h = by[id]; h.item = titleById(id); return h; })
             .filter(function (h) { return h.item && !isHidden(h.item); }).sort(function (a, b) { return b.at - a.at; }).slice(0, 300);
     }
     // a title out of the history: where you were and its ticks
     function forgetHistory(item) {
         var r = resumes();
         Object.keys(r).forEach(function (k) { if (k === item.id || k.indexOf(item.id + "|") === 0 || (r[k] && r[k].item === item.id)) delete r[k]; });
-        TV.save("resume", r);
+        aliasKeys(item).forEach(function (k) { delete r[k]; });
+        saveResume(r);
         fire("resume");
     }
     // all of it, but what you marked watched by hand
     function clearHistory() {
         var r = resumes();
         Object.keys(r).forEach(function (k) { if (r[k] && !r[k].manual) delete r[k]; });
-        TV.save("resume", r);
+        saveResume(r);
         fire("resume");
     }
     /* "Continue Watching": the last things started and not finished */
@@ -1605,8 +1886,8 @@
             if (!e || !e.item || e.manual) return;
             // a series whose episode is over: its next episode waits here ("up next")
             if (!e.upNext && (e.pos < 60 || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) return;
-            var it = (merged && (merged.movies.byId[e.item] || merged.series.byId[e.item])) || virtualById(e.item);
-            if (it && !isHidden(it)) out.push({ item: it, resume: e, key: k });
+            var it = titleById(e.item);
+            if (it && !isHidden(it)) out.push({ item: it, resume: it.id === e.item ? e : asHere(e, it), key: k });
         });
         var seen = {};
         out.sort(function (a, b) { return b.resume.at - a.resume.at; });
@@ -2086,7 +2367,8 @@
             if (top) return top.filter(ok).slice(0, 100);
             return [];                       // a second, while the list is being found
         }
-        if (catId === "mylist") return myList().map(function (id) { var v; return part.byId[id] || ((v = virtualById(id)) && (v.kind === "series") === (kind === "series") ? v : null); }).filter(Boolean);
+        // (2.3) a title kept with another playlist: the one of that name here (once)
+        if (catId === "mylist") { var seenL = {}; return myList().map(function (id) { var v = part.byId[id] || titleById(id); return v && (v.kind === "series") === (kind === "series") && !seenL[v.id] && (seenL[v.id] = 1) ? v : null; }).filter(Boolean); }
         if (catId === "all") return part.items.filter(ok);
         return hid ? (part.byCat[catId] || []).filter(ok) : (part.byCat[catId] || []);
     }
@@ -2104,7 +2386,15 @@
         return xApi(src, "get_vod_info", "vod_id=" + item.sid).catch(function () { return null; });
     }
     /* A series' seasons and episodes: from the Xtream server, or the episodes found in the M3U */
+    /* (2.3) each episode's season and number noted by its number: a resume point kept with another playlist finds it */
     function seriesInfo(item) {
+        return seriesInfoOf(item).then(function (info) {
+            var ss = info && info.seasons || {};
+            Object.keys(ss).forEach(function (k) { (ss[k] || []).forEach(function (e) { if (e && e.id !== undefined) epNums[item.id + "|" + e.id] = [e.season, e.episode, item.id]; }); });
+            return info;
+        });
+    }
+    function seriesInfoOf(item) {
         if (item.eps) {
             var seasons = {};
             item.eps.forEach(function (e) { (seasons[e.season] = seasons[e.season] || []).push({ id: e.id, season: e.season, episode: e.episode, title: "", url: e.url, image: e.image }); });
@@ -2346,10 +2636,11 @@
         stillComing: function (id) { return !!behind[id]; },
         catalog: function () { return merged; },
         channelsIn: channelsIn, channelsNamed: channelsNamed, channel: channel, streamUrl: streamUrl, catOf: catOf, sourceOf: sourceOf,
-        favIds: favIds, isFav: isFav, toggleFav: toggleFav, favChannels: favChannels, moveFav: moveFav,
+        favIds: favIds, isFav: isFav, toggleFav: toggleFav, favChannels: favChannels, moveFav: moveFav, setFavs: setFavs,
         chanGroups: chanGroups, chanGroupOf: chanGroupOf, addChanGroup: addChanGroup, renameChanGroup: renameChanGroup, deleteChanGroup: deleteChanGroup, toggleChanGroup: toggleChanGroup, moveInChanGroup: moveInChanGroup,
         pushRecent: pushRecent, recentChannels: recentChannels,
         myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, titleRef: titleRef, fromRef: fromRef,
+        titleById: titleById, posInGroup: posIn, keepAllNames: keepAllNames,          // (2.3) found again by name
         setResume: setResume, resumeOf: resumeOf, continueWatching: continueWatching, isDone: isDone, watched: watched, markWatched: markWatched, recentlyWatched: recentlyWatched,
         forget: forget, badges: badges, clearContinue: clearContinue, finishEpisode: finishEpisode, resumeChanged: resumeChanged, syncResumes: syncResumes, serverHas: serverHas,
         ticksChanged: function () { fire("resume"); },          // (2.0) js/trakt.js: the ticks drawn again

@@ -11,8 +11,14 @@
                                  (2.0.1) The Sports tab's other ESPN asks, for a screen ESPN refuses ("Access Denied",
                                  its address blocked, #92): a league's days, its teams, a team's matches, a match's
                                  page, the team search. Only those addresses; ESPN's answer as it is, kept 5 minutes.
-   GET /v1/info                  -> { tmdb: true } when this server has its own TMDB key (the secret TMDB_KEY, set in
-                                 Cloudflare: the Worker › Settings › Variables and Secrets): then no screen needs one
+   GET /v1/events?q=a,b,...      (2.3) Sports of people and fields, up to 16 at once: "racing|tennis|golf|mma/league/
+                                 dates" (a day or a month: a race weekend's sessions and their first ten, a tennis
+                                 tournament's singles, a golf leaderboard's first ten, a fight card), "cricket/all/day"
+                                 (every match of a day, in /v1/espn's shape), "sport/league/players" (who can be
+                                 followed). -> { r: { key: { events } | { players } | null } }
+   GET /v1/info                  -> { tmdb: true, events: 1 } (tmdb: this server has its own TMDB key, the secret TMDB_KEY,
+                                 set in Cloudflare: the Worker › Settings › Variables and Secrets: then no screen needs
+                                 one; events: it has /v1/events, the screens show those sports then)
    GET /v1/title?kind=movie|tv&id=<tmdb id>&locale=fr-FR&lang=fr  (header X-TMDB-Key: the screen's own key, if it has one)
                                  A title's page: TMDB's details with cast, crew, logos, videos, keywords, and its IMDb
                                  rating (Cinemeta), made into the small object js/meta.js keeps (2 to 4 KB, where the
@@ -151,6 +157,136 @@ function board(key) {
         remember("espn:" + key, b, boardMs(b, month));
         return b;
     });
+}
+
+/* ---------- (2.3) Sports: the sports of a person or of a field (motor racing, tennis, golf, MMA), and cricket ----------
+   ESPN's boards of these have people where football has teams, a tournament's every match (tennis), a race weekend's
+   sessions, a golf leaderboard (up to 2.8 MB a month): each event made into the small shape js/sports.js reads. Cricket:
+   ESPN's panel of the day's matches everywhere, in /v1/espn's shape. "players": the people a screen can follow (a tour's
+   ranking, a championship's standings, the names of the current events). */
+const EV_RE = /^(racing|tennis|golf|mma)\/([a-z0-9-]{2,30})\/(\d{8}|\d{6}|players)$/, CRICKET_RE = /^cricket\/all\/(\d{8})$/;
+const EV_KIND = { racing: "race", tennis: "tour", golf: "golf", mma: "card" };
+const ESPN_WEB = "https://site.web.api.espn.com/apis/";
+function flagOf(a) { const f = a && a.flag; return (typeof f === "string" ? f : f && f.href) || ""; }
+// a person: [id, name, short name, flag]
+function person(x) { const a = x.athlete || {}; return [String(a.id || x.id || ""), a.displayName || a.fullName || "", a.shortName || a.shortname || "", flagOf(a)]; }
+function stOf(s) { const t = (s && s.type) || {}; return { st: t.state || "pre", sn: t.name || "", sd: t.shortDetail || t.detail || "" }; }
+function slimEvent(sport, e) {
+    const kind = EV_KIND[sport], st = stOf(e.status || (e.competitions && e.competitions[0] && e.competitions[0].status));
+    const out = { id: String(e.id), name: e.name || "", short: e.shortName || e.name || "", date: e.date, end: e.endDate || "", kind, st: st.st, sn: st.sn, sd: st.sd };
+    const v = e.circuit || (e.venues && e.venues[0]) || null;
+    if (v) { const ad = v.address || {}; out.loc = v.fullName || ""; out.city = ad.city || ""; out.ctry = ad.country || ""; }
+    else if (e.venue && e.venue.displayName) out.loc = e.venue.displayName;
+    const comps = e.groupings ? e.groupings.flatMap((g) => (g.competitions || []).map((c) => Object.assign({ _g: (g.grouping && g.grouping.slug) || "" }, c))) : (e.competitions || []);
+    const bc = new Set();
+    comps.forEach((c) => (c.broadcasts || []).forEach((b) => (b.names || []).forEach((n) => bc.add(n))));
+    out.bc = [...bc].slice(0, 4);
+    const byOrder = (l) => (l || []).slice().sort((a, b) => (a.order || 999) - (b.order || 999));
+    if (kind === "race") {
+        // each session (practice, qualifying, sprint, race) and its first ten
+        out.ses = comps.map((c) => { const s = stOf(c.status); return { n: (c.type && (c.type.abbreviation || c.type.text)) || "", t: c.date || c.startDate, st: s.st, sn: s.sn, lap: (c.status && c.status.period) || 0, top: byOrder(c.competitors).slice(0, 10).map(person) }; });
+    } else if (kind === "golf") {
+        const c = comps[0] || {};
+        out.rd = (c.status && c.status.period) || 0;
+        // the first ten: [id, name, short, flag, score, holes played, place]
+        out.lead = byOrder(c.competitors).slice(0, 10).map((x) => person(x).concat([String(x.score == null ? "" : typeof x.score === "object" ? x.score.displayValue : x.score),
+            (x.status && x.status.thru) || 0, (x.status && x.status.position && x.status.position.displayName) || String(x.order || "")]));
+    } else {
+        // tennis: the singles (the doubles left out, a third of the answer); MMA: the fights in the card's order, the main event last
+        out.m = comps.filter((c) => kind !== "tour" || /singles/.test(c._g || (c.type && c.type.slug) || "")).map((c) => {
+            const s = stOf(c.status), cs = c.competitors || [], h = cs.find((x) => x.homeAway === "home") || cs[0], a = cs.find((x) => x !== h);
+            // a side: [id, name, short, flag, games of each set, won]
+            const side = (x) => x ? person(x).concat([(x.linescores || []).map((l) => Math.round(l.value || 0)), x.winner === true || x.winner === "true" ? 1 : 0]) : null;
+            return { id: String(c.id), t: c.date || c.startDate, st: s.st, sn: s.sn, sd: s.sd, r: (c.round && c.round.displayName) || (c.type && (c.type.text || c.type.abbreviation)) || "",
+                     p: (c.status && c.status.period) || 0, clk: (c.status && c.status.displayClock) || "", a: side(h), b: side(a) };
+        }).filter((x) => x.a && x.b);
+    }
+    return out;
+}
+// golf: a month is the season's calendar (a month's boards with every leaderboard weigh 2.8 MB), the event being played in full
+async function golfMonth(lg, ym) {
+    const now = await evBoard("golf", lg, "");
+    const cur = new Map(now.events.map((e) => [e.id, e]));
+    return { events: now.cal.filter((c) => String(c.startDate || "").replace(/-/g, "").slice(0, 6) === ym || String(c.endDate || "").replace(/-/g, "").slice(0, 6) === ym).map((c) => cur.get(String(c.id)) ||
+        { id: String(c.id || ""), name: c.label || "", short: c.label || "", date: c.startDate, end: c.endDate, kind: "golf", st: Date.parse(c.endDate) < Date.now() ? "post" : Date.parse(c.startDate) < Date.now() ? "in" : "pre", sn: "", sd: "", bc: [] })
+        .filter((e) => e.id) };
+}
+function evBoard(sport, lg, dates) {
+    const k = "ev:" + sport + "/" + lg + "/" + dates, hit = recall(k);
+    if (hit !== undefined) return Promise.resolve(hit);
+    return once(k, async () => {
+        const month = dates.length === 6;
+        let j;
+        try { j = await getJSON(ESPN + sport + "/" + lg + "/scoreboard" + (dates ? "?dates=" + dates : ""), month ? 9000 : 6000); }
+        catch (e) { if (e.status >= 400 && e.status < 500) remember(k, null, 10 * 60000); throw e; }
+        const l0 = (j.leagues && j.leagues[0]) || {};
+        const b = { events: (j.events || []).map((e) => slimEvent(sport, e)), cal: (l0.calendar || []).filter((c) => c && typeof c === "object").map((c) => ({ id: c.id || (/events\/(\d+)/.exec((c.event && c.event.$ref) || "") || [])[1], label: c.label, startDate: c.startDate, endDate: c.endDate })) };
+        if (l0.logos) b.leagues = [{ logos: l0.logos.map((x) => ({ href: x.href, rel: x.rel })) }];
+        const live = b.events.some((e) => e.st === "in" || (e.st === "pre" && Date.parse(e.date) - Date.now() < 20 * 60000 && Date.parse(e.date) > Date.now() - 3 * 3600000));
+        remember(k, b, live ? 20000 : month ? 10 * 60000 : 5 * 60000);
+        return b;
+    });
+}
+function slimCricket(j) {
+    const events = [];
+    ((j && j.scores) || []).forEach((s) => {
+        const l = (s.leagues && s.leagues[0]) || {};
+        (s.events || []).forEach((e) => {
+            const c = (e.competitions && e.competitions[0]) || {}, cl = c.class || {}, st = e.status || c.status || {};
+            // the national teams' matches in two competitions of their own (each tour is a league at ESPN)
+            const intl = !!cl.internationalClassId && cl.internationalClassId !== "0", women = (c.competitors || []).some((x) => /\bwomen\b/i.test((x.team && x.team.displayName) || ""));
+            const ev = { id: e.id, date: e.date, status: slimStatus(st), sd: (st.type && st.type.shortDetail) || "",
+                league: intl ? { id: women ? "intlw" : "intl", name: women ? "Women's International Cricket" : "International Cricket" } : { id: String(l.id || ""), name: l.name || l.abbreviation || "" },
+                note: [intl ? l.name : "", c.description].filter(Boolean).join(" · "),
+                competitions: [{ competitors: (c.competitors || []).map((x) => ({ homeAway: x.homeAway, score: String(x.score || "").replace(/\s*\([^)]*\)\s*$/, ""), winner: x.winner === true || x.winner === "true", team: slimTeam(x.team) })), broadcasts: [] }] };
+            if (c.venue) ev.competitions[0].venue = { fullName: c.venue.fullName, address: c.venue.address && { city: c.venue.address.city } };
+            events.push(ev);
+        });
+    });
+    return { events };
+}
+async function players(sport, lg) {
+    if (sport === "tennis") {
+        const j = await getJSON(ESPN + "tennis/" + lg + "/rankings", 9000), r = (j.rankings && j.rankings[0] && j.rankings[0].ranks) || [];
+        return r.slice(0, 100).map((x) => { const a = x.athlete || {}; return [String(a.id || ""), a.displayName || "", a.shortName || a.shortname || "", flagOf(a), x.current || 0]; });
+    }
+    if (sport === "racing") {
+        const j = await getJSON(ESPN_WEB + "v2/sports/racing/" + lg + "/standings", 9000), ch = (j.children || [])[0];
+        return ((ch && ch.standings && ch.standings.entries) || []).slice(0, 60).map((x, i) => { const a = x.athlete || {}; return [String(a.id || ""), a.displayName || a.name || "", a.shortName || "", flagOf(a), i + 1]; });
+    }
+    if (sport === "golf") {
+        const j = await getJSON(ESPN + "golf/" + lg + "/scoreboard", 9000), c = j.events && j.events[0] && j.events[0].competitions && j.events[0].competitions[0];
+        return ((c && c.competitors) || []).slice().sort((a, b) => (a.order || 999) - (b.order || 999)).slice(0, 80).map((x) => person(x).concat([0]));
+    }
+    // MMA: every fighter of the cards on now and of this month's
+    const b = await evBoard(sport, lg, ""), seen = new Map();
+    const j = sport === "mma" ? await evBoard(sport, lg, new Date().toISOString().slice(0, 7).replace("-", "")).catch(() => null) : null;
+    [b].concat(j || []).forEach((x) => x.events.forEach((e) => {
+        (e.lead || []).forEach((p) => { if (p[0] && !seen.has(p[0])) seen.set(p[0], p.slice(0, 4).concat([0])); });
+        (e.m || []).forEach((f) => [f.a, f.b].forEach((p) => { if (p && p[0] && !seen.has(p[0])) seen.set(p[0], p.slice(0, 4).concat([0])); }));
+    }));
+    return [...seen.values()].slice(0, 200);
+}
+function events(key) {
+    const c = CRICKET_RE.exec(key);
+    if (c) {
+        const hit = recall("ev:" + key);
+        if (hit !== undefined) return Promise.resolve(hit);
+        return once("ev:" + key, async () => {
+            const b = slimCricket(await getJSON(ESPN_WEB + "site/v2/sports/cricket/scorepanel?dates=" + c[1], 9000));
+            remember("ev:" + key, b, boardMs(b, false));
+            return b;
+        });
+    }
+    const m = EV_RE.exec(key);
+    if (!m) return Promise.resolve(null);
+    if (m[3] === "players") {
+        const hit = recall("pl:" + key);
+        if (hit !== undefined) return Promise.resolve(hit);
+        return once("pl:" + key, async () => { const p = { players: await players(m[1], m[2]) }; remember("pl:" + key, p, 6 * 3600000); return p; });
+    }
+    if (m[1] === "golf" && m[3].length === 6) return golfMonth(m[2], m[3]);
+    return evBoard(m[1], m[2], m[3]).then((b) => (b ? { events: b.events, leagues: b.leagues } : null));
 }
 
 /* ---------- a title's page: TMDB's details, its logo, trailer, people, and IMDb's rating, as js/meta.js keeps them ---------- */
@@ -578,6 +714,15 @@ async function route(req, env) {
         keys.forEach((k) => { const e = memo.get("espn:" + k); if (e && e.until - Date.now() <= 20000) hot = true; });
         return json({ r, fail, at: Date.now() }, 200, hot ? 10 : 60);
     }
+    if (p === "/v1/events") {
+        const keys = String(q.get("q") || "").split(",").filter(Boolean).slice(0, MAX_KEYS);
+        if (!keys.length) return err("q");
+        const r = {}, fail = {};
+        await Promise.all(keys.map((k) => events(k).then((b) => { r[k] = b; }, (e) => { r[k] = null; fail[k] = String(e && (e.message || e.name) || e).slice(0, 60); })));
+        let hot = false;
+        keys.forEach((k) => { const e = memo.get("ev:" + k); if (e && e.until - Date.now() <= 20000) hot = true; });
+        return json({ r, fail, at: Date.now() }, 200, hot ? 10 : 60);
+    }
     if (p === "/v1/espn-get") {
         const u = String(q.get("u") || "");
         if (!ESPN_GET_RE.test(u) && !ESPN_FIND_RE.test(u)) return err("u");
@@ -589,7 +734,8 @@ async function route(req, env) {
         } catch (e) { return err("espn", 504); }
         finally { clearTimeout(t); }
     }
-    if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY }, 200, 300);
+    // (2.3) events: this server has /v1/events (the screens show its sports only then)
+    if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY, events: 1 }, 200, 300);
     if ((p === "/v1/title" || p === "/v1/season" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);
     if (p === "/v1/title") {
         const kind = q.get("kind"), id = q.get("id") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";

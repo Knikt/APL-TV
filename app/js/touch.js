@@ -451,7 +451,10 @@
     /* stopped: the focus on what is now where it was; a page stays where the finger left it */
     function settle(d) {
         var sc = d.sc;
-        if (sc.kind === "own") { giveMotion(); if (sc.settle) sc.settle(); return; }
+        /* (2.3) the wheel stopped: what is under the mouse takes the focus once the page has settled (the mouse did not
+           move), except back at the very top (Home's featured title, below) */
+        var again = function () { if (d.mouse && TV.hoverAgain) TV.hoverAgain(); };
+        if (sc.kind === "own") { giveMotion(); if (sc.settle) sc.settle(); again(); return; }
         var keep = sc.get(), b = d.before, inside = b && sc.el.contains(b.el);
         // a row of chips (categories) moved to the side: only seen, never chosen by the scroll itself
         if (d.axis === "x") { requestAnimationFrame(giveMotion); return; }
@@ -465,6 +468,7 @@
         var t1 = performance.now();
         function hold() { sc.set(keep); }
         function done() {
+            if (!(d.axis === "y" && keep <= sc.min() + 2)) again();
             if (TV.DEV) TV.log("touch: " + sc.kind + " scrolled to " + Math.round(keep) + ", focus followed in " + Math.round(performance.now() - t1) + " ms");
             requestAnimationFrame(function () { requestAnimationFrame(giveMotion); });
         }
@@ -664,13 +668,16 @@
         var horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
         var v = horiz ? (e.deltaX || e.deltaY) : e.deltaY;
         if (!v) return;
+        // (2.3) where the mouse is: the wheel says it too (a wheel turned before any move, after the keys: what is under
+        // the mouse once it stops was looked for where the mouse had last moved, and another card took the focus)
+        mouseX = e.clientX; mouseY = e.clientY;
         if (e.deltaMode === 1) v *= 40; else if (e.deltaMode === 2) v *= innerHeight;
         var axis = horiz ? "x" : "y";
         if (!wheel || wheel.axis !== axis || !wheel.sc.el.isConnected) {
             if (wheel) { clearTimeout(wheel.timer); cancelAnimationFrame(wheel.anim); settle(wheel); }
             var t = pickTarget(e.clientX, e.clientY), sc = t && scrollerFor(t, axis);
             wheel = sc ? begin(sc, axis, 0) : null;
-            if (wheel) wheel.target = wheel.sc.get();
+            if (wheel) { wheel.target = wheel.sc.get(); wheel.mouse = true; }
         }
         if (wheel) {
             var w = wheel;
@@ -700,47 +707,100 @@
     /* (2.0) The mouse over the screen (a computer, a Steam Deck's trackpad): what is under it takes the focus, as in a
        computer's app; the page stays where it is meanwhile. Not the tabs nor the category chips (their focus opens them). */
     var HOVER = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row, .scal__day";
-    var hoverAt = 0, hoverEl = null, hoverTimer = null;
+    var hoverAt = 0, hoverEl = null, hoverTimer = null, mouseX = -1, mouseY = -1;
     function hoverFocus(t) {
         if (down || drag || glide || (wheel && wheel.anim)) return;
         var target = t && t.closest && t.closest(HOVER);
         if (!target || !target.isConnected) return;
         var cur = focused();
         if (cur && same(cur, target)) return;
-        if (byTile(target)) return;
         // the pages moved by their views: kept where they are while the focus walks to what is under the pointer
-        var keep = [];
+        /* (2.3) the rows and lists that scroll themselves (a row of channels, the guide: _tscroll) stay where they are
+           too, also when the page takes the focus there itself (byTile): a row of channels slid its card second from the
+           left, the films' grid a row up, and the card left the mouse (another one came under it, then took the focus
+           in turn, to the row's end). Back where they were with the focus kept (set(v, true)), a card cut by the edge
+           too; a list that cannot keep it (the guide) slides as the arrows would. */
+        var keep = [], tsKeep = [];
         for (var e = target; e && e.nodeType === 1 && e !== document.body; e = e.parentNode) {
-            var tr = e.style && e.style.transform || "";
-            if (/translateY\(/.test(tr) && !e._tscroll) keep.push([e, tr, e.style.transition]);
+            var tr = e.style && e.style.transform || "", ts = e._tscroll;
+            if (ts && ts.el === e && ts.get && ts.set) tsKeep.push({ ts: ts, at: ts.get(), el: e, tn: e.style.transition });
+            else if (/translateY\(/.test(tr) && !ts) keep.push({ el: e, tr: tr, tn: e.style.transition });
         }
-        keep.forEach(function (k) { k[0].style.transition = "none"; });
-        var n = 0;
-        cur = focused();
+        keep.concat(tsKeep).forEach(function (k) { k.el.style.transition = "none"; });
+        /* (2.3) the mouse over the page while the keys are on the tabs (a tab just clicked): the page takes them, as a
+           computer's app does (the card under the mouse stayed unlit until a click). Not Settings locked by a code. */
+        var sh = TV.shell;
+        if (sh && sh.focusOn && sh.focusOn() === "tabs" && sh.canEnter && sh.canEnter() && TV.topNav && TV.topNav() === sh.screen &&
+            target.closest(".views") && !target.closest("#tabs")) {
+            quiet(function () { sh.toView(); });
+            cur = focused();
+        }
+        var pt = center(target), tiled = false;
+        function walk() {
+            if (tiled) { byTile(target); return; }
+            var c = focused(), n = 0;
+            while (c && n++ < 40) {
+                if (!target.isConnected && !(target = again(pt))) break;      // a player's menu drawn again (above)
+                if (same(c, target)) break;
+                c = stepToward(c, target);
+            }
+        }
+        if (byTile(target)) tiled = true;
         // only from the view's own content (not from the tabs: the arrows there would open other pages)
-        if (!cur || (cur.closest && cur.closest(".tab"))) { keep.forEach(function (k) { k[0].style.transition = k[2]; }); return; }
-        var pt = center(target);
-        while (cur && n++ < 40) {
-            if (!target.isConnected && !(target = again(pt))) break;      // a player's menu drawn again (above)
-            if (same(cur, target)) break;
-            cur = stepToward(cur, target);
-        }
-        keep.forEach(function (k) { k[0].style.transform = k[1]; });
-        requestAnimationFrame(function () { keep.forEach(function (k) { k[0].style.transition = k[2]; }); });
+        else if (cur && !(cur.closest && cur.closest(".tab"))) walk();
+        keep.forEach(function (k) { k.el.style.transform = k.tr; });
+        tsKeep.forEach(function (k) {
+            var ts = k.ts, now = ts.get();
+            if (now === k.at) return;
+            ts.set(k.at, true);
+            var f = focused();
+            if (!(f && target && same(f, target))) { ts.set(now); walk(); }
+        });
+        requestAnimationFrame(function () { keep.concat(tsKeep).forEach(function (k) { k.el.style.transition = k.tn; }); });
+        /* (2.3) the page left near its top: the tab bar stays in sight (the focus in the rows hid it, as the remote's does,
+           and the mouse had no tabs left to click) */
+        if (onTabsScreen()) { var py = 0; keep.forEach(function (k) { py = Math.min(py, pxOf(/translateY\(([^)]*)\)/.exec(k.tr || "") ? RegExp.$1 : "")); }); if (py > -140) bar(true); }
+    }
+    /* (2.3) the tab bar back under the mouse: in place at once (it slid down 30 to 40 pixels, and a click on a tab as it
+       came landed under it, on the page: the click was lost), fading in */
+    var topTimer = null;
+    function topBack() {
+        var tb = document.getElementById("top");
+        if (!tb || (!tb.classList.contains("is-hidden") && (barShown || !document.body.classList.contains("in-rows")))) return;
+        tb.style.transition = "opacity 160ms ease";
+        tb.classList.remove("is-hidden");
+        bar(true);
+        clearTimeout(topTimer);
+        topTimer = setTimeout(function () { tb.style.transition = ""; }, 400);
     }
     // (a computer: a pen counts as a mouse; X11 reports some pointers so)
     function mouseLike(e) { return e.pointerType === "mouse" || (TV.DESKTOP && e.pointerType === "pen"); }
+    /* (2.3) at the next picture (16 ms), not 90 ms after the mouse stopped: the focus follows the mouse as it moves, as in
+       a computer's app (it waited for the mouse to rest on a card, which felt late) */
+    function hoverSoon() {
+        if (hoverTimer) return;
+        hoverTimer = requestAnimationFrame(function () { hoverTimer = null; hoverFocus(hoverEl); });
+    }
     global.addEventListener("pointermove", function (e) {
         if (!mouseLike(e) || e.buttons) return;
+        mouseX = e.clientX; mouseY = e.clientY;
+        // (2.3) the mouse up at the top of the window: the tab bar comes back, as a computer's app shows its menu bar
+        if (e.clientY / zoom() < 140 && onTabsScreen()) topBack();
         var t = pickTarget(e.clientX, e.clientY);
         if (t === hoverEl) return;
         hoverEl = t;
-        clearTimeout(hoverTimer);
-        hoverTimer = setTimeout(function () { hoverFocus(hoverEl); }, 90);
+        hoverSoon();
     }, true);
+    // (2.3) a page scrolled by the wheel: what is under the mouse once it stops takes the focus (the mouse did not move)
+    TV.hoverAgain = function () {
+        if (!shown || mouseX < 0) return;
+        hoverEl = pickTarget(mouseX, mouseY);
+        hoverSoon();
+    };
     // the mouse pointer: shown when the mouse moves, hidden as soon as the keys, a gamepad or a finger are used
     var shown = false;
-    function cursor(on) { if (on === shown) return; shown = on; document.documentElement.style.cursor = on ? "" : "none"; }
+    // (2.3) is-mouse: the focus' zoom quick and without its bounce while the mouse leads (css/tv2.css)
+    function cursor(on) { if (on === shown) return; shown = on; document.documentElement.style.cursor = on ? "" : "none"; document.documentElement.classList.toggle("is-mouse", on); }
     cursor(false);
     global.addEventListener("pointermove", function (e) { if (e.pointerType === "mouse" || (TV.DESKTOP && e.pointerType === "pen")) cursor(true); }, true);
     global.addEventListener("keydown", function (e) { if (!e._aplTouch) { cursor(false); bar(false); } }, true);

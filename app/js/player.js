@@ -97,7 +97,7 @@
         if (started || cur.opts.live) { reconnect(why); return; }
         // (2.0) LG reads a refusal of the provider as a broken file ("Format error"): which one it is, is said
         // (a computer's player too: a Steam Deck said "Format error" for every movie of an ended subscription, 401)
-        if ((TV.WEBOS || TV.DESKTOP) && code === 4) {
+        if ((TV.WEBOS || TV.MSE_PLAYER) && code === 4) {
             var cv = cur;
             if (known !== undefined) { emit("onError", known === 401 || known === 404 || known === 410 ? "HTTP " + known : why); return; }
             refusedFor(cv.url, function (s) { if (cur === cv && !cv.failed) emit("onError", s ? "HTTP " + s : why); }, true);
@@ -122,8 +122,13 @@
     function saysKind(url) { return !!adaptiveKind(url) || /\.(ts|mp4|m4v|mkv|webm|avi|mov|mp3|aac|m4a|flv)$/i.test(String(url).split(/[?#]/)[0]); }
     function knownWay(url) { var w = (TV.load("deskWay", {}) || {})[fp(url)]; return WAYS[w] ? w : ""; }
     function rememberWay(url, w) { var m = TV.load("deskWay", {}) || {}, k = Object.keys(m); if (k.length > 400) delete m[k[0]]; m[fp(url)] = w; TV.save("deskWay", m); }
+    /* (2.3) Safari on an iPhone or an iPad (web.aplsuite.com): its own player reads HLS (AirPlay and its full screen
+       with it); hls.js would only lay it over Apple's stand-in for MediaSource */
+    var IOS_WEB = false;
+    try { IOS_WEB = TV.WEB && (/iP(hone|ad|od)/.test(global.navigator.userAgent) || (global.navigator.platform === "MacIntel" && global.navigator.maxTouchPoints > 1)); } catch (e) {}
     function deskWay(url, opts) {
         var H = global.Hls, M = global.mpegts, kind = adaptiveKind(url), w = !saysKind(url) && knownWay(url);
+        if (IOS_WEB) H = null;
         if (w === "hls" && !(H && H.isSupported())) w = "";
         if (w === "ts" && !(M && M.isSupported())) w = "";
         if (w) return w;
@@ -163,7 +168,7 @@
         v.removeAttribute("src");
         while (v.firstChild) v.removeChild(v.firstChild);
         var kind = adaptiveKind(url);
-        if (TV.DESKTOP) {
+        if (TV.MSE_PLAYER) {
             var H = global.Hls, M = global.mpegts, way = deskWay(url, opts);
             if (way === "hls") {
                 var h = new H(opts.small ? { maxBufferLength: 10, startLevel: -1, capLevelToPlayerSize: true, enableWorker: true, subtitleDisplay: false }
@@ -261,7 +266,7 @@
     function deskRescue(why, code, d) {
         var c = cur;
         d = d || desk;
-        if (!TV.DESKTOP || useAv || !c || !d || d !== desk || !d.way || started || c.failed || d.sniffed) return false;
+        if (!TV.MSE_PLAYER || useAv || !c || !d || d !== desk || !d.way || started || c.failed || d.sniffed) return false;
         if (d.sniffing) { d.held.push([why, code]); return true; }
         if (!/^https?:\/\//i.test(c.url) || saysKind(c.url)) return false;
         var o = c.opts, tried = o._ways || (o._ways = { asked: 0 });
@@ -298,7 +303,7 @@
     var uaSent = {};
     function deskUa(url) {
         var A = global.APLDesktop, o = /^https?:\/\/[^\/?#]+/i.exec(String(url || "")), h = o && o[0].toLowerCase();
-        if (!TV.DESKTOP || !A || typeof A.userAgent !== "function" || !h) return;
+        if (!TV.MSE_PLAYER || !A || typeof A.userAgent !== "function" || !h) return;
         var ua = (TV.uaFor && TV.uaFor(url)) || "";
         if ((uaSent[h] || "") === ua) return;
         uaSent[h] = ua;
@@ -312,7 +317,7 @@
     var soundSaid = "";
     function deskSound() {
         var c = cur, v = video;
-        if (!TV.DESKTOP || useAv || !c || !v || c.opts.live || c.sound === "ok" || v.paused || v.seeking || buffering) return;
+        if (!TV.MSE_PLAYER || useAv || !c || !v || c.opts.live || c.sound === "ok" || v.paused || v.seeking || buffering) return;
         var a = v.webkitAudioDecodedByteCount, p = v.webkitVideoDecodedByteCount, t = v.audioTracks, i, on = -1;
         if (typeof a !== "number" || typeof p !== "number") { c.sound = "ok"; return; }
         var s = c.sound;
@@ -349,7 +354,9 @@
     function place(r) {
         rect = r || FULL;
         if (useAv) {
-            try { av.setDisplayRect(rect[0], rect[1], rect[2], rect[3]); } catch (e) { TV.log("setDisplayRect: " + e.message); }
+            // (2.3) the screen's own picture in a window (Live TV, the Guide, the corner) inside the margins (js/margins.js)
+            var at = TV.margins ? TV.margins.rect(rect, FULL) : rect;
+            try { av.setDisplayRect(at[0], at[1], at[2], at[3]); } catch (e) { TV.log("setDisplayRect: " + e.message); }
         } else if (video) {
             video.style.left = rect[0] + "px"; video.style.top = rect[1] + "px";
             video.style.width = rect[2] + "px"; video.style.height = rect[3] + "px";
@@ -473,7 +480,7 @@
         stallTimer = setInterval(function () {
             // hidden (another app, standby): the player is paused, no picture is expected (it reopened the channel in the background)
             if (!cur || !started || TV.pageHidden()) return;
-            if (TV.DESKTOP) deskSound();
+            if (TV.MSE_PLAYER) deskSound();
             /* The spinner itself: on, without the picture moving, for 15 s (a movie 30 s), the stream is opened again,
                whatever the TV says. An LG UR7500 kept a channel "buffering" for good on a black screen while its
                player said the video was paused or seeking, which the check below leaves alone (#30). Never after
@@ -1117,7 +1124,7 @@
         }
         var master = c.opts._master || c.url;
         // (2.1) a computer: a link without .m3u8 that hls.js plays (deskRescue) has its qualities too
-        if (adaptiveKind(master) !== "m3u8" && !(TV.DESKTOP && !saysKind(master) && knownWay(master) === "hls")) return Promise.resolve(null);
+        if (adaptiveKind(master) !== "m3u8" && !(TV.MSE_PLAYER && !saysKind(master) && knownWay(master) === "hls")) return Promise.resolve(null);
         var got = qCache[master] !== undefined ? Promise.resolve(qCache[master]) : readMaster(master).then(function (l) { qCache[master] = l; return l; });
         return got.then(function (l) {
             if (!l || cur !== c) return null;

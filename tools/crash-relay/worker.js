@@ -17,7 +17,7 @@ const MAX_BYTES = 48 * 1024;         // a report is about 15 KB
 const PER_SCREEN_HOUR = 6;           // reports per address (IP) and per hour
 const PER_DAY = 300;                 // reports per day in all: past that, the next day
 const SAME_DAYS = 30;                // how long the same crash keeps adding to its issue
-const PLATFORMS = ["android", "tizen", "webos", "ios", "desktop", "preview"];   // (2.1.3) iPhones, iPads and computers sent "ios" and "desktop" since 2.1.2: refused until then
+const PLATFORMS = ["android", "tizen", "webos", "ios", "desktop", "web", "preview"];   // (2.1.3) iPhones, iPads and computers sent "ios" and "desktop" since 2.1.2: refused until then; (2.3) "web": web.aplsuite.com
 
 export default {
     async fetch(req, env) {

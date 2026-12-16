@@ -263,9 +263,40 @@
             });
         } });
     }
+    function toCategory() { row = 0; zone = "cat"; lens = false; catAt = 0; TV.sound.tick(); drawRows(); markFocus(); }
     function pickCategory() {
         TV.live.pickCategory(catId, function (c) { TV.setPref("liveCat", c.id); load(true); zone = "grid"; markFocus(); },
                              [{ id: "fav", name: T("Favorites") }, { id: "all", name: T("All Channels") }].concat(D.chanGroups().map(function (g) { return { id: "grp:" + g.id, name: g.name, count: g.ids.length }; })));
+    }
+
+    /* (2.3) ◀ or ▶ held: a day before or after at the same hour, a day at a time while the key stays down, its name in a
+       short message. Back as far as the channel's replay goes (as ◀), ahead as far as its guide goes (a week at most);
+       short presses then go on from there. */
+    var dayAt = 0, farDay = 0, pressAt = 0, pressFocus = 0;
+    // the key's first press already moved one programme before it counted as held: the jump starts from before it
+    function pressed() { pressAt = Date.now(); pressFocus = focusTime; }
+    function dayLabel(t) {
+        var a = new Date(), b = new Date(t), d = Math.round((new Date(b.getFullYear(), b.getMonth(), b.getDate()) - new Date(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
+        if (d === 0) return T("Today");
+        if (d === 1) return T("Tomorrow");
+        if (d === -1) return T("Yesterday");
+        try { return b.toLocaleDateString(TV.locale, { weekday: "long", day: "numeric", month: "long" }); } catch (e) { return TV.dayName(b); }
+    }
+    function dayJump(dir) {
+        var ch = chans[row];
+        if (!ch || Date.now() - dayAt < 800) return true;
+        dayAt = Date.now();
+        var now = Date.now(), target = (now - pressAt < 1500 ? pressFocus : focusTime) + dir * 86400000;
+        var rc = TV.catchup ? TV.catchup.archOf(ch) : ch, back = rc && rc.arch && TV.catchup && TV.catchup.can(rc, now - 60000) ? Math.min(30, rc.arch) * 86400000 : 2 * 3600000;
+        var off = dir < 0 ? target < now - back : target > now + 7 * 86400000 || (target > now + 24 * 3600000 && !TV.epg.range(ch, target - 3 * 3600000, target + 3 * 3600000).length);
+        if (off) { TV.sound.edge(); return true; }
+        focusTime = target; pressAt = 0;
+        if (target > farDay) { var e = new Date(target); e.setHours(23, 59, 0, 0); farDay = e.getTime(); }
+        t0 = startOfWindow(target - 30 * 60000);
+        drawRuler(); drawRows();                              // the same hour kept: the next jump lands on it again
+        TV.sound.tick();
+        TV.toast(dayLabel(target));
+        return true;
     }
 
     var view = {
@@ -322,7 +353,10 @@
                     if (row >= chans.length - 1) { TV.sound.edge(); return true; }
                     row++; TV.sound.tick(); drawRows(); schedulePreview(); return true;
                 case K.CH_UP: if (row > 0) { row--; drawRows(); schedulePreview(); } return true;
+                case K.CH_LIST: pickCategory(); return true;          // (2.2.1) the remote's channel list key: the categories
                 case K.LEFT: {
+                    if (TV.isHeld()) return dayJump(-1);              // (2.3) held: the day before
+                    pressed();
                     var c = focusedCell(), p = c && c._p;
                     var target = p ? p[0] - 60000 : focusTime - 30 * 60000;
                     // as far back as the channel's replay goes (up to 30 days), else two hours
@@ -334,9 +368,11 @@
                     TV.sound.tick(); return true;
                 }
                 case K.RIGHT: {
+                    if (TV.isHeld()) return dayJump(1);               // (2.3) held: the next day
+                    pressed();
                     var cc = focusedCell(), pp = cc && cc._p;
                     focusTime = pp ? pp[1] + 1 : focusTime + 30 * 60000;
-                    if (focusTime > Date.now() + 24 * 3600000) { focusTime = pp ? pp[0] : focusTime; TV.sound.edge(); return true; }
+                    if (focusTime > Math.max(Date.now() + 24 * 3600000, farDay)) { focusTime = pp ? pp[0] : focusTime; TV.sound.edge(); return true; }
                     if (xOf(focusTime) > GRID_W - 200) { t0 += 60 * 60000; drawRuler(); drawRows(); } else markFocus();
                     TV.sound.tick(); return true;
                 }
@@ -388,6 +424,9 @@
             return true;
         },
         backHandled: function () {
+            /* (2.2.1) Back down in the grid goes straight up to the category (the next Back: the tabs). Before, the
+               category was only reached by going up channel by channel to the first one. */
+            if (!overlay && zone === "grid" && row > 0 && !TV.PORTRAIT) { toCategory(); return true; }
             if (!overlay) return false;
             var o = overlay; overlay = null;
             TV.live.play(o.ch, o.ctx);
@@ -405,6 +444,7 @@
                 { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(ch.id); } }
             ]).concat(TV.multiview.items(ch)).concat([
                 { label: T("TV Guide for This Channel"), icon: "list", run: function () { TV.live.guideMenu(ch); } },
+                { label: T("Change Category"), icon: "list", run: function () { pickCategory(); } },
                 TV.channelHideItem(ch, function () { chans = D.channelsIn(catId); if (!chans.length && catId !== "all") { catId = "all"; chans = D.channelsIn("all"); } row = Math.max(0, Math.min(row, chans.length - 1)); drawRows(); })
             ]));
         }

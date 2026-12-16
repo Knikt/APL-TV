@@ -27,7 +27,7 @@
 
     /* ---------- what is synced: the person's own data, not this screen's (caches, picture mode, light mode…) ---------- */
     // (the playlists, "sources", and the keys, "debrid", "tmdbKey", "plexTv", stay on each screen)
-    var SYNC = /^(prefs|profiles|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick)(@[A-Za-z0-9_-]+)?$/;
+    var SYNC = /^(prefs|profiles|names|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick)(@[A-Za-z0-9_-]+)?$/;
     var RELOAD = /^(profiles|hidden|hiddenChans|chanGroups|sources|debrid|tmdbKey)(@|$)/;    // read at start: a restart shows them
     /* (2.1.1) Your playlists, accounts and keys, only on the screens where Sync Playlists and Accounts is on (a setting of
        each screen, off at first). A screen with it off neither sends nor takes them: what the others sent stays on the
@@ -36,7 +36,7 @@
     function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
     function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1 };
+    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1 };
     var PFX = "apltv.";
 
     /* ---------- this screen's sign in (never synced) ---------- */
@@ -67,7 +67,9 @@
     function fire() { listeners.forEach(function (f) { try { f(); } catch (e) {} }); }
 
     /* ---------- the cryptography (the browser's own, WebCrypto) ---------- */
-    var S = global.crypto && global.crypto.subtle, te = new TextEncoder();
+    /* (2.3) a page served over http (web.aplsuite.com) has no crypto.subtle: the same calls by vendor/subtle.js (web/subtle.js,
+       the audited noble libraries), for the web version only */
+    var S = (global.crypto && global.crypto.subtle) || global.APLSubtle, te = new TextEncoder();
     function b64u(a) { a = new Uint8Array(a); var s = ""; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
     function unb64u(s) { s = String(s).replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
     function rand(n) { return global.crypto.getRandomValues(new Uint8Array(n)); }
@@ -638,7 +640,25 @@
         }, function (e) { if (e && e.status === 404) throw new Error(T("No screen sent anything with this code, or it was more than an hour ago.")); throw e; });
     }
 
+    /* (2.3) the phone as a remote, Watch on TV (js/remote.js): this screen's token for the WebSocket, and what the
+       account's screens say to each other sealed with a key made from the data key (the server passes letters only) */
+    var remoteKey = null;
+    function rkey() {
+        var a = acct();
+        if (!a || !S) return Promise.reject(new Error("signed_out"));
+        if (!remoteKey || remoteKey.of !== a.key) remoteKey = { of: a.key, p: S.digest("SHA-256", te.encode("apl-tv-remote:" + a.key)).then(function (h) { return S.importKey("raw", new Uint8Array(h), "AES-GCM", false, ["encrypt", "decrypt"]); }) };
+        return remoteKey.p;
+    }
+    var remote = {
+        token: function () { var a = acct(); return a ? a.token : ""; },
+        device: device,
+        there: function () { var a = acct(); return a ? api("/v1/remote", {}, a.token) : Promise.reject(new Error("signed_out")); },
+        seal: function (text) { return rkey().then(function (k) { return seal(k, te.encode(text)); }); },
+        open: function (w) { return rkey().then(function (k) { return open(k, w); }).then(function (b) { return new TextDecoder().decode(b); }); }
+    };
+
     TV.account = {
+        remote: remote,
         moveOut: moveOut, moveIn: moveIn, packAll: packAll, unpackAll: unpackAll, summary: summary,
         signedIn: function () { return !!acct(); },
         email: function () { var a = acct(); return a ? a.email : ""; },
@@ -648,6 +668,8 @@
         signUp: signUp, logIn: logIn, logOut: logOut, recover: recover, startLink: startLink, syncNow: syncNow,
         me: me, removeDevice: removeDevice, changePassword: changePassword, deleteAccount: deleteAccount,
         why: why, normCode: normCode, server: server,
+        // (2.3) a call to the server with this screen's sign in (js/friends.js)
+        call: function (path, o) { var a = acct(); if (!a) { var e = new Error("signed_out"); e.code = "signed_out"; return Promise.reject(e); } return api(path, o || {}, a.token); },
         onChange: function (f) { listeners.push(f); },
         plan: planNow, refreshPlan: refreshPlan, onPlan: function (f) { planListeners.push(f); }
     };

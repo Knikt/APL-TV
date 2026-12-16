@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- (2.3) the small icon of APL TV's notifications (Notify.java): two friends, white on nothing, as Android wants -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M9,4.6a3.6,3.6 0 1,1 0,7.2a3.6,3.6 0 1,1 0,-7.2z M2.5,19.6c0.9,-3.4 3.4,-5.4 6.5,-5.4s5.6,2 6.5,5.4z M16.6,6.4a2.9,2.9 0 1,1 0,5.8a2.9,2.9 0 1,1 0,-5.8z M16.3,13.7c2.8,0 4.8,1.5 5.6,4.6h-4.6c-0.2,-1.7 -0.5,-3.1 -1,-4.6z" />
+</vector>

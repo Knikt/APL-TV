@@ -59,7 +59,7 @@
     function holdMode() {
         if (holdWay === undefined && TV.PLATFORM) {
             var deck = global.APLDesktop && (global.APLDesktop.deck || global.APLDesktop.steamDeck);
-            holdWay = TV.DESKTOP ? (deck ? null : "mouse") : TV.TOUCH ? "touch" : null;
+            holdWay = TV.DESKTOP || (TV.WEB && !TV.PHONE) ? (deck ? null : "mouse") : TV.TOUCH ? "touch" : null;
         }
         return holdWay;
     }

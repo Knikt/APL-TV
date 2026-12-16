@@ -17,6 +17,12 @@
    names of the screens, for 12 hours after its last change. No account
    needed: the code is the key. Each screen looks every 2 seconds while
    it is in a party, and says what it did at once.
+
+   (2.3) A channel too (each one on the same channel of their own
+   playlists, live is the same moment for everyone), a party started for
+   a friend from a title's page (paused at its start until someone
+   presses Play: js/friends.js), and reactions and short messages
+   (js/reactions.js), brought by the same looks.
    ============================================================ */
 (function (global) {
     "use strict";
@@ -30,6 +36,7 @@
     var quietUntil = 0;                 // a change made here from the party: not told back to it
     var pending = false;                // the party's title asked: its minute applied once it plays
     var lastDrift = 0, names = null, whoEl = null;     // whoEl: the code window's "With ..." line, kept up to date
+    var lastSay = -1, sayFns = [];                      // (2.3) the last reaction or message seen (-1: not known yet, or a server before 2.3)
 
     function member() {
         var m = TV.load("partyMember", "");
@@ -60,13 +67,36 @@
 
     /* ---------- the title: what each screen finds in its own playlists ---------- */
     function now() { return TV.osd && TV.osd.vodNow ? TV.osd.vodNow() : null; }
+    /* (2.3) a channel: its name as the playlists' channels are grouped (smart.js: "TF1 FHD", "FR| TF1" -> "tf1"), so
+       each screen finds the same channel in its own playlists */
+    function chanKey(ch) { return String(ch.key || "").split(":").pop() || String(ch.name || "").toLowerCase().replace(/[^a-z0-9]+/g, ""); }
+    function liveTitle(ch) { var n = chanKey(ch); return { t: ch.name, k: "c:" + n, kind: "live", n: n, y: 0 }; }
+    function isLive(t) { return !!t && t.kind === "live"; }
+    // the channel playing in the player now (not a movie)
+    function chanNow() { return TV.osd && TV.osd.isOpen && TV.osd.isOpen() && !now() && TV.osd.current ? TV.osd.current() : null; }
+    function findChan(t) {
+        var l = D.channelsNamed ? D.channelsNamed(t.n) : [];
+        if (!l.length) return null;
+        var fav = D.favIds ? D.favIds() : [], q = TV.smart && TV.smart.qualityRank ? TV.smart.qualityRank : function () { return 0; };
+        // a favorite of yours first, then the best quality
+        return l.slice().sort(function (a, b) { return ((fav.indexOf(b.id) >= 0) - (fav.indexOf(a.id) >= 0)) * 100 + q(b.q) - q(a.q); })[0];
+    }
+    // back to the tabs (a title's page, a menu…), as voice.js does, before a channel opens full screen
+    function toTop() {
+        var i;
+        try { if (TV.osd.isOpen()) TV.osd.close(); } catch (e) {}
+        for (i = 0; i < 12 && TV.person && TV.person.isOpen(); i++) TV.person.close();
+        for (i = 0; i < 12 && TV.detail.isOpen(); i++) TV.detail.close();
+        ["menu", "alert"].forEach(function (id) { var r = TV.$(id); if (r) r.classList.remove("is-open"); });
+        for (i = 0; i < 12 && TV.topNav() && TV.topNav() !== TV.shell.screen; i++) TV.popNav(TV.topNav());
+    }
     function titleOf(v) {
         var r = D.titleRef(v.item), t = { t: r.t, k: r.k, kind: r.kind, id: r.id, y: v.item.year || 0 };
         if (v.ep) { t.s = +v.ep.season; t.e = +v.ep.episode; }
         return t;
     }
     function keyOf(t) { return t ? t.k + (t.s ? "|" + t.s + "x" + t.e : "") : ""; }
-    function find(t) { return t ? D.fromRef({ id: t.id, kind: t.kind, k: t.k, t: t.t }) : null; }
+    function find(t) { return t ? (isLive(t) ? findChan(t) : D.fromRef({ id: t.id, kind: t.kind, k: t.k, t: t.t })) : null; }
     function label(t) {
         return t.s ? t.t + " · " + T("S{s} E{e}", { s: t.s, e: t.e }) : t.t + (t.y ? " (" + t.y + ")" : "");
     }
@@ -79,6 +109,7 @@
     }
     // the party's state on this screen: its minute, playing or paused
     function apply(p) {
+        if (isLive(p.title)) return;                    // (2.3) live: the same moment for everyone already
         var s = state();
         if (!s.ready) { pending = true; return; }
         pending = false;
@@ -91,13 +122,16 @@
         else if (!p.playing && s.playing) TV.player.pause();
     }
     // the party's title: started here at its minute (a movie at once, an episode from its series' page)
-    function open(t) {
+    // quiet (2.3): not found, nothing said here (an invitation says it its own way, js/friends.js)
+    function open(t, quiet) {
         var it = find(t);
         if (!it) {
-            TV.alert({ title: T("Not in Your Playlists"), message: T("{title} is not in your playlists, so this screen cannot play it with the others. The party goes on without this screen.", { title: label(t) }) });
+            if (!quiet) TV.alert({ title: T("Not in Your Playlists"), message: T("{title} is not in your playlists, so this screen cannot play it with the others. The party goes on without this screen.", { title: label(t) }) });
             leave(true);
             return false;
         }
+        // (2.3) a channel: full screen, unless it already plays there
+        if (isLive(t)) { var c = chanNow(); if (!c || chanKey(c) !== t.n) { toTop(); TV.live.play(it); } return true; }
         pending = true; quietUntil = Date.now() + 30000; last = null;
         TV.detail.playVersion(it, t.s ? { season: t.s, episode: t.e } : null, Math.max(0, expected(P)));
         return true;
@@ -112,6 +146,12 @@
     }
     function tick() {
         if (!P) return;
+        // (2.3) a channel: another one chosen here leaves the party (the player closed: still in it, as for a movie)
+        if (isLive(P.title)) {
+            var c = chanNow();
+            if (c && chanKey(c) !== P.title.n && Date.now() > quietUntil) { TV.toast(T("You left the party: another title plays here")); leave(true); }
+            return;
+        }
         var v = now();
         if (!v) { last = null; return; }
         if (keyOf(titleOf(v)) !== keyOf(P.title)) {
@@ -146,6 +186,7 @@
         if (!P || j.code !== P.code) return;
         if (t0) off = j.now - (t0 + t1) / 2;
         memberNews(j.members);
+        heard(j);
         if (j.rev <= P.rev) return;
         var before = P, changed = keyOf(j.title) !== keyOf(before.title);
         P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
@@ -171,6 +212,17 @@
         // (2.0) the code window still open says who is in now (it stayed on "Nobody has joined yet" after a friend joined)
         if (whoEl && document.body.contains(whoEl)) whoEl.innerHTML = whoLine(n);
     }
+    /* (2.3) the reactions and messages since the last one seen (js/reactions.js shows them); a server before 2.3 sends no sn */
+    function heard(j) {
+        if (typeof j.sn !== "number") return;
+        if (lastSay >= 0) (j.says || []).forEach(function (x) { if (!x.mine && x.i > lastSay) sayFns.forEach(function (f) { try { f(x); } catch (e) {} }); });
+        lastSay = Math.max(lastSay, j.sn);
+    }
+    function sayQ() { return "&s=" + (lastSay < 0 ? "new" : lastSay); }
+    function say(k, v) {
+        if (!P) return Promise.reject(new Error("no_party"));
+        return api("POST", "/v1/party/" + P.code + "/say", { member: member(), name: myName(), k: k, v: v });
+    }
     function clock(s) { s = Math.max(0, Math.round(s)); var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (x < 10 ? "0" : "") + x; }
     function poll() {
         clearTimeout(pollTimer);
@@ -178,7 +230,7 @@
         if (busy) { pollTimer = setTimeout(poll, POLL); return; }
         busy = true;
         var t0 = Date.now(), code = P.code;
-        api("GET", "/v1/party/" + code + "?m=" + member() + "&n=" + encodeURIComponent(myName())).then(function (j) {
+        api("GET", "/v1/party/" + code + "?m=" + member() + "&n=" + encodeURIComponent(myName()) + sayQ()).then(function (j) {
             busy = false; got(j, t0, Date.now());
         }).catch(function (e) {
             busy = false;
@@ -191,41 +243,74 @@
     }
 
     /* ---------- start, join, leave ---------- */
-    function start() {
-        var v = now();
-        if (!v || !v.item || (v.item.kind !== "movie" && v.item.kind !== "series")) { TV.toast(T("Start a movie or an episode first")); return; }
-        var s = state();
-        api("POST", "/v1/party", { title: titleOf(v), pos: Math.max(0, s.pos || 0), playing: !!s.playing, name: myName(), member: member() }).then(function (j) {
-            P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
-            off = j.now - Date.now(); names = []; last = null; pending = false;
-            TV.save("party", { code: P.code, at: Date.now() });
-            TV.log("party " + P.code + " started");
-            run();
-            showCode();
-        }).catch(function (e) { TV.toast(why(e)); });
+    function began(j, what) {
+        P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
+        off = j.now - Date.now(); names = []; last = null; pending = false; lastSay = -1;
+        TV.save("party", { code: P.code, at: Date.now() });
+        TV.log("party " + P.code + " " + (what || "started"));
+        run();
+        return P;
     }
-    function join(code) {
+    // o.quiet (2.3): no code shown (an invitation to friends follows, js/friends.js); gives the party
+    function start(o) {
+        var v = now(), ch = chanNow();
+        if (!v && ch) return startLive(ch, o);
+        if (!v || !v.item || (v.item.kind !== "movie" && v.item.kind !== "series")) { TV.toast(T("Start a movie or an episode first")); return Promise.reject(new Error("nothing")); }
+        if (P) leave(true);                             // (2.3) a party of another title, left for this one
+        var s = state();
+        return api("POST", "/v1/party", { title: titleOf(v), pos: Math.max(0, s.pos || 0), playing: !!s.playing, name: myName(), member: member() }).then(function (j) {
+            began(j);
+            if (!(o && o.quiet)) showCode();
+            return P;
+        }, function (e) { TV.toast(why(e)); throw e; });
+    }
+    /* (2.3) for a friend, from a title's page: the party starts paused at that minute, and the title opens here paused
+       too, until one of you presses Play */
+    function startFor(item, ep, pos) {
+        if (P) leave(true);
+        return api("POST", "/v1/party", { title: titleOf({ item: item, ep: ep }), pos: Math.max(0, pos || 0), playing: false, name: myName(), member: member() }).then(function (j) {
+            began(j, "started for a friend");
+            open(P.title);
+            return P;
+        }, function (e) { TV.toast(why(e)); throw e; });
+    }
+    // (2.3) a channel: each one on the same channel of their own playlists
+    function startLive(ch, o) {
+        if (P) leave(true);
+        return api("POST", "/v1/party", { title: liveTitle(ch), pos: 0, playing: true, name: myName(), member: member() }).then(function (j) {
+            began(j, "started on a channel");
+            quietUntil = Date.now() + 8000;
+            if (!chanNow() || chanKey(chanNow()) !== P.title.n) open(P.title);
+            if (!(o && o.quiet)) showCode();
+            return P;
+        }, function (e) { TV.toast(why(e)); throw e; });
+    }
+    /* cb (2.3, an invitation: js/friends.js): cb("joined") once it plays here, cb("missing", title) when it is not in
+       this screen's playlists (nothing said here then), cb("") when it did not work */
+    function join(code, cb) {
         code = norm(code);
-        if (code.length !== 6) { TV.toast(T("A party's code has 6 letters and numbers.")); return; }
-        if (P && P.code === code) { showCode(); return; }
+        if (code.length !== 6) { TV.toast(T("A party's code has 6 letters and numbers.")); if (cb) cb(""); return; }
+        if (P && P.code === code) { if (!cb) showCode(); else { if (!TV.party.playing()) open(P.title); cb("joined"); } return; }
         if (P) leave(true);
         var t0 = Date.now();
-        api("GET", "/v1/party/" + code + "?m=" + member() + "&n=" + encodeURIComponent(myName())).then(function (j) {
+        api("GET", "/v1/party/" + code + "?m=" + member() + "&n=" + encodeURIComponent(myName()) + "&s=new").then(function (j) {
             off = j.now - (t0 + Date.now()) / 2;
             P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
             names = j.members.filter(function (m) { return !m.me; }).map(function (m) { return m.n; });
+            lastSay = typeof j.sn === "number" ? j.sn : -1;
             TV.save("party", { code: P.code, at: Date.now() });
             TV.log("party " + P.code + " joined");
             var host = names.join(", ");
-            if (!open(j.title)) return;
+            if (!open(j.title, !!cb)) { if (cb) cb("missing", j.title); return; }
             TV.toast(host ? T("You joined the party of {names}", { names: host }) : T("You joined the party"));
             run();
-        }).catch(function (e) { TV.toast(why(e)); });
+            if (cb) cb("joined");
+        }).catch(function (e) { TV.toast(why(e)); if (cb) cb(""); });
     }
     function leave(quiet) {
         if (!P) return;
         var code = P.code;
-        P = null; names = null; pending = false; last = null;
+        P = null; names = null; pending = false; last = null; lastSay = -1;
         clearTimeout(pollTimer); clearInterval(tickTimer);
         TV.save("party", null);
         api("POST", "/v1/party/" + code + "/leave", { member: member() }).catch(function () {});
@@ -250,8 +335,9 @@
     // After a restart (an update, the app closed by the TV) within the hour: back in the party
     var was = TV.load("party", null);
     if (was && was.code && Date.now() - was.at < 3600000) setTimeout(function () {
-        api("GET", "/v1/party/" + was.code + "?m=" + member() + "&n=" + encodeURIComponent(myName())).then(function (j) {
+        api("GET", "/v1/party/" + was.code + "?m=" + member() + "&n=" + encodeURIComponent(myName()) + "&s=new").then(function (j) {
             P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
+            lastSay = typeof j.sn === "number" ? j.sn : -1;
             names = j.members.filter(function (m) { return !m.me; }).map(function (m) { return m.n; });
             TV.log("party " + P.code + " again after a restart");
             run();
@@ -260,15 +346,18 @@
 
     // the player's menu (js/osd.js) and Settings > Watch Together (js/settings.js)
     function menuItem() {
-        return { label: P ? T("Watch Together") + "  ·  " + shown(P.code) : T("Watch Together"), icon: "person", run: function () { if (P) showCode(); else start(); } };
+        return { label: P ? T("Watch Together") + "  ·  " + shown(P.code) : T("Watch Together"), icon: "person", run: function () { if (P) showCode(); else start().catch(function () {}); } };
     }
     TV.party = {
         active: function () { return !!P; }, code: function () { return P ? P.code : ""; }, title: function () { return P ? label(P.title) : ""; },
         members: function () { return P ? (P.members || []).map(function (m) { return m.n + (m.me ? " (" + T("this screen") + ")" : ""); }) : []; },
         // the player closed here meanwhile: the party's title again, at its minute
-        playing: function () { var v = now(); return !!(P && v && keyOf(titleOf(v)) === keyOf(P.title)); },
+        playing: function () { var v = now(), c = chanNow(); return !!(P && (isLive(P.title) ? c && chanKey(c) === P.title.n : v && keyOf(titleOf(v)) === keyOf(P.title))); },
         back: function () { if (P) open(P.title); },
         start: start, join: join, leave: leave, show: showCode, ask: askCode, menuItem: menuItem, norm: norm,
+        // (2.3) js/friends.js and js/reactions.js
+        startFor: startFor, startLive: startLive, label: label, titleOf: titleOf, has: function (t) { return !!find(t); }, liveTitle: liveTitle, titleNow: function () { return P ? P.title : null; },
+        canSay: function () { return !!P && lastSay >= 0; }, say: say, onSay: function (f) { sayFns.push(f); }, name: myName,
         debug: function () { var v = now(); return { party: P, pending: pending, quiet: quietUntil - Date.now(), last: last, here: v ? keyOf(titleOf(v)) : null, off: off }; }
     };
 })(window);

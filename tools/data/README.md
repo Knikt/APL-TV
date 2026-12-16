@@ -24,6 +24,15 @@ ESPN, TMDB and Cinemeta itself, as before, and tries the server again 10 minutes
    `TMDB_KEY`, **Secret** ticked, the value pasted (your key from themoviedb.org › Settings › API) › Add variable and deploy.
    `/v1/info` then says `{"tmdb":true}`. A screen with a key of its own still asks TMDB itself.
 
+## Motor racing, tennis, golf, MMA and cricket (2.3)
+
+`/v1/events?q=racing/f1/202612,tennis/atp/20261216,cricket/all/20261216,golf/pga/players,...` gives a race weekend
+with its sessions and their first ten, a tennis tournament's singles by round, a golf leaderboard's first ten, a fight
+night's fights, the day's cricket matches everywhere, and the people a screen can follow (a tour's ranking, a
+championship's standings, the golfers and fighters of the events on now). `/v1/info` says `"events":1` when the
+deployed Worker has it: the screens show these sports only then. A Worker of before 2.3 keeps working: these sports
+are simply not in Sports until it is deployed again (step 2 above, nothing else to set).
+
 The free plan: 100,000 requests a day for all the account's Workers, 10 ms of computing per request (a scoreboard is
 read in a fraction of a millisecond). Above that, the paid plan ($5 a month) gives 10 million requests.
 

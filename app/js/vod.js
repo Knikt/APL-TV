@@ -17,7 +17,9 @@
     function calendar(done) {
         var seen = {}, series = D.recentlyWatched("series").slice(0, 40).concat(D.itemsIn("series", "mylist").slice(0, 40))
             .filter(function (x) { if (!x || seen[x.id]) return false; seen[x.id] = 1; return true; });
-        var sig = series.map(function (x) { return x.id; }).join(",");
+        // (2.3, #123) and Trakt's calendar (js/trakt.js): the series you follow there, watched here or in another app
+        var tl = TV.trakt && TV.trakt.list ? TV.trakt.list("cal") : null, tmdb = TV.meta.enabled();
+        var sig = series.map(function (x) { return x.id; }).join(",") + "|" + (tl ? tl.at : "");
         if (cal.sig === sig && Date.now() - cal.at < 30 * 60000) return false;
         if (cal.asking === sig) { cal.cbs.push(done); return true; }
         cal.asking = sig; cal.cbs = [done];
@@ -32,7 +34,20 @@
                 else if (lt && now - lt <= 7 * day) found.push({ it: it, when: lt, ep: a.last, isNew: true });
             }, function () {}).then(next);
         }
-        Promise.all([next(), next(), next()]).then(function () {
+        Promise.all(tmdb ? [next(), next(), next()] : []).then(function () {
+            if (!tl) return;
+            return TV.trakt.titles("cal").then(function (l) {
+                // per series, as TMDB's: its next episode in the coming 60 days, else its last one of these 7 days
+                var have = {}, best = {}, now = Date.now();
+                found.forEach(function (f) { have[f.it.id] = 1; });
+                l.forEach(function (x) {
+                    var it = x.it, r = x.ref, f = best[it.id], soon = r.when >= now - day && r.when - now <= 60 * day, past = !soon && r.when < now && now - r.when <= 7 * day;
+                    if (have[it.id] || (!soon && !past)) return;
+                    if (!f || (soon && (f.isNew || r.when < f.when)) || (past && f.isNew && r.when > f.when)) best[it.id] = { it: it, when: r.when, ep: { s: r.s, e: r.e }, isNew: past };
+                });
+                Object.keys(best).forEach(function (k) { found.push(best[k]); });
+            });
+        }).then(function () {
             var cbs = cal.cbs, info = {};
             found.sort(function (a, b) { return a.when - b.when; });
             found.forEach(function (f) { info[f.it.id] = f; });
@@ -161,11 +176,23 @@
             var cur = TV.pref(key + "Cat"), here = inList(cur) ? nameOf(cur) : "";
             /* (2.1, #95) All right after the list's chip: one press back to every title after a genre, New, Top 100 or My
                List (the choice is kept after a restart, and the way back was hidden in Provider's Categories) */
-            chips = [{ id: "sort", name: sortName }, { id: "filter", name: filterName() }, { id: "genres", name: here || (genreList && genreList.length ? T("Genres") : T("Categories")) },
-                     { id: "all", name: T("All") }, { id: "recent", name: T("New") }, { id: "top", name: T("Top 100") }, { id: "mylist", name: T("My List") }];
-            if (kind === "series" && TV.meta.enabled()) chips.push({ id: "calendar", name: T("Calendar") });
-            if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
-            chips.push({ id: "surprise", name: T("Surprise Me") });
+            /* (2.2.1, #124 #125) Settings > Display > Categories in Movies and Series: the provider's own categories in this
+               row, in their order (the one set on the phone too), instead of APL TV's (Provider's) or after them (Both).
+               The list's chip stays at the end for the genres and every category. */
+            var mode = catMode(), prov = mode === "apl" ? [] : provChips();
+            if (prov.length && provHas(cur)) here = "";
+            var listChip = { id: "genres", name: here || (genreList && genreList.length ? T("Genres") : T("Categories")) };
+            if (mode === "provider" && prov.length) {
+                chips = [{ id: "sort", name: sortName }, { id: "filter", name: filterName() }, { id: "all", name: T("All") }, { id: "recent", name: T("New") }, { id: "mylist", name: T("My List") }]
+                    .concat(prov).concat([listChip]);
+            } else {
+                chips = [{ id: "sort", name: sortName }, { id: "filter", name: filterName() }, listChip,
+                         { id: "all", name: T("All") }, { id: "recent", name: T("New") }, { id: "top", name: T("Top 100") }, { id: "mylist", name: T("My List") }];
+                if (kind === "series" && (TV.meta.enabled() || (TV.trakt && TV.trakt.list && TV.trakt.list("cal")))) chips.push({ id: "calendar", name: T("Calendar") });
+                if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
+                chips.push({ id: "surprise", name: T("Surprise Me") });
+                chips = chips.concat(prov);
+            }
             if (!genreList) TV.meta.genres(kind === "movies" ? "movie" : "tv").then(function (l) { genreList = l; if (visible) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } });
             chipStrip.innerHTML = "";
             // the magnifier, left of the chips: opens the quick search (the one of the Search tab) from here
@@ -174,17 +201,28 @@
             lens = false;
             chipEls = chips.map(function (c) {
                 var e = el("div", "chip" + ((c.id === "sort" && sort !== "default") || (c.id === "filter" && filterOn()) ? " is-on" : ""),
-                    (c.id === "sort" ? TV.icon("sort", 24) + "&nbsp;&nbsp;" : c.id === "genres" ? TV.icon("list", 24) + "&nbsp;&nbsp;" : c.id === "filter" ? TV.icon("quality", 24) + "&nbsp;&nbsp;" : "") + esc(c.name));
+                    (c.id === "sort" ? TV.icon("sort", 24) + "&nbsp;&nbsp;" : c.id === "genres" ? TV.icon("list", 24) + "&nbsp;&nbsp;" : c.id === "filter" ? TV.icon("quality", 24) + "&nbsp;&nbsp;" : "") +
+                    (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name));
                 chipStrip.appendChild(e);
                 return e;
             });
             selectChip(TV.pref(key + "Cat") || firstCat());
         }
+        /* (2.2.1, #124 #125) the provider's categories as chips: the ones shown (not hidden, nor adult unless allowed), in the
+           provider's order or yours; 150 at most (the list's chip has them all) */
+        function catMode() { var m = TV.pref("vodCatMode"); return m === "provider" || m === "both" ? m : "apl"; }
+        function provChips() {
+            var cat = D.catalog(), adult = TV.pref("showAdult");
+            return (cat ? cat[key].cats : []).filter(function (c) { return c.name && (adult || !c.adult) && !c.off && !D.catNameHidden(c.name) && c.count !== 0; })
+                .slice(0, 150).map(function (c) { return { id: c.id, name: c.name, tag: c.tag, prov: true }; });
+        }
+        function provHas(id) { for (var i = 0; i < chips.length; i++) if (chips[i].prov && chips[i].id === id) return true; return catMode() !== "apl" && provChips().some(function (c) { return c.id === id; }); }
+        function chipOf(id) { for (var i = 0; i < chips.length; i++) if (chips[i].id === id) return i; return -1; }
         /* (2.1, #95) what opens when nothing was chosen yet: All (New before); still New on a big playlist, where all its
            titles in one list (up to 300,000) weigh on a TV's memory each time the page is drawn */
         function firstCat() { return D.big && D.big() ? "recent" : "all"; }
         function selectChip(want) {
-            if (inList(want)) want = "genres";                 // a genre or a category: its chip is the list's
+            if (inList(want) && chipOf(want) < 0) want = "genres";     // a genre or a category: its chip is the list's (or its own, #124)
             chipIndex = 0;                                     // by default All or New (firstCat), never Sort nor Filter
             var first = firstCat();
             for (var j = 0; j < chips.length; j++) if (chips[j].id === first) { chipIndex = j; break; }
@@ -266,7 +304,7 @@
             if (lensEl) lensEl.classList.toggle("is-focused", lens && here);
             chipEls.forEach(function (e, i) {
                 e.classList.toggle("is-focused", i === chipIndex && !lens && here);
-                e.classList.toggle("is-current", chips[i].id === catId || (chips[i].id === "genres" && inList(catId)));
+                e.classList.toggle("is-current", chips[i].id === catId || (chips[i].id === "genres" && inList(catId) && chipOf(catId) < 0));
             });
             var c = lens ? lensEl : chipEls[chipIndex];
             if (c) TV.lift(c);
@@ -304,7 +342,8 @@
            their place (the grid does not move); Up from the first row brings them back. A TV only (a finger opens the
            title, a phone has no poster "selected"). Settings > Display > Plot Above the Posters turns it off. */
         var infoFor = null;
-        function infoOn() { return !TV.PORTRAIT && TV.pref("vodInfo") !== false; }
+        // (2.3) nor while the mouse leads (a computer, the web): the tabs and the categories stay where it can reach them
+        function infoOn() { return !TV.PORTRAIT && TV.pref("vodInfo") !== false && !document.documentElement.classList.contains("is-mouse"); }
         function paintInfo() {
             if (!root) return;
             var on = visible && infoOn() && zone === "grid" && TV.shell.focusOn() === "view" && !!grid.current();
@@ -335,6 +374,7 @@
         // the provider's category you are on, when the list's chip is the one focused (OK held: hide it)
         function provCat() {
             var c = chips[chipIndex];
+            if (c && c.prov) { var p = catIn(c.id); return p && p.kind ? p : null; }
             if (!c || c.id !== "genres" || !inList(catId) || String(catId).indexOf("g:") === 0 || catId === "all") return null;
             var o = catIn(catId);
             return o && o.kind ? o : null;
@@ -515,6 +555,7 @@
             },
             invalidate: function () { dirty = true; if (visible) render(true); }
         };
+        TV.onPref(function (k) { if (k === "vodCatMode") view.invalidate(); });
         D.onChange(function (w) {
             if (w === "catalog" || w === "hidden") view.invalidate();
             else if (w === "resume") { if (catId === "watched") dirty = true; else coverStale = true; }

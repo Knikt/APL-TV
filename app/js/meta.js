@@ -30,6 +30,7 @@
     if (!KEY && TV.cloud) setTimeout(function () {
         TV.cloud.get("/v1/info").then(function (j) { if (!KEY && j && j.tmdb === false) { viaServer = false; TV.log("TMDB: no key here nor on APL TV's server"); } }, function () {});
     }, 1500);
+    var keyRefused = false;
     function slowDown(e, who) {
         if (!e || (e.status !== 429 && !/HTTP 429/.test(e.message || ""))) return;
         if (Date.now() >= tmdbDownUntil) TV.log("TMDB: " + who + " asks to slow down (429): paused 30 s");
@@ -51,6 +52,14 @@
         }
         var u = API + path + (path.indexOf("?") < 0 ? "?" : "&") + "api_key=" + KEY + (params ? "&" + params : "");
         return TV.fetchJSON(u, { timeout: 15000, noProxy: true }).then(function (j) { tmdbFails = 0; return j; }, function (e) {
+            /* (2.2.1) the screen's own key refused (401: wrong, or cancelled at TMDB): every cover asked again and wrote dozens
+               of failures a second in the log (crash reports #154, #168, #173). APL TV's server instead, for this session,
+               said once; the key stays in Settings (a mistyped one can be fixed there). */
+            if (e && e.status === 401 && KEY) {
+                if (!keyRefused) TV.log("TMDB refused this screen's key (401): APL TV's server instead until the next start");
+                keyRefused = true; KEY = ""; viaServer = true;
+                if (TV.cloud) return tmdb(path, params);
+            }
             slowDown(e, "TMDB");
             if (/timeout|HTTP 0/.test(e.message) && ++tmdbFails >= 4 && Date.now() >= tmdbDownUntil) {
                 tmdbDownUntil = Date.now() + 120000; tmdbFails = 0;
@@ -211,6 +220,8 @@
         if (!TV.cloud || !TV.cloud.ok()) return here();
         // a key of this screen's own goes in a header, never in the address (addresses end in logs)
         return TV.cloud.get(path + "&locale=" + TV.locale, { timeout: 20000, noProxy: true, headers: KEY ? { "X-TMDB-Key": KEY } : undefined }).then(null, function (e) {
+            // (2.2.1) this screen's key refused: the server's own key instead, once (as tmdb() does)
+            if (e.status === 401 && KEY) { if (!keyRefused) TV.log("TMDB refused this screen's key (401): APL TV's server instead until the next start"); keyRefused = true; KEY = ""; viaServer = true; return fromServer(path, here); }
             if (e.status === 401 || e.status === 404) throw e;      // TMDB's own answer (a wrong key, an unknown title): the same here
             TV.cloud.down(e);
             return here();
@@ -660,6 +671,23 @@
     /* (2.1.3, #115) each country's ratings, from TMDB (kept a month): a kids profile's titles are the ones rated up to its
        age there, named one by one (never TMDB's "NR", not rated, nor an exempt or adult one) */
     var certLists = {};
+    /* (2.2.1, #118) APL TV's server doesn't pass TMDB's lists of ratings on ("not_found"): without them every kids
+       profile's "rated up to its age" list was empty, and only the cartoons and family films of x:kids stayed (no
+       Lost, no The 100, few "Tous publics" films). Each country's ratings, here: a rating TMDB doesn't use only finds
+       nothing. Canada's A (adults) and E (exempt) are left out of a kids list below. */
+    var CERTS = {
+        movie: { US: "G PG PG-13 R NC-17", FR: "TP U 10 12 16 18", DE: "0 6 12 16 18", CH: "0 6 12 16 18", GB: "U PG 12A 12 15 18 R18",
+                 ES: "APTA A 7 12 16 18", IT: "T 6+ 14+ 18+ VM14 VM18", NL: "AL 6 9 12 14 16 18", BE: "AL KT 6 9 12 14 16 18",
+                 PT: "M/3 M/4 M/6 M/12 M/14 M/16 M/18", BR: "L 10 12 14 16 18", CA: "G PG 14A 18A R" },
+        tv: { US: "TV-Y TV-Y7 TV-G TV-PG TV-14 TV-MA", FR: "TP 10 12 16 18", DE: "0 6 12 16 18", CH: "0 6 12 16 18", GB: "U PG 12 15 18",
+              ES: "TP APTA 7 10 12 13 16 18", IT: "T 6+ 12 14+ 18+ VM12 VM14 VM18", NL: "AL 6 9 12 14 16 18", BE: "AL KT 6 9 12 14 16 18",
+              PT: "T 10 12 14 16 18 M/3 M/6 M/12 M/14 M/16 M/18", BR: "L 10 12 14 16 18", CA: "C C8 G PG 14+ 18+" }
+    };
+    function certsHere(kind) {
+        var out = {}, l = CERTS[kind] || {};
+        Object.keys(l).forEach(function (cc) { out[cc] = l[cc].split(" ").map(function (v) { return { certification: v }; }); });
+        return out;
+    }
     function certList(kind) {
         if (certLists[kind]) return certLists[kind];
         var key = "certlist:" + kind;
@@ -668,18 +696,21 @@
             return tmdb("/certification/" + kind + "/list").then(function (j) {
                 var c = j && j.certifications || {};
                 if (Object.keys(c).length) TV.idb.set(key, { at: Date.now(), c: c });
-                return c;
+                return Object.keys(c).length ? c : certsHere(kind);
             });
-        }).catch(function () { delete certLists[kind]; return {}; });
+        }).catch(function () { return certsHere(kind); });
         return certLists[kind];
     }
-    function ageFilter(kind, age, cc) {
+    /* The ratings up to an age in a country, as a TMDB filter; above: the ones over it (the titles to leave out) */
+    function ageFilter(kind, age, cc, above) {
         return certList(kind).then(function (all) {
-            var ok = (all[cc] || []).map(function (x) { return x.certification; }).filter(function (v) {
-                if (/^(E|EXEMPT|NR)$/i.test(v) && cc === "CA") return false;
-                var n = minAge(cc, v); return n >= 0 && n <= age;
+            var seen = {}, ok = (all[cc] || certsHere(kind)[cc] || []).map(function (x) { return x.certification; }).filter(function (v) {
+                if (seen[v]) return false;
+                seen[v] = 1;
+                if (cc === "CA" && /^(E|EXEMPT|NR|A)$/i.test(v)) return false;
+                var n = minAge(cc, v); return n >= 0 && (above ? n > age : n <= age);
             });
-            return ok.length ? "certification_country=" + cc + "&certification=" + ok.map(encodeURIComponent).join("|") + (age < 15 ? "&without_genres=27" : "") : "";
+            return ok.length ? "certification_country=" + cc + "&certification=" + ok.map(encodeURIComponent).join("|") + (!above && age < 15 ? "&without_genres=27" : "") : "";
         });
     }
     function genreTitles(kind, id) {
@@ -690,16 +721,29 @@
     }
     /* Rated up to the age in your country, and not for grown-ups in the US (TMDB's ratings there are the fullest): France
        gives -12 to Pulp Fiction, Game of Thrones and Dexter, the US R and TV-MA. The Mandalorian (-12, TV-14) and Lost
-       (-10, TV-14) stay. A country with no ratings at TMDB: the US alone */
+       (-10, TV-14) stay. A country with no ratings at TMDB: the US alone.
+       (2.2.1, #118) Each list read twice (the most voted, then the most popular now: 15 pages each is what APL TV's
+       server reads), and the US's grown-up titles taken out rather than kept only when also in the US's own top list:
+       two top lists crossed lost most titles on the way. */
     function ageTitles(kind, id, sp) {
-        var cc = ageCountry(), ceil = sp.age <= 7 ? 8 : 14;
-        return Promise.all([ageFilter(kind, sp.age, cc), cc === "US" ? "" : ageFilter(kind, ceil, "US"), ageFilter(kind, sp.age, "US")]).then(function (f) {
-            if (!f[0]) return f[2] ? titlesFor(kind, id + ":US", sp, f[2]) : [];
-            if (!f[1]) return titlesFor(kind, id, sp, f[0]);
-            return Promise.all([titlesFor(kind, id, sp, f[0]), titlesFor(kind, id + ":US" + ceil, sp, f[1])]).then(function (r) {
-                var ok = {};
-                r[1].forEach(function (x) { ok[x.id] = 1; });
-                return r[0].filter(function (x) { return ok[x.id]; });
+        var cc = ageCountry(), ceil = sp.age <= 7 ? 8 : 14, pop = {};
+        for (var k in sp) pop[k] = sp[k];
+        pop.sort = "popularity.desc";
+        function both(key, filter) {
+            if (!filter) return Promise.resolve([]);
+            return Promise.all([titlesFor(kind, key, sp, filter), titlesFor(kind, key + ":pop", pop, filter)]).then(function (r) {
+                var seen = {}, out = [];
+                r[0].concat(r[1]).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = 1; out.push(x); } });
+                return out;
+            });
+        }
+        return Promise.all([ageFilter(kind, sp.age, cc), ageFilter(kind, sp.age, "US"), cc === "US" ? "" : ageFilter(kind, ceil, "US", true)]).then(function (f) {
+            var mine = f[0] ? both(id, f[0]) : both(id + ":US", f[1]);
+            var over = f[0] && f[2] ? both(id + ":USover" + ceil, f[2]) : Promise.resolve([]);
+            return Promise.all([mine, over]).then(function (r) {
+                var bad = {};
+                r[1].forEach(function (x) { bad[x.id] = 1; });
+                return r[0].filter(function (x) { return !bad[x.id]; });
             });
         });
     }
@@ -1016,10 +1060,17 @@
         if (!c) return "";
         var cc = ageCountry(), v = rated(c[cc]) ? c[cc] : null;
         if (!v) {
-            var order = (NEAR[cc] || []).concat(ANY), n = -1;
-            for (var i = 0; i < order.length && n < 0; i++) if (rated(c[order[i]])) n = minAge(order[i], c[order[i]]);
-            if (n < 0) return "";
-            v = inScale(cc, n, c._k);
+            /* (2.2.1) the middle age of the other countries, not the first one found: Chaplin's The Kid (1921), not rated
+               in the US, took Canada's odd "R" at TMDB and showed NC-17 (all ages everywhere else) */
+            var order = (NEAR[cc] || []).concat(ANY), seen = {}, ages = [];
+            order.forEach(function (o) {
+                if (seen[o] || !rated(c[o])) return;
+                seen[o] = 1;
+                var n = minAge(o, c[o]); if (n >= 0) ages.push(n);
+            });
+            if (!ages.length) return "";
+            ages.sort(function (a, b) { return a - b; });
+            v = inScale(cc, ages[Math.floor((ages.length - 1) / 2)], c._k);
         }
         var a = ageLabel(cc, v);
         return "<span class='age age--" + a.lvl + "'>" + esc0(a.label) + "</span>";

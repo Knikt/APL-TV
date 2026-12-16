@@ -851,7 +851,7 @@
         n += TV.formatBonus(t);                                                            // (2.0) Premium Formats First
         /* (2.1.2, #113, #96) a computer: its player has no Dolby sound (AC3, E-AC3/DDP, TrueHD, Atmos) nor DTS, a picture
            without sound, and no Dolby Vision (a "4K DV" release never started): another version first */
-        if (TV.DESKTOP) {
+        if (TV.MSE_PLAYER) {
             if (/\b(e-?ac-?3|ac-?3|ddp?\+?(\d[ ._]\d)?|dd\+|true ?hd|dts(-?hd)?|atmos)\b/i.test(t)) n -= 14;
             if (/\b(dolby[ ._-]?vision|dovi)\b|(^|[ ._\-\[(])dv([ ._\-\])]|$)/i.test(t)) n -= 12;
         }

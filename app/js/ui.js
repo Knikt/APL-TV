@@ -131,7 +131,7 @@
     };
     VList.prototype.draw = function () {
         var n = this.items.length, rowH = this.rowH, y = this.top + this.index * rowH, s = this.scroll;
-        if (!this.nat) {                                   // (a phone: where the finger left it)
+        if (!this.nat && !this.free) {                     // (a phone: where the finger left it; the mouse: below)
             if (y - s > this.viewH - rowH * 2.2) s = y - this.viewH + rowH * 2.2;
             if (y - s < rowH * 1.2) s = Math.max(0, y - rowH * 1.2);
         }
@@ -186,14 +186,15 @@
         return { axis: "y", el: this.inner,
             get: function () { return self.scroll; },
             max: function () { return Math.max(0, self.top + self.items.length * self.rowH - self.viewH + self.rowH * 1.2); },
-            set: function (s) {
+            // (2.3) keep: the focus stays where it is (the mouse over a line only partly in sight: js/touch.js hoverFocus)
+            set: function (s, keep) {
                 var n = self.items.length, h = self.rowH;
                 if (!n) return;
                 s = TV.clamp(s, 0, this.max());
                 var lo = s <= 0 ? 0 : Math.ceil((s + h * 1.2 - self.top) / h), hi = Math.floor((s + self.viewH - h * 2.2 - self.top) / h);
-                self.index = TV.clamp(self.index, Math.max(0, lo), Math.min(n - 1, Math.max(lo, hi)));
+                if (!keep) self.index = TV.clamp(self.index, Math.max(0, lo), Math.min(n - 1, Math.max(lo, hi)));
                 self.scroll = s;
-                self.draw();
+                self.free = !!keep; self.draw(); self.free = false;
             },
             // a glide the screen plays by itself (js/touch.js): the rows on its way made first
             prepare: function (a, b) {
@@ -350,7 +351,16 @@
         var pad = 30 + TV.safe.left;
         // a phone: at the page's margin (sideways, past the notch), unless the row sits in a page that has one (left 0)
         this.left = tall ? (opts.left === 0 ? 0 : pad) : opts.left === undefined ? 96 : opts.left;
-        this.width = tall ? Math.min(opts.width || 1920, TV.PW) : (opts.width || 1920);
+        var fixedW = tall ? Math.min(opts.width || 1920, TV.PW) : (opts.width || 1920), self0 = this;
+        /* (2.3) a computer's window wider than 16:9 (the web, a Steam Deck's desktop): a row as wide as the page shows more
+           cards than 1920 (Search); counted 1920 wide, a card past it was "out of sight", and the mouse over it slid the
+           row and put another card under the mouse. Its own width, read once per window size (a page not shown: 1920). */
+        var own = !tall && !opts.width && (TV.DESKTOP || TV.WEB);
+        Object.defineProperty(this, "width", { configurable: true, get: function () {
+            if (!own) return fixedW;
+            if (self0._rw === undefined || self0._rwAt !== TV.fitN) { var ow = self0.root.offsetWidth || 0; if (!ow) return fixedW; self0._rw = Math.max(fixedW, ow); self0._rwAt = TV.fitN; }
+            return self0._rw;
+        } });
         if (opts.title) this.root.appendChild(el("div", "row__title", esc(opts.title) + (opts.sub ? " <small>" + esc(opts.sub) + "</small>" : "")));
         this.clipEl = el("div", "row__clip");
         this.clipEl.style.setProperty("--row-h", (opts.height || 300) + "px");
@@ -439,14 +449,15 @@
         return { axis: "x", el: this.strip,
             get: function () { return self.scroll; },
             max: function () { return Math.max(0, self.items.length * self.step() - right()); },
-            set: function (x) {
+            // (2.3) keep: the focus stays where it is (the mouse over a card only partly in sight: js/touch.js hoverFocus)
+            set: function (x, keep) {
                 var n = self.items.length, w = self.step();
                 if (!n) return;
                 x = TV.clamp(x, 0, this.max());
                 var need = Math.ceil((x + self.width) / w) + 2;
                 if (need >= self.cards.length) self.grow(need + 9);
                 var lo = Math.ceil(x / w), hi = Math.floor((x + right() - w) / w);
-                var i = TV.clamp(self.index, Math.max(0, lo), Math.min(self.cards.length - 1, Math.max(lo, hi)));
+                var i = keep ? self.index : TV.clamp(self.index, Math.max(0, lo), Math.min(self.cards.length - 1, Math.max(lo, hi)));
                 self.scroll = x;
                 if (i !== self.index) self.focus(i, true);           // in sight: focus() leaves the row where it is
                 if (!self.nat) self.strip.style.transform = "translateX(" + (-x) + "px)";
@@ -466,8 +477,10 @@
     /* (2.1) A phone: a tap on a card of one of a page's rows takes the focus straight there, the page left where the
        finger put it (js/touch.js byTile; arrow presses walked there one row a frame). list: the rows; go(i): the page
        makes row i the one in use. true: done */
+    /* (2.3) also the mouse (a computer, the web): the card under it takes the focus at once, the page and the row left
+       where they are (js/touch.js hoverFocus); the arrows' walk there moved the row and the page under the mouse */
     TV.pointStrips = function (list, el, go) {
-        if (!TV.NATIVE || !el) return false;
+        if (!el) return false;
         for (var i = 0; i < list.length; i++) {
             var s = list[i];
             if (!s || !s.root || !s.root.contains(el)) continue;
@@ -511,7 +524,7 @@
     };
     Grid.prototype.draw = function () {
         var row = Math.floor(this.index / this.cols), y = row * this.ch;
-        if (!this.nat) {                                   // (a phone: where the finger left it)
+        if (!this.nat && !this.free) {                     // (a phone: where the finger left it; the mouse: below)
             if (y - this.scroll > this.viewH - this.ch * 1.1) this.scroll = y - this.viewH + this.ch * 1.1;
             if (y - this.scroll < 0) this.scroll = y;
             this.scroll = Math.max(0, this.scroll);
@@ -626,15 +639,16 @@
         return { axis: "y", el: this.inner,
             get: function () { return self.scroll; },
             max: function () { return Math.max(0, Math.ceil(self.items.length / self.cols) * self.ch - self.viewH + self.ch * 0.1); },
-            set: function (s) {
+            // (2.3) keep: the focus stays where it is (the mouse over a cover only partly in sight: js/touch.js hoverFocus)
+            set: function (s, keep) {
                 var n = self.items.length, ch = self.ch, cols = self.cols;
                 if (!n) return;
                 s = TV.clamp(s, 0, this.max());
                 var lo = Math.ceil(s / ch), hi = Math.floor((s + self.viewH - ch * 1.1) / ch);
                 var row = TV.clamp(Math.floor(self.index / cols), lo, Math.max(lo, hi));
-                self.index = Math.min(n - 1, row * cols + self.index % cols);
+                if (!keep) self.index = Math.min(n - 1, row * cols + self.index % cols);
                 self.scroll = s;
-                self.draw();
+                self.free = !!keep; self.draw(); self.free = false;
             },
             prepare: function (a, b) {
                 var lo = Math.min(a, b), hi = Math.max(a, b), ch = self.ch;
@@ -1014,12 +1028,15 @@
             items.push({ label: seen ? T("Mark as Unwatched") : T("Mark as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, null, !seen); done(); } });
         }
         if (TV.collections && (it.kind === "movie" || it.kind === "series")) items.push({ label: T("Add to a Collection"), icon: "grid", run: function () { TV.collections.addMenu(it, done); } });    // (2.0, n°5)
+        // (2.3) the movie, or the series' episode (Continue Watching's), in a multiview tile beside channels (js/multiview.js)
+        var mv = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(it, { want: opts.continueRow && opts.resume && opts.resume.ep ? { id: opts.resume.ep } : null }) : null;
+        if (mv) items.push(mv);
         if (opts.continueRow) {
             // (2.0, n°69) where you are: from the beginning again; a series' episode marked watched, the row then offers the next one
             var cr = opts.resume || D.resumeOf(it.id);
             if (cr && !cr.upNext && cr.pos > 0) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
                 if (it.kind === "movie") TV.detail.play(it, 0);
-                else if (cr.ep) TV.detail.open(it, { playEp: { id: cr.ep, pos: -1 } });
+                else if (cr.ep) TV.detail.open(it, { playEp: cr.alias && cr.sn !== undefined ? { season: cr.sn, episode: cr.en, pos: -1 } : { id: cr.ep, pos: -1 } });
             } });
             if (it.kind === "series" && cr && cr.ep) items.push({ label: T("Mark This Episode as Watched"), icon: "eyeCheck", run: function () {
                 D.finishEpisode(it).then(function (ok) { if (!ok) TV.toast(T("This episode is no longer in your playlist.")); else done(); });
@@ -1056,8 +1073,8 @@
         var D = TV.data, name = (c.tag ? c.tag + " · " : "") + c.name;
         function done() { if (after) after(); }
         var items = [];
-        // a first choice of the screen that asks (Live TV: pin it to the front)
-        if (first) items.push({ label: first.label, icon: first.icon, run: function () { first.run(done); } });
+        // the first choices of the screen that asks (Live TV: pin it to the front, all its channels in Favorites)
+        (first ? [].concat(first) : []).forEach(function (f) { items.push({ label: f.label, icon: f.icon, run: function () { f.run(done); } }); });
         items.push({ label: T("Hide This Category"), icon: "eyeOff", run: function () {
             TV.alert({ title: T("Hide “{name}”?", { name: name }), message: T("Its channels, movies and series will no longer appear anywhere in APL TV. You can bring it back in Settings, Countries and Categories."), buttons: [
                 { label: T("Cancel") },
@@ -1142,7 +1159,7 @@
     function usd(n) { try { return new Intl.NumberFormat(TV.locale, { style: "currency", currency: "USD" }).format(n); } catch (e) { return "$" + n; } }
     function openSite(link) {
         try {
-            if (TV.DESKTOP) { global.open(link, "_blank"); return true; }                  // desktop/main.js: the computer's browser
+            if (TV.DESKTOP || TV.WEB) { global.open(link, "_blank"); return true; }                  // desktop/main.js: the computer's browser (2.3: or this one)
             if (TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.openPage === "function") return !!global.APLAndroid.openPage(link);
         } catch (e) {}
         return false;
@@ -1205,14 +1222,14 @@
        setting, or deleted). A kids profile in use sees neither; a code on the Settings is asked first. */
     TV.whoIsWatching = function (o) {
         var root = TV.$("alert"), editing = !!o._edit, list = editing ? TV.profiles.list() : TV.profiles.visible(), at = 0, curId = TV.profiles.current().id;
-        var grownUp = !TV.profiles.isKid(), canAdd = grownUp && TV.profiles.list().length < 6;
+        var grownUp = !TV.profiles.isKid() && !TV.profiles.isSimple(), canAdd = grownUp && TV.profiles.list().length < 6;
         root.innerHTML = "";
         var box = el("div", "who" + (editing ? " who--edit" : ""));
         box.appendChild(el("div", "who__title", esc(editing ? T("Manage Profiles") : T("Who's Watching?"))));
         var row = el("div", "who__row"), btns = [];
         list.forEach(function (p, i) {
             var b = el("div", "who__p" + (p.id === curId ? " is-current" : ""), TV.profileBadge(p, 170) + "<div class='who__name'>" + esc(p.name || T("Me")) + "</div>" +
-                (p.kid ? "<div class='who__kid'>" + esc(T("Kids")) + "</div>" : "") + (p.pin && !editing ? "<div class='who__lock'>" + TV.icon("lock", 22) + "</div>" : "") +
+                (p.kid ? "<div class='who__kid'>" + esc(T("Kids")) + "</div>" : p.simple ? "<div class='who__kid'>" + esc(T("Simple TV")) + "</div>" : "") + (p.pin && !editing ? "<div class='who__lock'>" + TV.icon("lock", 22) + "</div>" : "") +
                 (editing && TV.profiles.hidden(p.id) ? "<div class='who__kid who__sup'>" + TV.icon("lock", 18) + " " + esc(T("Supporter")) + "</div>" : "") +
                 (editing ? "<div class='who__pen'>" + TV.icon("pencil", 54) + "</div>" : ""));
             row.appendChild(b); btns.push(b);
@@ -1228,14 +1245,20 @@
         /* (2.1.3) opened from your picture at the top of a phone's page: the profiles, + and a gear for the Settings
            (12/12: the picture opened the Settings straight away, and changing profile was two pages away) */
         var gear = o.settings && !editing ? el("div", "who__manage who__gear", TV.icon("gear", 30) + "<span>" + esc(T("Settings")) + "</span>") : null;
-        var acts = manage || gear ? el("div", "who__acts") : null;
+        // (2.3) a phone: its Remote for the TV of the account, beside the gear (js/remote.js)
+        var rem = gear && TV.remote && TV.remote.can() ? el("div", "who__manage who__gear who__remote", TV.icon("remote", 30) + "<span>" + esc(T("Remote")) + "</span>") : null;
+        // (2.3) the friends of the profile in use (js/friends.js), one press away
+        var friendsB = o.canCancel && !editing && TV.friends && TV.friends.shown() ? el("div", "who__manage who__gear", TV.icon("friends", 30) + "<span>" + esc(TV.friends.whoLabel()) + "</span>") : null;
+        var acts = manage || gear || friendsB ? el("div", "who__acts") : null;
         if (manage) { acts.appendChild(manage); btns.push(manage); if (o._focus === "manage") at = btns.length - 1; }
+        if (friendsB) { acts.appendChild(friendsB); btns.push(friendsB); }
+        if (rem) { acts.appendChild(rem); btns.push(rem); }
         if (gear) { acts.appendChild(gear); btns.push(gear); }
         if (acts) box.appendChild(acts);
         // (2.1.3) a phone: a close button where your picture was (a tap there opened it)
         if (o.canCancel && TV.PHONE) box.appendChild(el("div", "who__close", TV.icon("close", 34)));
         root.appendChild(box);
-        var nRow = btns.length - (manage ? 1 : 0) - (gear ? 1 : 0);
+        var nRow = btns.length - (manage ? 1 : 0) - (gear ? 1 : 0) - (rem ? 1 : 0) - (friendsB ? 1 : 0);
         // is-focused too: a finger or the mouse finds the profiles (js/touch.js)
         function paint() { btns.forEach(function (b, i) { b.classList.toggle("is-on", i === at); b.classList.toggle("is-focused", i === at); }); }
         function close() { root.classList.remove("is-open"); TV.popNav(scr); }
@@ -1266,10 +1289,18 @@
                         TV.toast(T("Profile “{name}” added", { name: v }));
                         if (TV.paintProfile) TV.paintProfile();
                         again(np.id, false);
-                    }, ages), { onCancel: function () { again("add"); } });
+                    }, ages).concat(simpleItem(function () {
+                        // (2.3) Simple TV: the profile made, then its channels chosen
+                        var np = TV.profiles.add({ name: v });
+                        TV.toast(T("Profile “{name}” added", { name: v }));
+                        if (TV.paintProfile) TV.paintProfile();
+                        TV.simple.menu(np.id, function () { again(np.id, false); });
+                    })), { onCancel: function () { again("add"); } });
                 })();
             } });
         }
+        // (2.3) Simple TV (js/simpletv.js): only when there are channels to choose from
+        function simpleItem(run) { return TV.simple && TV.simple.canEdit() ? [{ label: T("Simple TV"), sub: T("Only the channels you choose, full screen."), icon: "tv", run: run }] : []; }
         function editProfile(p) {
             close();
             function upd(f) { TV.profiles.update(p.id, f); if (TV.paintProfile) TV.paintProfile(); again(p.id, true); }
@@ -1286,11 +1317,11 @@
                     TV.menu(T("Kids Profile"), TV.kidChoices(p.kid || 0, function (age) { upd({ kid: age || null }); }, function () { again(p.id, true); }),
                         { onCancel: function () { again(p.id, true); } });
                 } }
-            ];
+            ].concat(p.id === "main" ? [] : simpleItem(function () { TV.simple.menu(p.id, function () { if (TV.paintProfile) TV.paintProfile(); again(p.id, true); }); }));
             if (p.id !== "main" && p.id !== curId) items.push({ label: T("Delete This Profile"), icon: "trash", danger: true, run: function () {
                 TV.alert({ title: T("Delete “{name}”?", { name: p.name || T("Me") }), message: T("Its Continue Watching, My List, likes, favorites and reminders go with it."),
                     buttons: [{ label: T("Cancel"), run: function () { again(p.id, true); } },
-                              { label: T("Delete"), danger: true, run: function () { TV.profiles.remove(p.id); if (TV.paintProfile) TV.paintProfile(); again(curId, true); } }],
+                              { label: T("Delete"), danger: true, run: function () { if (TV.friends) TV.friends.forget(p.id); TV.profiles.remove(p.id); if (TV.paintProfile) TV.paintProfile(); again(curId, true); } }],
                     onCancel: function () { again(p.id, true); } });
             } });
             TV.menu(p.name || T("Me"), items, { onCancel: function () { again(p.id, true); } });
@@ -1313,12 +1344,15 @@
             },
             ok: function () {
                 if (gear && btns[at] === gear) { close(); if (o.onSettings) o.onSettings(); return; }
+                if (rem && btns[at] === rem) { close(); TV.remote.open(); return; }
+                if (friendsB && btns[at] === friendsB) { close(); if (TV.setup && TV.setup.friends) TV.setup.friends(); return; }
                 if (manage && btns[at] === manage) { if (editing) { close(); again("manage", false); } else grown(function () { close(); again("manage", true); }, "manage"); return; }
                 if (at >= list.length) { grown(addProfile, "add"); return; }
                 var p = list[at];
                 if (editing) { editProfile(p); return; }
                 // a code on the profile, or, leaving a kids profile for a grown-up one, the code of the Settings
-                var need = p.pin || (TV.profiles.isKid() && !p.kid && p.id !== curId ? TV.pref("settingsPin") : "");
+                // (2.3) as leaving a Simple TV profile for another kind of profile
+                var need = p.pin || ((TV.profiles.isKid() || TV.profiles.isSimple()) && !p.kid && !p.simple && p.id !== curId ? TV.pref("settingsPin") : "");
                 if (!need) { close(); o.onPick(p); return; }
                 close();
                 TV.askPin({ title: p.name || T("Me"), message: T("Type this profile's code."), check: function (c) { return TV.pinHash(c) === need; },
@@ -1453,7 +1487,8 @@
        the text in its row: an address was cut to "http…" while you typed it, nothing could be corrected in the middle,
        and a password could not be shown. Now the same real field as Android's, with iOS's own caret, magnifier, Paste
        menu and Passwords. */
-    TV.REAL_TYPE = !!TV.PHONE;
+    // (2.3) a browser too: its own field (paste, the browser's passwords, its spelling)
+    TV.REAL_TYPE = !!TV.PHONE || TV.WEB;
     var editingOn = false, editOffT = null, iosBackT = null;
     /* (2.1.2) iOS lifts the page above its keyboard while a field types; the keyboard gone, the page is put back where
        it was, whole (the app's page never scrolls itself) */

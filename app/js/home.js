@@ -47,7 +47,34 @@
        votes, 5.8 at least); never what you watched, are watching, or rated down. Worked out again when your
        ratings or your last title change: each title's recommendations are kept a week, so it is quick. */
     var picks = { sig: null };
-    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0]; return Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : ""); }
+    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0]; return Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : "") + ":" + traktHist.sig.length; }
+    /* (2.3, #123) Trakt (js/trakt.js): what it says you watched lately, here or in another app, and its recommendations
+       for you, the titles your playlists have; Home drawn again when they come or change */
+    var traktHist = { sig: "", items: [] }, traktRec = { sig: "", items: [] };
+    function traktOn() { return !!(TV.trakt && TV.trakt.titles && TV.trakt.linked()); }
+    function traktSeen() {
+        if (!traktOn()) return [];
+        TV.trakt.titles("hist").then(function (l) {
+            var items = l.map(function (x) { return { it: x.it, at: x.ref.at || 0 }; }).filter(function (x) { return !D.isHidden(x.it); });
+            var sig = items.map(function (x) { return x.it.id; }).join(",");
+            if (sig === traktHist.sig) return;
+            traktHist = { sig: sig, items: items };
+            view.invalidate();
+        });
+        return traktHist.items;
+    }
+    function traktRow() {
+        if (!traktOn()) return null;
+        TV.trakt.titles("recs").then(function (l) {
+            var items = oneEach(l.map(function (x) { return x.it; })).filter(function (x) { return !D.watched(x) && !(TV.likes.of(x.id) < 0); }).slice(0, 30);
+            var sig = items.map(function (x) { return x.id; }).join(",");
+            if (sig === traktRec.sig) return;
+            traktRec = { sig: sig, items: items };
+            view.invalidate();
+        });
+        return traktRec.items.length >= 3 ? traktRec : null;
+    }
+    function seenAt(it) { var r = D.resumeOf(it.id); return (r && r.at) || 0; }
     function pool(list, n, fn) {
         var i = 0;
         function next() { if (i >= list.length) return Promise.resolve(); var x = list[i++]; return Promise.resolve().then(function () { return fn(x); }).catch(function () {}).then(next); }
@@ -75,6 +102,14 @@
             if (mine[it.id] || i >= 10) return;
             var w = it.kind === "movie" ? (D.watched(it) ? 0.7 : 0.3) : 0.5;
             seeds.push({ it: it, w: w }); mine[it.id] = 1; pos++;
+        });
+        // (2.3, #123) and what Trakt says you watched elsewhere: the same small yes, 8 of them at most
+        var fromTrakt = 0;
+        traktHist.items.slice(0, 30).forEach(function (x) {
+            var it = x.it;
+            watching[it.id] = 1;
+            if (mine[it.id] || fromTrakt >= 8) return;
+            seeds.push({ it: it, w: it.kind === "movie" ? 0.7 : 0.5 }); mine[it.id] = 1; pos++; fromTrakt++;
         });
         if (!pos) return Promise.resolve([]);
         var score = {}, brief = {}, hits = {}, genre = {}, lang = {}, own = {}, share = { movie: 0, tv: 0 }, from = {}, best = {};
@@ -242,7 +277,7 @@
         var e = el("div", "empty");
         e.style.top = "300px";
         /* (2.0) a phone or a computer types the playlist itself: no QR code to scan, no remote */
-        var here = TV.PHONE || TV.DESKTOP;
+        var here = TV.PHONE || TV.DESKTOP || TV.WEB;
         e.innerHTML = "<div class='empty__title'>" + esc(T("Welcome to APL TV")) + "</div><div class='empty__text'>" +
             esc(here ? T("Add your M3U playlist or your Xtream account, or your own media server: Jellyfin, Emby, Plex.") :
                 T("Add your M3U playlist or your Xtream account: scan a QR code with your phone, or type it with the remote. Or your own media server: Jellyfin, Emby, Plex.")) + "</div>";
@@ -755,6 +790,8 @@
             if (rec.length) addRow(T("Recently Watched Channels"), rec.slice(0, 20), "channel", { rid: "channels", make: function (it) { return TV.card.channel(it, { shot: true }); } });
 
         }
+        // (2.3) Tonight (js/tonight.js): what those channels show this evening, the films first
+        if (TV.tonight && !rowHidden("tonight")) addRow(TV.tonight.title(), TV.tonight.items(), "tonight", { rid: "tonight", make: TV.tonight.card });
         var ml = D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist"));
         addRow(T("My List"), ml, "poster", { rid: "mylist" });
         addRow(T("Recently Watched"), D.recentlyWatched().slice(0, 30), "poster", { rid: "watched" });
@@ -775,7 +812,9 @@
             if (f && art) { var old = art.querySelector(".card__seen"); if (old) art.removeChild(old); art.appendChild(el("div", "card__air" + (f.isNew ? " is-new" : ""), esc(airLabel(f)))); }
             return c;
         } });
-        var lastSeen = D.recentlyWatched()[0];
+        var lastSeen = D.recentlyWatched()[0], th = traktSeen()[0];
+        // (2.3, #123) the last title Trakt says you watched, when it is newer than the last one watched here
+        if (th && (!lastSeen || th.at > seenAt(lastSeen))) lastSeen = th.it;
         var bw = becauseRow("watched", lastSeen);
         if (bw) addRow(T("Because You Watched {title}", { title: bw.title }), bw.items, "poster", { rid: "because" });
         // (2.0) the title you liked last (a title's page, Rate), when it is not the one you watched last
@@ -784,6 +823,8 @@
         if (bl) addRow(T("Because You Liked {title}", { title: bl.title }), bl.items, "poster", { rid: "liked" });
         var pk = picksRow();
         if (pk) addRow(T("Top Picks for You"), pk.items, "poster", { sub: T("From what you liked and watched"), rid: "picks" });
+        var tk = traktRow();
+        if (tk) addRow(T("Recommended by Trakt"), tk.items, "poster", { rid: "trakt" });
         var t10 = top10Row();
         // the big rank beside the cover, partly behind it (Netflix's Top 10): nothing written over the picture
         if (t10 && t10.items.length >= 3) addRow(T("Top 10 Today"), t10.items, "poster", { rid: "top10", make: function (it, i) {
@@ -901,6 +942,7 @@
         if (kind === "platform") { TV.person.openPlatform(it); return; }
         if (kind === "collection") { TV.person.openCollection(it); return; }
         if (kind === "recording") { TV.rec.play(it); return; }
+        if (kind === "tonight") { TV.tonight.open(it); return; }          // (2.3) js/tonight.js
         if (it.item) {                                // continue watching
             if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos);
             else TV.detail.open(it.item, { resume: true });
@@ -1002,11 +1044,12 @@
     // Settings > Home: the rows Home can show, in your order (id, name), and a change to see at once
     TV.homeRows = {
         list: function () {
-            var base = [["continue", T("Continue Watching")], ["channels", T("Favorite Channels")], ["mylist", T("My List")], ["watched", T("Recently Watched")], ["recordings", T("Recordings")],
+            var base = [["continue", T("Continue Watching")], ["channels", T("Favorite Channels")], ["tonight", T("Tonight")], ["mylist", T("My List")], ["watched", T("Recently Watched")], ["recordings", T("Recordings")],
                         ["episodes", T("New Episodes in Your Series")], ["because", T("Because You Watched…")], ["liked", T("Because You Liked…")],
-                        ["picks", T("Top Picks for You")], ["top10", T("Top 10 Today")], ["trendmovies", T("Trending Movies")], ["trendseries", T("Trending Series")],
+                        ["picks", T("Top Picks for You")], ["trakt", T("Recommended by Trakt")], ["top10", T("Top 10 Today")], ["trendmovies", T("Trending Movies")], ["trendseries", T("Trending Series")],
                         ["platforms", T("Streaming Services")], ["collections", T("Your Collections")], ["newmovies", T("New Movies")], ["newshows", T("New Shows")], ["topmovies", T("Top Rated Movies")],
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
+            if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
             collections().forEach(function (c) { base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
             // each genre row on its own too (Anime, Action…), after the switch for all of them
             HOME_GENRES.forEach(function (g) { var k = g.kind + g.id; if (genreNames[k]) base.push([k, genreNames[k] + (g.kind === "series" ? " · " + T("Series") : "")]); });
@@ -1014,7 +1057,8 @@
             return base.map(function (r, i) { return { id: r[0], name: r[1], i: i }; })
                 .sort(function (a, b) { var ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 1000 + a.i : ia) - (ib < 0 ? 1000 + b.i : ib); });
         },
-        changed: function () { view.invalidate(); }
+        changed: function () { view.invalidate(); },
+        later: function () { view.later(); }         // (2.3) js/tonight.js: made again the next time Home shows
     };
     // (iPhone 08/12) a phone turned: the rows laid out again for the page's new width (js/ui.js Strip)
     if (TV.turned) TV.turned(function () { if (root) view.invalidate(); });

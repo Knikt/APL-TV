@@ -9,16 +9,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const test = process.argv[2] === "--test", port = Number(process.argv[2]) || 8789;
 const copy = path.join(os.tmpdir(), "apl-tv-account-worker.mjs");
 fs.copyFileSync(path.join(here, "worker.js"), copy);
-const worker = (await import(pathToFileURL(copy).href + "?" + Date.now())).default;
+const mod = await import(pathToFileURL(copy).href + "?" + Date.now()), worker = mod.default;
 
 /* the store, in memory (the same calls as d1() in worker.js) */
 function memory() {
     const users = new Map(), sessions = new Map(), blobs = new Map(), links = new Map(), tries = new Map(), tickets = new Map(), parties = new Map(), moves = new Map(), plans = new Map(), billing = new Map();
+    const says = [], cards = new Map(), flinks = new Map(), invites = new Map(), fticks = new Map();      // (2.3)
+    let sayId = 0;
     const find = (m, f) => { for (const v of m.values()) if (f(v)) return v; return null; };
     const pep = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
     return {
@@ -29,7 +32,15 @@ function memory() {
         userById: async (id) => users.get(id) || null,
         addUser: async (u) => { if (find(users, (x) => x.email === u.email)) throw new Error("UNIQUE"); users.set(u.id, Object.assign({}, u)); },
         setPassword: async (id, p) => Object.assign(users.get(id), p),
-        delUser: async (id) => { users.delete(id); for (const [k, s] of sessions) if (s.user === id) sessions.delete(k); blobs.delete(id); plans.delete(id); },
+        delUser: async (id) => {
+            users.delete(id); for (const [k, s] of sessions) if (s.user === id) sessions.delete(k); blobs.delete(id); plans.delete(id);
+            for (const c of [...cards.values()]) if (c.user === id) {        // (2.3) its profiles' cards and all that goes with them
+                for (const [k, l] of flinks) if (l.a === c.id || l.b === c.id) flinks.delete(k);
+                for (const [k, v] of invites) if (v.src === c.id || v.dst === c.id) invites.delete(k);
+                for (const [k, t] of fticks) if (t.card === c.id) fticks.delete(k);
+                cards.delete(c.id);
+            }
+        },
         addSession: async (s) => sessions.set(s.id, Object.assign({}, s)),
         sessionByHash: async (h) => find(sessions, (s) => s.hash === h),
         seen: async (id, t) => { const s = sessions.get(id); if (s) s.seen = t; },
@@ -67,10 +78,97 @@ function memory() {
         setPlan: async (u, x) => { plans.set(u, Object.assign({}, x)); },
         // aplsuite-pay's side (users.plan and billing), written by the tests as that Worker would
         _billing: billing,
-        paid: async (u) => { const us = users.get(u); if (!us) return null; const b = billing.get(u); return { plan: us.plan, until: b ? b.until : null }; }
+        paid: async (u) => { const us = users.get(u); if (!us) return null; const b = billing.get(u); return { plan: us.plan, until: b ? b.until : null }; },
+        // (2.3) Watch Together's reactions and messages
+        addSay: async (s) => { says.push(Object.assign({ id: ++sayId }, s)); },
+        says: async (c, since) => says.filter((x) => x.code === c && x.id > since).slice(0, 20).map((x) => Object.assign({}, x)),
+        lastSay: async (c) => says.reduce((m, x) => (x.code === c && x.id > m ? x.id : m), 0),
+        sayCount: async (c, src, t) => { const l = says.filter((x) => x.code === c && x.t > t); return { n: l.length, mine: l.filter((x) => x.src === src).length }; },
+        oldSays: async (t) => { for (let i = says.length - 1; i >= 0; i--) if (says[i].t < t) says.splice(i, 1); },
+        // (2.3) friends
+        _cards: cards, _links: flinks, _invites: invites,
+        card: async (u, pid) => { const c = find(cards, (x) => x.user === u && x.pid === pid); return c ? Object.assign({}, c) : null; },
+        cardById: async (id) => (cards.has(id) ? Object.assign({}, cards.get(id)) : null),
+        cardByCode: async (code) => { const c = find(cards, (x) => x.code === code); return c ? Object.assign({}, c) : null; },
+        addCard: async (c) => { if (find(cards, (x) => x.code === c.code || (x.user === c.user && x.pid === c.pid))) throw new Error("UNIQUE"); cards.set(c.id, Object.assign({}, c, { share: 0, watching: null })); },
+        putCard: async (id, f) => { const c = cards.get(id); if (c) Object.assign(c, { name: f.name, color: f.color, share: f.share, watching: f.watching, seen: f.seen }); },
+        delCard: async (id) => {
+            for (const [k, l] of flinks) if (l.a === id || l.b === id) flinks.delete(k);
+            for (const [k, v] of invites) if (v.src === id || v.dst === id) invites.delete(k);
+            for (const [k, t] of fticks) if (t.card === id) fticks.delete(k);
+            cards.delete(id);
+        },
+        fLink: async (a, b) => { const l = flinks.get(a + "|" + b) || flinks.get(b + "|" + a); return l ? Object.assign({}, l) : null; },
+        addFLink: async (a, b, t) => { if (flinks.has(a + "|" + b)) throw new Error("UNIQUE"); flinks.set(a + "|" + b, { a, b, state: "asked", created: t }); },
+        befriend: async (a, b, t) => { const l = flinks.get(a + "|" + b); if (l) Object.assign(l, { state: "friends", created: t }); },
+        delFLink: async (a, b) => {
+            flinks.delete(a + "|" + b); flinks.delete(b + "|" + a);
+            for (const [k, v] of invites) if ((v.src === a && v.dst === b) || (v.src === b && v.dst === a)) invites.delete(k);
+        },
+        fCount: async (id) => [...flinks.values()].filter((l) => l.a === id || l.b === id).length,
+        friends: async (id) => [...flinks.values()].filter((l) => (l.a === id || l.b === id) && l.state === "friends").map((l) => cards.get(l.a === id ? l.b : l.a)).filter(Boolean)
+            .map((c) => ({ id: c.id, name: c.name, color: c.color, share: c.share, watching: c.watching, seen: c.seen })),
+        asked: async (id) => [...flinks.values()].filter((l) => l.b === id && l.state === "asked").sort((x, y) => y.created - x.created).map((l) => Object.assign({ created: l.created }, cards.get(l.a))),
+        sent: async (id) => [...flinks.values()].filter((l) => l.a === id && l.state === "asked").sort((x, y) => y.created - x.created).map((l) => Object.assign({ created: l.created }, cards.get(l.b))),
+        addInvite: async (v) => { invites.set(v.id, Object.assign({ state: "sent", updated: v.created }, v)); },
+        invitesTo: async (id, since) => [...invites.values()].filter((v) => v.dst === id && v.created > since && v.state === "sent").sort((x, y) => y.created - x.created).slice(0, 10)
+            .map((v) => { const c = cards.get(v.src); return { id: v.id, data: v.data, created: v.created, fid: c.id, name: c.name, color: c.color }; }),
+        invitesFrom: async (id, since) => [...invites.values()].filter((v) => v.src === id && v.created > since).sort((x, y) => y.created - x.created).slice(0, 30)
+            .map((v) => { const c = cards.get(v.dst); return { id: v.id, data: v.data, state: v.state, created: v.created, updated: v.updated, fid: c.id, name: c.name, color: c.color }; }),
+        answerInvite: async (id, dst, state, t) => { const v = invites.get(id); if (v && v.dst === dst && v.state === "sent") Object.assign(v, { state, updated: t }); },
+        oldInvites: async (t) => { for (const [k, v] of invites) if (v.created < t) invites.delete(k); },
+        addFTicket: async (id, card, t) => { fticks.set(id, { id, card, created: t }); },
+        fTicket: async (id) => (fticks.has(id) ? Object.assign({}, fticks.get(id)) : null),
+        oldFTickets: async (t) => { for (const [k, x] of fticks) if (x.created < t) fticks.delete(k); }
     };
 }
 const env = { __store: memory(), TRAKT_ID: process.env.TRAKT_ID || "" };          // TRAKT_ID: a test of the Trakt link (a stand-in for Trakt)
+
+/* (2.3) the phone as a remote: Cloudflare's Durable Objects and WebSockets, as worker.js uses them (its class Remote).
+   A socket's two ends: the Durable Object holds "server", "client" is the screen's (a real one on the network, below,
+   or the tests' own). */
+function Sock() { this.readyState = 1; this.peer = null; this.att = null; this.onsend = null; this.onclose = null; this.ctx = null; }
+Sock.prototype.send = function (t) { if (this.readyState !== 1) throw new Error("closed"); if (this.onsend) this.onsend(String(t)); };
+Sock.prototype.close = function (code, why) { if (this.readyState !== 1) return; this.readyState = 3; if (this.onclose) this.onclose(code || 1000, why || ""); };
+Sock.prototype.serializeAttachment = function (a) { this.att = JSON.stringify(a); };
+Sock.prototype.deserializeAttachment = function () { return this.att ? JSON.parse(this.att) : null; };
+globalThis.WebSocketPair = function () { const c = new Sock(), s = new Sock(); c.peer = s; s.peer = c; this[0] = c; this[1] = s; };
+globalThis.WebSocketRequestResponsePair = function (q, a) { this.request = q; this.response = a; };
+const remotes = new Map();
+env.REMOTE = { idFromName: (n) => String(n), get: (id) => ({ fetch: async (r) => {
+    let o = remotes.get(id);
+    if (!o) {
+        const socks = [], ctx = {
+            auto: null,
+            acceptWebSocket: (ws, tags) => { ws.ctx = ctx; socks.push({ ws, tags: tags || [] }); },
+            getWebSockets: (tag) => socks.filter((x) => x.ws.readyState === 1 && (!tag || x.tags.indexOf(tag) >= 0)).map((x) => x.ws),
+            setWebSocketAutoResponse: (pair) => { ctx.auto = pair; }
+        };
+        o = { ctx, obj: new mod.Remote(ctx, env) };
+        ctx.obj = o.obj;
+        remotes.set(id, o);
+    }
+    return o.obj.fetch(r instanceof Request ? r : new Request(r));
+} }) };
+env.__upgrade = (client) => { const r = new Response(null, { status: 200 }); r.webSocket = client; return r; };
+// NO_REMOTE=1 node local.mjs: a server as before 2.3 (no Durable Object), to see the apps hide the Remote
+if (process.env.NO_REMOTE) delete env.REMOTE;
+// the screen's end: what it says goes to the Durable Object (a "ping" answered at once, as Cloudflare does); its server
+// end closed by the object closes the screen's
+function said(client, text) {
+    const s = client.peer, ctx = s && s.ctx;
+    if (!ctx || s.readyState !== 1) return;
+    if (ctx.auto && text === ctx.auto.request) { if (client.onsend) client.onsend(ctx.auto.response); return; }
+    return ctx.obj.webSocketMessage(s, text);
+}
+function gone(client, code) {
+    const s = client.peer;
+    client.readyState = 3;
+    if (!s || s.readyState !== 1) return;
+    s.readyState = 3;
+    return s.ctx.obj.webSocketClose(s, code || 1006, "", false);
+}
+function linked(client) { const s = client.peer; s.onsend = (t) => { if (client.onsend) client.onsend(t); }; s.onclose = (code, why) => { client.readyState = 3; if (client.onclose) client.onclose(code, why); }; }
 /* Supporter: the tests sign with a key of their own; the test server with this PC's key when it has one */
 let planPub = null;
 if (test) {
@@ -182,12 +280,65 @@ if (test) {
     r = await call("GET", "/v1/sync", null, tokTV);
     expect(r.status === 200 && r.j.version === 2, "the TV syncs");
 
+    // (2.3) the phone as a remote: the account's screens by WebSocket, through the account's Durable Object
+    const wsOpen = async (tk) => {
+        const x = await worker.fetch(new Request("https://accounts/v1/remote/ws", { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "apl-tv-remote, " + tk } }), env);
+        if (!x.webSocket) return { status: x.status };
+        const c = x.webSocket, o = { status: 101, c, got: [], closed: 0 };
+        c.onsend = (t) => o.got.push(t === "pong" ? t : JSON.parse(t));
+        c.onclose = (code) => { o.closed = code; };
+        linked(c);
+        o.say = async (m) => { await said(c, typeof m === "string" ? m : JSON.stringify(m)); };
+        o.peers = () => o.got.filter((g) => g.t === "peers").pop();
+        return o;
+    };
+    r = await call("GET", "/v1/remote", null, tokA);
+    expect(r.status === 200 && r.j.ok, "remote: there");
+    const keepR = env.REMOTE;
+    delete env.REMOTE;
+    r = await call("GET", "/v1/remote", null, tokA);
+    const noWs = await wsOpen(tokA);
+    env.REMOTE = keepR;
+    expect(r.status === 404 && r.j.error === "no_remote" && noWs.status === 404, "remote: without its Durable Object, 404 (the apps hide it)");
+    expect((await wsOpen("x".repeat(43))).status === 401, "remote: an unknown token, 401");
+    const tvS = await wsOpen(tokTV), phS = await wsOpen(tokB);
+    expect(tvS.status === 101 && phS.status === 101, "remote: the TV and the phone are in");
+    await tvS.say({ t: "hi", tv: 1 });
+    await phS.say({ t: "hi", tv: 0 });
+    let pp = phS.peers(), tvc = pp && pp.list.filter((x) => x.tv)[0];
+    expect(!!(pp && pp.me && tvc && tvc.d === "LG TV" && pp.list.length === 2), "remote: the phone sees the TV by its name (" + (tvc && tvc.d) + ")");
+    await phS.say({ t: "to", to: tvc.c, m: "sealed.letters" });
+    let gm = tvS.got.filter((g) => g.t === "msg");
+    expect(gm.length === 1 && gm[0].from === pp.me && gm[0].m === "sealed.letters", "remote: a message reaches the TV, from the phone");
+    await phS.say("ping");
+    expect(phS.got.indexOf("pong") >= 0, "remote: ping, pong");
+    await phS.say(JSON.stringify({ t: "to", to: tvc.c, m: "x".repeat(20000) }));
+    expect(tvS.got.filter((g) => g.t === "msg").length === 1, "remote: a message too long goes nowhere");
+    // another account: its own Durable Object, the TV cannot be reached from there
+    const xs = rand(16), xd = await derive("other password", xs, ITER);
+    const xt = (await call("POST", "/v1/signup", { email: "other@example.com", auth: xd.auth, salt: xs, iter: ITER, wkey: await seal(xd.kek, dataKeyBytes), rsalt: rand(16), rauth: xd.auth, rwkey: await seal(xd.kek, dataKeyBytes), device: "Stranger" })).j.token;
+    const xS = await wsOpen(xt);
+    await xS.say({ t: "hi", tv: 0 });
+    await xS.say({ t: "to", to: tvc.c, m: "hello" });
+    expect(xS.peers().list.length === 1 && xS.got.some((g) => g.t === "gone") && tvS.got.filter((g) => g.t === "msg").length === 1, "remote: another account sees only its own screens, and reaches nothing");
+    // a screen signed out from Your Screens: cut off at once, the others told
+    const tvDev = (await call("GET", "/v1/me", null, tokA)).j.devices.filter((x) => x.device === "LG TV")[0];
+    await call("DELETE", "/v1/devices/" + tvDev.id, null, tokA);
+    expect(tvS.closed === 4001 && tvS.c.readyState === 3, "remote: the TV signed out from Your Screens is cut off");
+    pp = phS.peers();
+    expect(pp.list.length === 1 && !pp.list.some((x) => x.tv), "remote: the phone is told the TV left");
+    await phS.say({ t: "to", to: tvc.c, m: "x" });
+    expect(phS.got.filter((g) => g.t === "gone").length === 1, "remote: a message to it comes back gone");
+    expect((await wsOpen(tokTV)).status === 401, "remote: its token no longer opens one");
+    if (!ok) console.log("SOME FAILED (remote)");
+
     // the password changed: the data kept (same data key), the other screens signed out
     const salt2 = rand(16), d2 = await derive("new password!", salt2, ITER);
     r = await call("POST", "/v1/password", { auth: d.auth, nauth: d2.auth, salt: salt2, iter: ITER, wkey: await seal(d2.kek, dataKeyBytes) }, tokA);
     expect(r.status === 200, "password changed");
     r = await call("GET", "/v1/me", null, tokB);
     expect(r.status === 401, "the other screens signed out");
+    expect(phS.closed === 4001, "remote: a new password cuts the other screens' sockets off too");
     r = await call("POST", "/v1/login", { email, auth: d2.auth });
     expect(r.status === 200 && Buffer.from(await open(d2.kek, r.j.wkey)).equals(Buffer.from(dataKeyBytes)), "the new password opens the same data");
 
@@ -255,6 +406,109 @@ if (test) {
     await call("POST", "/v1/party/" + code + "/leave", { member: "memberBBBB2" });
     pa = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex");
     expect(pa.j.members.length === 1, "party: the friend left");
+
+    // (2.3) reactions and messages: in their own table, the ones after the last seen
+    expect(pa.j.says === undefined, "says: a screen that does not ask (before 2.3) gets none");
+    let sx = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&s=new");
+    const sn0 = sx.j.sn;
+    expect(sx.status === 200 && Array.isArray(sx.j.says) && !sx.j.says.length && sn0 === 0, "says: s=new gives where they stand");
+    expect((await call("POST", "/v1/party/" + code + "/say", { member: "memberAAAA1", name: "Alex", k: "r", v: "laugh" })).status === 200, "says: a reaction");
+    expect((await call("POST", "/v1/party/" + code + "/say", { from: "phonePPPP99", name: "Sam", k: "t", v: "  hello <b>there</b>  " })).status === 200, "says: a message typed on a phone");
+    expect((await call("POST", "/v1/party/" + code + "/say", { member: "memberAAAA1", name: "Alex", k: "p", v: 2 })).status === 200, "says: a message of the list");
+    expect((await call("POST", "/v1/party/" + code + "/say", { member: "memberAAAA1", name: "Alex", k: "r", v: "nope" })).status === 400, "says: an unknown reaction is refused");
+    expect((await call("POST", "/v1/party/" + code + "/say", { member: "memberAAAA1", name: "Alex", k: "p", v: 99 })).status === 400, "says: an unknown message number is refused");
+    expect((await call("POST", "/v1/party/" + code + "/say", { name: "Nobody", k: "r", v: "like" })).status === 400, "says: nobody (no member, no phone) is refused");
+    expect((await call("POST", "/v1/party/ZZZZZZ/say", { member: "memberAAAA1", name: "Alex", k: "r", v: "like" })).status === 404, "says: an unknown party");
+    sx = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&s=" + sn0);
+    expect(sx.j.says.length === 3 && sx.j.says[0].mine && sx.j.says[0].v === "laugh" && !sx.j.says[1].mine && sx.j.says[1].v === "hello b there /b" && sx.j.says[2].v === "2" && sx.j.sn === sx.j.says[2].i,
+        "says: the three, in order, mine marked, the text cleaned: " + JSON.stringify(sx.j.says.map((x) => x.v)));
+    let sp = await call("GET", "/v1/party/" + code + "?s=" + sn0 + "&f=phonePPPP99");
+    expect(sp.j.says[1].mine && !sp.j.says[0].mine, "says: the phone's page knows its own");
+    expect((await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&s=" + sx.j.sn)).j.says.length === 0, "says: nothing new after the last");
+    let codesS = [];
+    for (let i = 0; i < 4; i++) codesS.push((await call("POST", "/v1/party/" + code + "/say", { member: "memberAAAA1", name: "Alex", k: "r", v: "love" })).status);
+    expect(codesS.slice(0, 2).every((c) => c === 200) && codesS[3] === 429, "says: 5 in 10 s from one screen, then 429 " + codesS.join(","));
+
+    // (2.3) friends: two accounts, a profile each
+    const mk = async (mail, pw0) => { const s0 = rand(16), d0 = await derive(pw0, s0, ITER); return (await call("POST", "/v1/signup", { email: mail, auth: d0.auth, salt: s0, iter: ITER, wkey: await seal(d0.kek, dataKeyBytes), rsalt: rand(16), rauth: d0.auth, rwkey: await seal(d0.kek, dataKeyBytes), device: "Test" })).j; };
+    const ua = await mk("alex@example.com", "alex password 1"), ub = await mk("sam@example.com", "sam password 12"), uc = await mk("lea@example.com", "lea password 123");
+    const fp = (tok, b) => call("POST", "/v1/friends/poll", b, tok);
+    let fa = await fp(ua.token, { pid: "main", peek: true });
+    expect(fa.status === 200 && fa.j.me === null, "friends: peek without a card: nothing made");
+    expect(!env.__store._cards.size, "friends: no card until the profile asks");
+    fa = await fp(ua.token, { pid: "main", name: "Alex", color: "#ff375f" });
+    let fb = await fp(ub.token, { pid: "p2", name: "Sam <script>", color: "red" }), fc = await fp(uc.token, { pid: "main", name: "Léa", color: "#30d158" });
+    expect(fa.status === 200 && /^[A-HJ-NP-Z2-9]{6}$/.test(fa.j.me.code) && fa.j.me.name === "Alex" && !fa.j.me.share && fa.j.friends.length === 0, "friends: a card for the profile, its code " + fa.j.me.code);
+    expect(fb.j.me.name === "Sam script" && fb.j.me.color === "#0a84ff", "friends: a name and a colour cleaned");
+    expect((await fp(ua.token, { pid: "main", name: "Alex" })).j.me.code === fa.j.me.code, "friends: the same card at the next poll");
+    expect((await fp(ua.token, { pid: "../x" })).status === 400, "friends: a wrong profile id refused");
+    expect((await fp(null, { pid: "main" })).status === 401, "friends: signed out, 401");
+    const codeA = fa.j.me.code, codeC = fc.j.me.code;
+    let ad2 = await call("POST", "/v1/friends/add", { pid: "p2", code: codeA.slice(0, 3).toLowerCase() + " " + codeA.slice(3) }, ub.token);
+    expect(ad2.status === 200 && ad2.j.state === "asked" && ad2.j.friend.name === "Alex" && ad2.j.friend.email === undefined, "friends: Sam asks Alex (the code typed in small letters, with a space)");
+    expect((await call("POST", "/v1/friends/add", { pid: "p2", code: "ZZZZZZ" }, ub.token)).j.error === "no_code", "friends: an unknown code");
+    expect((await call("POST", "/v1/friends/add", { pid: "main", code: codeA }, ua.token)).j.error === "self", "friends: your own code");
+    fa = await fp(ua.token, { pid: "main" });
+    expect(fa.j.asked.length === 1 && fa.j.asked[0].name === "Sam script" && fb.j.sent !== undefined, "friends: Alex sees Sam's request");
+    fb = await fp(ub.token, { pid: "p2" });
+    expect(fb.j.sent.length === 1 && fb.j.sent[0].name === "Alex", "friends: Sam sees the request waiting");
+    expect((await call("POST", "/v1/friends/answer", { pid: "main", id: "nobodyHere12", yes: true }, ua.token)).status === 404, "friends: no request from this one");
+    expect((await call("POST", "/v1/friends/answer", { pid: "main", id: fa.j.asked[0].id, yes: true }, ua.token)).status === 200, "friends: Alex accepts");
+    fb = await fp(ub.token, { pid: "p2" });
+    expect(fb.j.friends.length === 1 && fb.j.friends[0].name === "Alex" && fb.j.friends[0].online && fb.j.friends[0].watching === null && !fb.j.sent.length, "friends: Sam sees Alex, online, nothing of what Alex watches");
+    await fp(ua.token, { pid: "main", watching: "Metropolis (1927)" });
+    expect((await fp(ub.token, { pid: "p2" })).j.friends[0].watching === null, "friends: what Alex watches stays hidden (off at first)");
+    expect((await call("POST", "/v1/friends/share", { pid: "main", on: true }, ua.token)).j.share === true, "friends: Alex shows what Alex watches");
+    await fp(ua.token, { pid: "main", watching: "Metropolis (1927)" });
+    expect((await fp(ub.token, { pid: "p2" })).j.friends[0].watching === "Metropolis (1927)", "friends: Sam sees it");
+    await call("POST", "/v1/friends/share", { pid: "main", on: false }, ua.token);
+    expect((await fp(ub.token, { pid: "p2" })).j.friends[0].watching === null, "friends: off again, gone");
+    // an invitation, about a party
+    const party = (await call("POST", "/v1/party", { title, pos: 0, playing: false, name: "Alex", member: "memberAAAA1" })).j.code;
+    const fidB = fb.j.me.id, fidC = fc.j.me.id;
+    expect((await call("POST", "/v1/friends/invite", { pid: "main", to: [fidC], party, title, label: "Metropolis (1927)", wait: true }, ua.token)).j.error === "no_friend", "invite: not to someone who is not a friend");
+    expect((await call("POST", "/v1/friends/invite", { pid: "main", to: [fidB], party: "ZZZZZZ", title }, ua.token)).j.error === "no_party", "invite: not about a party that does not exist");
+    let ivt = await call("POST", "/v1/friends/invite", { pid: "main", to: [fidB, fidC], party, title, label: "Metropolis (1927)", wait: true }, ua.token);
+    expect(ivt.status === 200 && ivt.j.sent === 1, "invite: Alex invites Sam (Léa left out, not a friend)");
+    fb = await fp(ub.token, { pid: "p2" });
+    const inv = fb.j.invites[0];
+    expect(fb.j.invites.length === 1 && inv.from.name === "Alex" && inv.party === party && inv.wait === true && inv.title.t === "Metropolis" && inv.label === "Metropolis (1927)", "invite: Sam gets it, with who, the title and the party");
+    fa = await fp(ua.token, { pid: "main" });
+    expect(fa.j.out.length === 1 && fa.j.out[0].state === "sent" && fa.j.out[0].to.name === "Sam script", "invite: Alex sees it waiting");
+    await call("POST", "/v1/friends/reply", { pid: "p2", id: inv.id, state: "joined" }, ub.token);
+    fa = await fp(ua.token, { pid: "main" }); fb = await fp(ub.token, { pid: "p2" });
+    expect(fa.j.out[0].state === "joined" && !fb.j.invites.length, "invite: Sam joined, Alex sees it; it leaves Sam's list");
+    await call("POST", "/v1/friends/reply", { pid: "p2", id: inv.id, state: "declined" }, ub.token);
+    expect((await fp(ua.token, { pid: "main" })).j.out[0].state === "joined", "invite: answered once only");
+    // the phone page: Alex's TV shows a QR code, the phone types Léa's code
+    const ftk = await call("POST", "/v1/friends/ticket", { pid: "main" }, ua.token);
+    expect(ftk.status === 200 && ftk.j.ticket && ftk.j.expires > Date.now(), "ticket: for the phone's page");
+    expect((await call("POST", "/v1/friends/byticket", { ticket: "wrong", code: codeC })).status === 401, "ticket: a wrong ticket, 401");
+    const bt = await call("POST", "/v1/friends/byticket", { ticket: ftk.j.ticket, code: codeC });
+    expect(bt.status === 200 && bt.j.state === "asked" && bt.j.friend.name === "Léa", "ticket: the phone asks Léa for Alex's profile");
+    fc = await fp(uc.token, { pid: "main" });
+    expect(fc.j.asked.length === 1 && fc.j.asked[0].name === "Alex", "ticket: Léa sees Alex's request");
+    // Léa adds Alex's code too: friends at once
+    expect((await call("POST", "/v1/friends/add", { pid: "main", code: codeA }, uc.token)).j.state === "friends", "friends: asked both ways, friends at once");
+    expect((await fp(ua.token, { pid: "main" })).j.friends.length === 2, "friends: Alex has two friends");
+    expect((await call("POST", "/v1/friends/remove", { pid: "main", id: fidC }, ua.token)).status === 200 && (await fp(ua.token, { pid: "main" })).j.friends.length === 1, "friends: Léa removed");
+    const told = JSON.stringify([await fp(ua.token, { pid: "main" }), await fp(ub.token, { pid: "p2" }), await fp(uc.token, { pid: "main" })]);
+    expect(told.indexOf("@") < 0 && told.indexOf("example") < 0, "friends: never an address in what a screen is told");
+    let adds = [];
+    for (let i = 0; i < 22; i++) adds.push((await call("POST", "/v1/friends/add", { pid: "main", code: "QQQQQ" + (i % 10) }, uc.token)).status);
+    expect(adds.filter((x) => x === 429).length >= 2 && adds.indexOf(429) >= 18, "friends: 20 codes an hour per account, then 429");
+    // a profile deleted, an account deleted: their cards go, and all that goes with them
+    expect((await call("POST", "/v1/friends/forget", { pid: "p2" }, ub.token)).status === 200 && (await fp(ua.token, { pid: "main" })).j.friends.length === 0, "friends: Sam's profile deleted, gone from Alex's friends");
+    const before = env.__store._cards.size;
+    const dl = await call("POST", "/v1/login", { email: "alex@example.com", auth: (await derive("alex password 1", (await call("POST", "/v1/prelogin", { email: "alex@example.com" })).j.salt, ITER)).auth });
+    expect((await call("POST", "/v1/account/delete", { auth: (await derive("alex password 1", (await call("POST", "/v1/prelogin", { email: "alex@example.com" })).j.salt, ITER)).auth }, dl.j.token, { Origin: "https://aplsuite.com" })).status === 200 && env.__store._cards.size === before - 1, "friends: an account deleted takes its cards");
+    expect([...env.__store._invites.values()].every((v) => v.src !== fa.j.me.id && v.dst !== fa.j.me.id), "friends: and its invitations");
+    // the phone's pages: served, and their script reads (a slip in the page's text would leave a blank page)
+    for (const pg of ["/friend?t=abc", "/party?c=ABC234&n=Sam"]) {
+        const x = await worker.fetch(new Request("https://accounts" + pg), env), html = await x.text(), js = html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("</script>"));
+        let okJs = true; try { new Function(js); } catch (e) { okJs = false; console.log(e.message); }
+        expect(x.status === 200 && /connect-src 'self'/.test(x.headers.get("content-security-policy")) && okJs, "page " + pg.split("?")[0] + ": served, its script reads");
+    }
 
     // (2.0) to another screen: a sealed box by the code's fingerprint, given once
     const mid = "A".repeat(43);
@@ -364,10 +618,54 @@ if (test) {
     process.exit(ok ? 0 : 1);
 }
 
-http.createServer(async (req, res) => {
+const srv = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const r = await worker.fetch(new Request("http://127.0.0.1:" + port + req.url, { method: req.method, headers: req.headers, body: ["GET", "HEAD", "OPTIONS"].includes(req.method) ? undefined : Buffer.concat(chunks) }), env);
     res.writeHead(r.status, Object.fromEntries(r.headers));
     res.end(Buffer.from(await r.arrayBuffer()));
-}).listen(port, "0.0.0.0", () => console.log("APL TV accounts (test, in memory) on http://127.0.0.1:" + port));
+});
+/* (2.3) a WebSocket (js/remote.js): the handshake and the frames done here (text, ping, close; the screens' messages
+   are small), the rest by worker.js and its Durable Object */
+srv.on("upgrade", async (req, socket) => {
+    socket.on("error", () => {});
+    const r = await worker.fetch(new Request("http://127.0.0.1:" + port + req.url, { method: "GET", headers: req.headers }), env);
+    if (!r.webSocket) {
+        const t = await r.text();
+        socket.end("HTTP/1.1 " + r.status + " No\r\nContent-Type: application/json\r\nContent-Length: " + Buffer.byteLength(t) + "\r\nConnection: close\r\n\r\n" + t);
+        return;
+    }
+    const accept = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\nSec-WebSocket-Protocol: apl-tv-remote\r\n\r\n");
+    const client = r.webSocket;
+    const frame = (op, data) => {
+        const n = data.length, h = n < 126 ? Buffer.from([128 | op, n]) : n < 65536 ? Buffer.from([128 | op, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([128 | op, 127]), Buffer.alloc(8)]);
+        if (n >= 65536) h.writeBigUInt64BE(BigInt(n), 2);
+        return Buffer.concat([h, data]);
+    };
+    client.onsend = (t) => { try { socket.write(frame(1, Buffer.from(t))); } catch (e) {} };
+    client.onclose = (code) => { try { const b = Buffer.alloc(2); b.writeUInt16BE(code || 1000); socket.write(frame(8, b)); socket.end(); } catch (e) {} };
+    linked(client);
+    let buf = Buffer.alloc(0);
+    socket.on("data", (d) => {
+        buf = Buffer.concat([buf, d]);
+        for (;;) {
+            if (buf.length < 2) return;
+            const op = buf[0] & 15, masked = buf[1] & 128;
+            let len = buf[1] & 127, at = 2;
+            if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4; }
+            else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); at = 10; }
+            const mask = masked ? buf.subarray(at, at + 4) : null;
+            if (masked) at += 4;
+            if (buf.length < at + len) return;
+            const data = Buffer.from(buf.subarray(at, at + len));
+            buf = buf.subarray(at + len);
+            if (mask) for (let i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
+            if (op === 1) said(client, data.toString("utf8"));
+            else if (op === 9) socket.write(frame(10, data));
+            else if (op === 8) { const code = data.length >= 2 ? data.readUInt16BE(0) : 1005; try { socket.write(frame(8, data.subarray(0, 2))); socket.end(); } catch (e) {} gone(client, code); }
+        }
+    });
+    socket.on("close", () => gone(client, 1006));
+});
+srv.listen(port, "0.0.0.0", () => console.log("APL TV accounts (test, in memory) on http://127.0.0.1:" + port));

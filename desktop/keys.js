@@ -48,14 +48,19 @@
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
         var k = e.key || "", player = !!(TV.osd && TV.osd.isOpen()), onScreen = TV.topNav && TV.topNav() === TV.shell.screen;
         var tab = TV.shell.current(), code = 0;
-        if (MEDIA[k]) code = MEDIA[k];
+        if (MEDIA[k]) {
+            // (2.3) the browser may also give the key to the media session (app/js/mediasession.js): done once
+            if (Date.now() - (TV.mediaAt || 0) < 500) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+            TV.mediaKeyAt = Date.now();
+            code = MEDIA[k];
+        }
         else if (player && plain(e)) {
             if (k === " " || k === "k" || k === "K") code = TV.KEY.PLAYPAUSE;
             else if (k === "j" || k === "J") code = TV.KEY.LEFT;
             else if (k === "l" || k === "L") code = TV.KEY.RIGHT;
             else if (k === "PageUp") code = TV.KEY.CH_UP;
             else if (k === "PageDown") code = TV.KEY.CH_DOWN;
-            else if (k === "f" || k === "F") { e.preventDefault(); e.stopImmediatePropagation(); try { global.APLDesktop.fullscreen(); } catch (x) {} return; }
+            else if (k === "f" || k === "F") { e.preventDefault(); e.stopImmediatePropagation(); try { (global.APLDesktop || global.APLWeb).fullscreen(); } catch (x) {} return; }   // (2.3) also a browser's (js/web.js)
         } else if ((e.ctrlKey && (k === "f" || k === "F")) || (k === "/" && plain(e))) code = 1203;        // app.js: Search
         else if ((k === "PageDown" || k === "PageUp") && plain(e) && TV.scrollPage) {
             e.preventDefault(); e.stopImmediatePropagation();

@@ -1,8 +1,8 @@
 {
- "version": "2.2.0",
+ "version": "2.3.0",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Search from every tab, your Stremio catalogs in Movies and Series, your playlist's own information first, pictures of what's on",
+ "notes": "Friends and invitations to watch together, your data kept when you change provider, the phone as a remote, Simple TV, Tonight, Trakt both ways, scores over the video and more sports.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -55,6 +55,15 @@
   "js/multiview.js",
   "js/osd.js",
   "js/party.js",
+  "js/scores.js",
+  "js/friends.js",
+  "js/reactions.js",
+  "js/simpletv.js",
+  "js/tonight.js",
+  "js/idle.js",
+  "js/margins.js",
+  "js/mediasession.js",
+  "js/whyfailed.js",
   "js/recordings.js",
   "js/voice.js",
   "js/saver.js",
@@ -62,6 +71,8 @@
   "js/crash.js",
   "js/trakt.js",
   "js/account.js",
+  "js/remote.js",
+  "js/cast.js",
   "js/app.js"
  ],
  "styles": [

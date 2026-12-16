@@ -325,15 +325,20 @@
         }, 0);
         return true;
     }
+    var quiet = null;
     function playChannel(ch, rect, url, more) {
         if (!built) build();
         if (playing && playing.id !== ch.id && TV.player.state() === "PLAYING") TV.shots.take(playing);
         playing = ch;
         markPlaying();
         wait.classList.remove("is-hidden");
-        D.pushRecent(ch.id);
-        if (!TV.privateSession) TV.setPref("lastChannel", ch.id);
         more = more || {};
+        // (2.3) a channel playing without sound behind Sports' banner (more.quiet): in your recent channels once you watch it
+        if (more.quiet) quiet = ch; else if (!more.backup) quiet = null;
+        if (quiet !== ch) {
+            D.pushRecent(ch.id);
+            if (!TV.privateSession) TV.setPref("lastChannel", ch.id);
+        }
         if (!more.backup) backup = { tried: {} };          // (a channel chosen by you: every copy of it may take over again)
         backup.tried[ch.id] = 1;
         var addr = String(url || D.streamUrl(ch)), seen = false, srvTried = more.srvTried || {};
@@ -390,7 +395,17 @@
                 // (2.1.2) no more "your provider still counts the video you just left" for a channel (js/player.js LEFT_DELAYS)
                 // (2.1.3, #97) a computer without the decoder for this channel's format: said so (js/player.js codecInfo)
                 var ck = TV.player.codecInfo && TV.player.codecInfo(e), hint = ck ? TV.osd.codecHint(ck) : undefined;
-                var msg = ck ? T("This channel can't play on a computer.") : /^HTTP 401/.test(String(e)) ? T("Your provider refuses this channel: your subscription may have ended.") : T("This channel is not available right now.");
+                /* (2.3) a browser: a provider's server that doesn't let a web page read its video (no CORS) looks like a
+                   channel that never answers; said as such, with where it plays */
+                if (!ck && TV.WEB && !seen && /^(HLS (manifest|level|frag)Load|TS (NetworkError|Exception)|video error [24]\b)/.test(String(e))) hint = T("Your provider may not let a web browser play its channels: try this one in the APL TV app, on your TV, phone or computer.");
+                // (2.3) the provider's refusal said as it is: in use elsewhere, gone, its server's trouble
+                var code = +((/^HTTP (\d{3})/.exec(String(e)) || [])[1] || 0);
+                var msg = ck ? T("This channel can't play on a computer.") : code === 401 ? T("Your provider refuses this channel: your subscription may have ended.")
+                    : code === 403 ? T("Your provider refused this channel: your account may be in use on another screen, or its subscription may have ended.")
+                    : code === 429 || code === 458 || code === 509 ? T("Too many screens are using your account right now: stop one of them, then try again.")
+                    : code === 404 || code === 410 ? T("This channel is no longer at this address. Refresh the playlist in Settings > Playlists, or try again later.")
+                    : code >= 500 ? T("Your provider's server has a problem with this channel right now. Try again later.")
+                    : T("This channel is not available right now.");
                 if (TV.osd.playing()) TV.osd.error(msg, String(e), hint);          // (in the corner too: it says it and closes)
                 else TV.toast(hint ? msg + " " + hint : msg, true);
             }
@@ -408,7 +423,10 @@
         if (!built) build();
         // the same channel opened again after it was stopped (from Home, the Guide…): it starts again
         if (!playing || playing.id !== ch.id || TV.player.state() === "NONE") playChannel(ch, FULL);
-        else TV.player.setRect(FULL);
+        else {
+            TV.player.setRect(FULL);
+            if (quiet === ch) { quiet = null; D.pushRecent(ch.id); if (!TV.privateSession) TV.setPref("lastChannel", ch.id); }      // (2.3)
+        }
         if (!ctx) ctx = visible && cards.items.length ? cards.items : (D.isFav(ch.id) ? D.favChannels() : D.channelsIn(ch.cat));
         TV.osd.live(ch, ctx, function onClose(last) {
             // Back from full screen: the interface comes back over the same picture
@@ -447,6 +465,9 @@
             } },
             { label: T("Full Screen"), icon: "tv", run: function () { fullScreen(ch); } }
         ].concat(TV.multiview.items(ch)).concat(TV.rec ? TV.rec.items(ch, null) : []);      // (2.0, #80) record it
+        // (2.3) a phone: this channel on the TV (js/remote.js)
+        var toTv = TV.remote && TV.remote.item({ ch: ch });
+        if (toTv) items.splice(1, 0, toTv);
         items.splice(1, 0, { label: T("Add to a Group"), icon: "plus", run: function () { groupMenu(ch); } },
                               { label: T("TV Guide for This Channel"), icon: "list", run: function () { guideMenu(ch); } },
                               // your own name for it, everywhere (issue #6); the provider's typed back: no name of yours
@@ -456,6 +477,8 @@
                                   } });
                               } });
         if (ch.orig) items.splice(4, 0, { label: T("Provider's Name: {name}", { name: ch.orig }), icon: "restart", run: function () { renamed(ch, ""); } });
+        // (2.3) js/friends.js: this channel with friends, each on the same channel of their own playlists
+        if (TV.friends && TV.friends.canInvite()) items.splice(2, 0, { label: T("Watch With a Friend"), icon: "friends", run: function () { TV.friends.inviteChannel(ch); } });
         var az = TV.pref("chanOrder") === "az";            // A to Z: no order of yours to change
         if (inFav && fav && !az) {
             items.push({ label: T("Move Up"), icon: "chevron", run: function () { if (D.moveFav(ch.id, -1)) loadCategory(ch.id); } });
@@ -516,12 +539,21 @@
                 return { label: c.name + (p && p.cur ? "  ·  " + p.cur[2] : ""), check: !!(cur && cur.ch === c.id), run: function () { TV.epg.setChannelGuide(ch, { ch: c.id }); done(T("TV guide: the one of {name}", { name: c.name })); } };
             }));
         } });
+        // (2.3) its guide an hour or more off: moved for this channel (over its playlist's own setting)
+        var sh = TV.epg.guideShift(ch);
+        items.push({ label: T("Guide Time Shift"), icon: "calendar", sub: sh === null ? T("Automatic") : TV.shiftLabel(sh), run: function () {
+            var list = [{ label: T("Automatic"), sub: T("The playlist's setting"), check: sh === null, run: function () { TV.epg.setGuideShift(ch, null); done(T("Guide time shift: automatic")); } }];
+            [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].forEach(function (h) {
+                list.push({ label: TV.shiftLabel(h), check: sh === h, run: function () { TV.epg.setGuideShift(ch, h); done(T("Guide time shift: {h}", { h: TV.shiftLabel(h) })); } });
+            });
+            TV.menu(T("Guide Time Shift"), list);
+        } });
         TV.menu(T("TV Guide for This Channel"), items);
     }
     /* Your groups: add the channel to one, or to a new one */
     function groupMenu(ch) {
         var items = D.chanGroups().map(function (g) {
-            var on = g.ids.indexOf(ch.id) >= 0;
+            var on = D.posInGroup(g.ids, ch.id) >= 0;
             return { label: g.name, check: on, run: function () {
                 var now = D.toggleChanGroup(g.id, ch.id);
                 TV.toast(now ? T("“{name}” added to {group}", { name: ch.name, group: g.name }) : T("“{name}” removed from {group}", { name: ch.name, group: g.name }));
@@ -537,6 +569,20 @@
             } });
         } });
         TV.menu(T("Add to a Group"), items);
+    }
+    /* (2.2.1, asked by mail) OK held on a category: all its channels in Favorites at once, or out again */
+    function catFavItem(c) {
+        var ids = D.channelsIn(c.id).map(function (x) { return x.id; });
+        if (!ids.length) return [];
+        var missing = ids.filter(function (id) { return !D.isFav(id); }).length;
+        if (!missing) return [{ label: T("Remove All from Favorites"), icon: "starLine", run: function (done) {
+            var n = D.setFavs(ids, false);
+            TV.toast(T("{n} channels removed from Favorites", { n: n })); done();
+        } }];
+        return [{ label: T("Add All {n} Channels to Favorites", { n: missing }), icon: "star", run: function (done) {
+            var n = D.setFavs(ids, true);
+            TV.toast(T("{n} channels added to Favorites", { n: n })); done();
+        } }];
     }
     function groupChipMenu(c) {
         var gid = c.id.replace(/^grp:/, "");
@@ -670,12 +716,12 @@
                     catIndex = Math.min(catIndex, cats.length - 1);
                     for (var i = 0; i < cats.length; i++) if (cats[i].id === keep) { catIndex = i; break; }
                     buildChips(); paintChips(); loadCategory();
-                }, { label: isPinned(hc) ? T("Unpin") : T("Pin to the Front"), icon: "pin", run: function (done) {
+                }, [{ label: isPinned(hc) ? T("Unpin") : T("Pin to the Front"), icon: "pin", run: function (done) {
                     var on = !isPinned(hc);
                     setPinned(hc, on);
                     TV.toast(on ? T("“{name}” is pinned to the front", { name: hc.name }) : T("“{name}” is no longer pinned", { name: hc.name }));
                     done();
-                } });
+                } }].concat(catFavItem(hc)));
                 return;
             }
             var ch = cards.current(); if (ch) channelMenu(ch);
@@ -841,7 +887,9 @@
         fullScreen(ch);
         return true;
     }
-    TV.live = { stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
+    TV.live = { stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
+        // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
+        release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, guideMenu: guideMenu };
     // a phone turned while Live TV shows: the picture at the top (upright) or behind everything (sideways)
     if (TV.turned) TV.turned(function () {
         if (visible && playing && !TV.osd.isOpen() && !(TV.multiview && TV.multiview.isOpen())) TV.player.setRect(rectNow());

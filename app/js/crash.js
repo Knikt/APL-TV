@@ -63,7 +63,7 @@
     }
     function apk() { try { return TV.ANDROID && global.APLAndroid && global.APLAndroid.version ? global.APLAndroid.version() || "" : ""; } catch (e) { return ""; } }
     // (2.1.2) an iPhone was "android" and a computer "preview" (#113: a Windows user, not the developer's test page)
-    function platform() { return TV.IOS ? "ios" : TV.ANDROID ? "android" : TV.WEBOS ? "webos" : TV.TIZEN ? "tizen" : TV.DESKTOP ? "desktop" : "preview"; }
+    function platform() { return TV.IOS ? "ios" : TV.ANDROID ? "android" : TV.WEBOS ? "webos" : TV.TIZEN ? "tizen" : TV.DESKTOP ? "desktop" : TV.WEB ? "web" : "preview"; }
     function os() { return String(navigator.userAgent || "").replace(/\s+APLTV-Android$/, "").slice(0, 160); }
 
     /* What happened last time, or null when APL TV left normally */
@@ -93,11 +93,25 @@
             var lines = p.lines || [], netLast = "";
             for (var li = lines.length - 1; li >= 0 && !netLast; li--) if (/ network: \w/.test(String(lines[li]))) netLast = String(lines[li]);
             var netGone = / network: off\s*$/.test(netLast);
-            var standby = p.saver || (p.idle > 30 * 60000 && !p.playing) || netGone;
+            /* (2.2.1) and a TV that turns itself off after 4 hours without the remote (the rule in Europe, Samsung's and LG's
+               default) while a channel or a film plays: it was reported (#183, #184, #188) */
+            var standby = p.saver || (p.idle > 30 * 60000 && !p.playing) || p.idle > 230 * 60000 || netGone;
+            /* (2.2.1) opened again hours later after a long session where the remote slept: the TV or the box was turned off
+               (or unplugged), not a stop of APL TV (#160, #161, #177). A crash is opened again within minutes. */
+            var gap = p.at ? Date.now() - p.at : 0;
+            if (!standby && gap > 3 * 3600000 && (p.at - (p.started || p.at)) > 10 * 60000 && p.idle > 20 * 60000) {
+                TV.log("last session ended " + Math.round(gap / 60000) + " min before this start, the remote asleep for " + Math.round(p.idle / 60000) + " min: the TV turned off, not reported");
+                return null;
+            }
+            // (2.2.1) a browser: a tab closed, a computer asleep or a tab the browser dropped look the same (#187)
+            if (TV.WEB) { TV.log("last session ended without a word in a browser: not reported"); return null; }
             if (standby) { TV.log("last session ended " + (p.saver ? "under the screen saver" : netGone ? "with the network gone" : "after " + Math.round(p.idle / 60000) + " min without the remote") + ": the TV's standby, not reported"); return null; }
         }
         if (!onScreen && !java) return null;
         var kind = "closed", why = "", reason = "";
+        // (2.2.1) how long after the stop APL TV was opened again: minutes for a crash, hours for a TV turned off (said
+        // in the report's title, for sorting them)
+        var reopened = p && p.at ? Math.round((Date.now() - p.at) / 60000) : -1;
         if (java) {
             kind = "crash";
             reason = String(java.error || "");
@@ -112,6 +126,7 @@
             reason = "Android: " + exit.reason + (exit.desc ? " (" + exit.desc + ")" : "") + (exit.importance ? ", " + ({ 100: "on screen", 125: "foreground service", 200: "visible", 230: "perceptible", 300: "service", 400: "in the background" }[exit.importance] || "importance " + exit.importance) : "") + (exit.pss ? ", memory " + Math.round(exit.pss / 1024) + " MB" : "")
                      + (exit.trace ? "\n\nmain thread (Android's trace):\n" + exit.trace : "");   // (2.0.1) where it froze
         }
+        if (!why && reopened >= 0) why = "opened again " + (reopened < 120 ? reopened + " min" : Math.round(reopened / 60) + " h") + " later";
         return {
             app: "APL TV", id: TV.uid() + Math.random().toString(36).slice(2, 6),
             version: (p && p.version) || TV.VERSION, installed: global.TV_UPDATE ? global.TV_UPDATE.installed : "", apk: apk(),

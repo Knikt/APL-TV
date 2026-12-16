@@ -20,7 +20,10 @@
     /* ---------- EBML, Matroska's way of writing: an id, a size, then the content ---------- */
     var ID = { EBML: 0x1A45DFA3, SEGMENT: 0x18538067, TRACKS: 0x1654AE6B, CLUSTER: 0x1F43B675, ENTRY: 0xAE,
                NUMBER: 0xD7, TYPE: 0x83, CODEC: 0x86, NAME: 0x536E, LANG: 0x22B59C, BCP47: 0x22B59D,
-               DEFAULT: 0x88, FORCED: 0x55AA, ENABLED: 0xB9 };
+               DEFAULT: 0x88, FORCED: 0x55AA, ENABLED: 0xB9,
+               // (2.3) the chapters: their editions, each chapter's start (ns), whether hidden, its name
+               CHAPTERS: 0x1043A770, EDITION: 0x45B9, ED_DEFAULT: 0x45DB, ATOM: 0xB6, CH_START: 0x91, CH_HIDDEN: 0x98, CH_ENABLED: 0x4598,
+               CH_DISPLAY: 0x80, CH_STRING: 0x85 };
 
     /* One number at b[p]: { v, next }. A size of all ones is unknown (Infinity). null: the bytes stop first. */
     function vint(b, p, n, isId) {
@@ -80,21 +83,62 @@
         return out;
     }
 
+    /* (2.3) The chapters of the default edition (else the first one): [{ name, at (s) }], hidden ones left out */
+    function chapters(b, s, e) {
+        var eds = [];
+        walk(b, s, e, function (id, cs, ce) {
+            if (id !== ID.EDITION) return;
+            var ed = { def: false, list: [] };
+            walk(b, cs, ce, function (k, ks, ke) {
+                if (k === ID.ED_DEFAULT) ed.def = uint(b, ks, ke) === 1;
+                if (k !== ID.ATOM) return;
+                var c = { name: "", at: 0, off: false };
+                walk(b, ks, ke, function (a, as, ae) {
+                    if (a === ID.CH_START) c.at = uint(b, as, ae) / 1e9;
+                    else if (a === ID.CH_HIDDEN) c.off = c.off || uint(b, as, ae) === 1;
+                    else if (a === ID.CH_ENABLED) c.off = c.off || uint(b, as, ae) === 0;
+                    else if (a === ID.CH_DISPLAY && !c.name) walk(b, as, ae, function (d, ds, de) { if (d === ID.CH_STRING && !c.name) c.name = utf8(b, ds, de).trim(); });
+                });
+                if (!c.off) ed.list.push({ name: c.name, at: c.at });
+            });
+            if (ed.list.length) eds.push(ed);
+        });
+        var ed = eds.filter(function (x) { return x.def; })[0] || eds[0];
+        return ed ? ed.list.sort(function (x, y) { return x.at - y.at; }) : [];
+    }
+
     /* The tracks of a file's first bytes, { audio: [], subs: [] } in the file's order. null: not enough bytes yet;
-       false: they are not at the start (pictures come first, or it isn't Matroska). */
-    function parse(b) {
+       false: they are not at the start (pictures come first, or it isn't Matroska). (2.3) With the file's chapters
+       (chapters: []) when they are there, before or right after the tracks: only their own few bytes are waited for, and
+       not after the last bytes (last). */
+    function parse(b, last) {
         var n = b.length, h = head(b, 0, n);
         if (!h) return null;
         if (h.id !== ID.EBML || h.size < 0 || h.size === Infinity) return false;
         var seg = head(b, h.at + h.size, n);
         if (!seg) return null;
         if (seg.id !== ID.SEGMENT) return false;
-        var p = seg.at;
+        var p = seg.at, chs = null;
         while (p < n) {
             var el = head(b, p, n);
             if (!el) return null;
             if (el.id < 0 || el.size < 0) return false;
-            if (el.id === ID.TRACKS) return el.size === Infinity ? false : el.at + el.size <= n ? tracks(b, el.at, el.at + el.size) : null;
+            if (el.id === ID.CHAPTERS && el.size !== Infinity && el.at + el.size <= n) chs = chapters(b, el.at, el.at + el.size);
+            if (el.id === ID.TRACKS) {
+                if (el.size === Infinity) return false;
+                if (el.at + el.size > n) return null;
+                var out = tracks(b, el.at, el.at + el.size), q = el.at + el.size;
+                // (2.3) the chapters that follow, in what is already there
+                while (!chs && q < n) {
+                    var nx = head(b, q, n);
+                    if (nx && nx.id === ID.CHAPTERS && nx.size < 65536 && nx.at + nx.size > n && !last) return null;      // on its way
+                    if (!nx || nx.id < 0 || nx.size < 0 || nx.size === Infinity || nx.id === ID.CLUSTER || nx.at + nx.size > n) break;
+                    if (nx.id === ID.CHAPTERS) chs = chapters(b, nx.at, nx.at + nx.size);
+                    q = nx.at + nx.size;
+                }
+                out.chapters = chs || [];
+                return out;
+            }
             if (el.id === ID.CLUSTER || el.size === Infinity) return false;
             p = el.at + el.size;
         }
@@ -130,7 +174,7 @@
                 if (len <= seen && !done) return;
                 for (var i = seen; i < len; i++) buf[i] = text.charCodeAt(i) & 255;
                 seen = len;
-                var r = parse(buf.subarray(0, len));
+                var r = parse(buf.subarray(0, len), done || len >= MAX);
                 if (r) end(r);
                 else if (r === false) end(null, "no track list at the start of the file");
                 else if (done || len >= MAX) end(null, "no track list in its first " + Math.round(len / 1024) + " KB");

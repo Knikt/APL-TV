@@ -71,4 +71,6 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer-hls:$media3"
     implementation "androidx.media3:media3-exoplayer-dash:$media3"
     implementation "androidx.media3:media3-ui:$media3"
+    // (2.3) Android TV's Home: Play Next and the APL TV channel (HomeScreen.java), Apache 2.0
+    implementation "androidx.tvprovider:tvprovider:1.0.0"
 }

@@ -592,6 +592,75 @@
         }, function () { return false; });
     }
 
+    /* ---------- (2.3) your own file's intro, recap, credits and chapters, as your server knows them ----------
+       For the player's Skip Intro and Skip Credits button (js/osd.js, the one IntroDB fills) and its Chapters list.
+       Jellyfin 10.10 and later: its media segments (its own, or the Intro Skipper plugin's); an older Jellyfin with that
+       plugin: the plugin's own answer. Emby: its chapters marked as an intro or credits. Plex: its markers (includeMarkers)
+       and chapters. -> { segs: { intro, recap, credits: { start, end } (s) } or null, chapters: [{ name, at (s) }] } or
+       null; 6 s a question at most, never an error. */
+    function secs(t) { return Math.round((+t || 0) / 1e5) / 100; }             // the server's ticks: 10,000,000 a second
+    function segOf(a, b) { return b > a + 1 ? { start: Math.max(0, a), end: b } : null; }
+    function marks(out) {
+        var any = Object.keys(out.segs).length;
+        out.segs = any ? out.segs : null;
+        out.chapters.sort(function (a, b) { return a.at - b.at; });
+        return any || out.chapters.length ? out : null;
+    }
+    function jfMarkers(src, id) {
+        if (!src.base || !src.userId) return Promise.resolve(null);
+        var out = { segs: {}, chapters: [] }, h = jfAuth(src, src.token);
+        function get(path) { return getJSON(src.base + path + (path.indexOf("?") >= 0 ? "&" : "?") + "api_key=" + encodeURIComponent(src.token), h, 6000); }
+        function put(k, g) { if (g && !out.segs[k]) out.segs[k] = g; }
+        return get("/Users/" + src.userId + "/Items?" + qs({ Ids: id, Fields: "Chapters" })).then(function (j) {
+            var x = j && j.Items && j.Items[0], dur = x ? Math.round((x.RunTimeTicks || 0) / 1e7) : 0, iS = -1, iE = -1, cS = -1;
+            ((x && x.Chapters) || []).forEach(function (c) {
+                var at = secs(c.StartPositionTicks), mt = String(c.MarkerType || "");
+                // Emby's intro and credits detection: chapters of their own kind
+                if (mt === "IntroStart") iS = at; else if (mt === "IntroEnd") iE = at; else if (mt === "CreditsStart") cS = at;
+                else out.chapters.push({ name: String(c.Name || ""), at: at });
+            });
+            if (iE > 0) put("intro", segOf(Math.max(0, iS), iE));
+            if (cS > 0 && dur > cS) put("credits", segOf(cS, dur));
+            if (src.kind !== "jellyfin") return;
+            return get("/MediaSegments/" + encodeURIComponent(id)).then(function (j2) {
+                ((j2 && j2.Items) || []).forEach(function (s) {
+                    var k = { Intro: "intro", Recap: "recap", Outro: "credits" }[s.Type];
+                    if (k) put(k, segOf(secs(s.StartTicks), secs(s.EndTicks)));
+                });
+            }, function () {
+                // no media segments (a Jellyfin before 10.10): the Intro Skipper plugin's own answer, when it is there
+                return get("/Episode/" + encodeURIComponent(id) + "/IntroSkipperSegments").then(function (j3) {
+                    [["Introduction", "intro"], ["Recap", "recap"], ["Credits", "credits"]].forEach(function (p) {
+                        var s = j3 && j3[p[0]];
+                        if (s && s.Valid !== false) put(p[1], segOf(+(s.IntroStart || s.Start || 0), +(s.IntroEnd || s.End || 0)));
+                    });
+                }, function () {});
+            });
+        }).then(function () { return marks(out); });
+    }
+    function plexMarkers(src, v) {
+        var rk = v.ep ? v.ep.id : v.item && v.item.sid;
+        if (!rk) return Promise.resolve(null);
+        return (src.base ? Promise.resolve() : plexBase(src)).then(function () {
+            return getJSON(src.base + "/library/metadata/" + encodeURIComponent(rk) + "?" + plexQ(src.token, { includeMarkers: 1, includeChapters: 1 }), JSONH, 6000);
+        }).then(function (j) {
+            var x = j && j.MediaContainer && (j.MediaContainer.Metadata || [])[0], out = { segs: {}, chapters: [] };
+            if (!x) return null;
+            (x.Marker || []).forEach(function (mk) {
+                var k = mk.type === "intro" ? "intro" : mk.type === "credits" ? "credits" : "";
+                var g = k && segOf((+mk.startTimeOffset || 0) / 1000, (+mk.endTimeOffset || 0) / 1000);
+                if (g && !out.segs[k]) out.segs[k] = g;                  // the first of each: the end credits begin there
+            });
+            (x.Chapter || []).forEach(function (c) { out.chapters.push({ name: String(c.tag || ""), at: (+c.startTimeOffset || 0) / 1000 }); });
+            return marks(out);
+        });
+    }
+    function markers(v) {
+        var m = String((v && v.url) || "").match(/^media:([^:]+):(jf|plex):(.+)$/), src = m && src0(m[1]);
+        if (!src || !src.token) return Promise.resolve(null);
+        return (m[2] === "plex" ? plexMarkers(src, v) : jfMarkers(src, decodeURIComponent(m[3]))).catch(function (e) { TV.log("markers: " + e.message); return null; });
+    }
+
     /* ---------- for js/data.js and js/player.js ---------- */
     function load(src, progress, base) {
         base.type = src.type;
@@ -614,6 +683,6 @@
         return (src && src.type === "jellyfin" ? jfMovie(src, item) : src && src.type === "plex" ? plexMovie(src, item) : Promise.resolve(false)).then(function () { return d; });
     }
 
-    TV.media = { quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played,
+    TV.media = { quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played, markers: markers,
                  plex: { pin: plexPin, check: plexCheck, servers: plexServers } };
 })(window);

@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android 12 and later: its next updates without a click (it installed the one before itself) -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- (2.3) a friend's invitation while APL TV is in the background (Notify.java); Android 13 and later ask once, on a phone -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -17,6 +19,8 @@
     <!-- APL Launcher: ShelfProvider checks that it is the one reading the Top Shelf -->
     <queries>
         <package android:name="com.knikt.apllauncher" />
+        <!-- (2.3) the TV's Home database (HomeScreen.java): Play Next and the APL TV channel -->
+        <provider android:authorities="android.media.tv" />
     </queries>
 
     <application
@@ -54,5 +58,24 @@
             android:name=".ShelfProvider"
             android:authorities="com.knikt.apltv.shelf"
             android:exported="true" />
+
+        <!-- (2.3) the channel cards of the TV's Home (HomeScreen.java, ArtProvider.java): pictures only, read only -->
+        <provider
+            android:name=".ArtProvider"
+            android:authorities="com.knikt.apltv.art"
+            android:exported="true" />
+
+        <!-- (2.3) the phone widget: your channels and Continue Watching (HomeWidget.java), turned off on a TV -->
+        <receiver
+            android:name=".HomeWidget"
+            android:exported="true"
+            android:label="APL TV">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/apltv_widget_info" />
+        </receiver>
+        <service
+            android:name=".HomeWidget$Items"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
     </application>
 </manifest>

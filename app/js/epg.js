@@ -12,6 +12,8 @@
     "use strict";
 
     var TV = global.TV, S = TV.smart;
+    // (2.3) "+1 h", "-2 h", "No Shift": a guide's time shift (Settings > the playlist, a channel's TV Guide menu)
+    TV.shiftLabel = function (h) { return !h ? TV.t("No Shift") : TV.t("{n} h", { n: (h > 0 ? "+" : "") + h }); };
     var progs = {};               // "srcId|epgId" -> programmes, sorted
     var byName = {};              // "srcId|folded name" -> "srcId|epgId"
     var shortDone = {};           // channel id -> time of the last short-guide request
@@ -69,10 +71,42 @@
     /* (S7 08/12) a provider's guide with nothing left for today (its file is old, or the download failed and the copy kept
        is from days ago) gives an empty list: it no longer hides the public guide, which had TF1's programmes all along */
     function filled(c) { return c && (c.n !== undefined ? c.n > 0 : c.length > 0) ? c : null; }
+    var fromProv = false;         // (2.3) the last pick came from the provider's own guide (shiftOf)
     function pick(v) {
         if (!v) return null;
-        var k = keyOf(v), first = TV.pref("myGuidesFirst") && mine[v.id];
-        return first || filled(k && progs[k]) || filled(progs["id|" + v.id]) || extra[v.id] || mine[v.id] || null;
+        var k = keyOf(v), first = TV.pref("myGuidesFirst") && mine[v.id], prov;
+        fromProv = false;
+        if (first) return first;
+        prov = filled(k && progs[k]) || filled(progs["id|" + v.id]);
+        fromProv = !!prov;
+        return prov || extra[v.id] || mine[v.id] || null;
+    }
+    /* (2.3) A guide an hour or more off (the programme it says at 20:00 is on at 21:00): moved by the hours set on the
+       channel (hold OK on it > Guide Time Shift), or else by its playlist's (Settings > the playlist > Guide Time Shift)
+       and the M3U's own tvg-shift, those two for the provider's guide only (the public guides are right). In ms. */
+    function shiftOf(own, ch, prov) {
+        var m = TV.pref("guideShiftCh"), h = m && own && m[own.id], src;
+        if (typeof h === "number") return h * 3600000;
+        if (!prov || !ch) return 0;
+        src = TV.data.sourceOf(ch);
+        return ((src && +src.guideShift || 0) + (+ch.tsh || 0)) * 3600000;
+    }
+    // the programmes moved (kept with the list: drawn again and again)
+    function shifted(c, ms) {
+        var l = !c ? null : c.n !== undefined ? (c.n ? expand(c) : null) : c;
+        if (!ms || !l) return l;
+        if (l._sh === ms && l._sa) return l._sa;
+        var out = l.map(function (p) { var q = p.slice(); q[0] += ms; q[1] += ms; return q; });
+        l._sh = ms; l._sa = out;
+        return out;
+    }
+    function guideShift(ch) { var m = TV.pref("guideShiftCh"), h = m && ch && m[ch.id]; return typeof h === "number" ? h : null; }
+    function setGuideShift(ch, h) {
+        var o = TV.pref("guideShiftCh") || {}, m = {}, k;
+        for (k in o) m[k] = o[k];
+        if (typeof h === "number") m[ch.id] = h; else delete m[ch.id];
+        TV.setPref("guideShiftCh", m);
+        fire();
     }
     function has(ch) {
         if (ch) ch = viaOther(ch);
@@ -82,7 +116,7 @@
     function list(ch) {
         var own = ch;
         if (ch) ch = viaOther(ch);
-        var c = pick(ch), base = !c ? null : c.n !== undefined ? (c.n ? expand(c) : null) : c;
+        var c = pick(ch), base = shifted(c, shiftOf(own, ch, fromProv));
         // a channel with replay: its days before, asked when the guide goes back (wantPast), ahead of the rest
         var p = own && past[own.id];
         if (!p || !p.length) return base;
@@ -222,7 +256,8 @@
     function bigGuide(n) { return n > 1500 || !!TV.SMALL || !!TV.LOW_RAM || !!(TV.data.big && TV.data.big()); }
     function loadSource(src, cat, force, g) {
         var e = cat.epg.filter(function (x) { return x.src === src.id; })[0];
-        if (!e) return Promise.resolve();
+        // (2.3) a browser has no helper to read a provider's guide file: its channels' short guides and the public ones
+        if (!e || !TV.helper || !TV.helper.epg) return Promise.resolve();
         return TV.idb.get("epg:" + src.id).then(function (saved) {
             if (g !== gen) return;
             if (saved && saved.chans) {
@@ -480,7 +515,8 @@
         function ok(t) { if (!t) return false; var f = foldTitle(t); for (var w = 0; w < words.length; w++) if (f.indexOf(words[w]) < 0) return false; return true; }
         function add(ch, s, e, t, d) { var k = ch.cname + "|" + s; if (seen[k]) return; seen[k] = 1; out.push({ ch: ch, p: [s, e, t, d || ""] }); }
         eachSliced(chans, function (ch) {
-            var c = pick(viaOther(ch));
+            var v = viaOther(ch), c = pick(v), ms = c && shiftOf(ch, v, fromProv);
+            if (ms) c = shifted(c, ms);         // (2.3)
             if (!c) return;
             if (c.n !== undefined) {
                 for (var n = 0; n < c.n; n++) { var e = (c.e[n] + BASE) * 1000; if (e > now && ok(c.t[n])) add(ch, (c.s[n] + BASE) * 1000, e, c.t[n], c.d && c.d[n]); }
@@ -799,8 +835,9 @@
     function scan(chans, test) {
         var tok = ++scanTok, groups = [], out = [], i, n, g, c, found, s, e;
         for (i = 0; i < chans.length; i++) {
-            var ch = chans[i], v = viaOther(ch), k = keyOf(v);
+            var ch = chans[i], v = viaOther(ch), k = keyOf(v), ms;
             c = pick(v);
+            if (c && (ms = shiftOf(ch, v, fromProv))) c = shifted(c, ms);         // (2.3) a channel of its own then
             if (!c) continue;
             if (c._scan !== tok) { c._scan = tok; c._g = groups.length; groups.push({ c: c, chans: [ch] }); }
             else groups[c._g].chans.push(ch);
@@ -824,7 +861,8 @@
         (function part1() {
             var t0 = Date.now();
             for (; i < chans.length && Date.now() - t0 < 10; i++) {
-                var ch = chans[i], v = viaOther(ch), c = pick(v);
+                var ch = chans[i], v = viaOther(ch), c = pick(v), ms = c && shiftOf(ch, v, fromProv);
+                if (ms) c = shifted(c, ms);
                 if (!c) continue;
                 if (c._scan !== tok) { c._scan = tok; c._g = groups.length; groups.push({ c: c, chans: [ch] }); }
                 else groups[c._g].chans.push(ch);
@@ -887,5 +925,5 @@
     }
 
     TV.epg = { guideLogo: guideLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
-               chosen: chosen, setChannelGuide: setChannelGuide, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
+               chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
 })(window);

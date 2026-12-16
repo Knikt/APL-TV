@@ -87,6 +87,8 @@
         var s = state();
         setState(null);
         TV.save("traktSeen", null);
+        TV.save("traktMore", null);                 // (2.3) its recommendations, calendar and history too
+        finds = {};
         if (D() && D().ticksChanged) D().ticksChanged();
         if (s && s.access) post(auth() + "/oauth/revoke", { token: s.access, client_id: s.id }).catch(function () {});
     }
@@ -95,6 +97,8 @@
         if (!linked()) return;
         setState(null);
         TV.save("traktSeen", null);
+        TV.save("traktMore", null);
+        finds = {};
         if (D() && D().ticksChanged) D().ticksChanged();
         TV.toast(T("Trakt is no longer linked. Link it again in Settings."), true);
     }
@@ -352,6 +356,123 @@
         });
     }
 
+    /* ---------- (2.3, #123) more of Trakt: its recommendations, its calendar, your history elsewhere, where you stopped ----------
+       Read with the rest (run below): the history when Trakt says you watched something, the pauses when you paused
+       something, the recommendations and the calendar every 12 hours. Kept for this profile ("traktMore", js/core.js),
+       as Trakt's TMDB ids, titles and years; the titles your playlists have are found when Home or Series asks (titles). */
+    var MORE_MS = 12 * 3600000;
+    function more() { return TV.load("traktMore", null) || {}; }
+    function setMore(k, v) { var m = more(); m[k] = v; TV.save("traktMore", m); }
+    function refOf(k, x) { return x && x.ids && +x.ids.tmdb ? { k: k, id: +x.ids.tmdb, t: x.title || "", y: +x.year || 0 } : null; }
+    function arr(r) { return r && Array.isArray(r.j) ? r.j : []; }
+    // Trakt's recommendations for this account, movies and series one after the other (what you watched and keep left out)
+    function pullRecs() {
+        var q = "?limit=50&ignore_collected=true&ignore_watchlisted=true";
+        return Promise.all([call("GET", "/recommendations/movies" + q), call("GET", "/recommendations/shows" + q)]).then(function (rs) {
+            var a = arr(rs[0]).map(function (x) { return refOf("m", x && x.movie || x); }).filter(Boolean), b = arr(rs[1]).map(function (x) { return refOf("s", x && x.show || x); }).filter(Boolean), out = [];
+            for (var i = 0; i < a.length || i < b.length; i++) { if (a[i]) out.push(a[i]); if (b[i]) out.push(b[i]); }
+            setMore("recs", { at: Date.now(), list: out });
+            TV.log("trakt: " + out.length + " recommendations");
+        });
+    }
+    // the episodes of your series from 7 days ago to 59 days ahead (Trakt gives 33 days at most per question)
+    function pullCal() {
+        function day(d) { return new Date(Date.now() + d * 86400000).toISOString().slice(0, 10); }
+        return Promise.all([call("GET", "/calendars/my/shows/" + day(-7) + "/33"), call("GET", "/calendars/my/shows/" + day(26) + "/33")]).then(function (rs) {
+            var out = [], seen = {};
+            arr(rs[0]).concat(arr(rs[1])).forEach(function (x) {
+                var s = refOf("s", x && x.show), e = x && x.episode, when = Date.parse((x && x.first_aired) || "");
+                if (!s || !e || !when || seen[s.id + ":" + e.season + ":" + e.number]) return;
+                seen[s.id + ":" + e.season + ":" + e.number] = 1;
+                s.s = +e.season; s.e = +e.number; s.when = when;
+                out.push(s);
+            });
+            setMore("cal", { at: Date.now(), list: out });
+            TV.log("trakt: " + out.length + " episodes in the calendar");
+        });
+    }
+    // what you watched lately, here or anywhere else: each title once, the latest first
+    function pullHist() {
+        return call("GET", "/sync/history?page=1&limit=100").then(function (r) {
+            var out = [], seen = {};
+            arr(r).forEach(function (x) {
+                var at = Date.parse((x && x.watched_at) || ""), t = x && (x.type === "movie" ? refOf("m", x.movie) : x.type === "episode" ? refOf("s", x.show) : null);
+                if (!t || !at || seen[t.k + t.id]) return;
+                seen[t.k + t.id] = 1; t.at = at;
+                out.push(t);
+            });
+            setMore("hist", { at: Date.now(), list: out.slice(0, 30) });
+            TV.log("trakt: " + out.length + " titles in the history");
+        });
+    }
+    /* Where Trakt says you stopped in another app: Continue Watching takes it, for the titles your playlists have. Each
+       pause once (its id and time are kept), so a title you took out of Continue Watching does not come back. APL TV's
+       own pauses are no newer than its own resume point: left. A media server's titles are left to it (js/media.js).
+       Its length from Trakt (extended=full), else the title has none here and is left too (no guessed resume point). */
+    function pullPlayback() {
+        return call("GET", "/sync/playback?extended=full&limit=40").then(function (r) {
+            var m = more(), used = m.pbUsed || {}, keep = {}, todo = [], d = D();
+            arr(r).forEach(function (x) {
+                var k = x && x.id + "@" + x.paused_at;
+                if (!x || !x.paused_at || !(+x.progress > 0)) return;
+                keep[k] = 1;
+                if (!used[k] && todo.length < 12) todo.push(x);
+            });
+            setMore("pbUsed", keep);
+            if (!todo.length || !d || !d.findTitles || !d.syncResumes) return;
+            function refs(type) { return todo.filter(function (x) { return x.type === type; }).map(function (x) { return refOf("", type === "movie" ? x.movie : x.show); }).filter(Boolean); }
+            return Promise.all([d.findTitles("movies", refs("movie"), true), d.findTitles("series", refs("episode"), true)]).then(function (f) {
+                var out = [], eps = 0;
+                function mine(list, id) { for (var i = 0; i < list.length; i++) { var it = list[i], s = d.sourceOf && d.sourceOf(it); if (+(it._ref && it._ref.id) === id && !(s && (s.type === "jellyfin" || s.type === "plex"))) return it; } return null; }
+                function newer(key, at) { var e = d.resumeOf(key); return !e || e.at < at - 300000; }
+                return Promise.all(todo.map(function (x) {
+                    var at = Date.parse(x.paused_at), p = +x.progress / 100;
+                    if (x.type === "movie" && x.movie && x.movie.ids) {
+                        var it = mine(f[0], +x.movie.ids.tmdb), dur = (+x.movie.runtime || 0) * 60, pos = Math.round(dur * p);
+                        if (it && dur && pos >= 60 && !d.finished(pos, dur, true) && newer(it.id, at)) out.push({ key: it.id, at: at, item: it.id, pos: pos, dur: dur });
+                        return null;
+                    }
+                    var sh = x.type === "episode" && x.show && x.show.ids && mine(f[1], +x.show.ids.tmdb), e = x.episode;
+                    if (!sh || !e || eps >= 5 || !newer(sh.id, at)) return null;
+                    eps++;                                          // (each one asks the provider for the series' episodes)
+                    return d.seriesInfo(sh).then(function (info) {
+                        var list = (info && info.seasons && info.seasons[e.season]) || [], ep = null;
+                        list.forEach(function (y) { if (+y.episode === +e.number) ep = ep || y; });
+                        var len = (+e.runtime || 0) * 60 || +(ep && ep.dur) || 0, at2 = Math.round(len * p);
+                        if (!ep || !len || at2 < 60 || d.finished(at2, len, false)) return;
+                        var label = T("S{s} E{e}", { s: e.season, e: e.number }) + ((ep.title || e.title) ? " · " + (ep.title || e.title) : "");
+                        out.push({ key: sh.id + "|" + ep.id, at: at, item: sh.id, ep: ep.id, pos: at2, dur: len, epLabel: label });
+                        out.push({ key: sh.id, at: at, item: sh.id, ep: ep.id, pos: at2, dur: len, epLabel: label, series: true });
+                    }, function () {});
+                })).then(function () {
+                    if (out.length) d.syncResumes(out);
+                    TV.log("trakt: " + todo.length + " pauses read, " + out.length + " resume points taken");
+                });
+            });
+        });
+    }
+    /* The titles of one of these lists your playlists have, in Trakt's order: [{ it, ref }] (ref: its date, its episode).
+       Found once per list and per catalog. "recs" also takes what your Stremio addons play (as TMDB's rows do). */
+    var finds = {}, catGen = 0;
+    function titles(name) {
+        var m = more()[name], d = D();
+        if (!linked() || (name === "hist" && !opt("history")) || !m || !m.list || !m.list.length || !d || !d.findTitles || !d.catalog || !d.catalog()) return Promise.resolve([]);
+        var f = finds[name];
+        if (f && f.at === m.at && f.gen === catGen) return f.p;
+        var only = name !== "recs", refs = m.list.map(function (x) { var r = {}, k; for (k in x) r[k] = x[k]; return r; });
+        var p = Promise.all([d.findTitles("movies", refs.filter(function (x) { return x.k === "m"; }), only), d.findTitles("series", refs.filter(function (x) { return x.k === "s"; }), only)]).then(function (rs) {
+            var by = {}, out = [];
+            rs[0].forEach(function (it) { var id = it._ref && +it._ref.id; if (id && !by["m" + id]) by["m" + id] = it; });
+            rs[1].forEach(function (it) { var id = it._ref && +it._ref.id; if (id && !by["s" + id]) by["s" + id] = it; });
+            refs.forEach(function (x) { var it = by[x.k + x.id]; if (it) out.push({ it: it, ref: x }); });
+            return out;
+        }, function () { return []; });
+        finds[name] = { at: m.at, gen: catGen, p: p };
+        return p;
+    }
+    function listOf(name) { var m = more()[name]; return linked() && m && m.list ? m : null; }
+    function doneAct(k, v) { var n = state(); if (n) { n.acts = n.acts || {}; n.acts[k] = v; setState(n); } }
+
     /* ---------- when: at start, every 15 minutes, back on screen, a moment after My List changes ----------
        Trakt's last changes are read first: the lists are read again only when they changed there (or here) */
     var timer = null, busy = null, again = false, lastRun = 0, dirty = false, catalogReady = false;
@@ -371,6 +492,14 @@
             if (opt("list") && catalogReady && (local || wlAt !== acts.wl)) jobs.push(syncList().then(function () { var n = state(); if (n) { n.acts = n.acts || {}; n.acts.wl = wlAt; setState(n); } }));
             else if (local && !catalogReady) dirty = true;
             if (opt("ticks") && seenAt !== acts.seen) jobs.push(pullSeen().then(function () { var n = state(); if (n) { n.acts = n.acts || {}; n.acts.seen = seenAt; setState(n); } }));
+            // (2.3, #123) each on its own: one Trakt refuses does not stop the others
+            var pbAt = [a.movies && a.movies.paused_at, a.episodes && a.episodes.paused_at].join("|"), m = more(), mine = [];
+            function job(p, k, v) { mine.push(p.then(function () { if (k) doneAct(k, v); }, function (e) { TV.log("trakt " + (k || "more") + ": " + e.message); })); }
+            if (opt("history") && seenAt !== acts.hist) job(pullHist(), "hist", seenAt);
+            if (opt("history") && catalogReady && pbAt !== acts.pb) job(pullPlayback(), "pb", pbAt);
+            if (!m.recs || Date.now() - m.recs.at > MORE_MS || seenAt !== acts.recs) job(pullRecs(), "recs", seenAt);
+            if (!m.cal || Date.now() - m.cal.at > MORE_MS) job(pullCal());
+            if (mine.length) jobs.push(Promise.all(mine).then(function () { if (D() && D().ticksChanged) D().ticksChanged(); }));
             return Promise.all(jobs);
         }).catch(function (e) { TV.log("trakt sync: " + e.message); dirty = dirty || local; }).then(function () {
             busy = null;
@@ -385,6 +514,7 @@
         D().onChange(function (what) {
             if (what === "mylist" && !applying && linked() && opt("list")) { dirty = true; later(3000); }
             if (what === "catalog" && !catalogReady) { catalogReady = true; if (linked()) later(6000); }
+            if (what === "catalog") catGen++;                 // (2.3) the lists' titles found again in the new catalog
         });
         document.addEventListener("visibilitychange", function () { if (!document.hidden && linked() && Date.now() - lastRun > 5 * 60000) later(1500); });
         if (linked()) later(10000);
@@ -393,7 +523,9 @@
     TV.trakt = {
         linked: linked, opt: opt, setOpt: setOpt, user: function () { var s = state(); return (s && s.user) || null; },
         startLink: startLink, unlink: unlink, syncNow: function () { dirty = true; return run(); },
-        watch: watch, seen: seen, mark: mark
+        watch: watch, seen: seen, mark: mark,
+        // (2.3, #123) Home's "Recommended by Trakt", Series > Calendar, Because You Watched and Top Picks (js/home.js, js/vod.js)
+        titles: titles, list: listOf
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else setTimeout(start, 0);
 })(window);

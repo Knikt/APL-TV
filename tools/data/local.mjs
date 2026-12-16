@@ -113,6 +113,21 @@ if (!test) {
     r = await get("/v1/espn?q=" + keys.join(","));
     ok(Date.now() - t0 < 50, "asked again: from memory (" + (Date.now() - t0) + " ms)");
     ok((await get("/v1/espn")).status === 400, "no board asked: 400");
+    // (2.3) the sports of people and fields, cricket, and who can be followed
+    const evk = ["racing/f1/" + ym, "tennis/atp/" + day, "golf/pga/" + day, "golf/pga/" + ym, "mma/ufc/" + ym, "cricket/all/" + day, "tennis/wta/players", "racing/f1/players", "soccer/eng.1/" + day];
+    t0 = Date.now();
+    r = await get("/v1/events?q=" + evk.join(","));
+    ok(r.status === 200 && r.j && r.j.r, "events answered in " + (Date.now() - t0) + " ms, " + (r.t.length / 1024).toFixed(1) + " KB");
+    const ev = (k) => (r.j.r[k] && r.j.r[k].events) || [];
+    ok(ev(evk[0]).every((e) => e.kind === "race" && Array.isArray(e.ses)), "F1's month: " + ev(evk[0]).length + " race weekends, " + ev(evk[0]).map((e) => e.short + " (" + e.ses.map((s) => s.n).join(" ") + ")").join(", "));
+    ok(ev(evk[1]).every((e) => e.kind === "tour" && Array.isArray(e.m)), "tennis: " + ev(evk[1]).map((e) => e.name + ", " + e.m.length + " singles").join("; "));
+    ok(ev(evk[2]).every((e) => e.kind === "golf" && Array.isArray(e.lead)), "golf's day: " + ev(evk[2]).map((e) => e.name + ", leader " + (e.lead[0] ? e.lead[0][1] + " " + e.lead[0][4] : "none")).join("; "));
+    ok(Array.isArray(r.j.r[evk[3]] && r.j.r[evk[3]].events), "golf's month (the calendar): " + ev(evk[3]).map((e) => e.short).join(", "));
+    ok(ev(evk[4]).every((e) => e.kind === "card" && Array.isArray(e.m)), "UFC's month: " + ev(evk[4]).map((e) => e.name + " (" + e.m.length + " fights)").join("; "));
+    ok(ev(evk[5]).every((e) => e.competitions[0].competitors.length === 2 && e.league && e.league.id), "cricket today: " + ev(evk[5]).length + " matches, " + [...new Set(ev(evk[5]).map((e) => e.league.name))].slice(0, 6).join(", "));
+    ok((r.j.r[evk[6]] && r.j.r[evk[6]].players.length) > 50 && (r.j.r[evk[7]] && r.j.r[evk[7]].players.length) > 15, "players: WTA " + (r.j.r[evk[6]] && r.j.r[evk[6]].players.length) + ", F1 " + (r.j.r[evk[7]] && r.j.r[evk[7]].players.length) + " (" + (r.j.r[evk[7]] && r.j.r[evk[7]].players.slice(0, 3).map((p) => p[1]).join(", ")) + ")");
+    ok(r.j.r[evk[8]] === null, "a team sport is not asked here");
+    ok((await get("/v1/info")).j.events === 1, "/v1/info says the screens can ask for them");
 
     let key = "";
     try { key = (/tmdb\s*:\s*["']([^"']+)["']/.exec(fs.readFileSync(path.join(here, "../../app/js/keys.local.js"), "utf8")) || [])[1] || ""; } catch (e) {}

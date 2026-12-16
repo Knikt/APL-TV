@@ -64,8 +64,41 @@ A new Trakt app lets in its owner and up to 16 invited accounts; for everyone, a
 Trakt"). Production gives a new Client ID: change `TRAKT_ID`, the screens already linked link again once.
 Trying it on a PC: `TRAKT_ID=... node local.mjs` with `apltv.traktApi` and `apltv.traktAuth` set to a stand-in.
 
+### The phone as a remote, Watch on TV (2.3)
+
+A phone sends keys, text and "play this" to the account's TVs through a WebSocket: one Durable Object per account
+(class `Remote` in worker.js) holds its screens' sockets, hibernating (a socket open costs nothing while nobody speaks).
+What the screens say is sealed with a key made from the account's data key: this server cannot read it. Durable
+Objects with SQLite are on the free plan; a Durable Object needs a migration, so this is done with wrangler (the
+dashboard cannot add one). In the worker's `wrangler.jsonc`, next to the D1 binding:
+
+```jsonc
+"durable_objects": { "bindings": [ { "name": "REMOTE", "class_name": "Remote" } ] },
+"migrations": [ { "tag": "remote-v1", "new_sqlite_classes": ["Remote"] } ]
+```
+
+then `npx wrangler deploy` with this worker.js. `GET /v1/remote` (signed in) then answers `{"ok": true}`. Without the
+binding it answers 404 `no_remote`, and the apps hide the phone's Remote and Watch on TV.
+
+### Friends (2.3)
+
+Each profile of an account gets a friend code of 6 letters and numbers, made the first time it opens Settings ›
+Friends. A friend types it (or types it on the phone, at this Worker's `/friend` page: the TV's QR code holds a ticket
+of 15 minutes that says for which profile), the other one accepts, and they see each other: the profile's name and
+colour, whether it is on APL TV now, and the title it is watching only if it turned on Show What I Watch to Friends
+(off at first). Never an address. An invitation to watch together points to a Watch Together party and lasts 15
+minutes; reactions and short messages during a party go through the party (`/v1/party/<code>/say`), and the phone's
+`/party` page sends them too. A screen asks for news every minute or two while it has friends, every few minutes
+otherwise, and not at all for a profile that never opened Friends.
+
+The tables (`friend_cards`, `friend_links`, `invites`, `friend_tickets`, `party_says`) are made at the first request
+after the new worker.js is deployed, like the others: nothing to type. Limits: 20 codes tried an hour per account, 60
+invitations an hour, 200 friends a profile, 5 reactions in 10 seconds per screen and 15 per party.
+
 ## Try it on a PC
 
 `node local.mjs --test` runs every step a device takes, with the real cryptography, against a database in memory.
 `node local.mjs` runs a test server on port 8789; development builds of APL TV can use it:
 `localStorage.setItem("apltv.accountServer", "http://<this PC>:8789")`.
+It also plays the Durable Object and its WebSockets (2.3), so two pages signed in to one account there can try the
+phone's Remote and Watch on TV.
