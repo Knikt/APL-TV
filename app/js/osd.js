@@ -1538,7 +1538,7 @@
         TV.sound.tick();
         drawVod(); show(0);
         clearTimeout(seekTimer);
-        seekTimer = setTimeout(commitSeek, 900);
+        seekTimer = setTimeout(commitSeek, QUICK_SEEK ? 450 : 900);
     }
     function jumpTo(fraction) {
         var dur = TV.player.duration();
@@ -1547,8 +1547,11 @@
         scrub.target = TV.clamp(dur * fraction, 0, Math.max(0, dur - 2));
         drawVod(); show(0);
         clearTimeout(seekTimer);
-        seekTimer = setTimeout(commitSeek, 700);
+        seekTimer = setTimeout(commitSeek, QUICK_SEEK ? 120 : 700);
     }
+    /* (2.3.4) a browser's or a computer's player moves at once: the presses are gathered for less long, and a
+       click on the bar goes there nearly at once (it felt slow on APL TV Web: 0.7 to 0.9 s before even asking) */
+    var QUICK_SEEK = !!(TV.WEB || TV.DESKTOP);
     /* Samsung's player blocks the app while it seeks (2 to 7 s on a provider's file): the spinner and the
        target time are drawn first, they stay until the picture is there, and presses meanwhile are ignored */
     function commitSeek() {

@@ -1,8 +1,8 @@
 {
- "version": "2.3.3",
+ "version": "2.3.4",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Settings and Sign In open again on phones; more Stalker logos (#84).",
+ "notes": "Web fixes: match tabs, summaries of your country, quicker seeking.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

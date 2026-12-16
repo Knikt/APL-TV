@@ -2384,7 +2384,9 @@
         videos[m.id] = ytSearch(q, m).then(function (list) {
             n = list.length;
             var p = pickVideo(list, m);
-            if (p && (p.tier === 3 || !mine.length)) return p;
+            if (p && (p.tier === 3 || (!mine.length && p.tier >= 2))) return p;
+            /* (2.3.4) a broadcaster of another country first (APL TV Web asks YouTube through its relay, whose results
+               are another country's: beIN SPORTS USA for a French viewer): asked again in your language too */
             /* not the broadcaster of the competition among the first results: asked again with its name
                ("DAZN France Inter Côme"), else with the word "résumé"; the better of the two */
             var who = (YT_RIGHTS[rights().cc] || []).map(function (r) { return r[0].split("|")[0]; }).filter(function (x) { return mine.indexOf(S.fold(x)) >= 0; })[0];
