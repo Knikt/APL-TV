@@ -1,8 +1,8 @@
 {
- "version": "2.3.1",
+ "version": "2.3.2",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "The streaming services on Home show their own logos.",
+ "notes": "On a phone, Settings open again from your picture.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

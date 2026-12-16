@@ -1329,6 +1329,13 @@
         var scr = {
             // (2.0) at the start, Back does nothing here: no Back button at the top left (js/touch.js)
             noBack: function () { return !editing && !o.canCancel; },
+            /* (2.3.2) a finger or the mouse: the focus straight to the button under it (js/touch.js). On a phone the
+               buttons under the profiles take two lines (Manage Profiles, Friends, then Settings): arrow presses toward
+               Settings found no way down, and a tap on it only made the buttons blink */
+            pointAt: function (target) {
+                for (var i = 0; i < btns.length; i++) if (btns[i] === target || (btns[i].contains && btns[i].contains(target))) { if (at !== i) { at = i; paint(); } return true; }
+                return false;
+            },
             key: function (code) {
                 var K = TV.KEY;
                 if (code === K.LEFT || code === K.RIGHT) {
