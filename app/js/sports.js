@@ -714,12 +714,28 @@
         for (var k in ISO_FIX) isoOf[k] = ISO_FIX[k];
         return isoOf;
     }
+    /* German clubs by their own names: ESPN names them in English whatever the language ("Bayern Munich", "FC Cologne")
+       and drops the umlauts ("Greuther Furth"). Only what is shown: t.name stays ESPN's (channels, favourites, flags). */
+    var CLUB_LONG = { "bayern munich": "Bayern München", "fc cologne": "1. FC Köln", "hamburg sv": "Hamburger SV", "hertha berlin": "Hertha BSC",
+        "vfl osnabruck": "VfL Osnabrück", "spvgg greuther furth": "SpVgg Greuther Fürth", "kaiserslautern": "1. FC Kaiserslautern",
+        "mainz": "1. FSV Mainz 05", "st pauli": "FC St. Pauli", "schalke 04": "FC Schalke 04", "tsv eintracht braunschweig": "Eintracht Braunschweig" };
+    /* ESPN's short names are a city ("Gladbach"), an initial and a city ("E Braunschweig", "D Dresden") or the whole name
+       ("1. FC Nürnberg"): the city, as said in German. "Union Berlin" stays (Hertha is in Berlin too). */
+    var CLUB_SHORT = { "fc cologne": "Köln", "tsv eintracht braunschweig": "Braunschweig", "dynamo dresden": "Dresden", "1 fc nurnberg": "Nürnberg",
+        "spvgg greuther furth": "Fürth", "holstein kiel": "Kiel", "vfl osnabruck": "Osnabrück", "karlsruher sc": "Karlsruhe" };
+    // "E Braunschweig": an initial from the full name before the city, elsewhere too: the city alone
+    function shortOf(t) {
+        var s = t.short || t.name, m = /^([A-Z])\.? (\S.{3,})$/.exec(s);
+        if (m && s !== t.name && new RegExp("(^| )" + m[1] + "\\S+ .*" + m[2].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(t.name)) return m[2];
+        return s;
+    }
     /* A team's name on the screen: national teams in the screen's language ("Tchéquie", not "Czechia") */
     function shown(t, long) {
         var key = S.fold(t.name), iso = isoMap()[key], d = iso && names(TV.lang);
         if (NATIONS[key] && NATIONS[key][TV.lang]) return NATIONS[key][TV.lang];
         if (d && TV.lang !== "en") { try { var n = d.of(iso); if (n && n !== iso) return n; } catch (e) {} }
-        return long ? t.name : (t.short || t.name);
+        if (long) return CLUB_LONG[key] || t.name;
+        return CLUB_SHORT[key] || (t.short ? shortOf(t) : CLUB_LONG[key] || t.name);
     }
     var langsCache = null;
     function langsOfLists() {
