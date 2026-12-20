@@ -54,11 +54,14 @@
             // the sound goes on, the picture stays still (Player.java): js/live.js takes a lower quality
             // (2.0) the picture asked by player.js snapshot (Player.java PixelCopy)
             case "snap": if (global.TV && TV.player && TV.player.onSnap) TV.player.onSnap(a); break;
+            case "external": if (global.TV && TV.external) TV.external.back(a); break;        // (2.4, #96) back from another player
             case "videostall": if (global.TV && TV.player && TV.player.onVideoStall) TV.player.onVideoStall(a); break;
             case "mverror": if (global.TV && TV.multiview && TV.multiview.tileError && a) TV.multiview.tileError(a.i, a.why); break;    // (2.0) Tiles.java
             case "memory": if (global.TV && TV.memoryLow) TV.memoryLow(a); break;     // (2.0.1) MainActivity.onTrimMemory
             // (2.1.3) the video's decoder and tunneling (Player.java decoderSaid): for the crash reports
             case "decoder": if (global.TV && TV.log && a) TV.log("video decoder: " + a.name + (a.kind ? " (" + a.kind + ")" : "") + ", tunneling " + a.tunnel + (a.ms ? ", ready in " + a.ms + " ms" : "")); break;
+            // (2.4) what Player.java says for the log: a start (its first picture), a frozen picture, the frame rate
+            case "log": if (global.TV && TV.log && a) TV.log("player: " + a); break;
             case "seeked": var cb = seekCbs[a]; delete seekCbs[a]; if (cb) { clearTimeout(cb.t); if (cb.ok) cb.ok(); } break;
         }
     };

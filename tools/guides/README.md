@@ -26,5 +26,8 @@ without a logo (none in the playlist, or one the screen can't show). About 1 to 
 Germany, 130 KB for the United Kingdom, 1.7 MB for the United States (12,225 logos for 24,151 names, under D1's 2 MB a
 row), a few MB for all. A server from before refuses the logos and the programmes are sent all the same: deploy the
 Worker first, then copy `compile.mjs`. `node tools/logos-check.mjs` checks all of it without the network.
+(2.4, #84) And iptv-org's logos (github.com/iptv-org/database, public domain, "Unlicense"), read once a run from
+iptv-org.github.io/api, for the names of a country the guides give no logo. Copy `compile.mjs` to Knikt/apl-tv-guides
+for it to run there.
 
 Changing `compile.mjs` here: copy it to the private repository too.

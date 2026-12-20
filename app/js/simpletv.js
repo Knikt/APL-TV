@@ -257,7 +257,10 @@
         ".is-portrait .stv__row { gap: 18px; min-height: 112px; padding: 12px 18px; border-radius: 22px; }" +
         ".is-portrait .stv__num { width: 40px; font-size: 32px; } .is-portrait .stv__logo { width: 120px; height: 72px; }" +
         ".is-portrait .stv__name { font-size: 40px; } .is-portrait .stv__now { font-size: 28px; gap: 14px; }" +
-        ".is-portrait .stv__empty { font-size: 34px; padding: 0 30px; }";
+        ".is-portrait .stv__empty { font-size: 34px; padding: 0 30px; }" +
+        // (2.4) webOS 4 to 6 and Tizen 6 have no flex gap: margins instead (js/core.js no-gap; tv2.css only does its own rules)
+        ".no-gap .stv__who > * + *, .no-gap .stv__now > * + * { margin-left: 24px; } .no-gap .stv__row > * + * { margin-left: 32px; }" +
+        ".no-gap.is-portrait .stv__row > * + * { margin-left: 18px; } .no-gap.is-portrait .stv__now > * + * { margin-left: 14px; }";
     (document.head || document.documentElement).appendChild(css);
 
     TV.simple = { on: on, channels: channels, start: start, showList: showList, osdKey: osdKey, request: request, menu: editMenu, canEdit: canEdit, MAX: MAX };

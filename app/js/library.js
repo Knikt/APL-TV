@@ -16,7 +16,7 @@
     function firstRow() { return T("Recently Added"); }
     /* The tabs of the media servers: "Plex", "Jellyfin"… (the server's own name when two have the same) */
     function tabs() {
-        var list = D.sources().filter(isMedia), count = {};
+        var list = D.sources().filter(function (s) { return isMedia(s) && D.forProfile(s); }), count = {};        // (2.4) this profile's
         list.forEach(function (s) { count[label(s)] = (count[label(s)] || 0) + 1; });
         return list.map(function (s) { ensure(s.id); return { id: "m-" + s.id, label: count[label(s)] > 1 ? s.name : label(s) }; });
     }
@@ -149,8 +149,10 @@
             addRow(T("Continue Watching"), D.continueWatching().filter(mine), "wide", {
                 make: TV.card.resume
             });
-            addRow(firstRow(s), all.slice(0, 30), "poster");
-            L.forEach(function (l) { addRow(l.cat.name, l.items.slice(0, 400), "poster", { sub: l.kind === "movies" ? T("{n} movies", { n: l.items.length }) : T("{n} series", { n: l.items.length }) }); });
+            // (2.4) Hide Watched of Movies or Series (their Sort menu): here too
+            function unseen(x) { return !(x && (x.kind === "movie" || x.kind === "series") && TV.pref((x.kind === "movie" ? "movies" : "series") + "HideWatched") && D.watched(x)); }
+            addRow(firstRow(s), all.filter(unseen).slice(0, 30), "poster");
+            L.forEach(function (l) { addRow(l.cat.name, l.items.filter(unseen).slice(0, 400), "poster", { sub: l.kind === "movies" ? T("{n} movies", { n: l.items.length }) : T("{n} series", { n: l.items.length }) }); });
             addRow(T("My List"), D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist")).filter(mine), "poster");
             if (zone >= strips.length) zone = strips.length - 1;
             if (!featured.length && zone === -1) zone = 0;

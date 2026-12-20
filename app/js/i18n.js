@@ -2,7 +2,8 @@
    i18n.js: interface language (same system as APL Launcher).
    The app is written in English; js/lang-fr.js holds the French,
    js/lang-es.js the Spanish, js/lang-pl.js the Polish, js/lang-it.js the
-   Italian and js/lang-de.js the German, keyed by the English text.
+   Italian, js/lang-de.js the German and js/lang-tr.js the Turkish, keyed
+   by the English text.
    TV.t("Live TV") -> "TV en direct" in French, "TV na żywo" in Polish.
    "context|Text" tells apart two meanings of one English word.
    The language follows the screen's, unless Settings picks one.
@@ -11,7 +12,7 @@
     "use strict";
 
     var TV = global.TV = global.TV || {};
-    var TABLES = { fr: global.TV_LANG_FR || {}, es: global.TV_LANG_ES || {}, pl: global.TV_LANG_PL || {}, it: global.TV_LANG_IT || {}, pt: global.TV_LANG_PT || {}, de: global.TV_LANG_DE || {} };
+    var TABLES = { fr: global.TV_LANG_FR || {}, es: global.TV_LANG_ES || {}, pl: global.TV_LANG_PL || {}, it: global.TV_LANG_IT || {}, pt: global.TV_LANG_PT || {}, de: global.TV_LANG_DE || {}, tr: global.TV_LANG_TR || {} };
 
     /* (2.1.3, #116) each profile its own language: the profile in use's (js/core.js PER_PREF), else the one of the
        first profile, which every profile had until then. Read before core.js, so from the storage itself. */
@@ -26,7 +27,7 @@
     }
     function screenLanguage() {
         var l = String((global.navigator && (global.navigator.language || global.navigator.userLanguage)) || "en").toLowerCase();
-        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : "en";
+        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : l.indexOf("tr") === 0 ? "tr" : "en";
     }
 
     // the language a choice of Settings gives ("auto", or one APL TV doesn't have: the screen's)
@@ -53,7 +54,10 @@
         pl: { mouse: [[/(^|· )OK(?=: )/g, "$1Klik"], [/(^|· )Przytrzymaj OK(?=:)/g, "$1Prawy przycisk"], [/Przytrzymaj na nim OK/g, "Kliknij go prawym przyciskiem"], [/przytrzymaj na nim OK/g, "kliknij go prawym przyciskiem"], [/przytrzymując OK/g, "klikając prawym przyciskiem"], [/Przytrzymanie OK/g, "Kliknięcie prawym przyciskiem"], [/Przytrzymaj OK/g, "Kliknij prawym przyciskiem"], [/przytrzymaj OK/g, "kliknij prawym przyciskiem"]],
               touch: [[/(^|· )OK(?=: )/g, "$1Dotknij"], [/([Pp])rzytrzymaj na nim OK/g, "$1rzytrzymaj go"], [/przytrzymując OK/g, "przytrzymując"], [/Przytrzymanie OK/g, "Przytrzymanie"], [/([Pp])rzytrzymaj OK/g, "$1rzytrzymaj"]] },
         de: { mouse: [[/(^|· )OK(?=: )/g, "$1Klick"], [/(^|· )OK halten(?=:)/g, "$1Rechtsklick"], [/\(OK halten\)/g, "(Rechtsklick)"], [/[Hh]alte OK auf (.+?) gedrückt/g, "Rechtsklick auf $1"], [/halte OK gedrückt/g, "mach einen Rechtsklick"], [/([Mm])it gehaltener OK-Taste/g, "$1it einem Rechtsklick"], [/OK auf einem gedrückt halten/g, "Rechtsklick auf einen"]],
-              touch: [[/(^|· )OK(?=: )/g, "$1Tippen"], [/(^|· )OK halten(?=:)/g, "$1Lange tippen"], [/\(OK halten\)/g, "(lange tippen)"], [/[Hh]alte OK auf (.+?) gedrückt/g, function (m, w) { return "Tippe lange auf " + w.replace(/\beinem\b/g, "einen").replace(/\beiner\b/g, "eine"); }], [/halte OK gedrückt/g, "tippe lange"], [/([Mm])it gehaltener OK-Taste/g, "$1it langem Tippen"], [/OK auf einem gedrückt halten/g, "lange auf einen tippen"]] }
+              touch: [[/(^|· )OK(?=: )/g, "$1Tippen"], [/(^|· )OK halten(?=:)/g, "$1Lange tippen"], [/\(OK halten\)/g, "(lange tippen)"], [/[Hh]alte OK auf (.+?) gedrückt/g, function (m, w) { return "Tippe lange auf " + w.replace(/\beinem\b/g, "einen").replace(/\beiner\b/g, "eine"); }], [/halte OK gedrückt/g, "tippe lange"], [/([Mm])it gehaltener OK-Taste/g, "$1it langem Tippen"], [/OK auf einem gedrückt halten/g, "lange auf einen tippen"]] },
+        // (2.4) Turkish: "OK'yi / OK'e / OK'a basılı tutun", "…tutarak", "…tutunca"
+        tr: { mouse: [[/(^|· )OK(?=: )/g, "$1Tıklama"], [/(^|· )OK'(?:yi|ye|e|a) basılı tutun(?=:)/g, "$1Sağ tıklama"], [/OK'(?:yi|ye|e|a) basılı tutarak/g, "sağ tıklayarak"], [/OK'(?:yi|ye|e|a) basılı tutunca/g, "sağ tıklayınca"], [/OK'(?:yi|ye|e|a) basılı tutun/g, "sağ tıklayın"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Dokunma"], [/(^|· )OK'(?:yi|ye|e|a) basılı tutun(?=:)/g, "$1Uzun dokunma"], [/OK'(?:yi|ye|e|a) basılı tut/g, "basılı tut"]] }
     };
     var holdWay;
     function holdMode() {
@@ -86,6 +90,6 @@
     TV.t = t;
     TV.lang = lang;
     TV.langFor = langFor;          // (2.1.3) js/app.js: a profile chosen at the start in another language starts again in it
-    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : "en-US";
+    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : "en-US";
     try { document.documentElement.lang = lang; } catch (e) {}
 })(window);

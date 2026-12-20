@@ -565,7 +565,8 @@ async function listGuides(env) {
    Only what js/meta.js asks; the screen's query without any key of its own, sorted (the same question, one answer for
    all); TMDB's text given back as it is (nothing read here). Kept in a memory of its own, 24 MB at most: a list a
    day (trending an hour, the genres a week). */
-const TMDB_PATH = /^\/(search\/(multi|movie|tv|person|collection)|discover\/(movie|tv)|trending\/(all|movie|tv|person)\/(day|week)|genre\/(movie|tv)\/list|(movie|tv)\/\d{1,9}(\/(videos|release_dates|content_ratings|recommendations|similar|external_ids|images|credits|keywords))?|tv\/\d{1,9}\/season\/\d{1,3}|person\/\d{1,9}|collection\/\d{1,9}|watch\/providers\/(movie|tv)|configuration)$/;
+// (2.4) certification/<kind>/list: a kids profile's ratings by country (js/meta.js certList), a 404 before
+const TMDB_PATH = /^\/(search\/(multi|movie|tv|person|collection)|discover\/(movie|tv)|trending\/(all|movie|tv|person)\/(day|week)|genre\/(movie|tv)\/list|(movie|tv)\/\d{1,9}(\/(videos|release_dates|content_ratings|recommendations|similar|external_ids|images|credits|keywords))?|tv\/\d{1,9}\/season\/\d{1,3}|person\/\d{1,9}|collection\/\d{1,9}|watch\/providers\/(movie|tv)|certification\/(movie|tv)\/list|configuration)$/;
 const tcache = new Map();
 let tcacheSize = 0;
 const TCACHE_MAX = 24 * 1048576;
@@ -582,7 +583,7 @@ function tRecall(k) {
     tcache.delete(k); tcache.set(k, e);
     return e.v;
 }
-function tmdbMs(path) { return /^\/trending\//.test(path) ? 3600000 : /^\/(genre|configuration|watch)\//.test(path) ? 7 * 86400000 : 86400000; }
+function tmdbMs(path) { return /^\/trending\//.test(path) ? 3600000 : /^\/(genre|configuration|watch|certification)\//.test(path) ? 7 * 86400000 : 86400000; }
 async function tmdbProxy(path, search, env) {
     if (!env.TMDB_KEY) return err("no_tmdb_key", 503);
     if (!TMDB_PATH.test(path)) return err("not_found", 404);

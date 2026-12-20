@@ -147,6 +147,20 @@
         recents = [q].concat(recents.filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); })).slice(0, 12);
         TV.save("recentSearches", recents);
     }
+    /* (2.4, #84) one search forgotten (OK held on it), or all of them (its menu, or Settings > Privacy) */
+    function forgetRecent(q) {
+        recents = q === null ? [] : recents.filter(function (x) { return x !== q; });
+        TV.save("recentSearches", recents);
+    }
+    /* (2.4, #84) a search of before: a magnifier and its words, not a channel's card with a LIVE badge */
+    function recentCard(it) {
+        var c = el("div", "card card--channel card--recent"), art = el("div", "card__art");
+        art.appendChild(el("div", "card__logo card__logo--txt" + (String(it.name).length > 16 ? " is-long" : ""), TV.icon("search", 40) + "<span>" + esc(it.name) + "</span>"));
+        c.appendChild(art);
+        c.appendChild(el("div", "card__cap", esc(it.name)));
+        c._art = function () {};
+        return c;
+    }
     function run() {
         ranFor = query;
         resIn.innerHTML = ""; strips = [];
@@ -154,7 +168,7 @@
         function add(title, items, kind, what) {
             if (!items.length) return null;
             var s = new TV.Strip({ title: title, items: items.slice(), kind: kind === "recent" || kind === "replay" ? "channel" : kind, height: kind === "poster" ? 440 : 290,
-                make: function (it) { return kind === "poster" ? TV.card.poster(it) : kind === "replay" ? replayCard(it) : TV.card.channel(it); } });
+                make: function (it) { return kind === "poster" ? TV.card.poster(it) : kind === "replay" ? replayCard(it) : kind === "recent" ? recentCard(it) : TV.card.channel(it); } });
             s.kindOf = kind; s.what = what;
             strips.push(s); resIn.appendChild(s.root);
             return s;
@@ -378,6 +392,13 @@
             if (zone === "field") { tvKeyboard(); return; }                 // held on the field: the TV's own keyboard, on purpose
             var s = strips[zone], it = s && s.current();
             if (!it) return;
+            if (s.kindOf === "recent") {
+                TV.menu(it.name, [
+                    { label: T("Remove from Recent Searches"), icon: "close", run: function () { forgetRecent(it.name); run(); zone = strips.length ? Math.min(zone, strips.length - 1) : home(); paint(); } },
+                    { label: T("Clear Recent Searches"), icon: "trash", run: function () { forgetRecent(null); run(); zone = home(); paint(); } }
+                ]);
+                return;
+            }
             if (s.kindOf === "channel") {
                 var fav = D.isFav(it.id);
                 TV.menu(it.name, [{ label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } },
@@ -411,5 +432,8 @@
         zone = home(); kbDel = false;
     }
     function keyboard() { if (!visible || sysKb || realField) return false; zone = "field"; tvKeyboard(); return true; }
-    TV.search = { ask: ask, scoped: openScoped, keyboard: keyboard, type: function (k) { if (!root) build(); type(k); }, query: function () { return query; } };
+    TV.search = { ask: ask, scoped: openScoped, keyboard: keyboard, type: function (k) { if (!root) build(); type(k); }, query: function () { return query; },
+        // (2.4, #84) Settings > Privacy > Clear Recent Searches
+        recents: function () { return recents.slice(); },
+        clearRecents: function () { forgetRecent(null); if (root && !query) run(); } };
 })(window);

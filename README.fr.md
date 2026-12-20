@@ -192,6 +192,7 @@ Ce que les gens nous ont dit de leurs propres écrans, dans les issues et sur Re
 | Samsung S95B | Tizen 6.5 | Lancé, avec Vetro | |
 | Samsung The Frame QN75LS03AAFXZC (2021) | Tizen 6 | Playlists, films | Un peu lent par moments |
 | Samsung The Frame QE50LS03AAUXXN (2021) | Tizen 6 | Lancé | |
+| Samsung Neo QLED (2021) | Tizen 6 | Lancé | |
 | Samsung S90 (2026) | Tizen 10 | Installé et lancé | |
 | LG OLED G5 | webOS 25 | Tout (l'écran du développeur) | |
 | LG 43UR7500PSC | webOS 23 | Un gros portail Stalker : TV en direct, films et séries, par le helper d'APL TV pour ses films réservés aux MAG | |

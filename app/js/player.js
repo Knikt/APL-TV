@@ -357,6 +357,7 @@
             // (2.3) the screen's own picture in a window (Live TV, the Guide, the corner) inside the margins (js/margins.js)
             var at = TV.margins ? TV.margins.rect(rect, FULL) : rect;
             try { av.setDisplayRect(at[0], at[1], at[2], at[3]); } catch (e) { TV.log("setDisplayRect: " + e.message); }
+            if (wide169 && TV.TIZEN) applyPicture();                // (2.4) the window may not be 16:9 any more
         } else if (video) {
             video.style.left = rect[0] + "px"; video.style.top = rect[1] + "px";
             video.style.width = rect[2] + "px"; video.style.height = rect[3] + "px";
@@ -372,13 +373,33 @@
         if (!useAv) return !!TV.PHONE;
         try { return !!(global.APLAndroid && typeof APLAndroid.canZoom === "function" && APLAndroid.canZoom()); } catch (e) { return false; }
     }
+    /* (2.4, mail from a Samsung owner: ghosting and double images on movement, the same stream smooth in other apps)
+       Samsung: a 16:9 picture in a 16:9 window (full screen above all) shown in FULL_SCREEN, as other apps open it:
+       the same size as LETTER_BOX there, without Samsung's letterbox path. Other shapes keep Fit (LETTER_BOX). */
+    var wide169 = false;
+    function is169(w, h) { return w > 0 && h > 0 && Math.abs(w / h - 16 / 9) < 0.03; }
+    function displayMethod(mode) {
+        var at = TV.margins && rect ? TV.margins.rect(rect, FULL) : rect || FULL;
+        return mode === "fit" && TV.TIZEN && wide169 && is169(at[2], at[3]) ? METHODS.fill : METHODS[mode];
+    }
+    // Samsung: how the picture is shown, said once in the log at its first picture (a report then says it)
+    function samsungPicture(si) {
+        if (!TV.TIZEN || !cur) return;
+        wide169 = !!(si && is169(si.w, si.h));
+        applyPicture();
+        var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit", at = TV.margins && rect ? TV.margins.rect(rect, FULL) : rect || FULL;
+        var full = at[0] <= 0 && at[1] <= 0 && at[2] >= FULL[2] && at[3] >= FULL[3];
+        TV.log("Samsung picture: " + displayMethod(mode).replace("PLAYER_DISPLAY_MODE_", "") + " (Picture Size " + mode + ")" + ", " + (full ? "full screen" : "window " + at.join(",")) +
+               ", 4K mode " + (cur.opts && cur.opts.uhd && canUhd() ? "on" : "off") + (cur.opts && cur.opts._best ? ", best picture through the helper" : "") +
+               (TV.pref("screenMargin") ? ", margins " + TV.pref("screenMargin") + " %" : "") + (document.body.classList.contains("is-fullscreen") ? ", the player full screen" : ", in a page"));
+    }
     function applyPicture() {
         var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit";
         // (2.1.2) the zoom fills a screen held sideways, as YouTube's: upright, a 16:9 picture cut to a tall screen would
         // keep a third of it, so it is shown whole there and zooms again once turned (TV.turned below)
         if (mode === "zoom" && (!canZoom() || TV.PORTRAIT)) mode = "fit";
         if (useAv) {
-            try { av.setDisplayMethod(METHODS[mode]); } catch (e) {
+            try { av.setDisplayMethod(displayMethod(mode)); } catch (e) {
                 TV.log("picture " + mode + ": " + e.message);
                 try { av.setDisplayMethod(METHODS.fit); } catch (e2) {}
             }
@@ -411,7 +432,10 @@
         /* (2.1.2) an iPhone names every network error CONNECTION_FAILED (ios Player.swift why): a channel or a film that
            is not there (HTTP 404, no such file) is not a refusal, and is not tried again for a minute */
         if (/CoreMediaErrorDomain -12938|NSURLErrorDomain -1100\b|HTTP 404/.test(w)) return false;
-        return /CONNECTION_FAILED|InvalidAccess|CONNECTION/i.test(w);
+        /* (2.4, Reddit) Android says the server's answer now (android Player.java): a film refused with 403, 429, 458, 503
+           or 509 (an account for one screen still counting the last video) is waited out like a refused connection,
+           as a live channel always was; before, it said "cannot be played" at once */
+        return /CONNECTION_FAILED|InvalidAccess|CONNECTION|HTTP (403|429|458|503|509)\b/i.test(w);
     }
     /* #27 again: an episode left before its end (Next pressed), and the provider counted it some five minutes more. The
        next episode was refused, then every channel of that provider, until then; APL TV gave up after a minute. Right
@@ -472,6 +496,8 @@
             /* A portal's stream is asked for again: its link's token was spent or ran out, and reopening it gave "start
                timeout" five times (#36: a channel or an episode stopped, and only changing channel and back played it) */
             if (/^stalker:/.test(o._via || "")) { TV.log("asking the portal for a new link"); play(o._via, o); return; }
+            // (2.4, #134) a link that sends the player on (RAI's relinker): asked again, the stream's token runs out
+            if (o._hop) { var h = o._hop; hop(h).then(function (r) { if (cur === c) { o._adaptive = r.hls; open(r.to || h, o, true); } }); return; }
             open(c.url, o, true);
         }, wait);
     }
@@ -522,7 +548,13 @@
         return uhdPanel;
     }
     TV.canUhd = canUhd;
-    TV.noUhd = function () { TV.save("no4k", 1); uhdPanel = false; };
+    /* hard: (2.4, crash reports #125 #150 #198) APL TV closed by itself (a native crash) during a 4K picture here: 4K is
+       not played at all on this screen any more (Player.java noUhd), a channel or a movie only in 4K says so, until
+       it is turned back on (Settings > Playback). A frozen picture (js/live.js) only puts HD first. */
+    TV.noUhd = function (hard) { TV.save("no4k", 1); uhdPanel = false; if (hard) { TV.save("uhdOff", 1); uhdJava(); } };
+    TV.uhdOn = function () { TV.save("uhdOff", 2); TV.save("no4k", 0); uhdPanel = null; uhdJava(); };
+    function uhdJava() { if (TV.ANDROID) { try { global.APLAndroid.uhdOff(TV.load("uhdOff", 0) === 1); } catch (e) {} } }
+    if (TV.ANDROID && TV.load("uhdOff", 0) === 1) uhdJava();
     function streamInfo() {
         try {
             var info = av.getCurrentStreamInfo() || [];
@@ -631,6 +663,17 @@
                 function (e) { if (cur && cur.token === my) { TV.log("link: " + e.message); emit("onError", e.cancel ? "cancelled" : e.message); } });
             return;
         }
+        // (2.4, #134) a link whose address names a page, not a video: where it leads first (hop below)
+        if (AV0 && (TV.TIZEN || TV.ANDROID) && !opts._hop && looksHop(url)) {
+            var hm = ++token;
+            clearTimeout(watchdog); clearTimeout(retryTimer);
+            closeAv();
+            cur = { url: url, opts: opts, token: hm };
+            buffering = true; emit("onBuffering", true);
+            opts._hop = url;
+            hop(url).then(function (r) { if (cur && cur.token === hm) { opts._adaptive = r.hls; play(r.to || url, opts); } });
+            return;
+        }
         attempts = 0;
         opts._ways = null;                                     // (a computer: the ways a link was tried, deskRescue)
         if (!opts.uhd && knownUhd(url)) opts.uhd = true;
@@ -653,6 +696,34 @@
         // a link already seen keeping its smallest picture (#54): straight to the helper's copy with the best one
         if (useAv && bestOf[url]) { opts._best = true; opts._orig = url; open(bestOf[url], opts, false); return; }
         open(url, opts, false);
+    }
+    /* (2.4, #134) A link whose address names a page, not a video (RAI's ".../relinkerServlet.htm?cont=..." in Italian
+       playlists): it only sends the player on to the real stream, most often an HLS playlist. Samsung's player took it
+       for a file and stayed at its smallest picture (768x432), Android's could not read it at all
+       ("PARSING_CONTAINER_UNSUPPORTED"). Asked first where it leads (the answer's headers only, then cut), the screen's
+       player gets that address; a reconnection asks again (the stream's address carries a token that runs out). */
+    function looksHop(url) {
+        var u = String(url || ""), path = u.split(/[?#]/)[0];
+        // (not a .php: some providers' own stream links end so, and asking one first would be a second connection)
+        return /^https?:\/\//i.test(u) && !saysKind(u) && (/\.s?html?$/i.test(path) || /relinker/i.test(path));
+    }
+    function hop(url) {
+        return new Promise(function (res) {
+            var x = new XMLHttpRequest(), done = false, t = setTimeout(function () { end("", false); }, 8000);
+            function end(to, hls) { if (done) return; done = true; clearTimeout(t); try { x.abort(); } catch (e) {} res({ to: to, hls: hls }); }
+            try {
+                x.open("GET", url, true);
+                x.onreadystatechange = function () {
+                    if (done || x.readyState < 2) return;
+                    var to = String(x.responseURL || ""), ct = String(x.getResponseHeader("Content-Type") || "").toLowerCase(), hls = /mpegurl/.test(ct) || adaptiveKind(to) === "m3u8";
+                    if (x.status < 200 || x.status > 299) { TV.log("link sent on: HTTP " + x.status + ", played as it is"); end("", false); return; }
+                    TV.log("link sent on to " + (to === url ? "itself" : to.replace(/^(https?:\/\/[^\/]+).*?([^\/?#]*)([?#].*)?$/, "$1/…/$2")) + (ct ? " (" + ct.split(";")[0] + ")" : ""));
+                    end(to && to !== url ? to : "", hls);
+                };
+                x.onerror = function () { end("", false); };
+                x.send();
+            } catch (e) { end("", false); }
+        });
     }
     /* A movie that showed nothing in 40 s: what its link answers, in the log (#30: a portal's movies on an LG ended in
        "start timeout" with nothing to say why). Only the status and the first line, never the address. */
@@ -679,6 +750,22 @@
         useAv = want;
         TV.log("player: " + (want ? "the screen's own player" : "the page's video") + " for this one");
     }
+    /* (2.4, #139) Samsung, a live MPEG-TS stream whose video came late or in a burst: AVPlay shows the frames it kept fast
+       until the picture catches the sound up (more than 1.3 times as fast for 3 s), or jumps back. js/live.js gives such a
+       channel a bigger cushion (onHiccup). */
+    var pace = null;
+    function evenTick(ms, my) {
+        var now = Date.now();
+        if (!pace || pace.my !== my || ms < lastTime - 1500) {
+            if (pace && pace.my === my && ms < lastTime - 1500) emit("onHiccup", "jumped back");
+            pace = { my: my, ms: ms, at: now };
+            return;
+        }
+        if (now - pace.at < 3000) return;
+        var rate = (ms - pace.ms) / (now - pace.at);
+        pace = { my: my, ms: ms, at: now };
+        if (rate > 1.3 && !buffering) emit("onHiccup", "played " + rate.toFixed(1) + " times as fast");
+    }
     function open(url, opts, again) {
         if (TV.mark) TV.mark("player");
         engineFor(url);
@@ -689,6 +776,7 @@
         cur = { url: url, opts: opts, token: my };
         if (!again) lastTime = 0;
         buffering = true; started = false; tickAt = Date.now(); goodSince = 0; bufAt = 0; userPaused = false;
+        if (!again) wide169 = false;                       // (2.4) samsungPicture
         setVideoState();
         emit("onBuffering", true);
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
@@ -735,7 +823,11 @@
             if (ua || TV.ANDROID) { try { av.setStreamingProperty("USER_AGENT", ua); } catch (e) { TV.log("user agent: " + e.message); } }
             if (muted && canMute()) setMuted(true);
             av.setListener({
-                onbufferingstart: function () { if (cur && cur.token === my) { buffering = true; emit("onBuffering", true); } },
+                onbufferingstart: function () {
+                    if (!cur || cur.token !== my) return;
+                    buffering = true; emit("onBuffering", true);
+                    if (started && opts.live && TV.TIZEN) emit("onHiccup", "buffering");          // (2.4, #139)
+                },
                 onbufferingprogress: function () {},
                 onbufferingcomplete: function () { if (cur && cur.token === my) { buffering = false; emit("onBuffering", false); } },
                 oncurrentplaytime: function (ms) {
@@ -745,6 +837,7 @@
                         started = true; goodSince = Date.now();
                         var si = streamInfo();
                         if (si) TV.log("picture " + si.w + "x" + si.h + " " + si.codec + " " + si.fps + "fps");
+                        samsungPicture(si);                        // (2.4)
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
                         if (opts._try2k) { opts._try2k = false; rememberNoUhd(url); TV.log("plays without the 4K mode: remembered"); }
                         if (si && si.w >= 3000 && !opts.uhd && !opts._was4k && canUhd() && TV.TIZEN) {
@@ -760,6 +853,7 @@
                         if (opts._paused) { opts._paused = false; userPaused = true; try { av.pause(); } catch (e) {} }
                     }
                     if (ms !== lastTime) tickAt = Date.now();
+                    if (opts.live && TV.TIZEN && started) evenTick(ms, my);
                     lastTime = ms; emit("onTime", ms);
                 },
                 onstreamcompleted: function () { if (cur && cur.token === my) { if (opts.live) reconnect("stream ended"); else emit("onEnded"); } },
@@ -769,6 +863,8 @@
                     /* (2.0) the same failure said again once its prepare failed and a new try is planned: that try stays.
                        It gave up at once (M8 07/12: the toast said "APL TV keeps trying", then "This video cannot be played") */
                     if (retrying === cur) return;
+                    // (2.4) a 4K picture this screen doesn't play any more (TV.noUhd hard): no tries, js/live.js takes an HD copy
+                    if (/^UHD_BLOCKED/.test(String(type))) { fail(String(type)); return; }
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
                     if (started || opts.live || refusedConn(type) || opts._orig) reconnect(String(type)); else fail(String(type));
                 },
@@ -781,13 +877,16 @@
             if (opts.uhd && canUhd()) { try { av.setStreamingProperty("SET_MODE_4K", "TRUE"); } catch (e) { TV.log("4K mode: " + e.message); } }
             // A stream with several qualities (HLS, DASH): the best one from the start, never the lowest
             // (by default the TV starts low and can stay there: the picture looked compressed)
-            if (/\.(m3u8|mpd)(\?|$)|\/hls\/|format=m3u8/i.test(url)) {
+            if (opts._adaptive || /\.(m3u8|mpd)(\?|$)|\/hls\/|format=m3u8/i.test(url)) {
                 try { av.setStreamingProperty("ADAPTIVE_INFO", "STARTBITRATE=HIGHEST|SKIPBITRATE=LOWEST"); } catch (e) { TV.log("adaptive: " + e.message); }
             }
             // A cushion against small network hiccups: 3 s before starting, 8 s after a pause in the stream
+            // (2.4, #139) a live channel that comes unevenly: the bigger one js/live.js chose for it (opts.buf)
             try {
-                av.setBufferingParam("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", opts.live ? 3 : 4);
-                av.setBufferingParam("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", opts.live ? 8 : 10);
+                var lb = opts.live && opts.buf ? opts.buf : null;
+                av.setBufferingParam("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", lb ? lb[0] : opts.live ? 3 : 4);
+                av.setBufferingParam("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", lb ? lb[1] : opts.live ? 8 : 10);
+                if (lb && lb[0] > 3) TV.log("live cushion " + lb[0] + " s");
             } catch (e) {}
             if (opts.live) { try { av.setTimeoutForBuffering(15); } catch (e) {} }
             av.prepareAsync(function () {
@@ -799,6 +898,7 @@
                 if (!cur || cur.token !== my) return;
                 var why = String(err && (err.name || err.message) || err);
                 TV.log("prepare failed " + why);
+                if (/^UHD_BLOCKED/.test(why)) { fail(why); return; }          // (2.4) above
                 // refused in 4K mode: the next try without it, once; remembered if it plays then (#27)
                 if (opts.uhd && TV.TIZEN && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("next try without the 4K mode"); }
                 // a movie that cannot open: its error stays, the start timer does not add a "timeout" later
@@ -1231,6 +1331,8 @@
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, canZoom: canZoom,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, codecInfo: codecInfo, FULL: FULL, native: useAv,
+        // (2.4, #139) the same stream opened again (a live channel's new cushion, js/live.js), on the screen's own player
+        reopen: function () { if (cur && useAv && !cur.failed) open(cur.url, cur.opts, true); },
         backAt: function () { return backAt; },
         canSpeed: canSpeed, setSpeed: setSpeed, speed: function () { return speed; },
         snapshot: snapshot, onSnap: gotSnap,

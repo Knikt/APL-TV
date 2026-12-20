@@ -319,6 +319,7 @@
         // and not what you already watched or put in My List (#57): the banner is for what you haven't seen
         var fresh = out.filter(function (x) { return !D.inMyList(x.id) && !(x.kind === "movie" && D.watched(x)); });
         if (fresh.length >= 3) out = fresh;
+        out = out.filter(function (x) { return !hideWatched(x, ""); });          // (2.4) Hide Watched of Movies or Series
         return out.filter(function (x) { return !TV.meta.bannerKnown || TV.meta.bannerKnown(x) !== false; }).slice(0, 12);
     }
     /* The backdrop of a banner title, only once its rating is known to be fine; an adult-rated one leaves */
@@ -485,8 +486,12 @@
         if (why[item.id] === "pick") return T("Featured");
         return s ? T("New Series") : T("New Movie");
     }
+    // (2.4, #126) what the banner shows: drawn again only when it changes (js/home.js render)
+    var heroSig = "";
+    function heroSigOf(item) { return item ? homeGen + "|" + stateOf(item) + "|" + featured.length + "|" + heroIndex + "|" + D.inMyList(item.id) : ""; }
     function drawHero(item) {
         heroEl.innerHTML = "";
+        heroSig = heroSigOf(item);
         if (!item) return;
         var kicker = el("div", "hero__kicker", esc(kickerOf(item)));
         var title = el("div", "hero__title", esc(item.title || item.name));
@@ -584,11 +589,11 @@
     }
     function platformMenu(p) {
         var all = platformsAll(), i = all.indexOf(p);
-        function order(l) { TV.setPref("platformOrder", l.map(function (x) { return x.id; })); view.invalidate(); }
+        function order(l) { TV.setPref("platformOrder", l.map(function (x) { return x.id; })); view.invalidate(true); }
         TV.menu(p.name, [
             i > 0 ? { label: T("Move Left"), run: function () { var l = platformsAll(); l.splice(i - 1, 0, l.splice(i, 1)[0]); order(l); } } : null,
             i < all.length - 1 ? { label: T("Move Right"), run: function () { var l = platformsAll(); l.splice(i + 1, 0, l.splice(i, 1)[0]); order(l); } } : null,
-            { label: T("Hide This Service"), icon: "eyeOff", run: function () { var off = TV.pref("platformOff") || {}, o = {}, k; for (k in off) o[k] = off[k]; o[p.id] = 1; TV.setPref("platformOff", o); view.invalidate(); } }
+            { label: T("Hide This Service"), icon: "eyeOff", run: function () { var off = TV.pref("platformOff") || {}, o = {}, k; for (k in off) o[k] = off[k]; o[p.id] = 1; TV.setPref("platformOff", o); view.invalidate(true); } }
         ].filter(Boolean));
     }
 
@@ -601,12 +606,25 @@
     function rowHidden(rid) { var h = homePrefs().hidden || {}; return !!rid && (!!h[rid] || (/^(movies|series)/.test(rid) && !!h.genres) || (/^live:/.test(rid) && !!h.live)); }
     function rowName(rid, title) { var n = homePrefs().names || {}; return rid && n[rid] ? n[rid] : title; }
     function collections() { var l = TV.pref("collections"); return Array.isArray(l) ? l.filter(function (c) { return c && c.id && c.kind; }) : []; }
+    /* (Reddit, kyle1up) Your Plex servers' collections (js/media.js plexCollections), after yours: open only, the server
+       keeps them (no cover to choose, no move, no delete, nothing added from APL TV) */
+    function serverCollections() {
+        var out = [];
+        D.sources().forEach(function (s) {
+            if (!s || s.type !== "plex" || s.off || !D.forProfile(s)) return;
+            var l = TV.load("plexColl:" + s.id, []);
+            (Array.isArray(l) ? l : []).forEach(function (c) {
+                if (c && c.rk && c.name && Array.isArray(c.picks)) out.push({ id: "px:" + s.id + ":" + c.rk, name: c.name, kind: "server", server: true, picks: c.picks, cover: null });
+            });
+        });
+        return out;
+    }
     /* (2.0, n°5) A collection's titles: the ones you added yourself first (a title's menu, Add to a Collection), then the
        ones its choices find (a collection of yours only: none) */
     function collectionItems(c, all) {
         var seen = {}, out = [];
         (c.picks || []).forEach(function (p) { var it = D.fromRef(p); if (it && !seen[it.id] && !D.isHidden(it)) { seen[it.id] = 1; out.push(it); } });
-        if (!c.manual && c.kind !== "mixed" && TV.meta.enabled()) {
+        if (!c.server && !c.manual && c.kind !== "mixed" && TV.meta.enabled()) {
             var items = D.itemsIn(c.kind, "g:u:" + c.id);
             if (c.sort === "added") items = items.slice().sort(function (a, b) { return (b.added || 0) - (a.added || 0); });
             items.forEach(function (it) { if (!seen[it.id]) { seen[it.id] = 1; out.push(it); } });
@@ -647,9 +665,10 @@
         return card;
     }
     function collectionMenu(c) {
+        if (c.server) { TV.menu(c.name, [{ label: T("Open"), icon: "grid", run: function () { TV.person.openCollection(c); } }]); return; }
         var all = collections(), i = -1;
         all.forEach(function (x, j) { if (x.id === c.id) i = j; });
-        function order(l) { TV.setPref("collections", l); view.invalidate(); }
+        function order(l) { TV.setPref("collections", l); view.invalidate(true); }
         TV.menu(c.name, [
             { label: T("Open"), icon: "grid", run: function () { TV.person.openCollection(c); } },
             { label: T("Choose the Cover"), icon: "film", run: function () { coverMenu(c); } },
@@ -663,14 +682,14 @@
         (Array.isArray(l) ? l : []).forEach(function (x) { if (x && x.id === c.id) { out.push(c); found = true; } else if (x) out.push(x); });
         if (!found) out.push(c);
         TV.setPref("collections", out);
-        view.invalidate();
+        view.invalidate(true);
     }
     function removeCollection(c) {
         TV.alert({ title: T("Delete “{name}”?", { name: c.name }), message: T("Only the row goes: your playlists don't change."), buttons: [{ label: T("Cancel") },
             { label: T("Delete"), danger: true, run: function () {
                 var l = TV.pref("collections");
                 TV.setPref("collections", (Array.isArray(l) ? l : []).filter(function (x) { return x && x.id !== c.id; }));
-                view.invalidate();
+                view.invalidate(true);
                 TV.toast(T("“{name}” deleted", { name: c.name }));
             } }] });
     }
@@ -705,6 +724,11 @@
         } }]));
     }
     var plan = null;                              // the rows of buildRows(), made at its end in your order
+    var KEEPS_WATCHED = { "continue": 1, watched: 1, mylist: 1, recordings: 1, kidschosen: 1, episodes: 1, trakthist: 1 };
+    function hideWatched(x, rid) {
+        if (!x || KEEPS_WATCHED[rid] || (x.kind !== "movie" && x.kind !== "series")) return false;
+        return !!TV.pref((x.kind === "movie" ? "movies" : "series") + "HideWatched") && D.watched(x);
+    }
     function addRow(title, items, kind, opts) {
         var rid = opts && opts.rid || opts && opts.genreKey;
         if (rowHidden(rid)) return;
@@ -712,23 +736,57 @@
         if (plan) { plan.push([title, items, kind, opts]); return; }
         // (2.0) a kids profile: whatever a row was made from, nothing it may not see
         if (TV.profiles.isKid() && kind !== "channel") items = items.filter(function (x) { return !D.isHidden(x.item || x); });
+        /* (2.4, Reddit 12/12: "you turn off the watched ones and they keep showing") Hide Watched of Movies or Series (their
+           Sort menu) leaves them out of Home's rows too; never from what you watch now or chose to keep */
+        if (kind !== "channel") items = items.filter(function (x) { return !hideWatched(x.item || x, rid); });
         if (!items.length) return;
-        if (strips.length >= 3 && !(opts && opts.now)) {             // below the fold: a moment later
+        /* (2.4, #126) the rows up to the one you are on are made at once when Home is drawn again (keepKey); the rows
+           after a waiting one wait too, so that they keep their order */
+        if (keepKey && !rowQueue.length) { makeRow(title, items, kind, opts); if (rowKey(title, kind, opts) === keepKey) keepKey = null; return; }
+        if ((strips.length >= 3 || rowQueue.length) && !(opts && opts.now)) {             // below the fold: a moment later
             rowQueue.push([title, items, kind, opts]);
             if (!rowTimer) rowTimer = setTimeout(nextRow, 30);
             return;
         }
         makeRow(title, items, kind, opts);
     }
+    /* (2.4, #126 #84) Home drawn again (a row that came late, a cover's details, Continue Watching, a sync…) never moves
+       you. Each row has a key (its id, else its kind and title) and a signature (its titles and what its cards show):
+       a row whose signature did not change is kept as it is, its cards, their pictures and the place it was scrolled to;
+       the focus stays on the row and the title you are on, wherever that row now is. Before, Home was made again from
+       the top with its first 3 rows only (the others a moment later) and the focus went to the third row: "when I go
+       down, it goes up again by itself". */
+    var oldRows = null, keepKey = null, homeGen = 0, uniAsked = false;
+    function rowKey(title, kind, opts) { return (opts && (opts.rid || opts.genreKey)) || kind + ":" + title; }
+    function stateOf(x) {
+        if (!x) return "";
+        if (x.u && x.list) return x.u.id + ":" + x.list.map(function (t) { return t.item.id; }).join("+");      // (2.4) a universe
+        if (x.item && x.resume) { var q = x.resume; return x.item.id + "@" + Math.round((q.pos || 0) / 30) + (q.upNext ? "n" : "") + (q.epLabel || ""); }
+        if (x.id === undefined) return String(x.name || "");
+        if (x.kind !== "movie" && x.kind !== "series") return String(x.id);
+        var r = D.resumeOf(x.id);
+        return x.id + (r ? "@" + Math.round((r.pos || 0) / 60) + (r.done ? "d" : "") + (r.epLabel || "") : "") + (D.watched(x) ? "w" : "");
+    }
+    function rowSig(title, items, kind) { return homeGen + "|" + kind + "|" + title + "|" + items.map(stateOf).join(","); }
     function nextRow() {
         rowTimer = null;
         var r = rowQueue.shift();
         if (!r) return;
         makeRow(r[0], r[1], r[2], r[3]);
         if (rowQueue.length) rowTimer = setTimeout(nextRow, 30);
+        else oldRows = null;                         // (2.4) the rows that went are let go
     }
     function makeRow(title, items, kind, opts) {
         opts = opts || {};
+        // (2.4, #126) the same row as before: kept as it is (see oldRows)
+        var key = rowKey(title, kind, opts), sig = rowSig(title, items, kind), old = oldRows && oldRows[key];
+        if (old && old.sig === sig) {
+            delete oldRows[key];
+            old.opts = opts;
+            strips.push(old);
+            rowsEl.appendChild(old.root);
+            return;
+        }
         // (2.0) js/look.js: the rows of movies and series in wide pictures (the rows that draw their own covers keep them)
         var land = kind === "poster" && !opts.make && TV.card.land();
         var s = new TV.Strip({
@@ -737,7 +795,7 @@
             make: opts.make || function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.title(it); },
             onFocus: function (i, it) { focusItem(it, kind); }
         });
-        s.kindOf = kind; s.opts = opts;
+        s.kindOf = kind; s.opts = opts; s.rowKey = key; s.sig = sig;
         strips.push(s);
         rowsEl.appendChild(s.root);
     }
@@ -750,11 +808,15 @@
     }, 800);
     function focusItem(it, kind) {
         if (kind === "channel" || kind === "platform") return;
+        if (kind === "universe") { var u0 = it.list && it.list[0]; if (u0) bgSoon(u0.item); return; }      // (2.4) js/universes.js
         if (kind === "collection") { var c0 = it.cover && D.fromRef(it.cover) || collectionItems(it)[0]; if (c0) bgSoon(c0); return; }
         bgSoon(it.item || it);
     }
 
     function buildRows() {
+        // (2.4, #126) the rows on screen, to be kept if they did not change (made again after a catalog change)
+        oldRows = {};
+        strips.forEach(function (s) { if (s.rowKey && s.sig) oldRows[s.rowKey] = s; });
         rowsEl.innerHTML = "";
         strips = []; rowQueue = []; clearTimeout(rowTimer); rowTimer = null;
         plan = [];
@@ -767,6 +829,8 @@
                 return (ia < 0 ? 1000 + a[4] : ia) - (ib < 0 ? 1000 + b[4] : ib);
             });
             made.forEach(function (r) { addRow(r[0], r[1], r[2], r[3]); });
+            keepKey = null;
+            if (!rowQueue.length) oldRows = null;
         }
     }
     /* (2.0) One series under two names in a playlist ("JoJo's Bizarre Adventure" and "STEEL BALL RUN JoJo's…"): only TMDB
@@ -849,9 +913,17 @@
         var small = TV.SMALL, N = small ? 20 : 30;
         if (!small) addRow(T("Trending Movies"), D.itemsIn("movies", "trend").slice(0, 30), "poster", { sub: T("This week"), rid: "trendmovies" });
         if (!small) addRow(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 30), "poster", { sub: T("This week"), rid: "trendseries" });
-        if (!small && TV.meta.enabled() && TV.pref("platformRow") !== false) addRow(T("Streaming Services"), platformsShown(), "platform", { make: platformCard, rid: "platforms" });
+        // (2.4, Reddit) in Light Mode too: logos only, nothing to load (js/platforms.js)
+        if (TV.meta.enabled() && TV.pref("platformRow") !== false) addRow(T("Streaming Services"), platformsShown(), "platform", { make: platformCard, rid: "platforms" });
+        // (2.4) the universes your playlists have (2 titles or more), their titles in the story's order (js/universes.js)
+        if (TV.universes) {
+            var unis = TV.universes.available();
+            if (unis.length) addRow(T("Universes"), unis, "universe", { make: TV.universes.card, rid: "universes", sub: T("In Story Order") });
+            if (!TV.universes.fresh() && !uniAsked) { uniAsked = true; TV.universes.ready(function () { uniAsked = false; view.invalidate(); }); }
+        }
         // (2.0, #65) your collections: their titles found in the background, then Home drawn again (addGenreRows)
-        var cols = collections().filter(function (c) { return collectionItems(c).length || !c.manual; });
+        var cols = collections().filter(function (c) { return collectionItems(c).length || !c.manual; })
+            .concat(serverCollections().filter(function (c) { return collectionItems(c).length; }));
         if (cols.length) addRow(T("Your Collections"), cols, "collection", { make: collectionCard, rid: "collections" });
         collections().forEach(function (c) { if (!c.manual && c.kind !== "mixed" && !TV.meta.enabled()) return; var it = collectionItems(c); if (it.length) addRow(c.name, it, "poster", { genreKey: "u:" + c.id }); });
         addRow(T("New Movies"), D.itemsIn("movies", "new").slice(0, N), "poster", { rid: "newmovies" });
@@ -907,12 +979,15 @@
         var cat = D.catalog();
         if (!D.sources().length || !cat) { empty(); return; }
         page.innerHTML = ""; page.appendChild(picsEl); page.appendChild(headEl); page.appendChild(heroEl); page.appendChild(rowsEl);
-        var had = featured.length;
+        var had = featured.length, was = featured[heroIndex];
         featured = pickFeatured();
         if (featured.length && !had) zone = -1;
-        heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
-        if (featured.length) { heroEl.style.display = ""; rowsEl.style.paddingTop = "0"; drawHero(featured[heroIndex]); }
-        else { heroEl.style.display = "none"; rowsEl.style.paddingTop = "170px"; heroNav = null; showPic(""); }
+        // (2.4, #126) the title the banner showed stays the one shown, and is not drawn again when nothing changed
+        var at = -1;
+        if (was) for (var i = 0; i < featured.length; i++) if (featured[i].id === was.id) { at = i; break; }
+        heroIndex = at >= 0 ? at : Math.min(heroIndex, Math.max(0, featured.length - 1));
+        if (featured.length) { heroEl.style.display = ""; rowsEl.style.paddingTop = "0"; if (heroSigOf(featured[heroIndex]) !== heroSig || !heroNav) drawHero(featured[heroIndex]); }
+        else { heroSig = ""; heroEl.style.display = "none"; rowsEl.style.paddingTop = "170px"; heroNav = null; showPic(""); }
         buildRows();
         if (!featured.length && zone === -1) zone = 0;
         // (2.0) drawn again with the focus on the tabs (a playlist just added, a catalog refreshed): Home shows its top,
@@ -945,6 +1020,7 @@
         if (!it) return;
         if (kind === "channel") { TV.live.play(it, strips[zone].items); return; }
         if (kind === "platform") { TV.person.openPlatform(it); return; }
+        if (kind === "universe") { TV.universes.open(it.u); return; }      // (2.4) a universe's page, in story order
         if (kind === "collection") { TV.person.openCollection(it); return; }
         if (kind === "recording") { TV.rec.play(it); return; }
         if (kind === "tonight") { TV.tonight.open(it); return; }          // (2.3) js/tonight.js
@@ -960,13 +1036,16 @@
         show: function () {
             if (!root) build();
             visible = true;
-            if (dirty || !strips.length) render(); else { strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); paint(); }
+            // (2.4, #126) made again where you were (back from a title's page that changed something)
+            if (!strips.length) render(); else if (dirty) redraw(); else { strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); paint(); }
             TV.bg("");
             heroPicture();
             // what you watched on your Jellyfin or Emby server from another device: the rows are drawn again when it comes
             if (TV.media && TV.media.fresh) TV.media.fresh();
             // (2.1.1) and in your Stremio account's library (js/stremio.js libFresh)
             if (TV.stremio && TV.stremio.libFresh) TV.stremio.libFresh();
+            // (2.4) and in your Nuvio account (js/nuvio.js)
+            if (TV.nuvio && TV.nuvio.fresh) TV.nuvio.fresh();
         },
         hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
@@ -1011,22 +1090,30 @@
             if (!it) return;
             if (s.kindOf === "platform") { platformMenu(it); return; }
             if (s.kindOf === "collection") { collectionMenu(it); return; }
-            if (s.kindOf === "recording") { TV.rec.menu(it, function () { view.invalidate(); }); return; }
+            if (s.kindOf === "recording") { TV.rec.menu(it, function () { view.invalidate(true); }); return; }
             if (s.kindOf === "channel") {
                 var fav = D.isFav(it.id);
                 TV.menu(it.name, [
                     { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } }
                 ].concat(TV.multiview.items(it)).concat([TV.channelHideItem(it)]));
             } else {
-                TV.titleMenu(it.item || it, function () { view.invalidate(); }, { continueRow: !!it.item, resume: it.resume });
+                TV.titleMenu(it.item || it, function () { view.invalidate(true); }, { continueRow: !!it.item, resume: it.resume });
             }
         },
         // (2.0) made again the next time Home shows, never under the person's eyes (a recording's list changed meanwhile)
         later: function () { dirty = true; },
-        invalidate: function () {
+        /* (2.4, #126 #84) now: a change you made yourself (a row moved, a service hidden); else once the remote has been
+           still for a moment, so that Home never changes during a press */
+        invalidate: function (now) {
             dirty = true;
             if (!visible) return;
-            if (TV.topNav() === TV.shell.screen) { clearTimeout(redrawTimer); var z = zone; render(); zone = Math.min(z, strips.length - 1); paint(); return; }
+            if (TV.topNav() === TV.shell.screen) {
+                clearTimeout(redrawTimer); TV.uncalm(redrawJob);
+                if (now === true || !strips.length) { redraw(); return; }
+                // a finger or a mouse scrolling the page: once it is still too
+                redrawJob = TV.calm(function () { if (dirty && visible) view.invalidate(Date.now() - ptrAt > 900 ? true : undefined); }, 900);
+                return;
+            }
             // Something is open over Home (the "Pick up where you left off?" question…): drawn again once it closes
             clearTimeout(redrawTimer);
             redrawTimer = setTimeout(function again() {
@@ -1035,10 +1122,36 @@
             }, 700);
         }
     };
-    var redrawTimer = null;
+    var redrawTimer = null, redrawJob = null, ptrAt = 0;
+    ["pointerdown", "wheel", "touchstart", "touchmove"].forEach(function (n) { global.addEventListener(n, function () { ptrAt = Date.now(); }, true); });
+    /* (2.4, #126) Home made again where you are: the same row and the same title keep the focus (by the row's key and the
+       title's id), the banner keeps its title; a row that went: the one now at its place */
+    function redraw() {
+        TV.uncalm(redrawJob);
+        var s = zone >= 0 ? strips[zone] : null, cur = s && s.current();
+        var keep = s ? { key: s.rowKey, id: cur && (cur.id !== undefined ? cur.id : cur.item && cur.item.id), index: s.index, zone: zone } : null;
+        var y = TV.NATIVE && page ? page.scrollTop : 0;             // a phone: the page scrolls itself
+        keepKey = keep && keep.key;
+        render();
+        keepKey = null;
+        if (y && page.scrollTop !== y) page.scrollTop = y;
+        if (keep && zone >= 0) {
+            var at = -1;
+            for (var i = 0; i < strips.length; i++) if (strips[i].rowKey === keep.key) { at = i; break; }
+            zone = at >= 0 ? at : Math.min(keep.zone, strips.length - 1);
+            var ns = strips[zone];
+            if (ns && ns !== s) {
+                var j = -1;
+                if (keep.id !== undefined) for (var k = 0; k < ns.items.length; k++) { var x = ns.items[k]; if (x && (x.id === keep.id || (x.item && x.item.id === keep.id))) { j = k; break; } }
+                ns.focus(j >= 0 ? j : Math.min(keep.index, ns.items.length - 1), true);
+            }
+        }
+        paint();
+    }
 
     D.onChange(function (w) {
         if (w === "top" || w === "genre") { if (visible) addGenreRows(); else dirty = true; return; }
+        if (w === "catalog" || w === "hidden") homeGen++;            // (2.4) the rows made again with the new titles
         view.invalidate();
     });
     TV.epg.onUpdate(function () { if (visible && !TV.osd.isOpen()) strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); });
@@ -1052,7 +1165,7 @@
             var base = [["continue", T("Continue Watching")], ["channels", T("Favorite Channels")], ["tonight", T("Tonight")], ["mylist", T("My List")], ["watched", T("Recently Watched")], ["recordings", T("Recordings")],
                         ["episodes", T("New Episodes in Your Series")], ["because", T("Because You Watched…")], ["liked", T("Because You Liked…")],
                         ["picks", T("Top Picks for You")], ["trakt", T("Recommended by Trakt")], ["top10", T("Top 10 Today")], ["trendmovies", T("Trending Movies")], ["trendseries", T("Trending Series")],
-                        ["platforms", T("Streaming Services")], ["collections", T("Your Collections")], ["newmovies", T("New Movies")], ["newshows", T("New Shows")], ["topmovies", T("Top Rated Movies")],
+                        ["platforms", T("Streaming Services")], ["universes", T("Universes")], ["collections", T("Your Collections")], ["newmovies", T("New Movies")], ["newshows", T("New Shows")], ["topmovies", T("Top Rated Movies")],
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
             if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
             collections().forEach(function (c) { base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
@@ -1066,5 +1179,5 @@
         later: function () { view.later(); }         // (2.3) js/tonight.js: made again the next time Home shows
     };
     // (iPhone 08/12) a phone turned: the rows laid out again for the page's new width (js/ui.js Strip)
-    if (TV.turned) TV.turned(function () { if (root) view.invalidate(); });
+    if (TV.turned) TV.turned(function () { if (root) { homeGen++; view.invalidate(); } });       // (2.4) no row kept: new widths
 })(window);

@@ -57,8 +57,51 @@
             return getText(raw() + name);
         });
     }
+    /* (2.4, #133, mail of 17/12) The downloaded version took 4.3 of the 5.2 million characters a page may keep on
+       Chromium (its code with every comment and indentation): the favorites, hidden categories and settings had the
+       rest, and once it was full their changes were not kept past the next start. Kept without the comment lines and
+       the indentation: a fifth smaller, the same code (lines are never joined, so the code reads as before; js/boot.js
+       sets a version that fails aside). */
+    function slimText(text, css) {
+        var lines = String(text).split("\n"), out = [], inC = false;
+        for (var i = 0; i < lines.length; i++) {
+            var t = lines[i].replace(/^[ \t]+/, "").replace(/[ \t\r]+$/, "");
+            if (inC) {
+                var e = t.indexOf("*/");
+                if (e < 0) continue;
+                inC = false; t = t.slice(e + 2).replace(/^[ \t]+/, "");
+            } else if (t.slice(0, 2) === "/*") {
+                var e2 = t.indexOf("*/", 2);
+                if (e2 < 0) { inC = true; continue; }
+                t = t.slice(e2 + 2).replace(/^[ \t]+/, "");
+            }
+            if ((!css && t.slice(0, 2) === "//") || !t) continue;
+            out.push(t);
+        }
+        return out.join("\n");
+    }
+    function slim(bundle) {
+        if (bundle.small || !bundle.files) return bundle;
+        Object.keys(bundle.files).forEach(function (p) { bundle.files[p] = slimText(bundle.files[p], /\.css$/.test(p)); });
+        bundle.small = 1;
+        return bundle;
+    }
+    U.slimText = slimText;
+    // the version downloaded before 2.4, as it was kept: made smaller once, at the next start
+    function slimSaved() {
+        try {
+            var text = global.localStorage.getItem(U.KEY), b = text && JSON.parse(text);
+            if (!b || b.small || !b.files) return 0;
+            var small = JSON.stringify(slim(b));
+            global.localStorage.setItem(U.KEY, small);
+            TV.log("update: the downloaded version kept smaller (" + text.length + " to " + small.length + " characters)");
+            return text.length - small.length;
+        } catch (e) { TV.log("update: could not make the downloaded version smaller: " + e.message); return 0; }
+    }
+    setTimeout(function () { if (global.TV_BOOT_OK !== false) slimSaved(); }, 15000);
+    TV.onFull(slimSaved);
     function save(bundle) {
-        var text = JSON.stringify(bundle);
+        var text = JSON.stringify(slim(bundle));
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
         // Not enough room: the old downloaded version goes first, then once more
         try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); }

@@ -192,6 +192,7 @@ What people told us about their own screens, in issues and on Reddit. Tell us ab
 | Samsung S95B | Tizen 6.5 | Running, with Vetro | |
 | Samsung The Frame QN75LS03AAFXZC (2021) | Tizen 6 | Playlists, movies | A bit slow at times |
 | Samsung The Frame QE50LS03AAUXXN (2021) | Tizen 6 | Running | |
+| Samsung Neo QLED (2021) | Tizen 6 | Running | |
 | Samsung S90 (2026) | Tizen 10 | Installed and running | |
 | LG OLED G5 | webOS 25 | Everything (the developer's own screen) | |
 | LG 43UR7500PSC | webOS 23 | A big Stalker portal: live TV, movies and series, through APL TV's helper for its MAG-only movies | |

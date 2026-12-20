@@ -226,5 +226,6 @@
     oledMode();
     TV.onPref(function (k) { if (k === "oledMode") oledMode(); });
 
-    TV.saver = { oledMode: oledMode, screen: detect, on: on, show: show, hide: hide, isShown: function () { return shown; } };
+    TV.saver = { oledMode: oledMode, screen: detect, on: on, show: show, hide: hide, isShown: function () { return shown; },
+                 screenOff: TV.WEBOS ? function () { if (!offAt) screenOff(); } : null };   // (2.4, #84) js/idle.js
 })(window);

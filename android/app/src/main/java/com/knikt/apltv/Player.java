@@ -66,11 +66,22 @@ final class Player {
     static volatile long audioOffsetUs = 0;
     /* Development builds: our MP2 decoder before the device's, to try it on a device that has its own */
     static volatile boolean mp2First = false;
+    /* (2.4) Development builds: our AC-3 / E-AC-3 decoder before the device's (or its HDMI passthrough) */
+    static volatile boolean ac3First = false;
     /* (2.0.1) Tunneled playback (Settings > Playback, off unless you turn it on): the TV's own chip shows each frame in
        step with the sound, instead of the app. A 24 fps movie on a 60 Hz screen keeps its even 3:2 rhythm on a slow
        box (a TCL with a Realtek chip placed a fifth of its frames a refresh early or late). ExoPlayer uses it only
        where the decoder and the sound both can, and plays as before otherwise. Not with a playback speed. */
     static volatile boolean tunnel = false;
+    /* (2.4, Reddit) Match Frame Rate (Settings > Playback, Android TV, off unless you turn it on): the screen goes to a
+       refresh rate the video's frame rate fits in (24 fps at 24 Hz, 25 at 50 Hz...) when a video starts, and back to its
+       own when it stops, as Kodi and Just Player do (Display.Mode, Android 6 and later). A 24 fps film on a 60 Hz screen
+       shows its frames 3, 2, 3, 2 times: the stutter of a slow pan. */
+    static volatile boolean matchRate = false;
+    /* (2.4, crash reports #125 #150 #198) APL TV closed by itself (a native crash) seconds after a 4K picture started on
+       this device: pictures over 1080 lines are refused here (the page says so and takes an HD copy), until you turn 4K
+       back on (Settings > Playback) */
+    static volatile boolean noUhd = false;
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
         /* (2.0, #33) MP2 sound (channels from satellite): our own decoder after the device's, for the devices with none
@@ -80,6 +91,9 @@ final class Player {
                 java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
             super.buildAudioRenderers(c, mode, sel, fallback, sink, handler, listener, out);
             out.add(mp2First ? 0 : out.size(), new com.knikt.apltv.mp2.Mp2Renderer(handler, listener, sink));
+            // (2.4) Dolby Digital (Plus) the same way: the device's decoder or HDMI passthrough first, ours if it has neither
+            out.add(ac3First ? 0 : out.size(), new com.knikt.apltv.ac3.Ac3Renderer(handler, listener, sink,
+                    com.knikt.apltv.ac3.Ac3Renderer.multichannelOutput(c)));
         }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             androidx.media3.exoplayer.audio.AudioSink sink = super.buildAudioSink(c, floatOut, params);
@@ -136,8 +150,14 @@ final class Player {
         if (exo != null) return;
         selector = new DefaultTrackSelector(act);
         selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunnel));
-        // IPTV MPEG-TS streams: keyframes not always marked, access units to be found
+        /* IPTV MPEG-TS streams: keyframes not always marked. (2.4, Reddit No_Concept6412) Access units no longer found by
+           the slices by default: with the delimiters every H.264 stream in MPEG-TS has, each picture was cut in two
+           (its delimiter alone, then its slices) and a decoder could stop after a few pictures: the channel froze
+           right after it started (seen in the emulator: 9 pictures, then nothing, the sound going on). The same as
+           ExoPlayer does for HLS. A stream without delimiters is read again with them found by the slices (tsAgain). */
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
+            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES);
+        exAu = new DefaultExtractorsFactory()
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
         http = new DefaultHttpDataSource.Factory()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(20000);
@@ -163,9 +183,27 @@ final class Player {
             @Override public void onVideoDecoderInitialized(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, String name, long initializedMs, long durationMs) {
                 decoderSaid(name, durationMs);
             }
+            // (2.4) the picture's frame rate when the stream says it (HLS, MP4, MKV): Match Frame Rate
+            @Override public void onVideoInputFormatChanged(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, Format f, androidx.media3.exoplayer.DecoderReuseEvaluation r) {
+                if (f != null && f.frameRate > 1 && f.frameRate < 121) rateFound(f.frameRate, "the stream");
+            }
+            // (2.4, Reddit No_Concept6412) how a start went, for the log: a freeze right after it says why
+            @Override public void onRenderedFirstFrame(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, Object output, long renderTimeMs) {
+                if (firstFrameAt != 0 || exo == null) return;
+                firstFrameAt = android.os.SystemClock.elapsedRealtime();
+                log("first picture " + (firstFrameAt - openAt) + " ms after the start, " + (exo.getTotalBufferedDuration() / 100) / 10.0 + " s ahead" + (rescued ? " (" + rescuedAs + ")" : ""));
+            }
         });
+        // (2.4) a stream that doesn't say its frame rate (most channels in MPEG-TS): read from the pictures' own times
+        exo.setVideoFrameMetadataListener((ptsUs, releaseNs, format, mf) -> { if (matchRate && rateWanted) ratePts(ptsUs); });
         exo.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
+                if (s == androidx.media3.common.Player.STATE_BUFFERING && firstFrameAt != 0 && rebuffers++ < 3) {
+                    // (2.4) waiting again soon after the start: said, with what was left ahead
+                    long since = android.os.SystemClock.elapsedRealtime() - firstFrameAt;
+                    if (since < 60000) log("waiting for the stream " + since / 1000 + " s after the first picture (" + (exo.getTotalBufferedDuration() / 100) / 10.0 + " s ahead)");
+                    if (highestOnce) { highestOnce = false; selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false)); }
+                }
                 if (s == androidx.media3.common.Player.STATE_BUFFERING) event("buffering", "true");
                 else if (s == androidx.media3.common.Player.STATE_READY) {
                     durationMs = exo.isCurrentMediaItemLive() || exo.getDuration() == C.TIME_UNSET ? 0 : exo.getDuration();
@@ -175,9 +213,14 @@ final class Player {
                 } else if (s == androidx.media3.common.Player.STATE_ENDED) event("ended", null);
             }
             @Override public void onPlayerError(PlaybackException e) {
-                event("error", JSONObject.quote(e.getErrorCodeName() + (e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : "")));
+                if (rescue(e)) return;
+                // (2.4) the server's answer too (403, 458, 509...): the page tells a refusal from a missing film
+                String code = "";
+                Throwable c = e.getCause();
+                if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) code = " HTTP " + ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c).responseCode;
+                event("error", JSONObject.quote(e.getErrorCodeName() + (c != null ? " " + c.getClass().getSimpleName() : "") + code));
             }
-            @Override public void onTracksChanged(Tracks t) { readTracks(); }
+            @Override public void onTracksChanged(Tracks t) { readTracks(); uhdCheck(t); }
             @Override public void onCues(CueGroup g) {
                 StringBuilder b = new StringBuilder();
                 for (Cue c : g.cues) if (c.text != null) { if (b.length() > 0) b.append("\n"); b.append(c.text); }
@@ -243,9 +286,23 @@ final class Player {
                         dc.ensureUpdated();
                         long now = android.os.SystemClock.elapsedRealtime();
                         if (dc.renderedOutputBufferCount != lastRendered || lastFrameAt == 0) { lastRendered = dc.renderedOutputBufferCount; lastFrameAt = now; }
-                        else if (!stallSaid && now - lastFrameAt > 5000) { stallSaid = true; event("videostall", String.valueOf(dc.droppedBufferCount)); }
+                        // (2.4) a few pictures, then none, with the stream ahead: MPEG-TS read the other way first
+                        else if (!stallSaid && now - lastFrameAt > 3000 && dc.renderedOutputBufferCount < 150 && exo.getTotalBufferedDuration() > 1000
+                                 && tsAgain("the picture stopped after " + dc.renderedOutputBufferCount + " pictures")) { lastFrameAt = 0; lastRendered = -1; }
+                        else if (!stallSaid && now - lastFrameAt > 5000) {
+                            stallSaid = true;
+                            // (2.4) what the decoder did, and the sound (a Fire TV's Dolby sent as it is to the TV), for the log
+                            Format vf = exo.getVideoFormat(), af = exo.getAudioFormat();
+                            log("picture still: " + dc.renderedOutputBufferCount + " pictures shown, " + dc.droppedBufferCount + " dropped, " + dc.skippedOutputBufferCount + " skipped, "
+                                + (exo.getTotalBufferedDuration() / 100) / 10.0 + " s ahead; " + (vf != null ? describe(vf) : "no picture format") + (af != null ? ", sound " + describe(af) : "")
+                                + (tunnel ? ", tunneled" : "") + (firstFrameAt != 0 ? ", " + (now - firstFrameAt) / 1000 + " s after the first picture" : ", no first picture"));
+                            event("videostall", String.valueOf(dc.droppedBufferCount));
+                        }
                     }
                 }
+                // (2.4) MPEG-TS whose pictures never come while its sound does (no delimiters): found by the slices
+                else if (firstFrameAt == 0 && url != null && exo.getPlaybackState() == androidx.media3.common.Player.STATE_BUFFERING && exo.getVideoFormat() != null
+                         && android.os.SystemClock.elapsedRealtime() - openAt > 7000 && exo.getTotalBufferedDuration() < 300) tsAgain("no picture 7 s after the start");
                 if (System.currentTimeMillis() - statsWanted < 4000) readStats();
             }
             ui.postDelayed(this, 500);
@@ -269,7 +326,14 @@ final class Player {
             url = u; prepared = false; wantPlay = false; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
-            selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setTunnelingEnabled(tunnel));
+            // (2.4) this video's start, its frame rate (Match Frame Rate), its 4K refusal and its format rescue
+            openAt = android.os.SystemClock.elapsedRealtime(); firstFrameAt = 0; rebuffers = 0; highestOnce = false;
+            rescued = false; rescuedAs = ""; uhdSaid = false; rateWanted = true; ptsN = 0;
+            ui.removeCallbacks(rateBack);
+            DefaultTrackSelector.Parameters.Builder pb = selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setTunnelingEnabled(tunnel);
+            if (noUhd) pb.setMaxVideoSize(1920, 1088).setExceedVideoConstraintsIfNecessary(false);
+            else pb.clearVideoSizeConstraints().setExceedVideoConstraintsIfNecessary(true);
+            selector.setParameters(pb);
             if (tunnel) exo.setPlaybackParameters(PlaybackParameters.DEFAULT);
             exo.stop();
             exo.clearMediaItems();
@@ -283,10 +347,57 @@ final class Player {
             String l = url.toLowerCase();
             if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
             else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
-            exo.setMediaItem(b.build());
+            hlsNow = l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8");
+            auNow = false; auTried = false;
+            String h = Uri.parse(url).getHost();
+            if (!hlsNow && !l.contains(".mpd") && h != null && auHosts.contains(h)) { auNow = true; exo.setMediaSource(new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http, exAu).createMediaSource(b.build())); }
+            else exo.setMediaItem(b.build());
             exo.setPlayWhenReady(false);
             exo.prepare();
         });
+    }
+    /* (2.4, Reddit No_Concept6412) A link whose address doesn't say what it answers: an HLS playlist behind an address in
+       .ts or without an extension (a panel that sends the player on to its own HLS, a playlist's link with no extension),
+       or MPEG-TS behind a .m3u8. ExoPlayer guesses from the address and could not read it: the channel failed after its
+       tries. Once per video, before its first picture, it is read the other way at once (as js/player.js deskRescue does
+       on a computer). */
+    /* (2.4) MPEG-TS read again with the access units found by the slices (FLAG_DETECT_ACCESS_UNITS), or without them if
+       that was the way it froze: once per video, while it starts. A server whose channels needed it: at once next time. */
+    private DefaultExtractorsFactory exAu;
+    private boolean auNow = false, auTried = false;
+    private static final java.util.Set<String> auHosts = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private boolean tsAgain(String why) {
+        Format vf = exo.getVideoFormat();
+        if (auTried || url == null || hlsNow || vf == null || !MimeTypes.VIDEO_H264.equals(vf.sampleMimeType)) return false;
+        // MPEG-TS: a live stream (no length) or a .ts file, not a film in MP4 or MKV (ExoPlayer doesn't say the container here)
+        String path = Uri.parse(url).getPath(); path = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        if (path.matches(".*\\.(mp4|m4v|mkv|mov|webm|avi|mpd)$") || (!path.endsWith(".ts") && exo.getDuration() != C.TIME_UNSET)) return false;
+        auTried = true;
+        auNow = !auNow;
+        String h = Uri.parse(url).getHost();
+        if (h != null) { if (auNow) auHosts.add(h); else auHosts.remove(h); }
+        log(why + ": MPEG-TS read again " + (auNow ? "with" : "without") + " its pictures found by their slices");
+        MediaItem it = new MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(MimeTypes.VIDEO_MP2T).build();
+        exo.setMediaSource(new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http, auNow ? exAu : new DefaultExtractorsFactory().setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)).createMediaSource(it));
+        exo.prepare();
+        firstFrameAt = 0; openAt = android.os.SystemClock.elapsedRealtime();
+        return true;
+    }
+    private boolean hlsNow = false, rescued = false;
+    private String rescuedAs = "";
+    private boolean rescue(PlaybackException e) {
+        if (rescued || firstFrameAt != 0 || exo == null || url == null || url.toLowerCase().contains(".mpd")) return false;
+        int c = e.errorCode;
+        boolean notTs = c == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || c == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED;
+        boolean notHls = c == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED || c == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED;
+        if (hlsNow ? !notHls : !notTs) return false;
+        rescued = true;
+        hlsNow = !hlsNow;
+        rescuedAs = hlsNow ? "read as HLS" : "read as MPEG-TS";
+        log("the link is not what its address says (" + e.getErrorCodeName() + "): " + rescuedAs);
+        exo.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(hlsNow ? MimeTypes.APPLICATION_M3U8 : MimeTypes.VIDEO_MP2T).build());
+        exo.prepare();
+        return true;
     }
     void play() { ui.post(() -> { wantPlay = true; if (exo != null) exo.setPlayWhenReady(true); }); }
     void pause() { ui.post(() -> { wantPlay = false; if (exo != null) exo.setPlayWhenReady(false); }); }
@@ -300,6 +411,10 @@ final class Player {
             if (exo != null) { exo.stop(); exo.clearMediaItems(); }
             view.setVisibility(View.GONE);
             tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";
+            // (2.4) Match Frame Rate: the screen's own rate again, a moment later (zapping opens the next one at once)
+            rateWanted = false;
+            ui.removeCallbacks(rateBack);
+            if (modeBefore >= 0) ui.postDelayed(rateBack, 2500);
         });
     }
     void seek(long ms, int id) { ui.post(() -> { if (exo == null) return; pendingSeek = id; exo.seekTo(Math.max(0, ms)); positionMs = ms; }); }
@@ -364,9 +479,145 @@ final class Player {
             return;
         }
         if ("USER_AGENT".equals(key)) { String ua = value == null || value.isEmpty() ? UA : value; ui.post(() -> { if (http != null) http.setUserAgent(ua); }); return; }
-        // "the best quality from the start" (Samsung's ADAPTIVE_INFO STARTBITRATE=HIGHEST)
+        /* "the best quality from the start" (Samsung's ADAPTIVE_INFO STARTBITRATE=HIGHEST). (2.4) Until the stream makes
+           it wait after its first picture: it held the highest quality for the whole video, never lower, and a weak
+           Wi-Fi (a Fire TV Stick) waited again and again; ExoPlayer adapts from there (released while it waits anyway:
+           a change of quality while it plays could make it wait) */
         if ("ADAPTIVE_INFO".equals(key) && value != null && value.contains("HIGHEST"))
-            ui.post(() -> { if (selector != null) selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(true)); });
+            ui.post(() -> { if (selector != null && firstFrameAt == 0) { highestOnce = true; selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(true)); } });
+    }
+
+    /* ---------- (2.4) what the page writes in its log (js/android.js "log") ---------- */
+    private void log(String line) { event("log", JSONObject.quote(line)); }
+    private long openAt = 0, firstFrameAt = 0;
+    private int rebuffers = 0;
+    private boolean highestOnce = false;
+
+    /* ---------- (2.4) Match Frame Rate ---------- */
+    private volatile boolean rateWanted = false;   // this video's rate not known yet (read from its pictures' times)
+    private final long[] pts = new long[40];
+    private int ptsN = 0;
+    private int modeBefore = -1;                   // the window's own preferred mode before a change (0: the system's), -1: none made
+    private float rateNow = 0;
+    // a screen with two refresh rates or more at its present size (an emulator, or a TV that keeps 60 Hz: the setting hides)
+    static boolean canMatchRate(Activity a) {
+        if (android.os.Build.VERSION.SDK_INT < 23) return false;
+        try {
+            android.view.Display d = a.getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode cur = d.getMode();
+            java.util.Set<Integer> hz = new java.util.HashSet<>();
+            for (android.view.Display.Mode m : d.getSupportedModes())
+                if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()) hz.add(Math.round(m.getRefreshRate() * 100));
+            return hz.size() > 1;
+        } catch (Exception e) { return false; }
+    }
+    void matchRate(boolean on) {
+        matchRate = on;
+        ui.post(() -> { if (!on) { ui.removeCallbacks(rateBack); rateBack.run(); } });
+    }
+    // on the player's own thread, each picture: 40 in a row give the frame rate (the most common gap between two)
+    private void ratePts(long us) {
+        if (ptsN > 0 && us <= pts[ptsN - 1]) { ptsN = 0; }            // a jump back (a seek, a new stream): counted again
+        pts[ptsN++] = us;
+        if (ptsN < pts.length) return;
+        rateWanted = false;
+        long[] d = new long[pts.length - 1];
+        for (int i = 1; i < pts.length; i++) d[i - 1] = pts[i] - pts[i - 1];
+        java.util.Arrays.sort(d);
+        long mid = d[d.length / 2];
+        ptsN = 0;
+        if (mid <= 0) return;
+        final float fps = 1e6f / mid;
+        ui.post(() -> rateFound(fps, "its pictures"));
+    }
+    private void rateFound(float fps, String from) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { ui.post(() -> rateFound(fps, from)); return; }
+        rateWanted = false;
+        if (!matchRate || url == null || android.os.Build.VERSION.SDK_INT < 23) return;
+        float f = standardRate(fps);
+        if (f <= 0 || Math.abs(f - rateNow) < 0.01f) return;
+        rateNow = f;
+        try {
+            android.view.Display d = act.getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode cur = d.getMode();
+            android.view.Display.Mode[] all = d.getSupportedModes();
+            java.util.List<android.view.Display.Mode> same = new ArrayList<>();
+            for (android.view.Display.Mode m : all) if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()) same.add(m);
+            float[] rates = new float[same.size()];
+            for (int i = 0; i < rates.length; i++) rates[i] = same.get(i).getRefreshRate();
+            int k = pickRate(f, cur.getRefreshRate(), rates);
+            String what = "frame rate " + Math.round(f * 1000) / 1000f + " fps (" + from + ")";
+            if (k == -1) { log(what + ": the screen's " + Math.round(cur.getRefreshRate() * 100) / 100f + " Hz fits it"); return; }
+            if (k == -2) { log(what + ": no refresh rate of this screen fits it (" + ratesText(rates) + " Hz)"); return; }
+            android.view.Display.Mode to = same.get(k);
+            android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+            if (modeBefore < 0) modeBefore = lp.preferredDisplayModeId;
+            lp.preferredDisplayModeId = to.getModeId();
+            act.getWindow().setAttributes(lp);
+            log(what + ": screen at " + Math.round(to.getRefreshRate() * 100) / 100f + " Hz (was " + Math.round(cur.getRefreshRate() * 100) / 100f + " Hz)");
+        } catch (Exception e) { log("frame rate: " + e.getMessage()); }
+    }
+    private final Runnable rateBack = this::rateHome;
+    private void rateHome() {
+        rateNow = 0;
+        if (modeBefore < 0) return;
+        try {
+            android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+            lp.preferredDisplayModeId = modeBefore;
+            act.getWindow().setAttributes(lp);
+            log("frame rate: the screen's own refresh rate again");
+        } catch (Exception ignored) {}
+        modeBefore = -1;
+    }
+    private static String ratesText(float[] r) {
+        StringBuilder b = new StringBuilder();
+        for (float x : r) { if (b.length() > 0) b.append(", "); b.append(Math.round(x * 100) / 100f); }
+        return b.toString();
+    }
+    // a measured rate to the one it surely is (23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60), or itself
+    static float standardRate(float f) {
+        float[] std = { 23.976f, 24f, 25f, 29.97f, 30f, 47.952f, 48f, 50f, 59.94f, 60f, 100f, 119.88f, 120f };
+        float best = f, gap = Float.MAX_VALUE;
+        for (float s : std) { float g = Math.abs(s - f) / s; if (g < gap) { gap = g; best = s; } }
+        return gap < 0.015f ? best : (f > 1 && f < 121 ? f : 0);
+    }
+    /* Which refresh rate for a frame rate: -1 the screen's present one fits it (a whole multiple), -2 none of its rates
+       fits, else the index in rates. 24 fps prefers 24 Hz (then 48, 120, 72); 25 and 30 prefer 50 and 60 Hz (a screen at
+       25 or 30 Hz flickers, and the page drawn over the video would move by jerks); 50 and 60 their own. An exact rate
+       (23.976 at 23.976 Hz) first, then a near one (23.976 at 24 Hz). */
+    static int pickRate(float fps, float cur, float[] rates) {
+        int[] order = fps < 24.5f ? new int[]{1, 2, 5, 3} : fps < 31f ? new int[]{2, 1, 4} : new int[]{1, 2};
+        float[] tol = { 0.0006f, 0.0025f };
+        for (float t : tol) {
+            for (int k : order) if (Math.abs(cur - fps * k) / (fps * k) < t) return -1;
+            for (int k : order) for (int i = 0; i < rates.length; i++) if (Math.abs(rates[i] - fps * k) / (fps * k) < t) return i;
+        }
+        return -2;
+    }
+
+    /* ---------- (2.4) 4K refused on this device (noUhd) ----------
+       The tracks are known: a picture over 1080 lines was left out (an HD one of the same stream plays when it has one).
+       None left: the page is told, the video given up (js/player.js, js/live.js take an HD copy of the channel) */
+    private boolean uhdSaid = false;
+    private void uhdCheck(Tracks t) {
+        if (!noUhd || uhdSaid || exo == null) return;
+        boolean any = false, chosen = false, big = false;
+        String what = "";
+        for (Tracks.Group g : t.getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < g.length; i++) {
+                Format f = g.getTrackFormat(i);
+                if ((f.roleFlags & C.ROLE_FLAG_TRICK_PLAY) != 0) continue;
+                any = true;
+                if (g.isTrackSelected(i)) chosen = true;
+                if (f.height > 1088 || f.width > 1920) { big = true; what = describe(f); }
+            }
+        }
+        if (!any || chosen || !big) return;
+        uhdSaid = true;
+        log("4K is off on this device (it closed during a 4K picture): " + what + " not played");
+        exo.stop();
+        event("error", JSONObject.quote("UHD_BLOCKED FORMAT_UNSUPPORTED"));
     }
 
     /* ---------- tracks, in AVPlay's shape ---------- */

@@ -23,7 +23,8 @@
     var MAX_AGE = 3 * 3600 * 1000;
 
     function onUpdate(fn) { listeners.push(fn); }
-    var fire = TV.debounce(function () { if (TV.mark) TV.mark("guide"); listeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }, 1500);
+    function fireNow() { if (TV.mark) TV.mark("guide"); listeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }
+    var fire = TV.debounce(fireNow, 1500);
 
     /* A channel's guide chosen by hand (hold OK on a channel > TV Guide): { src, id } a channel of the
        provider's guide, or { ch } the programmes of another channel of your lists. Kept in the settings. */
@@ -206,7 +207,7 @@
     /* Answers still on their way when the guide is switched off must not come back later: each load keeps
        the number of the guide it was started for, and clear() moves on to the next number. */
     var gen = 0, loadingGen = 0;
-    function clear() { gen++; past = {}; pastAsked = {}; progs = {}; extra = {}; mine = {}; byName = {}; guideNames = {}; shortDone = {}; queue = []; loadedAt = 0; fire(); }
+    function clear() { gen++; past = {}; pastAsked = {}; progs = {}; extra = {}; mine = {}; byName = {}; guideNames = {}; shortDone = {}; queue = []; loadedAt = 0; warmed = {}; fire(); }
     function loadAll(force) {
         if (off()) return Promise.resolve();
         // Off then On while a load was running: its answers are dropped, so a new one starts right after it
@@ -221,14 +222,18 @@
             var cloud = !!(TV.cloud && TV.cloud.ok());
             if (!(TV.pref("myGuides") || []).length && !cloud) return Promise.resolve();
             loadedAt = Date.now();
-            return (loading = loadMine(g).then(function () { if (cloud) return loadExtra(true); }).then(function () { loading = null; }, function () { loading = null; }));
+            return (loading = loadMine(g).then(function () { if (cloud) return loadExtra(true); }).then(function () { loading = null; again(); }, function () { loading = null; }));
         }
-        loading = TV.data.sources().reduce(function (p, src) {
+        staleAt = 0;
+        loading = TV.data.sources().filter(function (s) { return !TV.data.forProfile || TV.data.forProfile(s); }).reduce(function (p, src) {      // (2.4) this profile's playlists
             return p.then(function () { if (g === gen) return loadSource(src, cat, force, g); });
         }, Promise.resolve()).then(function () {
             loading = null;
             if (g !== gen) return;
             loadedAt = Date.now(); fire();
+            // (2.4, #138) the helper gave its copy of before while it reads the new file: asked again in 10 minutes
+            if (staleAt) loadedAt -= MAX_AGE - 10 * 60000;
+            again();
             TV.heap("provider guide loaded");
             loadMine(g).then(loadExtra).then(function () { TV.heap("public guides loaded"); });
         }, function (e) { loading = null; TV.log("guide: " + e.message); });
@@ -264,8 +269,16 @@
                 var n = 0; Object.keys(saved.chans).forEach(function (id) { n += saved.chans[id].length; });
                 if (n > 20000) { TV.idb.del("epg:" + src.id); saved = null; }
             }
-            if (saved && saved.url === e.url && Date.now() - saved.at < MAX_AGE && !force && !saved.win) { win[src.id] = null; apply(src.id, saved); return; }
-            if (saved && saved.url === e.url) apply(src.id, saved);          // the old one meanwhile
+            /* (2.4, #138) the copy kept (big guides too, up to a day old), already on screen since the start (warm):
+               fresh, it is the guide; older than 3 hours, it stays until the new one replaces it, channel by channel */
+            var kept = saved && saved.url === e.url && Date.now() - saved.at < KEEP_MAX;
+            if (kept && Date.now() - saved.at < MAX_AGE && !force) {
+                win[src.id] = saved.win || null;
+                if (warmed[src.id] !== saved.at) apply(src.id, saved);
+                if (saved.noAll) namesLater(src.id, e.url);
+                return;
+            }
+            if (kept && warmed[src.id] !== saved.at) { apply(src.id, saved); if (saved.win) win[src.id] = saved.win; }   // the old one meanwhile
             var ids = {}, chans = cat.live.chans.filter(function (c) { return c.src === src.id; });
             chans.forEach(function (c) { if (c.epg) ids[c.epg] = 1; });
             var map = epgMap();
@@ -280,11 +293,13 @@
             win[src.id] = big ? { url: e.url, from: from, to: to } : null;
             laterTo = {};
             TV.log("guide: asking the helper for " + all.length + " channels" + (big ? ", " + BATCH + " at a time, " + (before + after) + " hours" : ""));
-            var parts = [], keep = {}, have = {}, guideAll = null, total = 0;
+            var parts = [], keep = {}, have = {}, guideAll = null, total = 0, helperAt = 0;
             for (var i = 0; i < all.length || i === 0; i += big ? BATCH : Math.max(all.length, 1)) parts.push(all.slice(i, i + (big ? BATCH : all.length)));
             function ask(list, first) {
-                return TV.helper.epg(e.url, list, from, to, first, descUntil, first && !!force).then(function (j) {
+                return TV.helper.epg(e.url, list, from, to, first, descUntil, first && !!force, !kept && !force).then(function (j) {
                     if (first) { guideAll = j.names || {}; total = j.total || 0; }
+                    // (2.4, #138) the helper's copy of before (its new file still on its way): kept with that time
+                    if (j.stale && j.at) { helperAt = helperAt ? Math.min(helperAt, j.at) : j.at; staleAt = helperAt; }
                     Object.keys(j.chans || {}).forEach(function (id) { if (j.chans[id].length) have[id] = 1; if (!big) keep[id] = j.chans[id]; });
                     // a big guide: shown part by part, nothing kept here twice
                     if (big && g === gen) apply(src.id, { chans: j.chans || {} });
@@ -309,13 +324,14 @@
                 }, Promise.resolve()).then(function () { return nameMap; });
             }).then(function (nameMap) {
                 if (g !== gen || !nameMap) return;
-                var data = { url: e.url, at: Date.now(), chans: big ? {} : keep, names: nameMap, all: guideAll || {}, win: win[src.id] };
+                var data = { url: e.url, at: helperAt || Date.now(), chans: big ? {} : keep, names: nameMap, all: guideAll || {}, win: win[src.id] };
                 apply(src.id, data);
-                TV.log("guide: " + Object.keys(have).length + " channels with programmes (" + total + " in the file)");
-                if (big) { TV.idb.del("epg:" + src.id); return; }                      // too big for the screen's storage
-                var size = 0; Object.keys(keep).forEach(function (id) { size += keep[id].length; });
-                if (size > 20000) { TV.idb.del("epg:" + src.id); return; }
-                return TV.idb.set("epg:" + src.id, data);
+                keep = null; data.chans = null;
+                warmed[src.id] = data.at;
+                TV.log("guide: " + Object.keys(have).length + " channels with programmes (" + total + " in the file)" + (helperAt ? ", the helper's copy of " + Math.round((Date.now() - helperAt) / 60000) + " min ago" : ""));
+                /* (2.4, #138) kept for the next start, big guides too (a big one, or one of more than 20,000 programmes,
+                   was dropped here and asked again at every start), within a size for the screen's storage */
+                return TV.idb.set("epg:" + src.id, keepGuide(src.id, data));
             }).catch(function (err) { TV.log("guide via helper failed: " + err.message); });
         });
     }
@@ -409,8 +425,133 @@
         if (off()) return;
         if (data.all) guideNames[srcId] = data.all;
         Object.keys(data.chans || {}).forEach(function (id) { progs[srcId + "|" + id] = slim(data.chans[id]); });
+        // (2.4, #138) a copy kept compact (keepGuide): as it is, without what is over
+        Object.keys(data.pk || {}).forEach(function (id) { var c = recent(data.pk[id]); if (c.n) progs[srcId + "|" + id] = c; });
         Object.keys(data.names || {}).forEach(function (n) { byName[srcId + "|" + n] = srcId + "|" + data.names[n]; });
         fire();
+    }
+
+    /* ---------- (2.4, #138) the guide kept for the next start ----------
+       What was loaded is kept in the screen's storage (IndexedDB), big guides and the public guides too, and put on
+       screen at the start before the Home page (warm), up to a day old; a copy older than 3 hours is refreshed behind
+       it. Kept compact, as in memory (times as numbers, plots of the near hours only), up to 8 MB a playlist (2 MB on a
+       screen with little memory): past that, your favorites, recent channels and last channel first. Refreshed every
+       3 hours while APL TV stays open too, when no video plays. */
+    var KEEP_MAX = 24 * 3600 * 1000, warmed = {}, staleAt = 0, againT = null;
+    function keepBudget() { return TV.SMALL || TV.LOW_RAM ? 2000000 : 8000000; }
+    function packed(c) { return { s: c.s, e: c.e, t: c.t, d: c.d || null, im: c.im || null, n: c.n }; }
+    function weight(c) {
+        var w = 16 + c.n * 8, i;
+        for (i = 0; i < c.n; i++) {
+            if (c.t[i]) w += c.t[i].length * 2;
+            if (c.d && c.d[i]) w += c.d[i].length * 2;
+            if (c.im && c.im[i]) w += c.im[i].length * 2;
+        }
+        return w;
+    }
+    // a kept list without the programmes over for 2 hours (a copy of yesterday evening)
+    function recent(c) {
+        var cut = Math.round((Date.now() - 2 * 3600000) / 1000) - BASE, i = 0;
+        while (i < c.n && c.e[i] < cut) i++;
+        if (!i) return c;
+        return { s: c.s.subarray(i), e: c.e.subarray(i), t: c.t.slice(i), d: c.d ? c.d.slice(i) : null, im: c.im ? c.im.slice(i) : null, n: c.n - i };
+    }
+    // the guide keys of your favorites, recent channels and last channel in this playlist: kept first
+    function firstKeys(srcId) {
+        var D = TV.data, out = [], seen = {};
+        [].concat(D.favChannels ? D.favChannels() : [], D.recentChannels ? D.recentChannels() : [], [D.channel(TV.pref("lastChannel"))]).forEach(function (c) {
+            var k = c && keyOf(viaOther(c));
+            if (k && !seen[k] && k.indexOf(srcId + "|") === 0) { seen[k] = 1; out.push(k); }
+        });
+        return out;
+    }
+    function keepGuide(srcId, data) {
+        var budget = keepBudget(), used = 0, pk = {}, n = 0, cut = 0, pre = srcId + "|", seen = {}, all = data.all, aw = 0;
+        // every name in the guide (to choose a channel's guide by hand): kept when it is not a quarter of the room
+        if (all) { Object.keys(all).forEach(function (k) { aw += (k.length + String(all[k]).length) * 2 + 8; }); if (aw > budget / 4) all = null; else used += aw; }
+        function add(k) {
+            if (seen[k]) return;
+            seen[k] = 1;
+            var c = progs[k];
+            if (!c || c.n === undefined || !c.n) return;
+            var w = weight(c);
+            if (used + w > budget) { cut++; return; }
+            used += w; pk[k.slice(pre.length)] = packed(c); n++;
+        }
+        firstKeys(srcId).forEach(add);
+        Object.keys(progs).forEach(function (k) { if (k.indexOf(pre) === 0) add(k); });
+        TV.log("guide kept for the next start: " + n + " channels, " + Math.round(used / 104857.6) / 10 + " MB" + (cut ? ", " + cut + " left out (no room)" : "") + (all || !data.all ? "" : ", without the guide's list of names"));
+        return { v: 2, url: data.url, at: data.at, pk: pk, names: data.names || {}, all: all || null, noAll: !all && !!data.all, win: data.win || null };
+    }
+    // a copy kept without the guide's names (a very big guide): asked of the helper alone, after the start
+    function namesLater(srcId, url) {
+        if (guideNames[srcId] || !TV.helper || !TV.helper.epg) return;
+        var g = gen;
+        setTimeout(function () {
+            if (g !== gen || guideNames[srcId]) return;
+            TV.helper.epg(url, [], Date.now(), Date.now(), true, 0).then(function (j) { if (g === gen && j && j.names) guideNames[srcId] = j.names; }, function () {});
+        }, 60000);
+    }
+    function extraKey() { return "epg:extra:" + (TV.profiles && TV.profiles.current ? TV.profiles.current().id : ""); }
+    function keepExtra() {
+        var lists = [], ids = {}, used = 0, budget = keepBudget() / 2, tok = {};
+        Object.keys(extra).forEach(function (id) {
+            var l = extra[id];
+            if (!l || l.n === undefined || !l.n || l._warm) return;       // a copy of before not asked again: let go
+            if (l._kt !== tok) {
+                var w = weight(l);
+                if (used + w > budget) return;
+                used += w; l._kt = tok; l._ki = lists.length; lists.push(packed(l));
+            }
+            ids[id] = l._ki;
+        });
+        TV.log("public guides kept for the next start: " + Object.keys(ids).length + " channels, " + Math.round(used / 104857.6) / 10 + " MB");
+        return TV.idb.set(extraKey(), { at: Date.now(), lists: lists, ids: ids });
+    }
+    // a channel still to ask the public guides for: none, or the copy kept from before (_warm)
+    function needsExtra(c) {
+        if (!has(c)) return true;
+        var x = extra[c.id];
+        return !!(x && x._warm && pick(viaOther(c)) === x);
+    }
+    function warm() {
+        var cat = TV.data.catalog(), t0 = Date.now(), n = 0, nx = 0;
+        if (off() || !cat || !TV.idb) return Promise.resolve();
+        var reads = TV.data.sources().map(function (src) {
+            var e = cat.epg.filter(function (x) { return x.src === src.id; })[0];
+            if (!e || !TV.helper || !TV.helper.epg) return null;
+            return TV.idb.get("epg:" + src.id).then(function (saved) {
+                if (!saved || saved.url !== e.url || !(Date.now() - saved.at < KEEP_MAX) || off()) return;
+                apply(src.id, saved);
+                warmed[src.id] = saved.at;
+                if (saved.win) win[src.id] = saved.win;
+                n++;
+            });
+        });
+        reads.push(TV.idb.get(extraKey()).then(function (k) {
+            if (!k || !k.lists || !(Date.now() - k.at < KEEP_MAX) || off()) return;
+            var lists = k.lists.map(function (c) { c = recent(c); c._warm = 1; return c; });
+            Object.keys(k.ids).forEach(function (id) {
+                var l = lists[k.ids[id]];
+                if (l && l.n && !extra[id] && TV.data.channel(id)) { extra[id] = l; nx++; }
+            });
+        }));
+        return Promise.all(reads).then(function () {
+            if (!n && !nx) return;
+            TV.log("guide from the copy kept: " + n + " playlists, " + nx + " channels of the public guides (" + (Date.now() - t0) + " ms)");
+            fireNow();
+        }, function (e) { TV.log("guide kept: " + e.message); });
+    }
+    // the next refresh while APL TV stays open, 3 hours after the last one, never on top of a video
+    function again() {
+        clearTimeout(againT);
+        if (off()) return;
+        againT = setTimeout(function () {
+            againT = null;
+            if (off()) return;
+            if (TV.player && TV.player.current && TV.player.current()) { loadedAt = Math.min(loadedAt, Date.now() - MAX_AGE + 5 * 60000); again(); return; }
+            loadAll();
+        }, Math.max(60000, MAX_AGE - (Date.now() - loadedAt)) + 5000);
     }
 
     /* ---------- public guides for the channels your provider gives no programmes for ----------
@@ -428,9 +569,12 @@
     };
     var NAME_COUNTRY = { senegal: "sn", cameroon: "cm", cameroun: "cm", cotedivoire: "ci", ivorycoast: "ci", nigeria: "ng", southafrica: "za", ghana: "gh",
         kenya: "ke", uganda: "ug", somalia: "so", congo: "cd", mali: "ml", benin: "bj", togo: "tg", gabon: "ga", morocco: "ma", maroc: "ma", algeria: "dz", algerie: "dz",
-        tunisia: "tn", tunisie: "tn", egypt: "eg", ethiopia: "et", tanzania: "tz", rwanda: "rw", angola: "ao", mozambique: "mz", zambia: "zm", zimbabwe: "zw" };
+        tunisia: "tn", tunisie: "tn", egypt: "eg", ethiopia: "et", tanzania: "tz", rwanda: "rw", angola: "ao", mozambique: "mz", zambia: "zm", zimbabwe: "zw",
+        // (2.4, #84) a portal's Indian and Pakistani categories by their language ("Punjabi Premium", "Hindi Movies")
+        punjabi: "in", hindi: "in", tamil: "in", telugu: "in", malayalam: "in", marathi: "in", kannada: "in", gujarati: "in", bengali: "in", bollywood: "in", india: "in",
+        urdu: "pk", pakistan: "pk" };
     var EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };
-    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de" };
+    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr" };
     function compact(s) {
         s = String(s || "").toLowerCase();
         try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
@@ -498,7 +642,7 @@
         /* every channel looked at in slices of 12 ms: all at once (53,000 channels) held the screen 150 ms on a PC,
            over a second on a Samsung M8, while the grid scrolled */
         return eachSliced(cat.live.chans, function (c) {
-            if (has(c)) return;
+            if (!needsExtra(c)) return;                       // (2.4, #138) a copy kept from before is asked again
             var ct = TV.data.catOf(c);
             if (ct.adult) return;
             countriesOf(ct).forEach(function (code) { (by[code] = by[code] || []).push(c); });
@@ -579,7 +723,7 @@
            (or the server down): the files, here, as before. */
         function viaServer(code) {
             if (g !== gen || !TV.cloud || !TV.cloud.ok()) return Promise.resolve(false);
-            var still = by[code].filter(function (c) { return !has(c); });
+            var still = by[code].filter(needsExtra);
             if (!still.length) return Promise.resolve(true);
             var names = {}, byName = {};
             still.forEach(function (c) { asked(c, names, byName); });
@@ -604,14 +748,18 @@
                 if (done || rank >= heavy) return;
                 return files(code);
             });
-        }, Promise.resolve()).then(function () { if (g === gen) TV.log("extra guides: " + found + " more channels with programmes"); });
+        }, Promise.resolve()).then(function () {
+            if (g !== gen) return;
+            TV.log("extra guides: " + found + " more channels with programmes");
+            if (found && !off()) keepExtra();                 // (2.4, #138)
+        });
         function files(code) {
             var urls = ["https://iptv-epg.org/files/epg-" + code + ".xml.gz"];
             if (EPGPW[code]) urls.push("https://epg.pw/xmltv/epg_" + code.toUpperCase() + ".xml.gz");
             return urls.reduce(function (p2, url) {
                 return p2.then(pace).then(function () {
                     if (g !== gen) return;
-                    var still = by[code].filter(function (c) { return !has(c); });
+                    var still = by[code].filter(needsExtra);
                     if (!still.length) return;
                     var names = {}, byName = {};
                     still.forEach(function (c) { asked(c, names, byName); });
@@ -668,9 +816,11 @@
     var gWait = {}, gQueue = [], gTimer = null, gBusy = false, gLoad = null, gSave = null, gNoServer = false, gFound = 0, gAsked = 0, gSaid = 0;
     var GLOGO_DAYS = 7, GLOGO_BATCH = 300, GLOGO_KEEP = 20000;
     function today() { return Math.floor(Date.now() / 86400000); }
+    // (2.4, #84) Settings > TV Guide > Logos for Channels Without One
+    function libOff() { return TV.pref("logoLibrary") === false; }
     function guideLogo(ch, cb) {
         var id = ch && ch.id;
-        if (!id) { cb(""); return; }
+        if (!id || libOff()) { cb(""); return; }
         if (glogo[id] !== undefined) { cb(glogo[id]); return; }
         if (gMiss[id] && Date.now() - gMiss[id] < 10 * 60000) { cb(""); return; }
         if (gWait[id]) { gWait[id].push(cb); return; }
@@ -694,7 +844,7 @@
     }
     // (a new catalog's channels: their kept logos again, js/data.js makes new ones at each refresh)
     function giveKept() {
-        if (!TV.data || !TV.data.channel) return;
+        if (!TV.data || !TV.data.channel || libOff()) return;
         Object.keys(glogo).forEach(function (id) { var c = glogo[id] && TV.data.channel(id); if (c && !c.logo) { c.logo = glogo[id]; c.glogo = 1; } });
     }
     function settle(c, url, keep) {
@@ -924,6 +1074,6 @@
         });
     }
 
-    TV.epg = { guideLogo: guideLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
+    TV.epg = { warm: warm, guideLogo: guideLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
                chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
 })(window);

@@ -111,12 +111,28 @@
        (Reddit: "the channel UI stays open after pressing its Info button"): the focus there keeps the bar only when it
        was walked to with the keys */
     var ptrAt = 0, keyIn = 0;
-    function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || (zone !== (mode === "live" ? "live" : "track") && keyIn >= ptrAt) || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
+    /* (2.4) the focus walked to a button of the bar keeps it only while the keys are still used: a photo of a TCL
+       (20/12) showed the bar of a film that plays, never gone, because the focus had stayed on one of its buttons.
+       8 s after the last key the bar goes, and its focus goes back to the timeline. The keys that walk to the buttons
+       start that timer too (they asked the bar to stay with no timer at all: it never went, seen in the emulator). */
+    var KEEP_FOCUS_MS = 8000;
+    function focusKeeps() { return zone !== (mode === "live" ? "live" : "track") && keyIn >= ptrAt && Date.now() - keyIn < KEEP_FOCUS_MS; }
+    function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || focusKeeps() || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
     function show(ms) {
         stillEnd("bar");
         root.classList.add("is-shown");
         clearTimeout(hideTimer);
-        if (ms !== 0) hideTimer = setTimeout(function () { if (!busy()) root.classList.remove("is-shown"); }, ms || 5000);
+        /* (2.4) show(0), the bar kept while it is in use (a button walked to, a menu, the cursor): it is asked again
+           after 8 s all the same, or a focus left on a button kept it for good (busy() says when it is still in use) */
+        hideTimer = setTimeout(hideWhenFree, ms === 0 ? KEEP_FOCUS_MS : ms || 5000);
+    }
+    // (2.4) busy at the 5 s mark: asked again every 2 s (it gave up before, and the bar stayed until a key)
+    function hideWhenFree() {
+        if (!open) return;
+        if (busy()) { hideTimer = setTimeout(hideWhenFree, 2000); return; }
+        var main = mode === "live" ? "live" : "track";
+        if (zone !== main && zone !== "skip" && zone !== "next") { zone = main; if (mode === "live") drawLive(); else drawVod(); }
+        root.classList.remove("is-shown");
     }
     function hideBar() { clearTimeout(hideTimer); root.classList.remove("is-shown"); }
 
@@ -637,7 +653,7 @@
         TV.player.subtitleDelay(delayMs);                  // the video's own subtitles move too
         refreshPop();
     }
-    function fmtDelay() { var s = delayMs / 1000; return (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" || TV.lang === "pt" || TV.lang === "de" ? "," : ".") + " s"; }
+    function fmtDelay() { var s = delayMs / 1000; return (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" || TV.lang === "pt" || TV.lang === "de" || TV.lang === "tr" ? "," : ".") + " s"; }
 
     /* ---------- the menus above the buttons (Apple TV style) ---------- */
     function subsItems() {
@@ -758,30 +774,10 @@
         for (var i = 0; i < ctx.length; i++) if (ctx[i].variants && ctx[i].variants.some(function (v) { return v.id === c.id; })) return ctx[i].variants;
         /* #44: a channel opened from Favorites (Home's row too) or Recent is one version alone: its others are found in
            its own category, and the channels of the same name in your other categories join them (a "4K" category's
-           SKY SPORTS MAIN EVENT beside the UK one's HD and FHD), best first */
-        var cat = D.catalog();
-        if (vMemo.id === c.id && vMemo.cat === cat) return vMemo.list;
-        var mine = [c], seen = {};
-        if (TV.pref("mergeQuality") && c.cat) {
-            var g = D.channelsIn(c.cat);
-            for (var j = 0; j < g.length; j++) if (g[j].variants && g[j].variants.some(function (v) { return v.id === c.id; })) { mine = g[j].variants.slice(); break; }
-        }
-        mine.forEach(function (v) { seen[v.id] = 1; });
-        var key = c.key;
-        if (key && cat && TV.pref("mergeQuality")) {
-            var hid = D.isChanHidden;
-            cat.live.chans.forEach(function (x) {
-                if (x.key !== key || seen[x.id] || x.cat === c.cat) return;
-                var ct = D.catOf(x);
-                if (ct.off || (ct.adult && !TV.pref("showAdult")) || (hid && hid(x))) return;
-                seen[x.id] = 1; mine.push(x);
-            });
-        }
-        var rank = TV.smart && TV.smart.qualityRank ? TV.smart.qualityRank : function () { return 0; };
-        vMemo = { id: c.id, cat: cat, list: mine.length < 2 ? [] : mine.sort(function (a, b) { return rank(b.q) - rank(a.q); }) };
-        return vMemo.list;
+           SKY SPORTS MAIN EVENT beside the UK one's HD and FHD), best first. (2.4, #132) found by js/data.js, which the
+           replay of a favorite uses too */
+        return TV.pref("mergeQuality") && D.variantsOf ? D.variantsOf(c) : [];
     }
-    var vMemo = {};
     /* (2.1.1, #84) What your Stremio addons found for the movie or episode playing (asked for its page, kept 10 minutes):
        another one played from the same moment, without going back to the page */
     function addonStreams() {
@@ -1029,7 +1025,7 @@
         out.push("audio");
         if (hasQuality()) out.push("quality");
         out.push("picture");
-        if (pipCan()) out.push("pip");
+        if (pipCan()) out.push("pip");                       // (2.4, #142) from Live TV and the Guide too
         out = out.concat(extraIds("live"));
         out.push("info");
         if (TOUCHY) out.push("more");
@@ -1072,6 +1068,8 @@
         if (pip) { onClose = null; finish(); }            // (2.0) the corner's channel (or another) full screen: the corner goes
         // (2.2.1) full screen on another channel than the last one watched there: that one becomes "the channel before"
         if (lastLive && lastLive.id !== c.id && !sameChannel(lastLive, c)) prevCh = lastLive;
+        // (2.4) the first channel full screen since APL TV opened: the one played before it (Live TV's window, last time)
+        if (!lastLive && !prevCh) { var rc = D.recentChannels(); for (var i = 0; i < rc.length; i++) if (!sameChannel(rc[i], c) && !(rc[i].key && rc[i].key === c.key && rc[i].cat === c.cat)) { prevCh = rc[i]; break; } }
         ch = c; lastLive = c; ctx = context && context.length ? context : [c]; onClose = closeCb; onZap = zapCb;
         vod = null;
         openOsd("live");
@@ -1103,9 +1101,20 @@
         zapTo(ctx[(i + d + n) % n]);
     }
     function indexIn(arr, c) { for (var i = 0; i < arr.length; i++) if (arr[i].id === c.id || (arr[i].variants && arr[i].variants.some(function (v) { return v.id === c.id; }))) return i; return -1; }
+    /* (2.4) favChannels() makes a new list at each call: the list over the picture said the category of the first
+       favorite ("Sport") instead of Favorites. The same channels in the same order are the Favorites. */
+    function isFavs(l) {
+        var f = D.favChannels();
+        if (!f.length || l.length !== f.length) return false;
+        for (var i = 0; i < f.length; i++) if (!l[i] || l[i].id !== f[i].id) return false;
+        return true;
+    }
     function openList() {
-        var cat = D.catOf(ctx[0] || ch);
-        list.firstChild.innerHTML = "<span>" + esc(ctx === D.favChannels() ? T("Favorites") : (cat.name || T("Channels"))) + "</span>" + (guideOn() ? "<em>▶ " + esc(T("TV Guide")) + "</em>" : "") + "<small>" + ctx.length + "</small>";
+        /* (2.4) the category's name only when the list is that one category: All Channels or Recent said the category
+           of their first channel ("News" over 15 channels of every kind) */
+        var c0 = ctx[0] || ch, cat = D.catOf(c0);
+        var oneCat = ctx.every(function (c) { return c.cat === c0.cat || (c.variants && c.variants.some(function (v) { return v.cat === c0.cat; })); });
+        list.firstChild.innerHTML = "<span>" + esc(isFavs(ctx) ? T("Favorites") : (oneCat && cat.name) || T("Channels")) + "</span>" + (guideOn() ? "<em>▶ " + esc(T("TV Guide")) + "</em>" : "") + "<small>" + ctx.length + "</small>";
         root.classList.add("has-list");
         vlist.set(ctx, Math.max(0, indexIn(ctx, ch)));
         vlist.setActive(true);
@@ -1139,6 +1148,9 @@
         if (TV.party && !tsh) { items.push(TV.party.menuItem()); if (TV.friends) items = items.concat(TV.friends.playerItems()); }
         // the provider's replay: the programme on now, from its start (issue #10)
         var pnow = TV.epg.now(ch), pcur = pnow && pnow.cur;
+        /* (2.4, a user's mail) Record from the channel watched full screen too (its programme until the end, or for a
+           time): only Live TV's and the Guide's menus had it, and a channel now opens full screen from them */
+        if (TV.rec && !simple()) items.splice.apply(items, [1, 0].concat(TV.rec.items(ch, pcur && pcur[1] > Date.now() ? pcur : null)));
         if (!tsh && pcur && TV.catchup && TV.catchup.can(ch, pcur[0])) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
             var c = ch, ctx0 = ctx; finish(); TV.catchup.play(c, pcur, function () { TV.live.play(c, ctx0); });
         } });
@@ -1296,6 +1308,8 @@
 
     /* ---------- movies and episodes ---------- */
     function vodPlay(o) {
+        // (2.4, #96) another player chosen in Settings (js/external.js): it takes the movie or the episode (not in Watch Together)
+        if (TV.external && !(TV.party && TV.party.active()) && TV.external.vod(o, function () { o.external = false; vodPlay(o); })) return;
         if (pip) { onClose = null; finish(); }            // (2.0) a video in the corner: its place is kept, it closes
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
         segs = null; skipOn = null; skipDone = {}; srvSegs = null; chapters = null;
@@ -1341,6 +1355,7 @@
                 if (o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
                     usingAlt = a;
+                    freshOpts();
                     if (!o.alts.length) popts.quickFail = false;
                     if (o.onAlt) o.onAlt(a);
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
@@ -1353,7 +1368,7 @@
                     o.urlNow = again;
                     TV.toast(T("{name}: its server doesn't answer, a backup server is tried", { name: (TV.data.sourceOf(o.item) || {}).name || "" }), true);
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
-                    TV.player.play(again, popts);
+                    TV.player.play(again, freshOpts());
                     return;
                 }
                 // a format the screen cannot decode (HEVC 10-bit on a small Android box, an old Samsung…)
@@ -1365,12 +1380,26 @@
                 if (/^HTTP 401/.test(String(e))) { error(T("Your provider refuses this video."), String(e), T("Your subscription may have ended: check it with your provider.")); return; }
                 var ck = TV.player.codecInfo && TV.player.codecInfo(e);
                 if (ck) { error(T("This video can't play on a computer."), String(e), codecHint(ck)); return; }
+                // (2.4) a 4K video on a screen where 4K is off (APL TV closed during a 4K picture there: js/player.js TV.noUhd)
+                if (/^UHD_BLOCKED/.test(String(e))) { error(T("4K is off on this screen."), String(e), T("APL TV closed during a 4K picture here, so 4K videos are not played. Choose an HD version, or turn 4K back on in Settings > Playback.")); return; }
                 // (2.3) a browser that doesn't read this file (an .mkv in Firefox or Safari, a format it lacks)
                 if (TV.WEB && (dec || /video error [34]\b/.test(String(e)))) { error(T("This browser can't play this video."), String(e), T("Try it in Chrome or Edge, or in the APL TV app on your TV, phone or computer.")); return; }
                 error(dec ? T("This screen cannot decode this video.") : T("This video cannot be played."), String(e),
                       dec ? T("Try another version of it, if there is one.") : T("Try again later, or try another version if there is one."));
             }
         };
+        /* (2.4) another version or a backup server: the same options, without what the player noted about the address
+           tried before (where a relinker's link led, _hop and _adaptive: the next one was taken for HLS and its own link
+           never asked, and a reconnect asked the old one; its portal link, its 4K tries...) */
+        var uhd0 = popts.uhd;
+        function freshOpts() {
+            var n = {};
+            Object.keys(popts).forEach(function (k) { if (k.charAt(0) !== "_") n[k] = popts[k]; });
+            n.uhd = uhd0;
+            if (vodOpts === popts) vodOpts = n;
+            popts = n;
+            return n;
+        }
         vodOpts = popts;
         TV.player.play(o.url, popts);
         // the series' (or movie's) picture for the "next episode" card: never a picture of the episode;
@@ -1402,6 +1431,8 @@
         vod.told = event === "stop" ? "stop" : "start";
         // (2.1.1) your Stremio account's library too, when it plays from its streams (js/stremio.js libWatch)
         if (TV.stremio && TV.stremio.libWatch) TV.stremio.libWatch(vod, event, vod.ended && dur ? dur : pos, dur);
+        // (2.4) and your Nuvio account (js/nuvio.js)
+        if (TV.nuvio && TV.nuvio.watch) TV.nuvio.watch(vod, event, vod.ended && dur ? dur : pos, dur);
         // finished: its whole length, so the server counts it as watched with its own settings
         TV.media.report(vod.url, event, vod.ended && dur ? dur : pos, vod).then(function (ok) {
             // the server has where you stopped: marked unwatched there later, it goes here too (js/data.js)
@@ -1435,7 +1466,7 @@
         var t = [];
         if (vod.ep) {
             if (vod.prev) t.push({ id: "prev", label: T("Previous Episode"), icon: "back10" });
-            if (vod.next) t.push({ id: "next", label: T("Next Episode"), icon: "fwd10" });
+            if (vod.next) t.push({ id: "next", label: vod.nextWord || T("Next Episode"), icon: "fwd10" });       // (2.4) a universe's next title: Up Next
         } else t.push({ id: "restart", label: T("Start Over"), icon: "restart" });
         t.push({ id: "said", label: T("What Did They Say?"), icon: "back10" });
         return t;
@@ -1608,7 +1639,7 @@
         if (!dur || dur < 300 || dur - pos > 40) return;
         nextShown = true;
         nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + vod.art.replace(/'/g, "%27") + "')\"" : "") + "></div>" +
-            "<div class='osd__nexttxt'><small>" + esc(T("Next Episode")) + "</small><b>" + esc(vod.next.label) + "</b>" +
+            "<div class='osd__nexttxt'><small>" + esc(vod.nextWord || T("Next Episode")) + "</small><b>" + esc(vod.next.label) + "</b>" +
             "<div class='osd__nextbtn'>" + TV.icon("play", 24) + "<span>" + esc(T("Play")) + "</span><i></i></div></div>";
         nextEl.classList.add("is-on");
         zone = "next";
@@ -1752,7 +1783,7 @@
         items = items.concat(extraItems("vod"));
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         if (vod && vod.prev) items.push({ label: T("Previous Episode") + "  ·  " + vod.prev.label, icon: "back10", run: function () { goEpisode(vod.prev); } });
-        if (vod && vod.next) items.push({ label: T("Next Episode") + "  ·  " + vod.next.label, icon: "fwd10", run: function () { goEpisode(vod.next); } });
+        if (vod && vod.next) items.push({ label: (vod.nextWord || T("Next Episode")) + "  ·  " + vod.next.label, icon: "fwd10", run: function () { goEpisode(vod.next); } });
         sleepItem(items);
         TV.menu(vod.title, items);
     }
@@ -1781,15 +1812,15 @@
        drawn the other way round: no evenodd needed on older screens) and a frame is drawn round it. The remote goes
        back to the page under the player. ⏯ pauses it, ⏹ closes it; the tabs end with its pill (OK: full screen),
        and Back on Home's tabs brings it back full screen. Another video takes its place (js/player.js asks here
-       first: pipYield); Live TV and the Guide show no preview meanwhile. Not on a phone (its system has its own)
-       nor from Live TV or the Guide, whose pages already show the picture beside the list. */
+       first: pipYield); Live TV and the Guide show no preview meanwhile. Not on a phone (its system has its own). */
     var PIP = [1296, 708, 576, 324], pip = false, pipEl = null, pipCss = null, vodOpts = null, pipShown = 0;
     var PIP_LAYERS = [".bg", ".views", ".detail", ".match", ".sfav", ".scal", ".person", ".sheet"];
-    /* anywhere: also from Live TV and the Guide (Back Keeps Playing); the player's Picture in Picture button stays
-       away from them, where the picture already sits beside the list */
-    function pipCan(anywhere) {
-        var b = document.body.classList;
-        return open && !pip && !TV.PHONE && !TV.PORTRAIT && (anywhere || (!b.contains("in-live") && !b.contains("in-guide"))) && !(TV.multiview && TV.multiview.isOpen());
+    /* (2.4, #142) the button and the menu's line from Live TV and the Guide too: they were kept away from them (their
+       pages show a preview beside the list), so a channel opened from Favorites had no corner unless Back Keeps Playing
+       was on, while the same channel opened from Search had one. The preview only shows the channel focused; the corner
+       keeps the channel on while you go to Movies, Sports or Search. */
+    function pipCan() {
+        return open && !pip && !TV.PHONE && !TV.PORTRAIT && !(TV.multiview && TV.multiview.isOpen());
     }
     // bottom right of the picture's whole size (a computer's window can be wider than 16:9: js/player.js FULL)
     function pipRect() { var F = TV.player.FULL, w = 576, h = 324, m = 48; PIP = [F[0] + F[2] - w - m, F[1] + F[3] - h - m, w, h]; return PIP; }
@@ -1826,7 +1857,7 @@
         pipEl.classList.toggle("is-paused", st === "PAUSED");
     }
     function pipStart() {
-        if (!pipCan(true)) return;
+        if (!pipCan()) return;
         closePop(true); hideBar(); clearTimeout(nextTimer);
         if (pauseOn) hidePause();
         root.classList.remove("has-list");
@@ -1864,11 +1895,12 @@
         show();
         TV.log("pip: full screen again");
     }
-    function pipEnd() { if (pip) finish(); }
+    /* (2.4) Stop on the corner: the video stops. A channel sent there from Live TV or the Guide went on playing behind
+       their page, at the corner's size and without its frame (their own close keeps a channel on, js/live.js) */
+    function pipEnd() { if (!pip) return; if (mode === "live") TV.player.stop(); finish(); }
     /* (2.2) Settings › Playback › Back Keeps Playing (off by default): Back in the player sends the movie or channel into
-       the corner, the pages usable beside it; ⏹ closes it. Not where the corner can't be (Live TV and the Guide already
-       show the picture beside the list, multiview, a phone). */
-    function cornerOnBack() { return TV.pref("backToCorner") === true && pipCan(true); }
+       the corner, the pages usable beside it; ⏹ closes it. Not where the corner can't be (multiview, a phone). */
+    function cornerOnBack() { return TV.pref("backToCorner") === true && pipCan(); }
     // a computer's window made bigger or smaller: the corner follows its new bottom right
     global.addEventListener("resize", function () {
         if (pip) setTimeout(function () { if (!pip) return; pipRect(); pipHole(true); pipFrame(true); TV.player.setRect(PIP); }, 80);
@@ -1955,6 +1987,12 @@
         // 0 on its own, as on many TVs: the channel before (when no channel has number 0)
         if (d >= 0) { number(d, function (n) { var c = TV.live.findNumber(n, ch && ch.src); if (c) zapTo(c); else if (n === 0 && prevOk()) { if (!tsAsk(K.PREV_CH)) recall(); } else TV.toast(T("No channel {n}", { n: n })); }); return; }
         if (code === K.GUIDE) { openGuide(); return; }
+        /* (2.4, #84) a key you gave a function (Settings › Remote Buttons): the ones that mean something over a channel.
+           The others (a tab, Search) are for APL TV's pages */
+        var mk = TV.keyMap && !root.classList.contains("has-list") && zone !== "icons" ? TV.keyMap()[code] : "";
+        if (mk === "previous-channel") { if (!tsAsk(K.PREV_CH)) recall(); return; }
+        if (mk === "tab:guide") { openGuide(); return; }
+        if (mk === "categories") { openList(); return; }
         if (root.classList.contains("has-list")) {
             if (code === K.RIGHT) { openGuide(); return; }
             if (code === K.UP) { vlist.move(-1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
@@ -1975,7 +2013,7 @@
         if (tsh && (code === K.LEFT || code === K.RW)) { tsJump(-1); return; }
         if (tsh && (code === K.RIGHT || code === K.FF)) { tsJump(1); return; }
         if (tsh && code === K.STOP) { tsLive(); return; }
-        if (tsh && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(0); return; }
+        if (tsh && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(); return; }
         if (code === K.RW && tsOn()) { TV.toast(T("Pause the channel first: APL TV keeps it from that moment.")); return; }
         // paused live TV: another channel would lose what was kept, the first press only warns
         if ((code === K.DOWN || code === K.CH_UP || code === K.CH_DOWN || code === K.PREV_CH || code === K.PREV) && tsAsk(code)) return;
@@ -1988,7 +2026,7 @@
             case K.UP: zap(TV.pref("zapUpNext") && !TV.PHONE ? 1 : -1); return;
             case K.DOWN: zap(TV.pref("zapUpNext") && !TV.PHONE ? -1 : 1); return;
             case K.RIGHT:
-                if (shown && liveIcons().length) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(0); return; }
+                if (shown && liveIcons().length) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(); return; }
                 drawLive(); tickClock(); show(); return;
             case K.LEFT: case K.INFO: drawLive(); tickClock(); show(); return;
             case K.PREV_CH: case K.PREV: recall(); return;
@@ -2026,14 +2064,14 @@
         }
         if (d >= 0) { jumpTo(d / 10); return; }
         if (zone === "icons") {
-            if (code === K.LEFT) { if (iconIndex > 0) { iconIndex--; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(0); return; }
-            if (code === K.RIGHT) { if (iconIndex < vb.icons.length - 1) { iconIndex++; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(0); return; }
+            if (code === K.LEFT) { if (iconIndex > 0) { iconIndex--; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
+            if (code === K.RIGHT) { if (iconIndex < vb.icons.length - 1) { iconIndex++; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
             if (code === K.DOWN || TV.isBack(code)) { zone = "track"; TV.sound.tick(); drawVod(); show(); return; }
             if (code === K.UP) { TV.sound.edge(); return; }
         }
         if (zone === "tabs") {
-            if (code === K.LEFT) { if (tabIndex > 0) { tabIndex--; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(0); return; }
-            if (code === K.RIGHT) { if (tabIndex < vb.tabs.length - 1) { tabIndex++; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(0); return; }
+            if (code === K.LEFT) { if (tabIndex > 0) { tabIndex--; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
+            if (code === K.RIGHT) { if (tabIndex < vb.tabs.length - 1) { tabIndex++; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
             if (code === K.UP || TV.isBack(code)) { zone = "track"; TV.sound.tick(); drawVod(); show(); return; }
             if (code === K.DOWN) { TV.sound.edge(); return; }
         }
@@ -2043,10 +2081,10 @@
             case K.RW: seek(-1, true); return;
             case K.FF: seek(1, true); return;
             case K.UP:
-                if (shown && !scrub) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawVod(); show(0); return; }
+                if (shown && !scrub) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawVod(); show(); return; }
                 drawVod(); show(); return;
             case K.DOWN:
-                if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(0); return; }
+                if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(); return; }
                 drawVod(); show(); return;
             case K.INFO: drawVod(); show(); return;
             case K.PLAY: TV.player.resume(); drawVod(); show(); return;

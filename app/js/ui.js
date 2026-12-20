@@ -361,7 +361,8 @@
             if (self0._rw === undefined || self0._rwAt !== TV.fitN) { var ow = self0.root.offsetWidth || 0; if (!ow) return fixedW; self0._rw = Math.max(fixedW, ow); self0._rwAt = TV.fitN; }
             return self0._rw;
         } });
-        if (opts.title) this.root.appendChild(el("div", "row__title", esc(opts.title) + (opts.sub ? " <small>" + esc(opts.sub) + "</small>" : "")));
+        // (2.4) the title in a span: without flex gap (Tizen 4.0 to 6.0) a bare text got no margin, its count touched it
+        if (opts.title) this.root.appendChild(el("div", "row__title", "<span>" + esc(opts.title) + "</span>" + (opts.sub ? " <small>" + esc(opts.sub) + "</small>" : "")));
         this.clipEl = el("div", "row__clip");
         this.clipEl.style.setProperty("--row-h", (opts.height || 300) + "px");
         this.strip = el("div", "row__strip");
@@ -673,23 +674,30 @@
         url = TV.sized(url, size || "w342");
         return function () {
             if (!url) { if (onFail) onFail(); return; }
+            // (2.4, #136) the picture kept on this screen (js/imgcache.js), else downloaded once and kept for the next time
+            if (TV.imgcache && TV.imgcache.on()) TV.imgcache.get(url, function (blob, hit, keepIt) { load(blob, keepIt); });
+            else load(null);
+        };
+        function load(blob, keepIt) {
             var im = new Image(), tm = url.indexOf("image.tmdb.org") >= 0;
-            im.onerror = function () { if (tm) tmdbPics.bad++; if (onFail) onFail(); };
+            function free() { if (blob) setTimeout(function () { URL.revokeObjectURL(blob); }, 3000); }
+            im.onerror = function () { free(); if (blob) { load(null); return; } if (tm) tmdbPics.bad++; if (onFail) onFail(); };
             im.onload = function () {
                 // a provider's "no picture" image (a few pixels, or a tiny logo) counts as no cover
-                if (im.naturalWidth < 60 || im.naturalHeight < 60) { if (onFail) onFail(); return; }
+                if (im.naturalWidth < 60 || im.naturalHeight < 60) { free(); if (onFail) onFail(); return; }
                 if (tm) tmdbPics.ok++;
-                if (keep && !keep()) return;
+                if (keepIt) keepIt();
+                if (keep && !keep()) { free(); return; }
                 if (TV.DEV) {
                     var st = TV._artStats = TV._artStats || { n: 0, w: 0, big: 0, tmdb: 0, max: 0 };
                     st.n++; st.w += im.naturalWidth; if (im.naturalWidth > 400) st.big++; if (url.indexOf("image.tmdb.org") >= 0) st.tmdb++; if (im.naturalWidth > st.max) st.max = im.naturalWidth;
                     if (st.n % 40 === 0) TV.log("art stats: " + st.n + " pictures, average width " + Math.round(st.w / st.n) + " px, wider than 400: " + st.big + ", widest " + st.max + ", from TMDB: " + st.tmdb);
                 }
-                var go = function () { TV.later(function () { putArt(node, im); }); };
+                var go = function () { TV.later(function () { putArt(node, im); free(); }); };
                 if (im.decode) im.decode().then(go, go); else go();
             };
-            im.src = url;
-        };
+            im.src = blob || url;
+        }
     }
     /* (2.1.3, #111) A cover's TMDB poster: the title's own, then its others (TV.meta.posters: your language, English,
        without words), until one loads. Those others are not asked when no TMDB picture has loaded on this screen and
@@ -1318,6 +1326,8 @@
                         { onCancel: function () { again(p.id, true); } });
                 } }
             ].concat(p.id === "main" ? [] : simpleItem(function () { TV.simple.menu(p.id, function () { if (TV.paintProfile) TV.paintProfile(); again(p.id, true); }); }));
+            // (2.4, #119) the playlists this person sees (js/settings.js): Back comes here again
+            if (TV.profileSrcsMenu && TV.data.sources().length > 1) items.push({ label: T("Playlists"), icon: "list", run: function () { TV.profileSrcsMenu(p.id, null, function () { again(p.id, true); }); } });
             if (p.id !== "main" && p.id !== curId) items.push({ label: T("Delete This Profile"), icon: "trash", danger: true, run: function () {
                 TV.alert({ title: T("Delete “{name}”?", { name: p.name || T("Me") }), message: T("Its Continue Watching, My List, likes, favorites and reminders go with it."),
                     buttons: [{ label: T("Cancel"), run: function () { again(p.id, true); } },

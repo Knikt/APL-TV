@@ -336,7 +336,7 @@
     }
     /* Every Jellyfin and Emby source (Home), or only one (its tab) */
     function fresh(srcId) {
-        return Promise.all(TV.data.sources().filter(function (s) { return (s.type === "jellyfin" || s.type === "plex") && !s.off && (!srcId || s.id === srcId); }).map(function (s) { return s.type === "plex" ? plexFresh(s) : jfFresh(s); }));
+        return Promise.all(TV.data.sources().filter(function (s) { return (s.type === "jellyfin" || s.type === "plex") && !s.off && TV.data.forProfile(s) && (!srcId || s.id === srcId); }).map(function (s) { return s.type === "plex" ? plexFresh(s) : jfFresh(s); }));
     }
     function jfSeries(src, item) {
         var asOf = Date.now();
@@ -469,7 +469,7 @@
     }
     function plexLoad(src, progress, out) {
         progress(T("Connecting to {name}…", { name: src.name }));
-        var seen = [];
+        var seen = [], colls = [];
         return plexBase(src).then(function () { return plexGet(src, "/library/sections"); }).then(function (j) {
             var dirs = ((j && j.MediaContainer && j.MediaContainer.Directory) || []).filter(function (d) { return d.type === "movie" || d.type === "show"; });
             return dirs.reduce(function (p, d) {
@@ -502,14 +502,37 @@
                             if (items.length && start < total && part.items.length < MAX_ITEMS) return page();
                         });
                     }
-                    return page();
+                    return page().then(function () { return plexCollections(src, d.key, colls); });
                 });
             }, Promise.resolve());
         }).then(function () {
+            // (Reddit, kyle1up) the server's collections, shown with yours on Home (js/home.js serverCollections)
+            TV.save("plexColl:" + src.id, colls);
             out.account = { server: src.name, kind: "plex" };
             if (seen.length && TV.data.syncResumes) TV.data.syncResumes(seen);
             return out;
         });
+    }
+    /* (Reddit, kyle1up) A library's collections (Plex's own and the ones you made there): their name and their titles,
+       by the ids plexLoad gives them. A collection that does not answer is left out, the library still loads */
+    var MAX_COLLS = 60;
+    function plexCollections(src, key, colls) {
+        return plexGet(src, "/library/sections/" + encodeURIComponent(key) + "/collections", 30000).then(function (r) {
+            var list = ((r && r.MediaContainer && r.MediaContainer.Metadata) || []).filter(function (c) { return c && c.ratingKey; });
+            return list.slice(0, Math.max(0, MAX_COLLS - colls.length)).reduce(function (p, c) {
+                return p.then(function () {
+                    return plexGet(src, "/library/collections/" + encodeURIComponent(c.ratingKey) + "/children", 30000).then(function (k) {
+                        var picks = [];
+                        ((k && k.MediaContainer && k.MediaContainer.Metadata) || []).forEach(function (x) {
+                            if (!x || !x.ratingKey) return;
+                            if (x.type === "show") picks.push({ id: src.id + "|s" + x.ratingKey, kind: "series" });
+                            else if (x.type === "movie") picks.push({ id: src.id + "|m" + x.ratingKey, kind: "movies" });
+                        });
+                        if (picks.length) colls.push({ rk: String(c.ratingKey), name: c.title || "", picks: picks.slice(0, 500) });
+                    }).catch(function () {});
+                });
+            }, Promise.resolve());
+        }).catch(function () {});
     }
     function plexSeries(src, item) {
         var asOf = Date.now();

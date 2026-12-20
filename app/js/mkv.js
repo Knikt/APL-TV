@@ -208,6 +208,15 @@
     /* A server that answered "too many connections" or refused the read (#27: HTTP 458 on an account for one screen): its
        files are no longer read first, the player alone asks for them */
     var busyHosts = {};
+    // (2.4) a film of an IPTV playlist (Xtream, M3U) whose account may allow one screen only
+    function tight(url) {
+        var h = hostOf(url), list = (TV.data && TV.data.sources && TV.data.sources()) || [];
+        return !!h && list.some(function (s) {
+            if (s.type !== "xtream" && s.type !== "m3u") return false;
+            if (s.type === "xtream" && s.account && +s.account.max >= 2) return false;
+            return [s.server, s.url].concat(s.backups || []).some(function (u) { return hostOf(u) === h; });
+        });
+    }
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(u || "")); return m ? m[1].toLowerCase() : ""; }
     function wanted(url, opts) {
         if (opts && opts.live) return false;
@@ -222,6 +231,10 @@
             return false;
         }
         if (/^stalker:/.test((opts && opts._via) || "")) { TV.log("mkv: track names not read (a portal's link can be good for one request only)"); return false; }
+        /* (2.4, Reddit) Android: its player reads the .mkv's track names and languages itself. Reading them first opened a
+           second connection right before the film's own: an account for one screen refused the film. Only for your
+           IPTV playlists' films (an Xtream account that allows two screens or more is still read, for the chapters) */
+        if (TV.ANDROID && !own && tight(url)) { TV.log("mkv: track names read by Android's player itself"); return false; }
         if (url in known) {
             var k = known[url];
             TV.log(k ? "mkv: track names read before (" + k.audio.length + " audio and " + k.subs.length + " subtitle tracks)" : "mkv: track names not readable before, not asked again");

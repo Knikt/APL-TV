@@ -99,8 +99,12 @@ async function readGuide(url, from, to) {
             const st = xmltvTime((m[2].match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((m[2].match(/stop="([^"]*)"/) || [])[1]);
             if (!ch || !st || sp < from || st > to) continue;
             const pt = decodeXml((m[3].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]);
+            const pd = decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]);
+            // (2.4) a guide's filler hours ("No Data", "No program data available for this channel..."): no programme,
+            // the screen says "No information" in its own language
+            if (/^\s*no data\s*$/i.test(pt) && /^\s*no program(me)? data/i.test(pd)) continue;
             const pp = (m[3].match(/<icon[^>]*src="([^"]*)"/) || [])[1];
-            const p = [st, sp, pt, withEp(m[3], pt, decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]))].concat(pp ? [decodeXml(pp)] : []);
+            const p = [st, sp, pt, withEp(m[3], pt, pd)].concat(pp ? [decodeXml(pp)] : []);
             if (!progs.has(ch)) progs.set(ch, []);
             progs.get(ch).push(p);
             n++;
@@ -112,8 +116,45 @@ async function readGuide(url, from, to) {
     return { chans, progs, icons, n };
 }
 
+/* (2.4, #84) The logos of iptv-org's database (github.com/iptv-org/database and its api, public domain: "Unlicense"),
+   by country and by every name of a channel (its name and its other names, made compact as the screens make theirs),
+   for the channels the guides give no logo: a portal's channels without logos found theirs only in a guide before.
+   Read once a run (14 MB); a channel closed or for adults is left out; its own logo (not one of a feed), in use, not
+   an SVG (some screens draw none), the widest. */
+let iptvOrg = null;
+export async function iptvOrgLogos() {
+    if (iptvOrg) return iptvOrg;
+    iptvOrg = new Map();
+    try {
+        const get = async (n) => { const r = await fetch("https://iptv-org.github.io/api/" + n + ".json"); if (!r.ok) throw new Error(n + ".json: HTTP " + r.status); return r.json(); };
+        const [chans, logos] = [await get("channels"), await get("logos")];
+        iptvOrg = iptvOrgIndex(chans, logos);
+        console.log("iptv-org: " + [...iptvOrg.values()].reduce((a, m) => a + m.size, 0) + " names with a logo in " + iptvOrg.size + " countries");
+    } catch (e) { console.log("iptv-org: " + e.message + " (the guides' logos only)"); }
+    return iptvOrg;
+}
+export function iptvOrgIndex(chans, logos) {
+    const best = new Map(), out = new Map();
+    const rank = (l) => (l.in_use ? 4 : 0) + (String(l.format).toUpperCase() === "SVG" ? 0 : 2) + Math.min(1, (+l.width || 0) / 2000);
+    for (const l of logos || []) {
+        if (!l || !l.channel || l.feed) continue;
+        const u = logoUrl(l.url);
+        if (!u || /\.svg([?#]|$)/i.test(u) && String(l.format).toUpperCase() !== "SVG") continue;
+        const o = best.get(l.channel);
+        if (!o || rank(l) > o.r) best.set(l.channel, { u, r: rank(l) });
+    }
+    for (const c of chans || []) {
+        const b = best.get(c && c.id);
+        if (!b || c.is_nsfw || c.closed || !c.country) continue;
+        const cc = String(c.country).toLowerCase(), m = out.get(cc) || new Map();
+        out.set(cc, m);
+        for (const n of [c.name].concat(c.alt_names || [])) { const k = compact(n); if (k && !m.has(k)) m.set(k, b.u); }
+    }
+    return out;
+}
+
 /* A country: its guides merged (the first one's names first, as the screens asked them one after the other) */
-export async function country(cc, from, to) {
+export async function country(cc, from, to, io) {
     const urls = ["https://iptv-epg.org/files/epg-" + cc + ".xml.gz"].concat(EPGPW[cc] ? ["https://epg.pw/xmltv/epg_" + cc.toUpperCase() + ".xml.gz"] : []);
     const names = {}, frags = [], logos = {};
     let programmes = 0;
@@ -135,6 +176,10 @@ export async function country(cc, from, to) {
         }
         console.log("  " + url.split("/")[2] + ": " + g.chans.size + " channels, " + added + " kept, " + g.n + " programmes in the window");
     }
+    // (2.4, #84) and iptv-org's logos for the names the guides gave none (io: iptvOrgLogos()'s for this country)
+    let more = 0;
+    if (io) for (const [k, u] of io) if (!(k in logos)) { logos[k] = u; more++; }
+    if (io) console.log("  iptv-org: " + more + " more names with a logo");
     // the shards: fragments one after the other; the index says where each name's programmes are
     const shards = [""], where = frags.map((f) => {
         if (shards[shards.length - 1].length + f.length > SHARD_CHARS && shards[shards.length - 1].length) shards.push("");
@@ -161,6 +206,7 @@ export function packLogos(logos) {
         const u = logos[k];
         if (!at.has(u)) {
             const cut = u.lastIndexOf("/") + 1, d = u.slice(0, cut);
+            if (!dirAt.has(d) && dirs.length >= 1296) continue;          // (2.4) the server takes 1296 folders at most (iptv-org's logos are on many sites)
             if (!dirAt.has(d)) { dirAt.set(d, dirs.length); dirs.push(d); size += d.length + 3; }
             const line = dirAt.get(d).toString(36) + " " + u.slice(cut);
             if (urls.length >= 46656 || size + line.length + 15 > LOGO_TEXT_MAX) continue;
@@ -254,7 +300,7 @@ if (run) {
         const t0 = Date.now();
         console.log(cc + ":");
         try {
-            const c = await country(cc, from, to);
+            const c = await country(cc, from, to, (await iptvOrgLogos()).get(cc));
             if (!c.channels) { console.log("  nothing"); continue; }
             const size = c.shards.reduce((a, s) => a + s.length, 0);
             console.log("  " + c.channels + " channels, " + c.names + " names, " + c.programmes + " programmes, " + (size / 1048576).toFixed(1) + " MB in " + c.shards.length + " shard(s), index " + (c.records.length / 1024).toFixed(0) + " KB, " + ((Date.now() - t0) / 1000).toFixed(0) + " s");

@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.3.4") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.4.0") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -119,7 +119,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.3.4";
+var PORT = 8765, VERSION = "2.4.0";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -316,6 +316,154 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
     } catch (e) { finish(e); }
 }
 
+/* ---------- (2.4) a Nuvio provider's request (js/nuvio.js) ----------
+   A provider is someone else's code: it runs in the app's sandbox, and only its requests come here, as it wrote them
+   (its method, its headers, its body, its redirects followed or not, which a page cannot do). The answer goes back
+   whole: { status, url, headers, body }. Public addresses only, never the home network, unless the provider's
+   repository is itself on it (lan). */
+var NV_MAX = 6 * 1024 * 1024;
+function nvPrivate(host) {
+    var h = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
+    return !h || h === "localhost" || /\.local$/.test(h) || /^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
+        /^169\.254\./.test(h) || h === "::1" || h === "::" || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
+}
+/* (2.4) The name alone said nothing: localtest.me or 192-168-1-1.nip.io lead to this screen or the home network, as
+   2130706433 (127.0.0.1 in one number) or [::ffff:127.0.0.1] do. Every address the name gives is checked, and the
+   request goes to the one checked (a name that answers another address a moment later goes nowhere else). */
+function nvV4(s) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(s));
+    if (!m) return null;
+    var b = [+m[1], +m[2], +m[3], +m[4]];
+    return b.every(function (x) { return x <= 255; }) ? b : null;
+}
+// this screen, the home network, the operator's shared space (100.64/10), multicast and the reserved
+function nvBadV4(b) {
+    var a = b[0], c = b[1];
+    return a === 0 || a === 10 || a === 127 || (a === 100 && c >= 64 && c <= 127) || (a === 169 && c === 254) || (a === 172 && c >= 16 && c <= 31) ||
+        (a === 192 && c === 168) || (a === 192 && c === 0 && b[2] === 0) || (a === 198 && (c === 18 || c === 19)) || a >= 224;
+}
+// an IPv6 address as its 8 groups (its IPv4 end too: ::ffff:1.2.3.4), null when it is not one
+function nvV6(s) {
+    s = String(s).replace(/%.*$/, "");
+    var tail = [], m = /^(.*:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(s);
+    if (m) { var v4 = nvV4(m[2]); if (!v4) return null; tail = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]]; s = /::$/.test(m[1]) ? m[1] : m[1].slice(0, -1); }
+    var halves = s.split("::");
+    if (halves.length > 2) return null;
+    function groups(x) { return x ? x.split(":") : []; }
+    var a = groups(halves[0]), z = halves.length === 2 ? groups(halves[1]) : [], all;
+    if (!a.concat(z).every(function (g) { return /^[0-9a-f]{1,4}$/i.test(g); })) return null;
+    var fill = 8 - a.length - z.length - tail.length;
+    if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+    all = a.map(function (g) { return parseInt(g, 16); });
+    for (var i = 0; i < fill; i++) all.push(0);
+    return all.concat(z.map(function (g) { return parseInt(g, 16); }), tail);
+}
+function nvBadIp(ip) {
+    var b = nvV4(ip);
+    if (b) return nvBadV4(b);
+    var g = nvV6(ip);
+    if (!g) return true;                                              // not an address known here: refused
+    function v4(x, y) { return nvBadV4([x >> 8, x & 255, y >> 8, y & 255]); }
+    if (!g[0] && !g[1] && !g[2] && !g[3] && !g[4]) return g[5] === 0xffff ? v4(g[6], g[7]) : true;    // ::ffff:a.b.c.d, ::1, ::, ::a.b.c.d
+    if (g[0] === 0x64 && g[1] === 0xff9b) return g[2] || g[3] || g[4] || g[5] ? true : v4(g[6], g[7]);  // NAT64
+    if (g[0] === 0x2002) return v4(g[1], g[2]);                                                        // 6to4
+    return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 || (g[0] & 0xff00) === 0xff00 ||
+        (g[0] === 0x2001 && g[1] === 0xdb8) || (g[0] === 0x100 && !g[1] && !g[2] && !g[3]);
+}
+// the helper's own ports (8765, or the next free one up to 8769): never asked by a provider, wherever
+function nvHelperPort(port) { return port >= 8765 && port <= 8769; }
+// an IPv4 address written as one number or in hex (2130706433, 0x7f.1): what browsers and most systems read it as
+function nvAton(h) {
+    var p = String(h).split("."), n = [], i, v;
+    if (p.length > 4 || !p.every(function (x) { return /^(0x[0-9a-f]*|\d+)$/i.test(x); })) return "";
+    for (i = 0; i < p.length; i++) { v = /^0x/i.test(p[i]) ? parseInt(p[i].slice(2) || "0", 16) : /^0\d/.test(p[i]) ? parseInt(p[i], 8) : parseInt(p[i], 10); if (isNaN(v)) return ""; n.push(v); }
+    var last = n.pop(), max = Math.pow(256, 4 - n.length);
+    if (n.some(function (x) { return x > 255; }) || last >= max) return "";
+    for (i = n.length; i < 3; i++) n.push(0);
+    for (i = 3; i >= p.length - 1; i--) { n[i] = last % 256; last = Math.floor(last / 256); }
+    return n.join(".");
+}
+function nvResolve(host, cb) {
+    if (require("net").isIP(host)) { cb(null, [host]); return; }
+    var n = nvAton(host);
+    if (n) { cb(null, [n]); return; }
+    require("dns").lookup(host, { all: true }, function (e, list) {
+        if (e) { cb(e); return; }
+        cb(null, (list || []).map(function (x) { return String(x && x.address || x || ""); }).filter(Boolean));
+    });
+}
+function nvFetch(o, cb, hops) {
+    var u = require("url").parse(o.url), host = String(u.hostname || "").toLowerCase().replace(/^\[|\]$/g, ""), https0 = u.protocol === "https:";
+    var port = parseInt(u.port, 10) || (https0 ? 443 : 80);
+    if (!/^https?:$/.test(u.protocol || "") || !host || nvHelperPort(port) || (!o.lan && nvPrivate(host))) { cb(new Error("address refused")); return; }
+    nvResolve(host, function (err, list) {
+        if (err) { cb(err); return; }
+        // every address of the name: the home network only for a repository that is on it, this screen's helper never
+        if (!list.length || (!o.lan && list.some(nvBadIp))) { cb(new Error("address refused")); return; }
+        // IPv4 first (as dns.lookup gave them on Node 4), the next one when an address cannot be reached
+        list = list.filter(function (a) { return !!nvV4(a); }).concat(ipv4Only ? [] : list.filter(function (a) { return !nvV4(a); }));
+        if (!list.length) { cb(new Error("no IPv4 address")); return; }
+        nvSend(o, u, host, port, list, 0, cb, hops);
+    });
+}
+function nvSend(o, u, host, port, list, at, cb, hops) {
+    var done = false, rq = null, https0 = u.protocol === "https:", ip = list[at], got = false;
+    function finish(err, r) { if (done) return; done = true; clearTimeout(timer); cb(err, r); }
+    var timer = setTimeout(function () { try { rq.abort(); } catch (e) {} finish(new Error("timeout")); }, o.t);
+    var hd = { "User-Agent": UA, "Accept": "*/*", "Accept-Encoding": "gzip, deflate" };
+    Object.keys(o.headers).forEach(function (k) { if (!/^x-apl-nv$/i.test(k)) hd[k] = o.headers[k]; });
+    if (o.body) hd["Content-Length"] = Buffer.byteLength(o.body);
+    // the name the provider asked (its certificate, its site), at the address checked above
+    hd.Host = u.host;
+    // (2.4) said on every provider's request: the helper refuses any request that carries it (handler, start below)
+    hd["X-APL-NV"] = "1";
+    try {
+        var ro = reqOpts(o.url, { method: o.method, headers: hd });
+        ro.hostname = ip; ro.port = port; delete ro.host; delete ro.family;
+        if (https0 && !require("net").isIP(host)) ro.servername = host;
+        rq = (https0 ? https : http).request(ro, function (res) {
+            got = true;
+            var st = res.statusCode, loc = res.headers.location;
+            if (!o.manual && st >= 300 && st < 400 && loc && hops < 8) {
+                res.resume();
+                if (done) return;
+                done = true; clearTimeout(timer);
+                var next = "";
+                try { next = new URL(loc, o.url).toString(); } catch (e) {}
+                if (!next) { cb(new Error("bad redirect")); return; }
+                // a form sent, then sent elsewhere: asked there with GET, as browsers do (the next address checked again)
+                var get2 = st === 303 || ((st === 301 || st === 302) && o.method === "POST"), h2 = {};
+                Object.keys(o.headers).forEach(function (k) { if (!get2 || !/^content-type$/i.test(k)) h2[k] = o.headers[k]; });
+                nvFetch({ url: next, method: get2 ? "GET" : o.method, headers: h2, body: get2 ? "" : o.body, manual: false, t: o.t, lan: o.lan }, cb, hops + 1);
+                return;
+            }
+            var stream = res, enc = String(res.headers["content-encoding"] || ""), chunks = [], size = 0;
+            if (/gzip/i.test(enc)) stream = res.pipe(zlib.createGunzip()); else if (/deflate/i.test(enc)) stream = res.pipe(zlib.createInflate());
+            stream.on("data", function (c) {
+                size += c.length;
+                if (size > NV_MAX) { try { rq.abort(); } catch (e) {} finish(new Error("too big")); return; }
+                chunks.push(c);
+            });
+            stream.on("end", function () {
+                var h = {};
+                Object.keys(res.headers).forEach(function (k) { var v = res.headers[k]; h[k] = Array.isArray(v) ? v.join(", ") : String(v); });
+                finish(null, { status: st, url: o.url, headers: h, body: Buffer.concat(chunks).toString("utf8") });
+            });
+            stream.on("error", function (e) { finish(e); });
+        });
+        rq.on("error", function (e) {
+            if (!got && !done && at + 1 < list.length && /^(ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EADDRNOTAVAIL|ETIMEDOUT)$/.test(String(e.code || ""))) {
+                done = true; clearTimeout(timer);
+                nvSend(o, u, host, port, list, at + 1, cb, hops);
+                return;
+            }
+            finish(e);
+        });
+        if (o.body) rq.write(o.body);
+        rq.end();
+    } catch (e) { finish(e); }
+}
+
 /* ---------- the relay of a Stalker portal's movies (#30) ----------
    Some portals give movie links that only a MAG box may open: the TV's own player was refused (HTTP 403), as the
    server wants a MAG box's name and the portal's cookie, which a TV's player can't send. The app gives the portal's
@@ -498,7 +646,7 @@ function recLoad() {
     var now = Date.now();
     rec.list.forEach(function (r) {
         // the service stopped meanwhile: what the file holds is the recording
-        if (r.state === "recording" && !rec.live[r.id]) { try { r.bytes = fs.statSync(dir + "/" + r.id + ".ts").size; } catch (e) {} r.state = r.bytes ? "done" : "failed"; }
+        if (r.state === "recording" && !rec.live[r.id]) { try { r.bytes = fs.statSync(recFile(r)).size; } catch (e) {} r.state = r.bytes ? "done" : "failed"; }
         if (r.state === "scheduled") recSchedule(r, now);
     });
     recSave();
@@ -508,7 +656,7 @@ function recSave() {
     if (!rec.dir) return;
     try { require("fs").writeFileSync(rec.dir + "/rec.json", JSON.stringify({ v: 1, list: rec.list })); } catch (e) { log("recordings: " + e.message); }
 }
-function recFile(r) { return rec.dir + "/" + r.id + ".ts"; }
+function recFile(r) { return rec.dir + "/" + r.id + "." + (r.ext || "ts"); }       // (2.4) .mp4: an HLS channel in fMP4
 function recSchedule(r, now) {
     if (r.end <= now) { r.state = "failed"; r.err = "missed"; return; }
     clearTimeout(rec.timers[r.id]);
@@ -523,12 +671,19 @@ function recBegin(r) {
     rec.timers[r.id] = setTimeout(function () { recEnd(r, ""); }, Math.max(1000, r.end - Date.now()));
     recSave();
     log("recording " + r.id + " (" + String(r.ch || "").slice(0, 40) + ") until " + hms(r.end, false));
-    recOpen(job, r.url, 0, false);
+    recGo(job);
+}
+// (2.4) the address to record: an HLS one (m3u8) goes to the HLS recorder below; the HLS one an Xtream .ts was made from
+// when the panel refused its .ts (job.alt)
+function recGo(job) {
+    var u = job.alt ? job.r.alt : job.r.url;
+    if (hlsIs(u)) hlsStart(job, u, null, u); else recOpen(job, u, 0, false);
 }
 function recOpen(job, target, hops, insecure) {
     var r = job.r, lib = /^https:/i.test(target) ? https : http, rq;
     try {
-        rq = lib.get(reqOpts(target, { headers: { "User-Agent": UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
+        // (2.4) the User-Agent the playlist's server is asked with (Settings, or the one it let in: core.js), as the player
+        rq = lib.get(reqOpts(target, { headers: { "User-Agent": r.ua || UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
             if (!insecure) tlsVerified(target);
             if (job.stopped) { res.destroy(); return; }
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
@@ -539,9 +694,12 @@ function recOpen(job, target, hops, insecure) {
                 return;
             }
             if (res.statusCode !== 200) { res.resume(); recRetry(job, "HTTP " + res.statusCode); return; }
-            var rest = null, synced = false;
+            // (2.4) an address that answers an HLS playlist (said by its type, or by its first bytes): recorded as HLS
+            if (/mpegurl/i.test(String(res.headers["content-type"] || ""))) { recPlaylist(job, res, target, null); return; }
+            var rest = null, synced = false, first = true;
             res.on("data", function (c) {
                 if (job.stopped) return;
+                if (first) { first = false; if (c.slice(0, 7).toString("ascii") === "#EXTM3U") { ["data", "end", "error"].forEach(function (k) { res.removeAllListeners(k); }); recPlaylist(job, res, target, c); return; } }
                 if (rest) { c = Buffer.concat([rest, c]); rest = null; }
                 if (!synced) {                                     // start on a packet (0x47 every 188 bytes)
                     var k = 0;
@@ -574,18 +732,29 @@ function recRetry(job, why) {
     if (job.stopped) return;
     job.okSince = 0;
     job.r.err = why;
+    // (2.4) a panel that gives no MPEG-TS (an Xtream link asked in .ts, made from its HLS one): its HLS address, when
+    // nothing was written yet and the answer said no (not a busy account: 429, 458)
+    if (!job.r.bytes && job.r.alt && !job.alt && /^HTTP 4\d\d$/.test(why) && !/^HTTP 4(29|58)$/.test(why)) {
+        job.alt = true;
+        log("recording " + job.r.id + ": " + why + " for MPEG-TS, recorded from its HLS address");
+        recGo(job);
+        return;
+    }
     var wait = ++job.retries > 10 ? 30000 : 5000;
     if (job.retries === 1 || job.retries % 10 === 0) log("recording " + job.r.id + ": " + why + ", again in " + wait / 1000 + " s");
-    setTimeout(function () { if (!job.stopped && rec.live[job.r.id] === job) recOpen(job, job.r.url, 0, false); }, wait);
+    setTimeout(function () { if (!job.stopped && rec.live[job.r.id] === job) recGo(job); }, wait);
 }
 function recEnd(r, why) {
     var job = rec.live[r.id];
     clearTimeout(rec.timers[r.id]); delete rec.timers[r.id];
     if (job) {
         job.stopped = true;
+        clearTimeout(job.timer);
         try { if (job.rq) job.rq.destroy(); } catch (e) {}
+        try { hlsIndex(job, true); } catch (e) {}
         try { if (job.fd !== null) require("fs").closeSync(job.fd); } catch (e) {}
         delete rec.live[r.id];
+        if (job.hls) log("recording " + r.id + ": " + job.hls.ok + " HLS pieces written, " + job.hls.missed + " missed" + (job.hls.restarts ? ", the stream started again " + job.hls.restarts + " times" : ""));
     }
     r.state = r.bytes ? "done" : "failed";
     if (why) r.err = why; else if (r.state === "done") r.err = "";
@@ -594,7 +763,8 @@ function recEnd(r, why) {
     log("recording " + r.id + " " + r.state + " (" + Math.round((r.bytes || 0) / 1048576) + " MB)" + (why ? ": " + why : ""));
 }
 function recBusy() { return Object.keys(rec.live).length > 0 || Object.keys(rec.timers).length > 0; }
-function recPublic(r) { return { id: r.id, ch: r.ch, title: r.title, start: r.start, end: r.end, state: r.state, bytes: r.bytes || 0, err: r.err || "", logo: r.logo || "" }; }
+// (2.4) ext: an HLS channel in fMP4 is an .mp4; tag: the app's mark of the channel (recordings.js: one that can't be recorded)
+function recPublic(r) { return { id: r.id, ch: r.ch, title: r.title, start: r.start, end: r.end, state: r.state, bytes: r.bytes || 0, err: r.err || "", logo: r.logo || "", ext: r.ext || "ts", tag: r.tag || "" }; }
 // a recording read back: the file as it is now (it may still grow), with Range for seeking
 function recServe(req, res, r) {
     var fs = require("fs"), f = recFile(r), size = 0;
@@ -602,12 +772,612 @@ function recServe(req, res, r) {
     var m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || ""), a = m ? +m[1] : 0, b = m && m[2] ? Math.min(+m[2], size - 1) : size - 1;
     if (a >= size) { res.writeHead(416, { "Content-Range": "bytes */" + size }); res.end(); return; }
     cors(res);
-    res.writeHead(m ? 206 : 200, Object.assign({ "Content-Type": "video/mp2t", "Accept-Ranges": "bytes", "Content-Length": b - a + 1, "Cache-Control": "no-store" },
+    res.writeHead(m ? 206 : 200, Object.assign({ "Content-Type": r.ext === "mp4" ? "video/mp4" : "video/mp2t", "Accept-Ranges": "bytes", "Content-Length": b - a + 1, "Cache-Control": "no-store" },
         m ? { "Content-Range": "bytes " + a + "-" + b + "/" + size } : {}));
     var st = fs.createReadStream(f, { start: a, end: b });
     st.on("error", function () { try { res.end(); } catch (e) {} });
     req.on("close", function () { try { st.destroy(); } catch (e) {} });
     st.pipe(res);
+}
+
+/* ---------- (2.4) HLS channels recorded too ----------
+   A user's channels all came in HLS (m3u8): Record said "not possible". Here the playlist is read (a master: its best
+   picture up to 1080p, the same one at each reading), then again every target duration, and each new piece is written
+   once, in the order of its sequence number, to the recording's file: MPEG-TS pieces to the .ts, fMP4 pieces (EXT-X-MAP)
+   after their init, written once, to an .mp4. AES-128 pieces are decrypted with their key. DRM (SAMPLE-AES, a key
+   system), a key that can't be read, a sound sent apart from the picture: stopped, with a word the app shows
+   (recordings.js errText). One piece at a time, written as it comes: never more than a piece's few KB in memory. */
+var HLS_EDGE = 3, HLS_MAX_LIST = 4 * 1024 * 1024, HLS_MAX_H = 1080, HLS_IDX = 65536;
+function hlsIs(u) { return /\.m3u8(\?|#|$)/i.test(String(u || "").split("#")[0]) || /[?&](format|output|type)=m3u8/i.test(String(u || "")); }
+function hlsErr(msg, end) { var e = new Error(msg); if (end) e.end = end; return e; }
+// one request of the recorder: its User-Agent, redirects followed, the answer as it comes (30 s without a byte: cut)
+function recGet(job, target, range, cb, hops, insecure) {
+    hops = hops || 0;
+    var lib = /^https:/i.test(target) ? https : http, done = false, rq = null;
+    function finish(err, res) { if (done) return; done = true; clearTimeout(timer); cb(err, res, target); }
+    var timer = setTimeout(function () { try { rq.abort(); } catch (e) {} finish(new Error("timeout")); }, 20000);
+    try {
+        var hd = { "User-Agent": job.r.ua || UA, "Accept": "*/*" };
+        if (range) hd.Range = range;
+        rq = lib.get(reqOpts(target, { headers: hd, rejectUnauthorized: !insecure }), function (res) {
+            if (!insecure) tlsVerified(target);
+            if (done || job.stopped) { res.resume(); try { rq.abort(); } catch (e) {} finish(new Error("stopped")); return; }
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
+                res.resume(); done = true; clearTimeout(timer);
+                var next = "";
+                try { next = new URL(res.headers.location, target).toString(); } catch (e) {}
+                if (!next) { cb(new Error("bad redirect")); return; }
+                recGet(job, next, range, cb, hops + 1, insecure);
+                return;
+            }
+            res.setTimeout(30000, function () { try { rq.abort(); } catch (e) {} res.emit("aborted"); });
+            finish(null, res);
+        });
+        rq.on("error", function (e) {
+            if (done) return;
+            if (noV6Route(e)) { done = true; clearTimeout(timer); useIpv4(e, target); recGet(job, target, range, cb, hops, insecure); return; }
+            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { done = true; clearTimeout(timer); recGet(job, target, range, cb, hops, true); return; }
+            finish(e);
+        });
+        job.rq = rq;
+    } catch (e) { finish(e); }
+}
+// an answer's body passed on as it comes: cb(err) once, with an error when it was cut before its end
+function recBody(job, res, onData, cb) {
+    var got = 0, len = parseInt(res.headers["content-length"], 10), over = false;
+    function end(err) { if (over) return; over = true; cb(err); }
+    res.on("data", function (c) {
+        if (over) return;
+        if (job.stopped) { end(new Error("stopped")); return; }
+        got += c.length;
+        try { onData(c); } catch (e) { end(e); try { res.destroy(); } catch (x) {} }
+    });
+    res.on("end", function () { end(len >= 0 && got < len ? new Error("cut") : null); });
+    res.on("aborted", function () { end(new Error("cut")); });
+    res.on("error", function (e) { end(e); });
+    res.on("close", function () { end(new Error("cut")); });
+}
+// a playlist, a key or an init piece: whole, max bytes at most
+function recSmall(job, url, range, max, cb) {
+    recGet(job, url, range, function (err, res, final) {
+        if (err) { cb(err); return; }
+        if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); var e = new Error("HTTP " + res.statusCode); e.status = res.statusCode; cb(e); return; }
+        var chunks = [], size = 0;
+        recBody(job, res, function (c) { size += c.length; if (size > max) throw new Error("too big"); chunks.push(c); }, function (err2) {
+            if (err2) cb(err2); else cb(null, Buffer.concat(chunks), final);
+        });
+    });
+}
+function hlsAttrs(s) {
+    var o = {}, re = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/g, m;
+    while ((m = re.exec(s))) o[m[1]] = m[2].charAt(0) === "\"" ? m[2].slice(1, -1) : m[2];
+    return o;
+}
+function hlsRange(v, after) {
+    var m = /^(\d+)(?:@(\d+))?/.exec(String(v || ""));
+    return m ? { n: +m[1], o: m[2] !== undefined ? +m[2] : after } : null;
+}
+/* a playlist read: a master ({ master, vars: [{ bw, h, uri, audio }], media: [{ type, group, uri }] }) or a media one
+   ({ target, segs: [{ seq, uri, key, map, disc, range }], end }); null when it is not one */
+function hlsParse(text, base) {
+    var lines = String(text).replace(/^\uFEFF/, "").split(/\r?\n/);
+    if (!/^#EXTM3U/.test((lines[0] || "").trim())) return null;
+    var p = { master: false, vars: [], media: [], target: 0, segs: [], end: false };
+    var seq = 0, key = null, map = null, disc = false, range = null, inf = null, ends = {}, dur = 0;
+    function abs(u) { try { return new URL(u, base).toString(); } catch (e) { return ""; } }
+    for (var i = 1; i < lines.length; i++) {
+        var t = lines[i].trim(), a;
+        if (!t) continue;
+        if (t.charAt(0) !== "#") {
+            var u = abs(t);
+            if (!u) continue;
+            if (inf) { p.vars.push({ bw: +inf.BANDWIDTH || 0, h: +((/x(\d+)/.exec(inf.RESOLUTION || "") || [])[1] || 0), uri: u, audio: inf.AUDIO || "" }); inf = null; continue; }
+            if (range && range.o < 0) range.o = ends[u] || 0;
+            if (range) ends[u] = range.o + range.n;
+            p.segs.push({ seq: seq++, uri: u, key: key, map: map, disc: disc, range: range, dur: dur });
+            disc = false; range = null; dur = 0;
+            continue;
+        }
+        var c = t.indexOf(":"), tag = (c < 0 ? t : t.slice(0, c)).toUpperCase(), v = c < 0 ? "" : t.slice(c + 1);
+        if (tag === "#EXT-X-STREAM-INF") { p.master = true; inf = hlsAttrs(v); }
+        else if (tag === "#EXT-X-MEDIA") { a = hlsAttrs(v); p.media.push({ type: a.TYPE || "", group: a["GROUP-ID"] || "", uri: a.URI ? abs(a.URI) : "" }); }
+        else if (tag === "#EXT-X-TARGETDURATION") p.target = parseFloat(v) || 0;
+        else if (tag === "#EXTINF") dur = parseFloat(v) || 0;
+        else if (tag === "#EXT-X-MEDIA-SEQUENCE") seq = parseInt(v, 10) || 0;
+        else if (tag === "#EXT-X-DISCONTINUITY") disc = true;
+        else if (tag === "#EXT-X-BYTERANGE") range = hlsRange(v, -1);
+        else if (tag === "#EXT-X-ENDLIST") p.end = true;
+        else if (tag === "#EXT-X-KEY") {
+            a = hlsAttrs(v);
+            var method = String(a.METHOD || "NONE").toUpperCase(), fmt = String(a.KEYFORMAT || "identity").toLowerCase();
+            // AES-128 with its key at an address: decrypted here; anything else (SAMPLE-AES, a DRM's key system): DRM
+            key = method === "NONE" ? null : method === "AES-128" && fmt === "identity" && a.URI ? { m: method, uri: abs(a.URI), iv: a.IV || "" } : { m: "DRM" };
+        } else if (tag === "#EXT-X-MAP") { a = hlsAttrs(v); map = a.URI ? { uri: abs(a.URI), range: a.BYTERANGE ? hlsRange(a.BYTERANGE, 0) : null, key: key } : null; }
+    }
+    return p;
+}
+// the picture to record: the best up to 1080p (the smallest above when there is none), the same one at each reading
+function hlsPick(vars, want) {
+    var i, best = null, ok = vars.filter(function (v) { return !v.h || v.h <= HLS_MAX_H; });
+    if (want) for (i = 0; i < vars.length; i++) if (vars[i].bw === want.bw && vars[i].h === want.h) return vars[i];
+    (ok.length ? ok : vars).forEach(function (v) {
+        if (!best || (ok.length ? v.bw > best.bw : v.h < best.h || (v.h === best.h && v.bw > best.bw))) best = v;
+    });
+    return best;
+}
+// a piece's IV: given by the key, or its sequence number (RFC 8216, 5.2)
+function hlsIv(k, seq) {
+    var iv = Buffer.alloc(16), h = String(k.iv || "").replace(/^0x/i, "");
+    if (/^[0-9a-f]{1,32}$/i.test(h)) { while (h.length < 32) h = "0" + h; return Buffer.from(h, "hex"); }
+    iv.writeUInt32BE(Math.floor(seq / 4294967296) >>> 0, 8);
+    iv.writeUInt32BE(seq >>> 0, 12);
+    return iv;
+}
+/* The stream types an MPEG-TS piece's PMT lists (null: not found in these bytes). A master that sends its sound apart
+   (EXT-X-MEDIA with an address) may still put it in the picture's pieces: only those without any are refused */
+function tsTypes(b) {
+    var pmt = -1;
+    for (var i = 0; i + 188 <= b.length; i += 188) {
+        if (b[i] !== 0x47 || !(b[i + 1] & 0x40)) continue;
+        var pid = ((b[i + 1] & 0x1f) << 8) | b[i + 2], o = i + 4;
+        if (b[i + 3] & 0x20) o += 1 + b[i + 4];
+        if (o >= i + 188) continue;
+        o += 1 + b[o];
+        if (o + 12 > i + 188) continue;
+        var end = Math.min(o + 3 + (((b[o + 1] & 0x0f) << 8) | b[o + 2]) - 4, i + 188);
+        if (pid === 0 && pmt < 0) {
+            for (var k = o + 8; k + 4 <= end; k += 4) if ((b[k] << 8) | b[k + 1]) { pmt = ((b[k + 2] & 0x1f) << 8) | b[k + 3]; break; }
+        } else if (pid === pmt) {
+            var types = [];
+            for (var j = o + 12 + (((b[o + 10] & 0x0f) << 8) | b[o + 11]); j + 5 <= end; j += 5 + (((b[j + 3] & 0x0f) << 8) | b[j + 4])) types.push(b[j]);
+            return types;
+        }
+    }
+    return null;
+}
+function tsHasSound(types) {
+    return !types || types.some(function (t) { return [0x03, 0x04, 0x06, 0x0f, 0x11, 0x1c, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x8a].indexOf(t) >= 0; });
+}
+/* (2.4) fMP4 pieces keep the stream's own clock (a channel on air for hours: its first piece at 48 s, or at 5 h): each
+   fragment's time (tfdt) is moved so the recording starts at 0, as an .mp4 player expects (one waited for that time, or
+   showed a length of 5 h). One origin for every track (their own timescales, from the init), so they stay in sync */
+function mp4Boxes(b, s, e, fn) {
+    while (s + 8 <= e) {
+        var size = b.readUInt32BE(s), type = b.toString("ascii", s + 4, s + 8), hl = 8;
+        if (size === 1) { if (s + 16 > e) return; size = b.readUInt32BE(s + 8) * 4294967296 + b.readUInt32BE(s + 12); hl = 16; }
+        else if (size === 0) size = e - s;
+        if (size < hl || s + size > e) return;
+        fn(type, s + hl, s + size);
+        s += size;
+    }
+}
+// track_ID: timescale, from the init's moov (tkhd, mdhd); ref: the picture's track (hdlr vide), else the first one
+function mp4Scales(init) {
+    var out = { ref: 0 };
+    mp4Boxes(init, 0, init.length, function (t, s, e) {
+        if (t !== "moov") return;
+        mp4Boxes(init, s, e, function (t2, s2, e2) {
+            if (t2 !== "trak") return;
+            var id = 0, sc = 0, vide = false;
+            mp4Boxes(init, s2, e2, function (t3, s3, e3) {
+                if (t3 === "tkhd") id = init.readUInt32BE(s3 + (init[s3] === 1 ? 20 : 12));
+                else if (t3 === "mdia") mp4Boxes(init, s3, e3, function (t4, s4) {
+                    if (t4 === "mdhd") sc = init.readUInt32BE(s4 + (init[s4] === 1 ? 20 : 12));
+                    else if (t4 === "hdlr") vide = init.toString("ascii", s4 + 8, s4 + 12) === "vide";
+                });
+            });
+            if (id && sc) { out[id] = sc; if (!out.ref || (vide && !out.vide)) { out.ref = id; out.vide = vide; } }
+        });
+    });
+    return out;
+}
+function mp4Moof(job, b) {
+    var h = job.hls, sc = h.scales || {}, trafs = [];
+    mp4Boxes(b, 8, b.length, function (t, s, e) {
+        if (t !== "traf") return;
+        var id = 0, at = -1;
+        mp4Boxes(b, s, e, function (t2, s2) { if (t2 === "tfhd") id = b.readUInt32BE(s2 + 4); else if (t2 === "tfdt") at = s2; });
+        if (at >= 0) trafs.push({ at: at, v1: b[at] === 1, sc: sc[id] || 90000, id: id });
+    });
+    trafs.forEach(function (x) { x.t = x.v1 ? b.readUInt32BE(x.at + 4) * 4294967296 + b.readUInt32BE(x.at + 8) : b.readUInt32BE(x.at + 4); });
+    // a piece's first moof: at a discontinuity, or a jump of more than 10 s, its times go on from the last piece's end
+    if (h.firstMoof && trafs.length) {
+        var t = Math.min.apply(Math, trafs.map(function (x) { return x.t / x.sc; }));
+        h.firstMoof = false;
+        if (h.origin === undefined) h.origin = t;
+        else if (h.nextT !== undefined && (h.pieceDisc || Math.abs(t - h.origin - h.nextT) > 10)) h.origin = t - h.nextT;
+        h.pieceStart = t - h.origin;
+    }
+    trafs.forEach(function (x) {
+        var n = Math.max(0, Math.round(x.t - h.origin * x.sc));
+        if (h.pieceT === null && x.id === sc.ref) h.pieceT = n;
+        if (x.v1) { b.writeUInt32BE(Math.floor(n / 4294967296) >>> 0, x.at + 4); b.writeUInt32BE(n % 4294967296, x.at + 8); }
+        else b.writeUInt32BE(n % 4294967296, x.at + 4);
+    });
+    return b;
+}
+/* a piece's boxes as they come: a moof held whole (a few KB) to move its times, the rest written on. Its sidx is left
+   out: it tells a player the times and sizes of that piece alone (ExoPlayer took the first one for the whole file) */
+function mp4Piece(job) {
+    var head = null, left = 0, box = null, boxLen = 0, skip = false;
+    return function (c) {
+        while (c.length) {
+            if (left > 0) { var n = Math.min(left, c.length); if (!skip) recWrite(job, c.slice(0, n)); left -= n; c = c.slice(n); continue; }
+            if (box) {
+                var take = c.slice(0, boxLen - box.length);
+                box = Buffer.concat([box, take]); c = c.slice(take.length);
+                if (box.length === boxLen) { recWrite(job, mp4Moof(job, box)); box = null; }
+                continue;
+            }
+            head = head ? Buffer.concat([head, c]) : c;
+            c = head.slice(0, 0);
+            if (head.length < 8 || (head.readUInt32BE(0) === 1 && head.length < 16)) return;
+            var size = head.readUInt32BE(0), type = head.toString("ascii", 4, 8), hl = 8;
+            if (size === 1) { size = head.readUInt32BE(8) * 4294967296 + head.readUInt32BE(12); hl = 16; }
+            c = head; head = null;
+            skip = type === "sidx";
+            if (type === "moof" && job.hls.pieceMoof === null) job.hls.pieceMoof = job.size;      // where the index points
+            if (size === 0) left = Infinity;
+            else if (size < hl) throw hlsErr("not fMP4", "format");
+            else if (type === "moof" && size <= 4194304) { box = c.slice(0, 0); boxLen = size; }
+            else left = size;
+        }
+    };
+}
+// (2.4) an fMP4 recording is an .mp4: the file changes name while nothing is in it yet
+function recExt(job, ext) {
+    var fs = require("fs"), r = job.r;
+    if ((r.ext || "ts") === ext) return true;
+    if (r.bytes) return false;
+    try { fs.closeSync(job.fd); } catch (e) {}
+    try { fs.unlinkSync(recFile(r)); } catch (e) {}
+    if (ext === "ts") delete r.ext; else r.ext = ext;
+    if (!recRw(job)) return false;
+    recSave();
+    return true;
+}
+/* The HLS recorder writes at known places (r+): a piece cut on the way is taken off the file again. Windows too, where a
+   file opened to append can't be cut (a piece asked again was in the file twice) */
+function recRw(job) {
+    var fs = require("fs");
+    try { if (job.fd !== null) fs.closeSync(job.fd); } catch (e) {}
+    job.fd = null;
+    try { job.fd = fs.openSync(recFile(job.r), "r+"); } catch (e) { try { job.fd = fs.openSync(recFile(job.r), "w+"); } catch (x) { return false; } }
+    try { job.size = fs.fstatSync(job.fd).size; } catch (e) { job.size = 0; }
+    return true;
+}
+// (2.4) an address that answered a playlist instead of MPEG-TS: read whole, then recorded as HLS (asked again at it)
+function recPlaylist(job, res, target, first) {
+    var chunks = first ? [first] : [], size = first ? first.length : 0;
+    recBody(job, res, function (c) { size += c.length; if (size > HLS_MAX_LIST) throw new Error("too big"); chunks.push(c); }, function (err) {
+        if (job.stopped) return;
+        if (err) { recRetry(job, err.message); return; }
+        hlsStart(job, job.alt ? job.r.alt : job.r.url, Buffer.concat(chunks).toString("utf8"), target);
+    });
+}
+function hlsStart(job, url, text, final) {
+    var r = job.r;
+    if (!job.hls) {
+        if (!recRw(job)) { recEnd(r, "disk"); return; }
+        job.hls = { list: url, media: null, want: null, next: -1, lastUri: "", kind: "", keys: {}, mapId: "", mapBuf: null,
+                    fails: 0, mediaFails: 0, ok: 0, missed: 0, restarts: 0, apart: false, probe: null, runFails: 0 };
+        log("recording " + r.id + ": HLS");
+    } else job.hls.list = url;
+    if (text) hlsGot(job, url, text, final, Date.now()); else hlsLoad(job);
+}
+function hlsLoad(job) {
+    if (job.stopped) return;
+    var h = job.hls, url = h.media || h.list, t0 = Date.now();
+    recSmall(job, url, "", HLS_MAX_LIST, function (err, buf, final) {
+        if (job.stopped) return;
+        if (err) {
+            // the picture's own address may have expired (a token in it): the master again after 3 tries
+            if (h.media && ++h.mediaFails >= 3) { h.media = null; h.mediaFails = 0; }
+            hlsLater(job, err.message);
+            return;
+        }
+        hlsGot(job, url, buf.toString("utf8"), final, t0);
+    });
+}
+// the playlist could not be read: again in 2, 4, 8, 16, then every 30 s, until the end
+function hlsLater(job, why) {
+    var h = job.hls, wait = Math.min(30000, 1000 * Math.pow(2, Math.min(5, ++h.fails)));
+    job.r.err = why;
+    if (h.fails === 1 || h.fails % 10 === 0) log("recording " + job.r.id + ": " + why + ", the playlist again in " + wait / 1000 + " s");
+    clearTimeout(job.timer);
+    job.timer = setTimeout(function () { hlsLoad(job); }, wait);
+}
+function hlsGot(job, url, text, final, t0) {
+    var h = job.hls, r = job.r, p = hlsParse(text, final);
+    if (!p) { hlsLater(job, "not a playlist"); return; }
+    if (p.master) {
+        var v = hlsPick(p.vars, h.want);
+        if (!v) { hlsLater(job, "no picture in the playlist"); return; }
+        if (!h.want) log("recording " + r.id + ": " + p.vars.length + " pictures, " + (v.h ? v.h + "p at " : "") + Math.round(v.bw / 1000) + " kb/s chosen");
+        h.want = { bw: v.bw, h: v.h };
+        // its sound apart: every rendition of its group has its own address (none in the picture's pieces, RFC 8216 4.3.4.1)
+        var snd = p.media.filter(function (m) { return /^AUDIO$/i.test(m.type) && m.group === v.audio; });
+        h.apart = !!v.audio && snd.length > 0 && snd.every(function (m) { return !!m.uri; });
+        if (h.media === v.uri && url === v.uri) { hlsLater(job, "a master playlist in a loop"); return; }
+        h.media = v.uri;
+        hlsLoad(job);
+        return;
+    }
+    h.fails = 0; h.mediaFails = 0; h.td = p.target;
+    var segs = p.segs;
+    if (!segs.length) { hlsNext(job, p, t0, false); return; }
+    if (segs.some(function (s) { return s.key && s.key.m === "DRM"; })) { recEnd(r, "drm"); return; }
+    var kind = segs[segs.length - 1].map ? "mp4" : "ts";
+    if (h.kind !== kind) {
+        if (!recExt(job, kind)) { recEnd(r, h.kind ? "format" : "disk"); return; }
+        h.kind = kind;
+        h.mapId = ""; h.mapBuf = null;
+        if (kind === "mp4" && h.apart) { recEnd(r, "audio"); return; }
+    }
+    var from = 0, first = segs[0].seq, last = segs[segs.length - 1].seq;
+    if (h.next < 0) from = Math.max(0, segs.length - HLS_EDGE);                 // the live edge, as players start
+    else if (last < h.next - 1) {
+        // the numbers went back: the stream started again (from 0, or another server). After the last piece written
+        // when it is still listed, else at the live edge
+        from = -1;
+        for (var i = segs.length - 1; i >= 0 && from < 0; i--) if (segs[i].uri === h.lastUri) from = i + 1;
+        if (from < 0) from = Math.max(0, segs.length - HLS_EDGE);
+        h.restarts++;
+        log("recording " + r.id + ": the HLS stream started again (piece " + first + " after " + (h.next - 1) + ")");
+    } else {
+        if (first > h.next) { h.missed += first - h.next; log("recording " + r.id + ": " + (first - h.next) + " HLS pieces gone before they were read"); }
+        while (from < segs.length && segs[from].seq < h.next) from++;
+    }
+    var todo = segs.slice(from);
+    hlsWrite(job, todo, 0, 0, function () { hlsNext(job, p, t0, todo.length > 0); });
+}
+// the next reading: a target duration after the last one when it brought new pieces, half of it when not (RFC 8216 6.3.4)
+function hlsNext(job, p, t0, changed) {
+    if (job.stopped) return;
+    var td = Math.max(1, Math.min(30, p.target || 6)) * 1000, wait = p.end && !changed ? 10000 : (changed ? td : td / 2) - (Date.now() - t0);
+    if (p.end && !changed) job.r.err = "the channel stopped";
+    clearTimeout(job.timer);
+    job.timer = setTimeout(function () { hlsLoad(job); }, Math.max(500, wait));
+}
+// the new pieces, one after the other; one that fails is asked 3 times more (1, 2, 3 s later), then left (its absence noted)
+function hlsWrite(job, todo, i, tries, done) {
+    if (job.stopped) return;
+    if (i >= todo.length) { done(); return; }
+    var s = todo[i], h = job.hls, r = job.r;
+    hlsSeg(job, s, function (err) {
+        if (job.stopped) return;
+        if (err && err.end) { recEnd(r, err.end); return; }
+        if (err && err.disk) { recEnd(r, "disk: " + err.message); return; }
+        if (err && err.status !== 404 && err.status !== 410 && tries < 3) {
+            clearTimeout(job.timer);
+            job.timer = setTimeout(function () { hlsWrite(job, todo, i, tries + 1, done); }, 1000 * (tries + 1));
+            return;
+        }
+        h.next = s.seq + 1; h.lastUri = s.uri;
+        if (err) {
+            h.missed++; r.err = err.message;
+            log("recording " + r.id + ": HLS piece " + s.seq + " left out (" + err.message + ")");
+            // the network is gone: the playlist again (it waits longer and longer), not each piece of it
+            if (++h.runFails >= 2 && err.status === undefined) { h.runFails = 0; done(); return; }
+        } else { h.ok++; h.runFails = 0; r.err = ""; }
+        hlsWrite(job, todo, i + 1, 0, done);
+    });
+}
+function hlsSeg(job, s, cb) {
+    if (s.disc && job.hls.ok) log("recording " + job.r.id + ": HLS discontinuity at piece " + s.seq);
+    hlsMap(job, s, function (err) {
+        if (err) { cb(err); return; }
+        if (!s.key) { hlsPiece(job, s, null, cb); return; }
+        hlsKey(job, s.key, function (err2, key) { if (err2) cb(err2); else hlsPiece(job, s, key, cb); });
+    });
+}
+// an AES-128 key: 16 bytes, kept while it is used. One the server refuses, or that isn't one: the recording stops
+function hlsKey(job, k, cb) {
+    var h = job.hls;
+    if (h.keys[k.uri]) { cb(null, h.keys[k.uri]); return; }
+    recSmall(job, k.uri, "", 4096, function (err, buf) {
+        if (err) { if (err.status) err.end = "key"; cb(err); return; }
+        if (buf.length !== 16) { cb(hlsErr("key of " + buf.length + " bytes", "key")); return; }
+        if (Object.keys(h.keys).length >= 8) h.keys = {};
+        h.keys[k.uri] = buf;
+        cb(null, buf);
+    });
+}
+function hlsDecrypt(key, iv, buf) {
+    var d = crypto.createDecipheriv("aes-128-cbc", key, iv);
+    return Buffer.concat([d.update(buf), d.final()]);
+}
+function recWrite(job, buf) {
+    if (job.stopped || !buf.length) return;
+    try { require("fs").writeSync(job.fd, buf, 0, buf.length, job.size); } catch (e) { e.disk = true; throw e; }
+    job.size += buf.length; job.r.bytes = (job.r.bytes || 0) + buf.length;
+}
+// fMP4: the init piece first, once; another one later (a new format) can't follow in the same file
+function hlsMap(job, s, cb) {
+    var h = job.hls, m = s.map;
+    if (!m || h.kind !== "mp4") { cb(null); return; }
+    var id = m.uri + "@" + (m.range ? m.range.o + "+" + m.range.n : "");
+    if (h.mapId === id) { cb(null); return; }
+    recSmall(job, m.uri, m.range ? "bytes=" + m.range.o + "-" + (m.range.o + m.range.n - 1) : "", 4 * 1024 * 1024, function (err, buf) {
+        if (err) { cb(err); return; }
+        function use(b) {
+            if (h.mapBuf && !b.equals(h.mapBuf)) { cb(hlsErr("another format", "format")); return; }
+            try {
+                if (!h.mapBuf) {
+                    if (job.size) { cb(hlsErr("init after pieces", "format")); return; }
+                    recWrite(job, b);
+                    // room for the index (hlsIndex): a free box until it is written
+                    var room = Buffer.alloc(HLS_IDX);
+                    room.writeUInt32BE(HLS_IDX, 0); room.write("free", 4, 4, "ascii");
+                    recWrite(job, room);
+                    h.idxAt = b.length; h.frags = [];
+                }
+            } catch (e) { cb(e); return; }
+            h.mapId = id; h.mapBuf = b; h.scales = mp4Scales(b);
+            cb(null);
+        }
+        if (!m.key) { use(buf); return; }
+        if (m.key.m === "DRM") { cb(hlsErr("drm", "drm")); return; }
+        hlsKey(job, m.key, function (err2, key) {
+            if (err2) { cb(err2); return; }
+            try { use(hlsDecrypt(key, hlsIv(m.key, s.seq), buf)); } catch (e) { cb(hlsErr(e.message, "key")); }
+        });
+    });
+}
+/* A piece, written as it comes (decrypted as it comes). MPEG-TS: from its first packet, whole packets only. Cut on
+   the way: what it wrote is taken off the file (asked again, it is written once) */
+function hlsPiece(job, s, key, cb) {
+    var h = job.hls, at = job.size, ts = h.kind === "ts", rest = null, synced = !ts, dec = null, probe = h.apart && !h.ok && !h.probe ? [] : null, probed = 0;
+    var boxes = ts ? null : mp4Piece(job);
+    h.pieceT = null; h.pieceMoof = null;
+    // the times moved at a discontinuity (tsShift, mp4Moof): as they were, when this piece is taken off again
+    var keep = [h.tsMax, h.tsOff, h.pcrLast];
+    h.tsSeen = false; h.tsDisc = !!s.disc; h.firstMoof = true; h.pieceDisc = !!s.disc; h.pieceStart = undefined;
+    try {
+        if (key) dec = crypto.createDecipheriv("aes-128-cbc", key, hlsIv(s.key, s.seq));
+        // MPEG-TS: the padding is past its last whole packet and left out with it (a provider's odd padding stops nothing)
+        if (dec && ts) dec.setAutoPadding(false);
+    } catch (e) { cb(hlsErr(e.message, "key")); return; }
+    function put(c, last) {
+        if (ts) {
+            if (rest) { c = c && c.length ? Buffer.concat([rest, c]) : rest; rest = null; }
+            if (!c || !c.length) return;
+            if (!synced) {
+                var k = 0;
+                while (k + 376 < c.length && !(c[k] === 0x47 && c[k + 188] === 0x47 && c[k + 376] === 0x47)) k++;
+                if (k + 376 >= c.length) {
+                    if (c.length > 65536) throw hlsErr("not MPEG-TS", dec ? "key" : "format");     // a wrong key, or not a stream
+                    rest = c; return;
+                }
+                c = c.slice(k); synced = true;
+            }
+            // its first 128 KB together: the times of every stream at its start say how they go on (tsShift)
+            if (!h.tsSeen && !last && c.length < 131072) { rest = c; return; }
+            var whole = c.length - (c.length % 188);
+            if (whole < c.length) rest = c.slice(whole);
+            c = c.slice(0, whole);
+            tsShift(h, c);
+        } else if (!c || !c.length) return;
+        if (boxes) { boxes(c); return; }
+        if (probe && probed < 262144) { probe.push(c); probed += c.length; }
+        recWrite(job, c);
+    }
+    function undo() {
+        h.tsMax = keep[0]; h.tsOff = keep[1]; h.pcrLast = keep[2];
+        if (job.stopped || job.size === at) return;
+        try { require("fs").ftruncateSync(job.fd, at); } catch (e) {}
+        job.r.bytes = Math.max(0, (job.r.bytes || 0) - (job.size - at)); job.size = at;
+    }
+    recGet(job, s.uri, s.range ? "bytes=" + s.range.o + "-" + (s.range.o + s.range.n - 1) : "", function (err, res) {
+        if (err) { cb(err); return; }
+        if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); var e = new Error("HTTP " + res.statusCode); e.status = res.statusCode; cb(e); return; }
+        recBody(job, res, function (c) { put(dec ? dec.update(c) : c); }, function (err2) {
+            if (!err2) { try { put(dec ? dec.final() : null, true); } catch (e) { err2 = e.disk || ts || !dec ? e : hlsErr(e.message, "key"); } }
+            if (!err2 && ts && !synced && rest && rest.length >= 376) err2 = hlsErr("not MPEG-TS", dec ? "key" : "format");
+            if (err2) { if (!err2.disk) undo(); cb(err2); return; }
+            if (probe) {
+                h.probe = true;
+                if (!tsHasSound(tsTypes(Buffer.concat(probe)))) { undo(); cb(hlsErr("sound apart", "audio")); return; }
+            }
+            if (!ts && h.pieceStart !== undefined) h.nextT = h.pieceStart + (s.dur || h.td || 6);
+            if (!ts && h.frags) { h.frags.push([h.pieceMoof !== null ? h.pieceMoof : at, h.pieceT, s.dur || 0]); hlsIndex(job, false); }
+            cb(null);
+        });
+    });
+}
+/* MPEG-TS times kept going on. At a discontinuity (EXT-X-DISCONTINUITY: an ad, the channel's encoder started again) or
+   a jump of more than 10 s, the stream's clock starts elsewhere: written as it is, a player took the file for 26 hours
+   long and stopped at the jump (ExoPlayer did). The times that follow (PCR, PTS, DTS) are moved to go on from the last one */
+var TS_WRAP = 8589934592, TS_JUMP = 10 * 90000;
+function tsSigned(d) { d = ((d % TS_WRAP) + TS_WRAP) % TS_WRAP; return d >= TS_WRAP / 2 ? d - TS_WRAP : d; }
+/* A piece's first time decides: what follows it goes on 40 ms after the latest time written (every stream's: none
+   overlaps the one before). Its smallest DTS (PTS without one) in the first bytes; else its first PCR, which runs behind
+   the pictures' times by the stream's own delay (about 0.7 s): that much earlier */
+function tsDecide(h, v, pcr) {
+    h.tsSeen = true;
+    if (h.tsMax === undefined) { h.tsOff = 0; return; }
+    var want = h.tsMax + 3600 - (pcr && h.pcrLast !== undefined ? Math.max(0, Math.min(180000, tsSigned(h.tsMax - h.pcrLast))) : 0);
+    if (h.tsDisc || Math.abs(tsSigned(v + h.tsOff - want)) > TS_JUMP) h.tsOff = tsSigned(want - v);
+}
+function tsMove(h, v, pcr) {
+    if (!h.tsSeen) tsDecide(h, v, pcr);
+    v = (((v + h.tsOff) % TS_WRAP) + TS_WRAP) % TS_WRAP;
+    if (pcr) h.pcrLast = v;
+    return v;
+}
+function tsPts(b, o) { return ((b[o] >> 1) & 7) * 1073741824 + (((b[o + 1] << 22) | ((b[o + 2] >> 1) << 15) | (b[o + 3] << 7) | (b[o + 4] >> 1)) >>> 0); }
+function tsPutPts(b, o, v) {
+    var lo = v % 1073741824;
+    b[o] = (b[o] & 0xf0) | ((Math.floor(v / 1073741824) & 7) << 1) | 1;
+    b[o + 1] = (lo >>> 22) & 255; b[o + 2] = (((lo >>> 15) & 127) << 1) | 1; b[o + 3] = (lo >>> 7) & 255; b[o + 4] = ((lo & 127) << 1) | 1;
+}
+// where a packet's PES header is (a PES start, not scrambled, an MPEG-2 header, a stream with times), else -1
+function tsPes(b, i) {
+    var afc = (b[i + 3] >> 4) & 3, o = afc & 2 ? i + 5 + b[i + 4] : i + 4;
+    if (b[i] !== 0x47 || !(afc & 1) || !(b[i + 1] & 0x40) || (b[i + 3] & 0xc0) || o + 14 > i + 188 || b[o] !== 0 || b[o + 1] !== 0 || b[o + 2] !== 1 || (b[o + 6] & 0xc0) !== 0x80) return -1;
+    var sid = b[o + 3];
+    return sid === 0xbc || sid === 0xbe || sid === 0xbf || (sid >= 0xf0 && sid <= 0xf2) || sid === 0xf8 || sid === 0xff ? -1 : o;
+}
+function tsShift(h, b) {
+    var i, o, f, v;
+    if (!h.tsSeen) {
+        var min;
+        for (i = 0; i + 188 <= b.length; i += 188) {
+            if ((o = tsPes(b, i)) < 0 || !((f = b[o + 7] >> 6) & 2)) continue;
+            v = f === 3 && o + 19 <= i + 188 ? tsPts(b, o + 14) : tsPts(b, o + 9);
+            if (min === undefined || tsSigned(v - min) < 0) min = v;
+        }
+        if (min !== undefined) tsDecide(h, min, false);
+    }
+    for (i = 0; i + 188 <= b.length; i += 188) {
+        if (b[i] !== 0x47) continue;
+        if (((b[i + 3] >> 4) & 2) && b[i + 4] >= 7 && (b[i + 5] & 0x10)) {                           // a PCR
+            v = tsMove(h, b[i + 6] * 33554432 + (((b[i + 7] << 17) | (b[i + 8] << 9) | (b[i + 9] << 1) | (b[i + 10] >> 7)) >>> 0), true);
+            var r = v % 33554432;
+            b[i + 6] = Math.floor(v / 33554432) & 255; b[i + 7] = (r >>> 17) & 255; b[i + 8] = (r >>> 9) & 255; b[i + 9] = (r >>> 1) & 255;
+            b[i + 10] = ((r & 1) << 7) | (b[i + 10] & 127);
+        }
+        if ((o = tsPes(b, i)) < 0) continue;
+        f = b[o + 7] >> 6;
+        if (f & 2) { v = tsMove(h, tsPts(b, o + 9), false); tsPutPts(b, o + 9, v); if (h.tsMax === undefined || tsSigned(v - h.tsMax) > 0) h.tsMax = v; }
+        if (f === 3 && o + 19 <= i + 188) tsPutPts(b, o + 14, tsMove(h, tsPts(b, o + 14), false));
+    }
+}
+/* An fMP4 recording's index (sidx), in the room left after its init: the size and length of each piece. Without it a
+   player can't tell how long the file is nor go to a moment in it (ExoPlayer: no seeking, no duration). Written again
+   every 15 s while it records (a recording watched as it grows), and at its end. 65536 bytes hold 5457 pieces (3 h of
+   2 s pieces); more, and each line holds 2 pieces, or 3... */
+function hlsIndex(job, force) {
+    var h = job.hls;
+    if (!h || h.kind !== "mp4" || !h.frags || !h.frags.length || job.fd === null) return;
+    if (!force && Date.now() - (h.idxTime || 0) < 15000) return;
+    h.idxTime = Date.now();
+    var sc = h.scales || {}, scale = sc[sc.ref] || 90000, f = h.frags, refs = [], i, j;
+    for (i = 0; i < f.length; i++) {
+        // the next piece's time says how long this one is; the playlist's own figure when they don't agree
+        var d = i + 1 < f.length && f[i][1] !== null && f[i + 1][1] !== null ? f[i + 1][1] - f[i][1] : -1, guess = Math.round(f[i][2] * scale);
+        if (d <= 0 || (guess > 0 && (d > guess * 3 || d * 3 < guess))) d = guess;
+        refs.push([(i + 1 < f.length ? f[i + 1][0] : job.size) - f[i][0], Math.max(0, d)]);
+    }
+    var per = Math.ceil(refs.length / Math.floor((HLS_IDX - 48) / 12));
+    if (per > 1) {
+        var g = [];
+        for (i = 0; i < refs.length; i += per) { var sz = 0, du = 0; for (j = i; j < Math.min(i + per, refs.length); j++) { sz += refs[j][0]; du += refs[j][1]; } g.push([sz, du]); }
+        refs = g;
+    }
+    var n = refs.length, len = 40 + 12 * n, b = Buffer.alloc(len + 8), t0 = f[0][1] || 0;
+    b.writeUInt32BE(len, 0); b.write("sidx", 4, 4, "ascii"); b.writeUInt32BE(0x01000000, 8);         // version 1
+    b.writeUInt32BE(sc.ref || 1, 12); b.writeUInt32BE(scale, 16);
+    b.writeUInt32BE(Math.floor(t0 / 4294967296), 20); b.writeUInt32BE(t0 % 4294967296, 24);
+    b.writeUInt32BE(0, 28); b.writeUInt32BE(f[0][0] - h.idxAt - len, 32);                            // its first moof, past the free box
+    b.writeUInt16BE(0, 36); b.writeUInt16BE(n, 38);
+    for (i = 0; i < n; i++) {
+        b.writeUInt32BE(Math.min(refs[i][0], 0x7fffffff), 40 + 12 * i);
+        b.writeUInt32BE(Math.min(refs[i][1], 0xffffffff), 44 + 12 * i);
+        b.writeUInt32BE(0x90000000, 48 + 12 * i);                                                    // starts with a key frame
+    }
+    b.writeUInt32BE(HLS_IDX - len, len); b.write("free", len + 4, 4, "ascii");
+    try { require("fs").writeSync(job.fd, b, 0, b.length, h.idxAt); } catch (e) {}
 }
 
 /* ---------- timeshift: the live channel kept in a buffer, to pause it and go back in it ----------
@@ -1056,8 +1826,9 @@ function guideSweep(dir) {
     var fs = require("fs");
     try {
         fs.readdirSync(dir).forEach(function (f) {
-            if (!/^g-[0-9a-f]+\.(dat|idx)$/.test(f)) return;
-            try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 6 * 3600 * 1000) fs.unlinkSync(dir + "/" + f); } catch (e) {}
+            if (!/^g-[0-9a-f]+(-n)?\.(dat|idx)$/.test(f)) return;
+            // (2.4, #138) a day (it was 6 hours): the copy of before is given at the start while the new file is read
+            try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 24 * 3600 * 1000) fs.unlinkSync(dir + "/" + f); } catch (e) {}
         });
     } catch (e) {}
 }
@@ -1124,14 +1895,15 @@ function guideSave(entry, name) {
         } catch (e) { log("epg: index not saved: " + e.message); }
     }, 2000);
 }
-function guideRead(name) {
-    var dir = guideDir(), fs = require("fs");
+// stale (2.4, #138): a copy up to a day old will do (the app has none of its own to show meanwhile)
+function guideRead(name, stale) {
+    var dir = guideDir(), fs = require("fs"), max = stale ? 24 * 3600 * 1000 : GUIDE_FRESH_MS;
     if (!dir) return null;
     try {
         var st = fs.statSync(dir + "/" + name + ".idx");
-        if (Date.now() - st.mtime.getTime() > GUIDE_FRESH_MS) return null;
+        if (Date.now() - st.mtime.getTime() > max) return null;
         var j = JSON.parse(fs.readFileSync(dir + "/" + name + ".idx", "utf8"));
-        if (!j || j.v !== 1 || !j.chans || Date.now() - j.at > GUIDE_FRESH_MS) return null;
+        if (!j || j.v !== 1 || !j.chans || Date.now() - j.at > max) return null;
         var entry = { at: j.at, count: j.count || 0, names: j.names || {}, icons: j.icons || {}, idx: {}, fd: fs.openSync(dir + "/" + name + ".dat", "r"), waiting: null };
         Object.keys(j.chans).forEach(function (id) {
             var a = j.chans[id];
@@ -1141,37 +1913,69 @@ function guideRead(name) {
         return entry;
     } catch (e) { return null; }
 }
-function loadXmltv(target, cb, fresh) {
-    var c = epgCache[target];
+/* (2.4, #138) stale: the app has no guide of its own to show (a first start, or its copy is over a day old). A copy of
+   this helper up to a day old is then given at once, marked stale, while the new file is read behind it (the app asks
+   again 10 minutes later); before, nothing came until the whole file was read again (up to 4 minutes). */
+var guideBusy = {};
+function loadXmltv(target, cb, fresh, stale) {
+    var c = epgCache[target], busy = guideBusy[target];
     // fresh: the app asked for the provider's guide again (its Refresh); a copy of the last minute is that one already
     if (c && !c.waiting && Date.now() - c.at < (fresh ? 60000 : GUIDE_FRESH_MS)) { c.used = Date.now(); cb(null, c); return; }
     if (c && c.waiting) { c.waiting.push(cb); return; }
-    if (c) { guideClose(c); delete epgCache[target]; }
-    var name = guideFile(target), back = fresh ? null : guideRead(name);
+    var name = guideFile(target), back = c || fresh ? null : guideRead(name, stale);
     if (back) {
         back.used = Date.now();
         epgCache[target] = back;
-        log("epg: " + back.count + " programmes, " + Object.keys(back.idx).length + " channels, read back from the screen's storage");
-        cb(null, back);
+        c = back;
+        log("epg: " + back.count + " programmes, " + Object.keys(back.idx).length + " channels, read back from the screen's storage" + (Date.now() - back.at > GUIDE_FRESH_MS ? " (" + Math.round((Date.now() - back.at) / 60000) + " min old)" : ""));
+        if (Date.now() - back.at < GUIDE_FRESH_MS) { cb(null, back); return; }
+    }
+    if (c && stale && !fresh) {
+        c.used = Date.now(); c.stale = true;
+        // the new file read once at a time, and not again for 10 minutes after one that failed
+        if (!busy && !(Date.now() - (c.tried || 0) < 600000)) { c.tried = Date.now(); guideFetch(target, name, c, null); }
+        cb(null, c);
         return;
     }
+    if (busy) { busy.waiting.push(cb); return; }
+    if (c && !busy) { guideClose(c); delete epgCache[target]; c = null; }
+    guideFetch(target, name, c, cb);
+}
+// the provider's file read; old: the copy given meanwhile, which stays until this one is whole
+function guideFetch(target, name, old, cb) {
     var fs = require("fs"), dir = guideDir(), fd = null, pos = 0;
-    if (dir) { try { fd = fs.openSync(dir + "/" + name + ".dat", "w"); } catch (e) { fd = null; } }
-    var entry = { at: 0, idx: {}, names: {}, icons: {}, waiting: [cb], count: 0, fd: null, ram: fd === null };
+    // (2.4) written beside the copy in use, put in its place once whole (a failed download keeps the copy of before)
+    if (dir) { try { fd = fs.openSync(dir + "/" + name + "-n.dat", "w"); } catch (e) { fd = null; } }
+    var entry = { at: 0, idx: {}, names: {}, icons: {}, waiting: cb ? [cb] : [], count: 0, fd: null, ram: fd === null };
     var tmp = {};
-    epgCache[target] = entry;
+    guideBusy[target] = entry;
+    if (!old) epgCache[target] = entry;
     var from = Date.now() - 6 * 3600 * 1000, to = Date.now() + 3 * 86400 * 1000;
-    log("epg: loading " + redact(target));
+    log("epg: loading " + redact(target) + (old ? ", the copy of before given meanwhile" : ""));
     getGuide(target, 240000, function (err, res) {
         function done(e) {
             var w = entry.waiting; entry.waiting = null;
+            delete guideBusy[target];
             if (fd !== null) { try { fs.closeSync(fd); } catch (x) {} fd = null; }
             if (!e) {
                 entry.idx = guidePack(tmp, entry.ram); tmp = null;
-                if (!entry.ram) { try { entry.fd = fs.openSync(dir + "/" + name + ".dat", "r"); } catch (x) { e = x; } }
+                if (!entry.ram) {
+                    // the copy of before let go first (a file still open can't be replaced on Windows)
+                    if (old) guideClose(old);
+                    if (epgCache[target] && epgCache[target] !== entry) guideClose(epgCache[target]);
+                    try {
+                        try { fs.unlinkSync(dir + "/" + name + ".idx"); } catch (x) {}
+                        fs.renameSync(dir + "/" + name + "-n.dat", dir + "/" + name + ".dat");
+                        entry.fd = fs.openSync(dir + "/" + name + ".dat", "r");
+                    } catch (x) { e = x; }
+                }
             }
-            if (e) { delete epgCache[target]; log("epg failed: " + e.message); }
-            else { entry.at = Date.now(); log("epg: " + entry.count + " programmes, " + Object.keys(entry.idx).length + " channels" + (entry.ram ? "" : ", plots on the screen's storage")); guideSave(entry, name); }
+            if (e) {
+                if (!old || epgCache[target] === entry) delete epgCache[target];
+                if (dir) { try { fs.unlinkSync(dir + "/" + name + "-n.dat"); } catch (x) {} }
+                log("epg failed: " + e.message + (old ? " (the copy of before still given)" : ""));
+            }
+            else { entry.at = Date.now(); epgCache[target] = entry; log("epg: " + entry.count + " programmes, " + Object.keys(entry.idx).length + " channels" + (entry.ram ? "" : ", plots on the screen's storage")); guideSave(entry, name); }
             w.forEach(function (fn) { fn(e, entry); });
         }
         if (err) { done(err); return; }
@@ -1434,7 +2238,7 @@ function phoneCss() {
         "label{display:block;padding:12px 16px 0;font-size:13px;color:rgba(255,255,255,.55);text-transform:uppercase;letter-spacing:.6px}" +
         "input,select{width:100%;border:0;background:none;color:#fff;font:17px inherit;padding:6px 16px 14px;outline:none}select{-webkit-appearance:none;appearance:none}option{color:#000}.card+.card{margin-top:0}.row{border-top:1px solid rgba(255,255,255,.08)}" +
         ".hint{font-size:14px;color:rgba(255,255,255,.5);margin:2px 4px 22px;line-height:1.4}button.go{width:100%;border:0;border-radius:14px;background:#fff;color:#000;font:600 18px inherit;padding:16px;margin-top:8px}" +
-        "button.go:disabled{opacity:.5}.msg{margin-top:16px;text-align:center;color:#ff6961}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}" +
+        "button.go:disabled{opacity:.5}.msg{margin-top:16px;text-align:center;color:#ff6961}.auto{margin-top:8px;text-align:center;color:#8e8e93;font-size:14px}.draft{background:#2c2c2e;border-radius:14px;padding:12px 14px;margin:12px 0}.draft p{margin:0 0 10px}.draft .sm{margin-right:8px}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}" +
         ".done p{color:rgba(255,255,255,.65)}.hide{display:none}";
 }
 /* The phone page in Polish, keyed by its English texts (the French is written next to each one below) */
@@ -1597,9 +2401,50 @@ var PHONE_DE = {
     "Device ID 1 (optional)": "Geräte-ID 1 (optional)",
     "Device ID 2 (optional)": "Geräte-ID 2 (optional)"
 };
+/* The phone page in Turkish, keyed by its English texts */
+var PHONE_TR = {
+    "This code has expired": "Bu kodun s\u00fcresi doldu",
+    "On the screen, open APL TV \u203a Settings \u203a Add a playlist \u203a From your phone, then scan the new code.": "Ekranda APL TV \u203a Ayarlar \u203a Oynatma Listesi Ekle \u203a Telefonunuzdan'\u0131 a\u00e7\u0131n, sonra yeni kodu taray\u0131n.",
+    "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Oynatma listenizi ekrana g\u00f6nderin. Ba\u015fka bir web sitesinden ge\u00e7meden, do\u011frudan Wi-Fi a\u011f\u0131n\u0131z \u00fczerinden gider.",
+    "Server": "Sunucu",
+    "Username": "Kullan\u0131c\u0131 ad\u0131",
+    "Password": "Parola",
+    "The three details your provider gave you. A get.php link pasted in Server works too.": "Sa\u011flay\u0131c\u0131n\u0131z\u0131n verdi\u011fi \u00fc\u00e7 bilgi. Sunucu alan\u0131na yap\u0131\u015ft\u0131r\u0131lan bir get.php ba\u011flant\u0131s\u0131 da olur.",
+    "Playlist address (M3U)": "Oynatma listesi adresi (M3U)",
+    "Paste the link of your M3U playlist.": "M3U oynatma listenizin ba\u011flant\u0131s\u0131n\u0131 yap\u0131\u015ft\u0131r\u0131n.",
+    "Portal address": "Portal adresi",
+    "MAC address": "MAC adresi",
+    "The portal (MAG, Ministra) and the MAC address your provider registered.": "Portal (MAG, Ministra) ve sa\u011flay\u0131c\u0131n\u0131z\u0131n kaydetti\u011fi MAC adresi.",
+    "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Portal (MAG, Ministra) ve sa\u011flay\u0131c\u0131n\u0131z\u0131n kaydetti\u011fi MAC adresi. Seri numaras\u0131 ve cihaz kimlikleri yaln\u0131zca sa\u011flay\u0131c\u0131 isterse.",
+    "Serial number (optional)": "Seri numaras\u0131 (iste\u011fe ba\u011fl\u0131)",
+    "Device ID 1 (optional)": "Cihaz kimli\u011fi 1 (iste\u011fe ba\u011fl\u0131)",
+    "Device ID 2 (optional)": "Cihaz kimli\u011fi 2 (iste\u011fe ba\u011fl\u0131)",
+    "Your Jellyfin or Emby server: its address, your user name and your password.": "Jellyfin veya Emby sunucunuz: adresi, kullan\u0131c\u0131 ad\u0131n\u0131z ve parolan\u0131z.",
+    "Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.": "Plex bir kodla ba\u011flan\u0131r: a\u015fa\u011f\u0131daki d\u00fc\u011fmeye dokunun, TV'de bir kod g\u00f6r\u00fcn\u00fcr, sonra bu telefonla plex.tv/link adresine yaz\u0131n.",
+    "Name (optional)": "Ad (iste\u011fe ba\u011fl\u0131)",
+    "My TV": "TV'm",
+    "TV guide address, XMLTV (optional)": "TV rehberi adresi, XMLTV (iste\u011fe ba\u011fl\u0131)",
+    "Send to the screen": "Ekrana g\u00f6nder",
+    "Sent!": "G\u00f6nderildi!",
+    "Look at your screen: APL TV is loading your playlist.": "Ekran\u0131n\u0131za bak\u0131n: APL TV oynatma listenizi y\u00fckl\u00fcyor.",
+    "Show the Plex code on the TV": "Plex kodunu TV'de g\u00f6ster",
+    "Fill in the server, the username and the password.": "Sunucuyu, kullan\u0131c\u0131 ad\u0131n\u0131 ve parolay\u0131 girin.",
+    "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "Portal\u0131 ve 00:1A:79:12:34:56 gibi bir MAC adresi girin.",
+    "Fill in the server's address and your user name.": "Sunucunun adresini ve kullan\u0131c\u0131 ad\u0131n\u0131z\u0131 girin.",
+    "Paste the playlist's link.": "Oynatma listesinin ba\u011flant\u0131s\u0131n\u0131 yap\u0131\u015ft\u0131r\u0131n.",
+    "Look at your TV: the Plex code is there. Type it on plex.tv/link.": "TV'nize bak\u0131n: Plex kodu orada. plex.tv/link adresine yaz\u0131n.",
+    "This code has expired: scan the new one on the screen.": "Bu kodun s\u00fcresi doldu: ekrandaki yeni kodu taray\u0131n.",
+    "The screen did not answer. Is the phone on the same Wi-Fi?": "Ekran yan\u0131t vermedi. Telefon ayn\u0131 Wi-Fi a\u011f\u0131nda m\u0131?",
+    "TMDB key (optional)": "TMDB anahtar\u0131 (iste\u011fe ba\u011fl\u0131)",
+    "For posters, summaries and ratings: your free key from themoviedb.org (Settings \u203a API). You can send it alone.": "Posterler, \u00f6zetler ve puanlar i\u00e7in: themoviedb.org'dan \u00fccretsiz anahtar\u0131n\u0131z (Settings \u203a API). Tek ba\u015f\u0131na da g\u00f6nderebilirsiniz.",
+    "Look at your screen: APL TV is checking your TMDB key.": "Ekran\u0131n\u0131za bak\u0131n: APL TV, TMDB anahtar\u0131n\u0131z\u0131 kontrol ediyor.",
+    "Sent locked, with a key only your screen knows.": "Yaln\u0131zca ekran\u0131n\u0131z\u0131n bildi\u011fi bir anahtarla kilitli g\u00f6nderilir.",
+    "Scan the code on the screen": "Ekrandaki kodu taray\u0131n",
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 ekrandaki koda tutarak a\u00e7\u0131n: kod, g\u00f6nderdiklerinizi kilitleyen anahtar\u0131 ta\u015f\u0131r."
+};
 function phonePage(lang, token, ok, sealed) {
-    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || "");
-    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (pt && PHONE_PT[en]) || (de && PHONE_DE[en]) || en; }
+    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || ""), tr = /^tr/i.test(lang || "");
+    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (pt && PHONE_PT[en]) || (de && PHONE_DE[en]) || (tr && PHONE_TR[en]) || en; }
     var css = phoneCss();
     if (!ok) {
         return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + css + "</style></head><body>" +
@@ -1663,8 +2508,15 @@ function phonePage(lang, token, ok, sealed) {
    things and sends them back (POST /edit/save); the app takes them (GET /edit/pending, local only). The page's
    script (editScript) runs on the phone: it is sent as text. */
 var edit = null;              // { token, at, data, saved, wrong }
-var EDIT_MS = 30 * 60 * 1000;
-function editOk(k) { return !!(edit && k && k === edit.token && Date.now() - edit.at < EDIT_MS); }
+/* (2.4, a mail of 17/12) The code expired while a long list was arranged on the phone (30 minutes after the TV left its
+   code screen): now each request of the phone keeps it alive, and it ends 4 hours after the phone's last one (or the
+   TV's, while its code screen is shown) */
+var EDIT_MS = 4 * 3600 * 1000;
+function editOk(k) {
+    var ok = !!(edit && k && k === edit.token && Date.now() - edit.at < EDIT_MS);
+    if (ok) edit.at = Date.now();
+    return ok;
+}
 function editWrong() { if (edit && ++edit.wrong >= 20) { log("too many wrong editor codes: closed"); edit = null; } }
 var EDIT_TEXT = {
     en: { "adSub": "The addons of your TV. Copy their list to put the same ones on another screen of the family, or paste a list below to add its addons to this TV.", "adNone": "No addons on the TV yet.", "adMine": "With your settings \ud83d\udd12", "adMineHint": "The addons marked \ud83d\udd12 carry your settings in their link, your debrid key too: share them only with your family.", "adCopy": "Copy the list", "adCopied": "Copied! Paste it on the other screen: Add an Addon \u203a Type or Paste the Link, or in this page on its phone.", "adCopyHand": "Select the list above and copy it.", "adShare": "Share", "adAdd": "Add addons", "adAddHint": "Paste the links of the addons to add: a list copied from another screen, or links from Stremio, Nuvio or a website.", "adSend": "Add them on the TV", "adNoLink": "No addon link here: they end with /manifest.json or start with stremio://.", "adSent": "Look at your TV: APL TV is adding the addons.", sub: "Hide or move your categories, make your groups of channels, order your favorites, rename or hide channels. Then send it all to the TV.", cats: "Categories", groups: "Groups", favs: "Favorites",
@@ -1674,6 +2526,10 @@ var EDIT_TEXT = {
           groupName: "Name of the group", delGroup: "Delete the group \u201C{name}\u201D?", send: "Send to the TV", sent: "Sent!", sentHow: "Look at your TV: your changes are there.",
           again: "Keep editing", expired: "This code has expired", expiredHow: "On the TV, open APL TV \u203A Settings \u203A Edit on Your Phone, then scan the new code.",
           noAnswer: "The TV did not answer. Is the phone on the same Wi-Fi?", error: "Something went wrong. Scan the code again.", loading: "Loading your playlist\u2026",
+          autoWait: "Changes waiting to go to the TV\u2026", autoSaved: "On the TV at {time}", autoRetry: "The TV does not answer: your changes are kept on this phone, it tries again.",
+          autoExpired: "This code has expired. Your changes are kept on this phone: on the TV, open Edit on Your Phone again and scan the code to send them.",
+          draftHas: "Changes made on this phone at {time} did not reach the TV.", draftSend: "Send them", draftDrop: "Forget them",
+          allOf: "All of \u201C{name}\u201D \u00B7 {n}",
           findCat: "Search a category", noCat: "No category with this name.", sel1: "1 selected", seln: "{n} selected", toTop: "To the top", toBottom: "To the bottom",
           moveAfter: "Put after\u2026", placeHint: "Now tap the category they should come after.", cancel: "Cancel",
           hideAll: "Hide all", showAll: "Show all", hideN: "Hide these {n}", showN: "Show these {n}", hideSel: "Hide", showSel: "Show", shownOf: "{n} of {t} shown on the TV",
@@ -1688,6 +2544,10 @@ var EDIT_TEXT = {
           groupName: "Nom du groupe", delGroup: "Supprimer le groupe \u00AB {name} \u00BB ?", send: "Envoyer \u00E0 la TV", sent: "C'est envoy\u00E9 !", sentHow: "Regarde ta TV : tes changements y sont.",
           again: "Continuer \u00E0 modifier", expired: "Ce code a expir\u00E9", expiredHow: "Sur la TV, ouvre APL TV \u203A R\u00E9glages \u203A Modifier sur ton t\u00E9l\u00E9phone, puis scanne le nouveau code.",
           noAnswer: "La TV n'a pas r\u00E9pondu. Le t\u00E9l\u00E9phone est-il sur le m\u00EAme Wi-Fi ?", error: "Un probl\u00E8me est survenu. Scanne \u00E0 nouveau le code.", loading: "Chargement de ta playlist\u2026",
+          autoWait: "Des changements attendent d'aller \u00e0 la TV\u2026", autoSaved: "Sur la TV \u00e0 {time}", autoRetry: "La TV ne r\u00e9pond pas : tes changements restent sur ce t\u00e9l\u00e9phone, elle r\u00e9essaie.",
+          autoExpired: "Ce code a expir\u00e9. Tes changements restent sur ce t\u00e9l\u00e9phone : sur la TV, rouvre Modifier sur ton t\u00e9l\u00e9phone et scanne le code pour les envoyer.",
+          draftHas: "Des changements faits sur ce t\u00e9l\u00e9phone \u00e0 {time} ne sont pas arriv\u00e9s sur la TV.", draftSend: "Les envoyer", draftDrop: "Les oublier",
+          allOf: "Toute la cat\u00e9gorie \u00AB {name} \u00BB \u00B7 {n}",
           findCat: "Chercher une cat\u00E9gorie", noCat: "Aucune cat\u00E9gorie avec ce nom.", sel1: "1 s\u00E9lectionn\u00E9e", seln: "{n} s\u00E9lectionn\u00E9es", toTop: "Tout en haut", toBottom: "Tout en bas",
           moveAfter: "Placer apr\u00E8s\u2026", placeHint: "Touche maintenant la cat\u00E9gorie apr\u00E8s laquelle les mettre.", cancel: "Annuler",
           hideAll: "Tout masquer", showAll: "Tout afficher", hideN: "Masquer ces {n}", showN: "Afficher ces {n}", hideSel: "Masquer", showSel: "Afficher", shownOf: "{n} sur {t} affich\u00E9es sur la TV",
@@ -1708,10 +2568,11 @@ var EDIT_TEXT = {
           names: "Nazwy", namesHint: "Nadaj kana\u0142owi dowoln\u0105 nazw\u0119: telewizor poka\u017Ce j\u0105 wsz\u0119dzie (TV na \u017Cywo, przewodnik, wyszukiwanie, Kontynuuj ogl\u0105danie) i zachowa j\u0105 po aktualizacji playlisty. Zostaw pole puste, aby przywr\u00F3ci\u0107 nazw\u0119 od dostawcy.",
           hideCh: "Ukryj", showCh: "Poka\u017C", hiddenCh: "Ukryte",
           renamed: "Ze zmienion\u0105 nazw\u0105", findChan: "Wyszukaj kana\u0142, aby zmieni\u0107 nazw\u0119 lub go ukry\u0107", newName: "Nazwa kana\u0142u", was: "wcze\u015Bniej: {name}", reset: "Nazwa od dostawcy", typeMore: "Wpisz kilka liter nazwy kana\u0142u.",
-          noKey: "Zeskanuj kod z telewizora", noKeyHow: "Otw\u00F3rz t\u0119 stron\u0119 aparatem telefonu skierowanym na kod na telewizorze: kod zawiera klucz, kt\u00F3ry zabezpiecza Twoj\u0105 playlist\u0119 w sieci Wi-Fi." },
-    it: {"adSub": "Gli addon della tua TV. Copia la loro lista per avere gli stessi su un altro schermo di famiglia, oppure incolla una lista qui sotto per aggiungere i suoi addon a questa TV.", "adNone": "Ancora nessun addon sulla TV.", "adMine": "Con le tue impostazioni \ud83d\udd12", "adMineHint": "Gli addon segnati con \ud83d\udd12 portano le tue impostazioni nel link, anche la tua chiave debrid: condividili solo con la tua famiglia.", "adCopy": "Copia la lista", "adCopied": "Copiata! Incollala sull'altro schermo: Aggiungi un addon \u203a Scrivi o incolla il link, oppure in questa pagina sul suo telefono.", "adCopyHand": "Seleziona la lista qui sopra e copiala.", "adShare": "Condividi", "adAdd": "Aggiungi addon", "adAddHint": "Incolla i link degli addon da aggiungere: una lista copiata da un altro schermo, o link da Stremio, Nuvio o da un sito.", "adSend": "Aggiungili sulla TV", "adNoLink": "Nessun link di addon qui: finiscono con /manifest.json o iniziano con stremio://.", "adSent": "Guarda la TV: APL TV sta aggiungendo gli addon.", "sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"},
-    pt: {"adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos em outra tela da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com suas configura\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam suas configura\u00e7\u00f5es no link, sua chave debrid tamb\u00e9m: compartilhe s\u00f3 com sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole na outra tela: Adicionar um complemento \u203a Digitar ou colar o link, ou nesta p\u00e1gina no celular dela.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Compartilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outra tela, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe a TV: o APL TV est\u00e1 adicionando os complementos.", "sub": "Oculte ou mova suas categorias, crie seus grupos de canais, organize seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "Séries", "catsHint": "O botão oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou só para o que sua busca encontra (“ar”, “adult”…). Segure ≡ e arraste para mover uma, ou toque nas categorias para selecioná-las e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "Suas próprias listas de canais, na TV ao vivo e no Guia depois dos Favoritos. Segure ≡ e arraste para mover um canal.", "rename": "Renomear", "del": "Excluir", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Seus canais favoritos, na ordem em que a TV os mostra. Segure ≡ e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Buscar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Excluir o grupo “{name}”?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: suas mudanças estão lá.", "again": "Continuar editando", "expired": "Este código expirou", "expiredHow": "Na TV, abra APL TV › Configurações › Editar no celular e escaneie o novo código.", "noAnswer": "A TV não respondeu. O celular está no mesmo Wi-Fi?", "error": "Algo deu errado. Escaneie o código de novo.", "loading": "Carregando sua playlist…", "findCat": "Buscar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de…", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "Dê ao canal o nome que quiser: a TV o mostra em todo lugar (TV ao vivo, guia, busca, Continuar) e o mantém quando sua playlist é atualizada. Deixe vazio para voltar ao nome do provedor. Ocultar tira um canal da TV ao vivo, do guia e da busca; seus favoritos e grupos o mantêm.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Buscar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do provedor", "typeMore": "Digite algumas letras do canal.", "noKey": "Escaneie o código na TV", "noKeyHow": "Abra esta página com a câmera do celular apontada para o código na TV: o código traz a chave que protege sua playlist no Wi-Fi."},
-    de: {"adSub": "Die Addons deines Fernsehers. Kopier ihre Liste, um dieselben auf einem anderen Bildschirm der Familie zu haben, oder f\u00fcg unten eine Liste ein, um ihre Addons zu diesem Fernseher hinzuzuf\u00fcgen.", "adNone": "Noch keine Addons auf dem Fernseher.", "adMine": "Mit deinen Einstellungen \ud83d\udd12", "adMineHint": "Die mit \ud83d\udd12 markierten Addons tragen deine Einstellungen im Link, auch deinen Debrid-Schl\u00fcssel: teil sie nur mit deiner Familie.", "adCopy": "Liste kopieren", "adCopied": "Kopiert! F\u00fcg sie auf dem anderen Bildschirm ein: Addon hinzuf\u00fcgen \u203a Link eingeben oder einf\u00fcgen, oder auf dieser Seite auf seinem Handy.", "adCopyHand": "Markier die Liste oben und kopier sie.", "adShare": "Teilen", "adAdd": "Addons hinzuf\u00fcgen", "adAddHint": "F\u00fcg die Links der Addons ein: eine von einem anderen Bildschirm kopierte Liste oder Links von Stremio, Nuvio oder einer Website.", "adSend": "Auf dem Fernseher hinzuf\u00fcgen", "adNoLink": "Hier ist kein Addon-Link: Sie enden mit /manifest.json oder beginnen mit stremio://.", "adSent": "Schau auf deinen Fernseher: APL TV f\u00fcgt die Addons hinzu.", "sub":"Blende deine Kategorien aus oder verschieb sie, erstell Sendergruppen, sortier deine Favoriten, benenn Sender um oder blende sie aus. Schick dann alles an den Fernseher.","cats":"Kategorien","groups":"Gruppen","favs":"Favoriten","live":"TV","movies":"Filme","series":"Serien","catsHint":"Mit dem Schalter blendest du eine Kategorie überall auf dem Fernseher aus oder ein. „Alle ausblenden“ und „Alle einblenden“ gelten für die ganze Liste oder nur für die Suchtreffer („de“, „adult“ …). Halte ≡ gedrückt und zieh, um eine Kategorie zu verschieben. Oder tipp mehrere Kategorien an und verschieb, blende aus oder ein, alle auf einmal.","none":"Hier ist nichts.","groupsHint":"Deine eigenen Senderlisten, im Live-TV und im Programm nach den Favoriten angezeigt. Halte ≡ gedrückt und zieh, um einen Sender zu verschieben.","rename":"Umbenennen","del":"Löschen","addChans":"Sender hinzufügen","newGroup":"Neue Gruppe","favsHint":"Deine Lieblingssender, in der Reihenfolge, in der der Fernseher sie zeigt. Halte ≡ gedrückt und zieh, um einen zu verschieben.","noChans":"Noch keine Sender.","search":"Sender suchen","done":"Fertig","noMatch":"Kein Sender mit diesem Namen.","groupName":"Name der Gruppe","delGroup":"Die Gruppe „{name}“ löschen?","send":"An den Fernseher senden","sent":"Gesendet!","sentHow":"Schau auf deinen Fernseher: Deine Änderungen sind da.","again":"Weiter bearbeiten","expired":"Dieser Code ist abgelaufen","expiredHow":"Öffne am Fernseher APL TV › Einstellungen › Am Handy bearbeiten und scann dann den neuen Code.","noAnswer":"Der Fernseher hat nicht geantwortet. Ist das Handy im selben WLAN?","error":"Etwas ist schiefgelaufen. Scann den Code noch einmal.","loading":"Deine Playlist wird geladen …","findCat":"Kategorie suchen","noCat":"Keine Kategorie mit diesem Namen.","sel1":"1 ausgewählt","seln":"{n} ausgewählt","toTop":"Ganz nach oben","toBottom":"Ganz nach unten","moveAfter":"Danach einfügen …","placeHint":"Tipp jetzt auf die Kategorie, hinter der sie stehen sollen.","cancel":"Abbrechen","hideAll":"Alle ausblenden","showAll":"Alle einblenden","hideN":"Diese {n} ausblenden","showN":"Diese {n} einblenden","hideSel":"Ausblenden","showSel":"Einblenden","shownOf":"{n} von {t} auf dem Fernseher sichtbar","names":"Sender","namesHint":"Gib einem Sender den Namen, den du willst. Der Fernseher zeigt ihn überall an (Live-TV, Programm, Suche, Weiterschauen) und behält ihn auch, wenn deine Playlist aktualisiert wird. Lass das Feld leer, um den Namen des Anbieters zurückzubekommen. „Ausblenden“ nimmt einen Sender aus Live-TV, Programm und Suche, in Favoriten und Gruppen bleibt er erhalten.","hideCh":"Ausblenden","showCh":"Einblenden","hiddenCh":"Ausgeblendet","renamed":"Umbenannt","findChan":"Sender zum Umbenennen oder Ausblenden suchen","newName":"Name des Senders","was":"vorher: {name}","reset":"Name des Anbieters","typeMore":"Gib ein paar Buchstaben des Senders ein."}
+          noKey: "Zeskanuj kod z telewizora", noKeyHow: "Otw\u00F3rz t\u0119 stron\u0119 aparatem telefonu skierowanym na kod na telewizorze: kod zawiera klucz, kt\u00F3ry zabezpiecza Twoj\u0105 playlist\u0119 w sieci Wi-Fi.", "autoWait": "Zmiany czekają na wysłanie do telewizora…", "autoSaved": "Na telewizorze o {time}", "autoRetry": "Telewizor nie odpowiada: twoje zmiany zostają na tym telefonie, próba zostanie powtórzona.", "autoExpired": "Ten kod wygasł. Twoje zmiany zostają na tym telefonie: na telewizorze otwórz ponownie Edytuj na telefonie i zeskanuj kod, aby je wysłać.", "draftHas": "Zmiany zrobione na tym telefonie o {time} nie dotarły do telewizora.", "draftSend": "Wyślij je", "draftDrop": "Odrzuć je", "allOf": "Cała kategoria „{name}” · {n}" },
+    it: {"adSub": "Gli addon della tua TV. Copia la loro lista per avere gli stessi su un altro schermo di famiglia, oppure incolla una lista qui sotto per aggiungere i suoi addon a questa TV.", "adNone": "Ancora nessun addon sulla TV.", "adMine": "Con le tue impostazioni \ud83d\udd12", "adMineHint": "Gli addon segnati con \ud83d\udd12 portano le tue impostazioni nel link, anche la tua chiave debrid: condividili solo con la tua famiglia.", "adCopy": "Copia la lista", "adCopied": "Copiata! Incollala sull'altro schermo: Aggiungi un addon \u203a Scrivi o incolla il link, oppure in questa pagina sul suo telefono.", "adCopyHand": "Seleziona la lista qui sopra e copiala.", "adShare": "Condividi", "adAdd": "Aggiungi addon", "adAddHint": "Incolla i link degli addon da aggiungere: una lista copiata da un altro schermo, o link da Stremio, Nuvio o da un sito.", "adSend": "Aggiungili sulla TV", "adNoLink": "Nessun link di addon qui: finiscono con /manifest.json o iniziano con stremio://.", "adSent": "Guarda la TV: APL TV sta aggiungendo gli addon.", "sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti", "autoWait": "Modifiche in attesa di arrivare alla TV…", "autoSaved": "Sulla TV alle {time}", "autoRetry": "La TV non risponde: le tue modifiche restano su questo telefono, si riprova.", "autoExpired": "Questo codice è scaduto. Le tue modifiche restano su questo telefono: sulla TV, riapri Modifica dal telefono e inquadra il codice per inviarle.", "draftHas": "Le modifiche fatte su questo telefono alle {time} non sono arrivate alla TV.", "draftSend": "Inviale", "draftDrop": "Scartale", "allOf": "Tutta la categoria “{name}” · {n}", "noKey": "Inquadra il codice sulla TV", "noKeyHow": "Apri questa pagina con la fotocamera del telefono puntata sul codice della TV: il codice porta la chiave che protegge la tua playlist sul Wi-Fi."},
+    pt: {"adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos em outra tela da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com suas configura\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam suas configura\u00e7\u00f5es no link, sua chave debrid tamb\u00e9m: compartilhe s\u00f3 com sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole na outra tela: Adicionar um complemento \u203a Digitar ou colar o link, ou nesta p\u00e1gina no celular dela.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Compartilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outra tela, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe a TV: o APL TV est\u00e1 adicionando os complementos.", "sub": "Oculte ou mova suas categorias, crie seus grupos de canais, organize seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "Séries", "catsHint": "O botão oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou só para o que sua busca encontra (“ar”, “adult”…). Segure ≡ e arraste para mover uma, ou toque nas categorias para selecioná-las e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "Suas próprias listas de canais, na TV ao vivo e no Guia depois dos Favoritos. Segure ≡ e arraste para mover um canal.", "rename": "Renomear", "del": "Excluir", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Seus canais favoritos, na ordem em que a TV os mostra. Segure ≡ e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Buscar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Excluir o grupo “{name}”?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: suas mudanças estão lá.", "again": "Continuar editando", "expired": "Este código expirou", "expiredHow": "Na TV, abra APL TV › Configurações › Editar no celular e escaneie o novo código.", "noAnswer": "A TV não respondeu. O celular está no mesmo Wi-Fi?", "error": "Algo deu errado. Escaneie o código de novo.", "loading": "Carregando sua playlist…", "findCat": "Buscar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de…", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "Dê ao canal o nome que quiser: a TV o mostra em todo lugar (TV ao vivo, guia, busca, Continuar) e o mantém quando sua playlist é atualizada. Deixe vazio para voltar ao nome do provedor. Ocultar tira um canal da TV ao vivo, do guia e da busca; seus favoritos e grupos o mantêm.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Buscar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do provedor", "typeMore": "Digite algumas letras do canal.", "noKey": "Escaneie o código na TV", "noKeyHow": "Abra esta página com a câmera do celular apontada para o código na TV: o código traz a chave que protege sua playlist no Wi-Fi.", "autoWait": "Mudanças esperando para ir para a TV…", "autoSaved": "Na TV às {time}", "autoRetry": "A TV não responde: suas mudanças ficam neste celular, ele tenta de novo.", "autoExpired": "Este código expirou. Suas mudanças ficam neste celular: na TV, abra de novo Editar no celular e escaneie o código para enviá-las.", "draftHas": "Mudanças feitas neste celular às {time} não chegaram à TV.", "draftSend": "Enviar", "draftDrop": "Descartar", "allOf": "Toda a categoria “{name}” · {n}"},
+    de: {"adSub": "Die Addons deines Fernsehers. Kopier ihre Liste, um dieselben auf einem anderen Bildschirm der Familie zu haben, oder f\u00fcg unten eine Liste ein, um ihre Addons zu diesem Fernseher hinzuzuf\u00fcgen.", "adNone": "Noch keine Addons auf dem Fernseher.", "adMine": "Mit deinen Einstellungen \ud83d\udd12", "adMineHint": "Die mit \ud83d\udd12 markierten Addons tragen deine Einstellungen im Link, auch deinen Debrid-Schl\u00fcssel: teil sie nur mit deiner Familie.", "adCopy": "Liste kopieren", "adCopied": "Kopiert! F\u00fcg sie auf dem anderen Bildschirm ein: Addon hinzuf\u00fcgen \u203a Link eingeben oder einf\u00fcgen, oder auf dieser Seite auf seinem Handy.", "adCopyHand": "Markier die Liste oben und kopier sie.", "adShare": "Teilen", "adAdd": "Addons hinzuf\u00fcgen", "adAddHint": "F\u00fcg die Links der Addons ein: eine von einem anderen Bildschirm kopierte Liste oder Links von Stremio, Nuvio oder einer Website.", "adSend": "Auf dem Fernseher hinzuf\u00fcgen", "adNoLink": "Hier ist kein Addon-Link: Sie enden mit /manifest.json oder beginnen mit stremio://.", "adSent": "Schau auf deinen Fernseher: APL TV f\u00fcgt die Addons hinzu.", "sub":"Blende deine Kategorien aus oder verschieb sie, erstell Sendergruppen, sortier deine Favoriten, benenn Sender um oder blende sie aus. Schick dann alles an den Fernseher.","cats":"Kategorien","groups":"Gruppen","favs":"Favoriten","live":"TV","movies":"Filme","series":"Serien","catsHint":"Mit dem Schalter blendest du eine Kategorie überall auf dem Fernseher aus oder ein. „Alle ausblenden“ und „Alle einblenden“ gelten für die ganze Liste oder nur für die Suchtreffer („de“, „adult“ …). Halte ≡ gedrückt und zieh, um eine Kategorie zu verschieben. Oder tipp mehrere Kategorien an und verschieb, blende aus oder ein, alle auf einmal.","none":"Hier ist nichts.","groupsHint":"Deine eigenen Senderlisten, im Live-TV und im Programm nach den Favoriten angezeigt. Halte ≡ gedrückt und zieh, um einen Sender zu verschieben.","rename":"Umbenennen","del":"Löschen","addChans":"Sender hinzufügen","newGroup":"Neue Gruppe","favsHint":"Deine Lieblingssender, in der Reihenfolge, in der der Fernseher sie zeigt. Halte ≡ gedrückt und zieh, um einen zu verschieben.","noChans":"Noch keine Sender.","search":"Sender suchen","done":"Fertig","noMatch":"Kein Sender mit diesem Namen.","groupName":"Name der Gruppe","delGroup":"Die Gruppe „{name}“ löschen?","send":"An den Fernseher senden","sent":"Gesendet!","sentHow":"Schau auf deinen Fernseher: Deine Änderungen sind da.","again":"Weiter bearbeiten","expired":"Dieser Code ist abgelaufen","expiredHow":"Öffne am Fernseher APL TV › Einstellungen › Am Handy bearbeiten und scann dann den neuen Code.","noAnswer":"Der Fernseher hat nicht geantwortet. Ist das Handy im selben WLAN?","error":"Etwas ist schiefgelaufen. Scann den Code noch einmal.","loading":"Deine Playlist wird geladen …","findCat":"Kategorie suchen","noCat":"Keine Kategorie mit diesem Namen.","sel1":"1 ausgewählt","seln":"{n} ausgewählt","toTop":"Ganz nach oben","toBottom":"Ganz nach unten","moveAfter":"Danach einfügen …","placeHint":"Tipp jetzt auf die Kategorie, hinter der sie stehen sollen.","cancel":"Abbrechen","hideAll":"Alle ausblenden","showAll":"Alle einblenden","hideN":"Diese {n} ausblenden","showN":"Diese {n} einblenden","hideSel":"Ausblenden","showSel":"Einblenden","shownOf":"{n} von {t} auf dem Fernseher sichtbar","names":"Sender","namesHint":"Gib einem Sender den Namen, den du willst. Der Fernseher zeigt ihn überall an (Live-TV, Programm, Suche, Weiterschauen) und behält ihn auch, wenn deine Playlist aktualisiert wird. Lass das Feld leer, um den Namen des Anbieters zurückzubekommen. „Ausblenden“ nimmt einen Sender aus Live-TV, Programm und Suche, in Favoriten und Gruppen bleibt er erhalten.","hideCh":"Ausblenden","showCh":"Einblenden","hiddenCh":"Ausgeblendet","renamed":"Umbenannt","findChan":"Sender zum Umbenennen oder Ausblenden suchen","newName":"Name des Senders","was":"vorher: {name}","reset":"Name des Anbieters","typeMore":"Gib ein paar Buchstaben des Senders ein.", "autoWait": "Änderungen warten darauf, an den Fernseher zu gehen …", "autoSaved": "Um {time} auf dem Fernseher", "autoRetry": "Der Fernseher antwortet nicht: Deine Änderungen bleiben auf diesem Handy, es wird erneut versucht.", "autoExpired": "Dieser Code ist abgelaufen. Deine Änderungen bleiben auf diesem Handy: Öffne am Fernseher noch einmal „Am Handy bearbeiten“ und scann den Code, um sie zu senden.", "draftHas": "Änderungen, die um {time} auf diesem Handy gemacht wurden, sind nicht beim Fernseher angekommen.", "draftSend": "Jetzt senden", "draftDrop": "Verwerfen", "allOf": "Die ganze Kategorie „{name}“ · {n}", "noKey": "Scann den Code auf dem Fernseher", "noKeyHow": "Öffne diese Seite mit der Handykamera, auf den Code am Fernseher gerichtet: Der Code enthält den Schlüssel, der deine Playlist im WLAN schützt."},
+    tr: {"adSub": "TV'nizin eklentileri. Ailedeki ba\u015fka bir ekrana ayn\u0131lar\u0131n\u0131 koymak i\u00e7in listelerini kopyalay\u0131n ya da eklentilerini bu TV'ye eklemek i\u00e7in a\u015fa\u011f\u0131ya bir liste yap\u0131\u015ft\u0131r\u0131n.", "adNone": "TV'de hen\u00fcz eklenti yok.", "adMine": "Ayarlar\u0131n\u0131zla \ud83d\udd12", "adMineHint": "\ud83d\udd12 i\u015faretli eklentiler ba\u011flant\u0131lar\u0131nda ayarlar\u0131n\u0131z\u0131, debrid anahtar\u0131n\u0131z\u0131 da ta\u015f\u0131r: yaln\u0131zca ailenizle payla\u015f\u0131n.", "adCopy": "Listeyi kopyala", "adCopied": "Kopyaland\u0131! Di\u011fer ekrana yap\u0131\u015ft\u0131r\u0131n: Eklenti Ekle \u203a Ba\u011flant\u0131y\u0131 Yaz\u0131n veya Yap\u0131\u015ft\u0131r\u0131n ya da o ekran\u0131n telefonunda bu sayfaya.", "adCopyHand": "Yukar\u0131daki listeyi se\u00e7ip kopyalay\u0131n.", "adShare": "Payla\u015f", "adAdd": "Eklenti ekle", "adAddHint": "Eklenecek eklentilerin ba\u011flant\u0131lar\u0131n\u0131 yap\u0131\u015ft\u0131r\u0131n: ba\u015fka bir ekrandan kopyalanm\u0131\u015f bir liste ya da Stremio, Nuvio veya bir web sitesinden ba\u011flant\u0131lar.", "adSend": "TV'ye ekle", "adNoLink": "Burada eklenti ba\u011flant\u0131s\u0131 yok: ba\u011flant\u0131lar /manifest.json ile biter veya stremio:// ile ba\u015flar.", "adSent": "TV'nize bak\u0131n: APL TV eklentileri ekliyor.", "sub": "Kategorilerinizi gizleyin veya ta\u015f\u0131y\u0131n, kanal gruplar\u0131n\u0131z\u0131 olu\u015fturun, favorilerinizi s\u0131ralay\u0131n, kanallar\u0131 yeniden adland\u0131r\u0131n veya gizleyin. Sonra hepsini TV'ye g\u00f6nderin.", "cats": "Kategoriler", "groups": "Gruplar", "favs": "Favoriler", "live": "TV", "movies": "Filmler", "series": "Diziler", "catsHint": "Anahtar bir kategoriyi TV'nin her yerinde gizler veya g\u00f6sterir; T\u00fcm\u00fcn\u00fc gizle / T\u00fcm\u00fcn\u00fc g\u00f6ster t\u00fcm listeye ya da yaln\u0131zca araman\u0131z\u0131n bulduklar\u0131na uygulan\u0131r (\u201car\u201d, \u201cadult\u201d\u2026). Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin ya da kategorilere dokunarak se\u00e7in, sonra hepsini birden ta\u015f\u0131y\u0131n, gizleyin veya g\u00f6sterin.", "none": "Burada bir \u015fey yok.", "groupsHint": "Kendi kanal listeleriniz; Canl\u0131 TV'de ve Rehber'de Favoriler'den sonra g\u00f6sterilir. Bir kanal\u0131 ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "rename": "Yeniden adland\u0131r", "del": "Sil", "addChans": "Kanal ekle", "newGroup": "Yeni grup", "favsHint": "Favori kanallar\u0131n\u0131z, TV'nin g\u00f6sterdi\u011fi s\u0131rayla. Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "noChans": "Hen\u00fcz kanal yok.", "search": "Kanal ara", "done": "Bitti", "noMatch": "Bu adla kanal yok.", "groupName": "Grup ad\u0131", "delGroup": "\u201c{name}\u201d grubu silinsin mi?", "send": "TV'ye g\u00f6nder", "sent": "G\u00f6nderildi!", "sentHow": "TV'nize bak\u0131n: de\u011fi\u015fiklikleriniz orada.", "again": "D\u00fczenlemeye devam et", "expired": "Bu kodun s\u00fcresi doldu", "expiredHow": "TV'de APL TV \u203a Ayarlar \u203a Telefonunuzda D\u00fczenleyin'i a\u00e7\u0131n, sonra yeni kodu taray\u0131n.", "noAnswer": "TV yan\u0131t vermedi. Telefon ayn\u0131 Wi-Fi a\u011f\u0131nda m\u0131?", "error": "Bir sorun olu\u015ftu. Kodu yeniden taray\u0131n.", "loading": "Oynatma listeniz y\u00fckleniyor\u2026", "findCat": "Kategori ara", "noCat": "Bu adla kategori yok.", "sel1": "1 se\u00e7ildi", "seln": "{n} se\u00e7ildi", "toTop": "En \u00fcste", "toBottom": "En alta", "moveAfter": "\u015eunun sonras\u0131na koy\u2026", "placeHint": "\u015eimdi bunlar\u0131n sonras\u0131na gelece\u011fi kategoriye dokunun.", "cancel": "Vazge\u00e7", "hideAll": "T\u00fcm\u00fcn\u00fc gizle", "showAll": "T\u00fcm\u00fcn\u00fc g\u00f6ster", "hideN": "Bu {n} \u00f6\u011feyi gizle", "showN": "Bu {n} \u00f6\u011feyi g\u00f6ster", "hideSel": "Gizle", "showSel": "G\u00f6ster", "shownOf": "{t} i\u00e7inden {n} tanesi TV'de g\u00f6r\u00fcn\u00fcyor", "names": "Kanallar", "namesHint": "Bir kanala istedi\u011finiz ad\u0131 verin: TV bu ad\u0131 her yerde g\u00f6sterir (Canl\u0131 TV, rehber, arama, Devam) ve oynatma listeniz g\u00fcncellendi\u011finde korur. Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ada d\u00f6nmek i\u00e7in bo\u015f b\u0131rak\u0131n. Gizle, kanal\u0131 Canl\u0131 TV'den, rehberden ve aramadan kald\u0131r\u0131r; favorileriniz ve gruplar\u0131n\u0131z onu korur.", "hideCh": "Gizle", "showCh": "G\u00f6ster", "hiddenCh": "Gizli", "renamed": "Yeniden adland\u0131r\u0131lanlar", "findChan": "Yeniden adland\u0131rmak veya gizlemek i\u00e7in kanal aray\u0131n", "newName": "Kanal ad\u0131", "was": "\u00f6nceki: {name}", "reset": "Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ad", "typeMore": "Kanal\u0131n birka\u00e7 harfini yaz\u0131n.", "noKey": "TV'deki kodu taray\u0131n", "noKeyHow": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 TV'deki koda tutarak a\u00e7\u0131n: kod, Wi-Fi'da oynatma listenizi kilitleyen anahtar\u0131 ta\u015f\u0131r.", "autoWait": "Değişiklikler TV'ye gönderilmeyi bekliyor…", "autoSaved": "TV'de: {time}", "autoRetry": "TV yanıt vermiyor: değişiklikleriniz bu telefonda saklanıyor, yeniden deneniyor.", "autoExpired": "Bu kodun süresi doldu. Değişiklikleriniz bu telefonda saklanıyor: TV'de Telefonunuzda Düzenleyin'i yeniden açın ve göndermek için kodu tarayın.", "draftHas": "Bu telefonda {time} saatinde yapılan değişiklikler TV'ye ulaşmadı.", "draftSend": "Gönder", "draftDrop": "Yoksay", "allOf": "“{name}” kategorisinin tümü · {n}"}
 };
 var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}" +
     ".r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}" +
@@ -1759,7 +2620,7 @@ function editScript() {
     }
     function draw() {
         if (D.addons) { drawAddons(); return; }
-        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
+        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + (offer ? "<div class=draft><p>" + h(L.draftHas.replace("{time}", hhmm(offer.at))) + "</p><button class=sm data-a=dsend>" + h(L.draftSend) + "</button><button class=sm data-a=ddrop>" + h(L.draftDrop) + "</button></div>" : "") + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
         if (tab === "cats") {
             html += seg("kinds", [["live", L.live], ["movies", L.movies], ["series", L.series]], kind) + "<p class=hint>" + h(L.catsHint) + "</p>";
             if (cats().length > 8) html += "<input class=find id=find type=search placeholder='" + h(L.findCat) + "' value='" + h(filter) + "' autocomplete=off autocorrect=off autocapitalize=off>";
@@ -1835,7 +2696,7 @@ function editScript() {
         else if (n) top = "<div class=selbox><div class=selbar><span>" + h((n === 1 ? L.sel1 : L.seln).replace("{n}", n)) + "</span><button class=sm data-a=sclear>" + h(L.cancel) + "</button></div>" +
             "<div class=selacts><button class=sm data-a=stop>\u2191 " + h(L.toTop) + "</button><button class=sm data-a=sbottom>\u2193 " + h(L.toBottom) + "</button><button class=sm data-a=splace>" + h(L.moveAfter) + "</button></div>" +
             "<div class=selacts><button class=sm data-a=shide>" + h(L.hideSel) + "</button><button class=sm data-a=sshow>" + h(L.showSel) + "</button></div></div>";
-        b.innerHTML = top + "<button class=go id=send data-a=send>" + h(L.send) + "</button><div class=msg id=msg></div>";
+        b.innerHTML = top + "<button class=go id=send data-a=send>" + h(L.send) + "</button><div class=msg id=msg></div><div class=auto id=auto>" + h(autoMsg) + "</div>";
     }
     /* The selected categories, in their order: to the top, to the bottom, or right after another one */
     function moveSel(where, after) {
@@ -1919,10 +2780,18 @@ function editScript() {
         document.addEventListener("touchcancel", dragEnd);
     }
 
+    // (2.4) a whole category at once: its name typed, then "All of" it (as OK held on a category on the TV)
+    function catChans(name) { return (D.chans || []).filter(function (c) { return c[2] === name && c[4] !== "a"; }).map(function (c) { return c[0]; }); }
     function drawPicker() {
-        var q = fold(picker.q).trim(), list = listOf(picker.target), out = [], all = D.chans || [];
-        for (var i = 0; i < all.length && out.length < 150; i++) if (!q || fold(all[i][1]).indexOf(q) >= 0) out.push(all[i]);
-        $("res").innerHTML = (out.length ? "" : "<div class=empty>" + h(L.noMatch) + "</div>") + "<div class=card>" + out.map(function (c) {
+        var q = fold(picker.q).trim(), list = listOf(picker.target), out = [], all = D.chans || [], cs = [], seen = {};
+        // the channels kept under another playlist's number (found by their name on the TV) are not offered twice
+        for (var i = 0; i < all.length && out.length < 150; i++) if (all[i][4] !== "a" && (!q || fold(all[i][1]).indexOf(q) >= 0)) out.push(all[i]);
+        for (var j = 0; q.length > 1 && j < all.length && cs.length < 8; j++) { var cn = all[j][2]; if (cn && !seen[cn] && all[j][4] !== "a" && fold(cn).indexOf(q) >= 0) { seen[cn] = 1; cs.push(cn); } }
+        var cats0 = cs.map(function (n) {
+            var ids = catChans(n), missing = ids.filter(function (id) { return list.indexOf(id) < 0; }).length;
+            return "<div class='r pick" + (missing ? "" : " on") + "' data-a=pcat data-v='" + h(n) + "'><span class=n>" + h(L.allOf.replace("{name}", n).replace("{n}", ids.length)) + "</span><span class=ck>" + (missing ? "+" : "\u2713") + "</span></div>";
+        }).join("");
+        $("res").innerHTML = (cats0 ? "<div class=card>" + cats0 + "</div>" : "") + (out.length ? "" : "<div class=empty>" + h(L.noMatch) + "</div>") + "<div class=card>" + out.map(function (c) {
             var on = list.indexOf(c[0]) >= 0;
             return "<div class='r pick" + (on ? " on" : "") + "' data-id='" + h(c[0]) + "'><span class=n>" + h(c[1]) + " <small>" + h(c[2]) + "</small></span><span class=ck>" + (on ? "\u2713" : "+") + "</span></div>";
         }).join("") + "</div>";
@@ -1990,20 +2859,66 @@ function editScript() {
         x.onerror = function () { $("send").disabled = false; $("msg").textContent = L.noAnswer; };
         x.send(JSON.stringify(b));
     }
-    function send() {
-        var b = { k: K, data: { kinds: {}, groups: D.groups, favs: D.favs, names: D.names, hidden: Object.keys(D.hid) } };
-        Object.keys(D.kinds).forEach(function (k) { b.data.kinds[k] = D.kinds[k].map(function (c) { return { key: c.key, off: !!c.off }; }); });
-        if (sealed) b.data = { box: B.seal(KEY, "edit-save", JSON.stringify(b.data)) };       // locked with the QR code's key, as the playlist came
-        $("send").disabled = true; $("msg").textContent = "";
+    function stateNow() {
+        var d = { kinds: {}, groups: D.groups, favs: D.favs, names: D.names, hidden: Object.keys(D.hid) };
+        Object.keys(D.kinds).forEach(function (k) { d.kinds[k] = D.kinds[k].map(function (c) { return { key: c.key, off: !!c.off }; }); });
+        return d;
+    }
+    // locked with the QR code's key, as the playlist came; done(status): 0 when the TV did not answer
+    function post(data, auto, done) {
+        var b = { k: K, auto: auto ? 1 : 0, data: sealed ? { box: B.seal(KEY, "edit-save", JSON.stringify(data)) } : data };
         var x = new XMLHttpRequest();
         x.open("POST", "/edit/save");
         x.setRequestHeader("Content-Type", "application/json");
-        x.onload = function () {
-            if (x.status === 200) app.innerHTML = "<div class=done><div class=big>\u2713</div><h2>" + h(L.sent) + "</h2><p>" + h(L.sentHow) + "</p><br><button class=go2 data-a=again>" + h(L.again) + "</button></div>";
-            else { $("send").disabled = false; $("msg").textContent = x.status === 403 ? L.expired : L.noAnswer; }
-        };
-        x.onerror = function () { $("send").disabled = false; $("msg").textContent = L.noAnswer; };
+        x.timeout = 20000;
+        x.onload = function () { done(x.status); };
+        x.onerror = x.ontimeout = function () { done(0); };
         x.send(JSON.stringify(b));
+    }
+    function send() {
+        var s = JSON.stringify(stateNow());
+        $("send").disabled = true; $("msg").textContent = "";
+        post(JSON.parse(s), false, function (st) {
+            if (st === 200) { lastSent = s; keepDraft(s, true); app.innerHTML = "<div class=done><div class=big>\u2713</div><h2>" + h(L.sent) + "</h2><p>" + h(L.sentHow) + "</p><br><button class=go2 data-a=again>" + h(L.again) + "</button></div>"; }
+            else { if ($("send")) $("send").disabled = false; if ($("msg")) $("msg").textContent = st === 403 ? L.autoExpired : L.noAnswer; if (st === 403) autoOff = true; }
+        });
+    }
+    /* (2.4, a mail of 17/12) Sent as you go: the code expired while a long list was being arranged, and all of it was
+       lost. Each change goes to the TV a few seconds after the last one, and stays on this phone until the TV has it:
+       a page opened with a new code offers to send it again. */
+    var DRAFT = "apltvEditDraft", lastSent = "", lastSeen = "", changedAt = 0, sending = false, autoOff = false, autoMsg = "", offer = null;
+    function hhmm(t) { var d = t ? new Date(t) : new Date(); return (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes(); }
+    function readDraft() { try { return JSON.parse(localStorage.getItem(DRAFT) || "null"); } catch (e) { return null; } }
+    function keepDraft(s, sent) { try { localStorage.setItem(DRAFT, JSON.stringify({ at: Date.now(), data: s, sent: !!sent })); } catch (e) {} }
+    function setAuto(t) { autoMsg = t; var a = $("auto"); if (a) a.textContent = t; }
+    function autoTick() {
+        if (!D || D.addons || autoOff) return;
+        var s = JSON.stringify(stateNow());
+        if (s !== lastSeen) { lastSeen = s; changedAt = Date.now(); if (s !== lastSent) { keepDraft(s, false); setAuto(L.autoWait); } return; }
+        if (s === lastSent || sending || Date.now() - changedAt < 2500) return;
+        sending = true;
+        post(JSON.parse(s), true, function (st) {
+            sending = false;
+            if (st === 200) { lastSent = s; keepDraft(s, true); setAuto(L.autoSaved.replace("{time}", hhmm())); }
+            else if (st === 403) { autoOff = true; setAuto(L.autoExpired); }
+            else { changedAt = Date.now() + 5000; setAuto(L.autoRetry); }
+        });
+    }
+    // a draft of another time put back on this page (the categories it knows in its order, the rest after)
+    function takeDraft(d) {
+        if (!d) return;
+        if (Array.isArray(d.groups)) D.groups = d.groups;
+        if (Array.isArray(d.favs)) D.favs = d.favs;
+        if (d.names && typeof d.names === "object") D.names = d.names;
+        if (Array.isArray(d.hidden)) { D.hid = {}; d.hidden.forEach(function (id) { D.hid[id] = 1; }); }
+        Object.keys(d.kinds || {}).forEach(function (k) {
+            if (!D.kinds[k]) return;
+            var by = {}, out = [];
+            D.kinds[k].forEach(function (c) { by[c.key] = c; });
+            d.kinds[k].forEach(function (x) { var c = by[x.key]; if (c) { c.off = !!x.off; out.push(c); delete by[x.key]; } });
+            D.kinds[k].forEach(function (c) { if (by[c.key]) out.push(c); });
+            D.kinds[k] = out;
+        });
     }
     document.addEventListener("click", function (e) {
         var t = e.target;
@@ -2013,6 +2928,12 @@ function editScript() {
             i = found ? +t.getAttribute("data-i") : -1, g = found ? +t.getAttribute("data-g") : -1, l = found ? t.getAttribute("data-l") : null;
         if (picker) {
             if (a === "pdone") { closePicker(); return; }
+            if (a === "pcat" && v !== null) {
+                var pl0 = listOf(picker.target), ids0 = catChans(v), miss0 = ids0.filter(function (x) { return pl0.indexOf(x) < 0; });
+                if (miss0.length) miss0.forEach(function (x) { pl0.push(x); });
+                else ids0.forEach(function (x) { var k0 = pl0.indexOf(x); if (k0 >= 0) pl0.splice(k0, 1); });
+                drawPicker(); return;
+            }
             if (id !== null) { var pl = listOf(picker.target), k = pl.indexOf(id); if (k >= 0) pl.splice(k, 1); else pl.push(id); drawPicker(); }
             return;
         }
@@ -2069,6 +2990,8 @@ function editScript() {
         else if (a === "nshow" && id !== null) delete D.hid[id];
         else if (a === "fadd") { openPicker("f"); return; }
         else if (a === "send") { send(); return; }
+        else if (a === "dsend") { try { takeDraft(JSON.parse(offer.data)); } catch (er) {} offer = null; }
+        else if (a === "ddrop") { offer = null; keepDraft(lastSent, true); }
         else if (a !== "again") return;
         draw();
     });
@@ -2089,6 +3012,12 @@ function editScript() {
         D.groups = D.groups || []; D.favs = D.favs || []; D.names = D.names && typeof D.names === "object" ? D.names : {};
         D.hid = {}; (Array.isArray(D.hidden) ? D.hidden : []).forEach(function (id) { D.hid[id] = 1; });
         (D.chans || []).forEach(function (c) { byId[c[0]] = c; });
+        if (!D.addons) {
+            lastSent = lastSeen = JSON.stringify(stateNow());
+            var dr = readDraft();
+            if (dr && !dr.sent && typeof dr.data === "string" && dr.data !== lastSent) offer = dr;
+            setInterval(autoTick, 1000);
+        }
         draw();
     };
     x.onerror = function () { app.textContent = L.noAnswer; };
@@ -2187,7 +3116,7 @@ function ytScript() {
     });
 }
 function editPage(lang, token, ok) {
-    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : /^pt/i.test(lang || "") ? "pt" : /^de/i.test(lang || "") ? "de" : "en"] || EDIT_TEXT.en, k;
+    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : /^pt/i.test(lang || "") ? "pt" : /^de/i.test(lang || "") ? "de" : /^tr/i.test(lang || "") ? "tr" : "en"] || EDIT_TEXT.en, k;
     for (k in EDIT_TEXT.en) L[k] = mine[k] || EDIT_TEXT.en[k];          // a text not translated yet: in English
     var head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
     if (!ok) return head + "<div class=done><div class=big>\u231B</div><h2>" + L.expired + "</h2><p>" + L.expiredHow + "</p></div></body></html>";
@@ -2347,8 +3276,7 @@ function handler(req, res) {
             var deskDir = /^Desktop/.test(String(global.APLTV_PLATFORM || "")) ? (process.platform === "win32" ? (process.env.LOCALAPPDATA || os.tmpdir()) + "/APL TV/bt"
                 : (process.env.XDG_CACHE_HOME || ((process.env.HOME || os.tmpdir()) + (process.platform === "darwin" ? "/Library/Caches" : "/.cache"))) + "/apl-tv/bt") : "";
             if (deskDir) { try { require("fs").mkdirSync(deskDir, { recursive: true }); } catch (e) {} }
-            BT.setup({ log: log, noTmp: true, dirs: [deskDir, "/opt/usr/home/owner/apps_rw/APLTVMedia/data/bt", process.env.HOME ? process.env.HOME + "/apps_rw/APLTVMedia/data/bt" : "",
-                                                    "/media/internal/.apltv-bt", "/media/developer/temp/apltv-bt"].filter(Boolean) });
+            BT.setup({ log: log, noTmp: true, dirs: [deskDir].concat(btDirs()).filter(Boolean) });
         }
         var trs = [], bq = {};
         (u.split("?")[1] || "").split("&").forEach(function (kv) { var p = kv.split("="); if (p[0] === "tr") { try { trs.push(decodeURIComponent(p[1] || "")); } catch (e) {} } else if (p[0] === "n") bq.n = p[1]; });
@@ -2417,7 +3345,7 @@ function handler(req, res) {
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !editOk(b.k) || !b.data) { editWrong(); send(res, 403, { ok: 0 }); return; }
             edit.saved = JSON.stringify(b.data);
-            log("phone sent playlist changes");
+            if (!b.auto) log("phone sent playlist changes");
             send(res, 200, { ok: 1 });
         });
         return;
@@ -2429,15 +3357,19 @@ function handler(req, res) {
     if (path === "/edit/start" && req.method === "POST") {
         readBody(req, 8000000, function (body) {
             if (!body) { send(res, 400, { error: "too big" }); return; }
-            edit = { token: newToken(), at: Date.now(), data: body, saved: null, wrong: 0 };
+            // (2.4) the code screen shown again while the phone is still at it: the same code, the phone goes on
+            var same = !!(q.keep && edit && q.keep === edit.token && Date.now() - edit.at < EDIT_MS);
+            edit = { token: same ? edit.token : newToken(), at: Date.now(), data: body, saved: same ? edit.saved : null, wrong: 0 };
             send(res, 200, { token: edit.token, sealed: 1, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/edit?k=" + edit.token; }) });
         });
         return;
     }
     if (path === "/edit/pending") {
+        var keepAt = edit && edit.at;
         if (!editOk(q.k)) { send(res, 200, { data: null, expired: true }); return; }
         var sv = edit.saved; edit.saved = null;
-        edit.at = Date.now();                      // the TV still shows the code: it stays valid
+        // the TV still shows the code: it stays valid; (2.4) asked in the background (the code screen left): the phone's time
+        if (!q.shown) edit.at = keepAt;
         send(res, 200, "{\"data\":" + (sv || "null") + "}", "application/json; charset=utf-8");
         return;
     }
@@ -2462,7 +3394,8 @@ function handler(req, res) {
     // (2.0, #80) recordings
     if (path === "/rec/list") {
         var rdir = recLoad();
-        send(res, 200, { dir: rdir ? rdir.replace(/^.*[\/\\](?=[^\/\\]+[\/\\]APL TV Recordings$)/, "") : null, usb: !!rdir && !/^Desktop/.test(String(global.APLTV_PLATFORM || "")),
+        // (2.4) hls: this helper records HLS channels (an older one on a TV said nothing)
+        send(res, 200, { dir: rdir ? rdir.replace(/^.*[\/\\](?=[^\/\\]+[\/\\]APL TV Recordings$)/, "") : null, usb: !!rdir && !/^Desktop/.test(String(global.APLTV_PLATFORM || "")), hls: 1,
                          list: rec.list.map(recPublic).sort(function (a, b) { return b.start - a.start; }) });
         return;
     }
@@ -2474,6 +3407,10 @@ function handler(req, res) {
             if (!recLoad()) { send(res, 409, { error: "no_drive" }); return; }
             var r = { id: Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), url: String(b.url), ch: String(b.ch || "").slice(0, 120), title: String(b.title || "").slice(0, 200),
                       logo: String(b.logo || "").slice(0, 500), start: Math.max(+b.start || 0, Date.now() - 60000), end: +b.end, state: "scheduled", bytes: 0 };
+            // (2.4) the HLS address an Xtream .ts was made from, the playlist's User-Agent, the app's mark of the channel
+            if (/^https?:\/\//i.test(String(b.alt || ""))) r.alt = String(b.alt);
+            if (b.ua) r.ua = String(b.ua).slice(0, 200);
+            if (b.tag) r.tag = String(b.tag).slice(0, 40);
             rec.list.push(r);
             if (r.start <= Date.now() + 1000) recBegin(r); else { recSchedule(r, Date.now()); recSave(); }
             stopLater();
@@ -2498,7 +3435,7 @@ function handler(req, res) {
         });
         return;
     }
-    var rf = /^\/rec\/file\/([a-z0-9]+)\.ts$/.exec(path);
+    var rf = /^\/rec\/file\/([a-z0-9]+)\.(ts|mp4)$/.exec(path);
     if (rf) {
         recLoad();
         var rr = rec.list.filter(function (x) { return x.id === rf[1]; })[0];
@@ -2559,6 +3496,27 @@ function handler(req, res) {
         });
         return;
     }
+    // (2.4) js/nuvio.js: a Nuvio provider's request, as the provider wrote it (nvFetch)
+    if (path === "/nv/fetch" && req.method === "POST") {
+        if (!isLocal(req)) { send(res, 403, { error: "local only" }); return; }
+        readBody(req, 300000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || !/^https?:\/\//i.test(b.url || "")) { send(res, 400, { error: "bad request" }); return; }
+            var hd = {}, n = 0, m = String(b.method || "GET").toUpperCase();
+            Object.keys(b.headers || {}).forEach(function (k) {
+                if (++n > 40 || !/^[A-Za-z0-9-]{1,60}$/.test(k) || /^(host|connection|content-length|transfer-encoding|keep-alive|upgrade|te|trailer|proxy-.*)$/i.test(k)) return;
+                hd[k] = String(b.headers[k]).replace(/[\r\n]/g, " ").slice(0, 4000);
+            });
+            if (!/^(GET|POST|HEAD|PUT|DELETE|OPTIONS)$/.test(m)) m = "GET";
+            nvFetch({ url: String(b.url), method: m, headers: hd, body: typeof b.body === "string" && m !== "GET" && m !== "HEAD" ? b.body.slice(0, 250000) : "",
+                      manual: b.redirect === "manual", t: Math.min(Math.max(parseInt(b.t, 10) || 20000, 1000), 60000), lan: !!b.lan }, function (err, r) {
+                if (err) { send(res, 502, { error: err.message }); return; }
+                send(res, 200, r);
+            }, 0);
+        });
+        return;
+    }
     if (path === "/fetch") {
         if (!/^https?:\/\//i.test(q.u || "")) { send(res, 400, { error: "bad url" }); return; }
         get(q.u, parseInt(q.t, 10) || 120000, function (err, r) {
@@ -2588,8 +3546,9 @@ function handler(req, res) {
                 });
                 if (b.names) names = e.names;
                 e.used = Date.now();
-                send(res, 200, { v: 2, chans: out, names: names, total: e.count });
-            }, !!b.fresh);
+                // (2.4, #138) a copy older than 3 hours (asked for with stale): its time, so the app asks again
+                send(res, 200, { v: 2, chans: out, names: names, total: e.count, at: e.at, stale: !!e.stale });
+            }, !!b.fresh, !!b.stale);
         });
         return;
     }
@@ -2706,6 +3665,27 @@ function devHandler(req, res) {
    request. Download only: the screen never sends anything to the others.
    (2.1.3) Made at the first /bt request (makeBT), not when the service loads: BT stays null until then. */
 var BT = null;
+// the torrent cache's folders on a TV: the app's data (flash) first (makeBT setup)
+function btDirs() {
+    return ["/opt/usr/home/owner/apps_rw/APLTVMedia/data/bt", process.env.HOME ? process.env.HOME + "/apps_rw/APLTVMedia/data/bt" : "",
+            "/media/internal/.apltv-bt", "/media/developer/temp/apltv-bt"].filter(Boolean);
+}
+/* (2.4, #131) The pieces a helper stopped in the middle of a film left behind (the storage full, the TV turned off): they
+   stayed on the TV until the next torrent. Cleared a moment after the helper starts, unless the engine already runs. */
+function btLeftovers() {
+    if (BT) return;
+    var fs2 = require("fs"), n = 0;
+    btDirs().forEach(function (d) {
+        var list = [];
+        try { list = fs2.readdirSync(d); } catch (e) { return; }
+        list.forEach(function (h) {
+            if (!/^[0-9a-f]{40}$/i.test(h)) return;
+            var sub = d + "/" + h;
+            try { fs2.readdirSync(sub).forEach(function (f) { try { fs2.unlinkSync(sub + "/" + f); } catch (e) {} }); fs2.rmdirSync(sub); n++; } catch (e) {}
+        });
+    });
+    if (n) log("bt: " + n + " torrent cache folder(s) left from before removed");
+}
 function makeBT() {
     var net = require("net"), dgram = require("dgram"), fs = require("fs"), pth = require("path"), crypto = require("crypto");
     var FC = fs.constants || require("constants");          // (2.1.3) Node 4 has no fs.constants (Tizen 4.0 to 5.5)
@@ -2717,6 +3697,54 @@ function makeBT() {
         "udp://explodie.org:6969/announce", "udp://tracker.dler.org:6969/announce", "udp://opentracker.i2p.rocks:6969/announce"];
     var DHT_BOOT = [["router.bittorrent.com", 6881], ["dht.transmissionbt.com", 6881], ["router.utorrent.com", 6881], ["dht.libtorrent.org", 25401]];
     var log = function () {}, cacheDir = null, cacheMax = 700 * 1048576, torrents = {};
+    /* (2.4, #131) The cache's size: a third of the free space, 150 MB to 2 GB, and always 200 MB left to the TV. A Samsung's
+       helper (Node 4 to 16) has no fs.statfs (Node 18.15): it kept 700 MB whatever the TV had, and a 2018 TV said
+       "Insufficient storage space" in the middle of a film. The system's df says it there; unknown: 150 MB. Measured again
+       at each torrent and every 2 minutes while one downloads; a full storage (ENOSPC) shrinks it at once. */
+    var CACHE_MIN = 150 * 1048576, CACHE_TOP = 2048 * 1048576, KEEP_FREE = 200 * 1048576, measuredAt = 0, measuring = false, fullSaid = false;
+    function dfFree(out) {
+        // "Filesystem 1024-blocks Used Available Capacity Mounted on" then the numbers: Available is the number before the
+        // percentage (a busybox df without -P puts a long device name on a line of its own)
+        var w = String(out || "").trim().split(/\r?\n/).slice(1).join(" ").trim().split(/\s+/);
+        for (var i = 1; i < w.length; i++) if (/^\d+%$/.test(w[i]) && /^\d+$/.test(w[i - 1])) return +w[i - 1] * 1024;
+        return null;
+    }
+    function freeSpace(dir, cb) {
+        if (fs.statfs) { fs.statfs(dir, function (err, st) { cb(!err && st ? st.bavail * st.bsize : null, "statfs"); }); return; }
+        var cp = null;
+        try { cp = require("child_process"); } catch (e) { cb(null, ""); return; }
+        function df(args, next) {
+            try { cp.execFile("df", args.concat([dir]), { timeout: 4000 }, function (err, out) { var f = err ? null : dfFree(out); if (f === null && next) next(); else cb(f, "df"); }); }
+            catch (e) { if (next) next(); else cb(null, ""); }
+        }
+        df(["-P", "-k"], function () { df(["-k"], null); });
+    }
+    function cachedBytes() { var t = 0; Object.keys(torrents).forEach(function (h) { t += torrents[h].diskBytes; }); return t; }
+    function sizeFor(free) {
+        if (free === null || !(free >= 0)) return CACHE_MIN;
+        var room = free + cachedBytes(), want = Math.max(CACHE_MIN, Math.min(CACHE_TOP, Math.floor(room / 3)));
+        return Math.max(32 * 1048576, Math.min(want, room - KEEP_FREE));
+    }
+    function measure(why) {
+        if (!cacheDir || measuring) return;
+        measuring = true; measuredAt = Date.now();
+        freeSpace(cacheDir, function (free, how) {
+            measuring = false;
+            var before = cacheMax;
+            cacheMax = sizeFor(free);
+            if (why || Math.abs(before - cacheMax) > 32 * 1048576)
+                log("bt: cache " + cacheDir + ", up to " + Math.round(cacheMax / 1048576) + " MB (" + (free === null ? "free space unknown" : Math.round(free / 1048576) + " MB free, by " + how) + ")");
+            if (cacheMax < before) Object.keys(torrents).forEach(function (h) { if (torrents[h].info) torrents[h].trim(); });
+        });
+    }
+    // the storage is full: the cache keeps half of what it has (32 MB at least), until the next measure says more
+    function storageFull(t, err) {
+        var had = cachedBytes();
+        cacheMax = Math.max(32 * 1048576, Math.min(cacheMax, Math.floor(had / 2)));
+        if (!fullSaid) { fullSaid = true; log("bt " + t.short + ": the storage is full (" + (err && err.code || err) + "): cache down to " + Math.round(cacheMax / 1048576) + " MB"); }
+        Object.keys(torrents).forEach(function (h) { if (torrents[h].info) torrents[h].trim(); });
+        measuredAt = Date.now();
+    }
 
     /* ---------- bencode ---------- */
     function bdec(b, i) {
@@ -3061,8 +4089,10 @@ function makeBT() {
         var self = this;
         pr.writes = (pr.writes || 0) + 1;
         function write(fd) {
-            fs.write(fd, data, 0, data.length, begin, function () {
+            fs.write(fd, data, 0, data.length, begin, function (err) {
                 pr.writes--;
+                // (2.4, #131) not written: the piece fails its check and is asked again; a full storage shrinks the cache
+                if (err && err.code === "ENOSPC") storageFull(self, err);
                 if (pr.have === pr.n && !pr.writes) { var f = pr.fd; pr.fd = null; fs.close(f, function () { self.verify(i); }); }
             });
         }
@@ -3073,7 +4103,14 @@ function makeBT() {
                 pr.opening = true;
                 fs.open(pth.join(this.dir, String(i)), FC.O_RDWR | FC.O_CREAT, 420, function (err, fd) {
                     pr.opening = false;
-                    if (err) { log("bt " + self.short + ": cache write: " + err.message); pr.queue = []; return; }
+                    /* (2.4, #131) its blocks counted as received stayed so: the piece was never asked again and the film stopped
+                       there. Forgotten now, asked again later. */
+                    if (err) {
+                        log("bt " + self.short + ": cache write: " + err.message); pr.queue = [];
+                        if (self.prog && self.prog[i] === pr) { delete self.prog[i]; self.wantList = null; }
+                        if (err.code === "ENOSPC") storageFull(self, err);
+                        return;
+                    }
                     pr.fd = fd;
                     pr.queue.splice(0).forEach(function (w) { w(fd); });
                 });
@@ -3107,6 +4144,12 @@ function makeBT() {
         this.readers.forEach(function (r) { low = Math.min(low, Math.floor(r.pos / self.info.plen)); });
         if (low === Infinity) low = 0;
         var keys = Object.keys(this.onDisk).map(Number).filter(function (i) { return i < low - 1; }).sort(function (a, b) { return a - b; });
+        /* (2.4, #131) then, still over it (a smaller cache, or a jump back in the film), the pieces outside every reader's
+           next AHEAD bytes, the furthest first */
+        // (a reader's last two pieces stay: wanted() always asks for them, its file's index)
+        var plen = this.info.plen, near = function (i) { return self.readers.some(function (r) { var a = Math.floor(r.pos / plen), e = Math.floor((r.fileEnd - 1) / plen); return (i >= a && i <= a + Math.ceil(AHEAD / plen)) || i >= e - 1 && i <= e; }); };
+        var far = !this.readers.length ? [] : Object.keys(this.onDisk).map(Number).filter(function (i) { return i >= low - 1 && !near(i); }).sort(function (a, b) { return b - a; });
+        keys = keys.concat(far);
         while (total > cacheMax * 0.9 && keys.length) {
             var i = keys.shift();
             try { fs.unlinkSync(pth.join(this.dir, String(i))); } catch (e) {}
@@ -3118,6 +4161,7 @@ function makeBT() {
         var self = this, now = Date.now();
         this.speedLog.push([now, this.got]); if (this.speedLog.length > 6) this.speedLog.shift();
         if (!this.readers.length && now - this.used > IDLE_MS) { this.destroy(); return; }
+        if (now - measuredAt > 120000) measure();                   // (2.4, #131) the free space, again
         if (this.info) {
             this.wantList = null;
             Object.keys(this.peers).forEach(function (k) {
@@ -3355,6 +4399,7 @@ function makeBT() {
         return (vids.length ? vids : info.files).slice().sort(function (a, b) { return b.length - a.length; })[0];
     }
     function serve(req, res, hash, idx, trackers) {
+        if (!torrents[hash] && Date.now() - measuredAt > 60000) measure();     // (2.4, #131) a new torrent: the free space now
         var t = torrents[hash] || (torrents[hash] = new Torrent(hash, trackers));
         t.used = Date.now();
         var gaveUp = false, waitT = setTimeout(function () { gaveUp = true; try { res.writeHead(504, { "Content-Type": "text/plain" }); res.end("no metadata"); } catch (e) {} }, 90000);
@@ -3405,7 +4450,7 @@ function makeBT() {
         });
     }
     /* the cache's folder: the app's data (flash), never /tmp (memory on a Samsung) unless nothing else; its size: a
-       third of the free space, 150 MB to 2 GB */
+       third of the free space, 150 MB to 2 GB (sizeFor) */
     function setup(o) {
         log = o.log || log;
         var dirs = (o.dirs || []).concat(o.noTmp ? [] : [process.env.HOME && pth.join(process.env.HOME, "apltv-bt"), pth.join(os.tmpdir(), "apltv-bt")]).filter(Boolean);
@@ -3413,8 +4458,10 @@ function makeBT() {
             try { try { fs.mkdirSync(dirs[i]); } catch (e) {} fs.accessSync(dirs[i], fs.constants ? fs.constants.W_OK : 2); cacheDir = dirs[i]; } catch (e) {}
         }
         if (cacheDir) { try { fs.readdirSync(cacheDir).forEach(function (h) { rmdir(pth.join(cacheDir, h)); }); } catch (e) {} }
-        if (cacheDir && fs.statfs) fs.statfs(cacheDir, function (err, st) { if (!err && st) cacheMax = Math.max(150 * 1048576, Math.min(2048 * 1048576, Math.floor(st.bavail * st.bsize / 3))); log("bt: cache " + cacheDir + ", up to " + Math.round(cacheMax / 1048576) + " MB"); });
-        else log("bt: cache " + cacheDir + ", up to " + Math.round(cacheMax / 1048576) + " MB");
+        // (2.4, #131) 150 MB until the free space is known (statfs, else df: a Samsung's Node has no statfs)
+        cacheMax = CACHE_MIN;
+        if (cacheDir) measure(true);
+        else log("bt: no cache folder");
     }
     /* /bt/<hash>/<index>?tr=… and /bt/stats */
     function handle(req, res, path, q) {
@@ -3429,7 +4476,8 @@ function makeBT() {
     }
     function busy() { return Object.keys(torrents).some(function (h) { return torrents[h].readers.length > 0; }); }
     function stopAll() { Object.keys(torrents).forEach(function (h) { torrents[h].destroy(); }); }
-    return { setup: setup, handle: handle, stats: stats, busy: busy, stopAll: stopAll, _bdec: bdec, _benc: benc };
+    return { setup: setup, handle: handle, stats: stats, busy: busy, stopAll: stopAll, _bdec: bdec, _benc: benc,
+             _dfFree: dfFree, _sizeFor: sizeFor, _cacheMax: function () { return cacheMax; } };
 }
 
 var btReady = false;
@@ -3544,7 +4592,10 @@ function start() {
     if (server) return;
     tellApp("service " + VERSION + " starting (Node " + process.version + ", " + process.platform + ")");
     setTimeout(function () { try { recLoad(); if (recBusy()) stopLater(); } catch (e) { log("recordings: " + e.message); } }, 3000);   // (#80) the recordings to come, timed again
+    setTimeout(function () { try { btLeftovers(); } catch (e) { log("bt leftovers: " + e.message); } }, 20000);     // (2.4, #131)
     server = http.createServer(function (req, res) {
+        // (2.4) a Nuvio provider's request (nvSend says so on each): never one of the helper's own, whatever its address
+        if (req.headers["x-apl-nv"]) { res.writeHead(403); res.end(); return; }
         try { if (devHandler(req, res)) return; handler(req, res); }
         catch (e) { log("error " + e.message); try { send(res, 500, { error: e.message }); } catch (e2) {} }
     });

@@ -118,6 +118,7 @@ final class Crash {
                 o.put("importance", x.getImportance());                           // 100: on screen
                 o.put("pss", x.getPss());
                 if (x.getReason() == 6) { String t = anrTrace(x); if (t != null) o.put("trace", t); }   // REASON_ANR
+                if (x.getReason() == 5 && Build.VERSION.SDK_INT >= 31) { String t = tombstone(x); if (t != null) o.put("trace", t); }   // (2.4) REASON_CRASH_NATIVE
                 return o;
             }
         } catch (Exception ignored) {}
@@ -140,6 +141,20 @@ final class Crash {
             }
             return b.length() > 0 ? b.toString() : null;
         } catch (Exception e) { return null; }
+    }
+    /* (2.4, crash reports #125 #150 #198) "native crash": where, from Android's tombstone (Android 12 and later give it,
+       a protobuf): the signal, the abort message, the crashed thread's name and its first frames (library and
+       function), and the last error lines of the log. #150 and #198 closed a 2 GB TCL with no clue where: the WebView,
+       the video decoder or the player. Read by hand (no protobuf library): only the fields used, the rest skipped. */
+    @android.annotation.TargetApi(31)
+    private static String tombstone(android.app.ApplicationExitInfo x) {
+        try (java.io.InputStream in = x.getTraceInputStream()) {
+            if (in == null) return null;
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384]; int n;
+            while ((n = in.read(buf)) > 0 && bo.size() < (8 << 20)) bo.write(buf, 0, n);
+            return Tomb.read(bo.toByteArray());
+        } catch (Throwable e) { return "tombstone not read: " + e.getClass().getSimpleName(); }
     }
     private static String normal(int r) {
         switch (r) {

@@ -315,9 +315,30 @@
     TV.save = function (key, value) {
         key = sk(key);
         memo[key] = value;
-        try { global.localStorage.setItem(PFX + key, JSON.stringify(value)); return true; } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
+        var text = JSON.stringify(value);
+        try { global.localStorage.setItem(PFX + key, text); return true; } catch (e) {
+            /* (2.4, #133, mail of 17/12) Storage full: the change lived in memory only, and went at the next start (the
+               one after an update: "my favorites and hidden categories are back as before after each update"). Room is
+               made (TV.makeRoom: what can be fetched or made again) and it is written again; if it still cannot, it says so. */
+            var freed = TV.makeRoom(text.length);
+            if (freed) { try { global.localStorage.setItem(PFX + key, text); TV.log("save " + key + ": written after making room (" + freed + " characters)"); return true; } catch (e2) {} }
+            TV.log("save failed " + key + ": " + e.message);
+            if (!fullSaid) { fullSaid = true; setTimeout(function () { if (TV.toast) TV.toast(T("The screen's storage is full: your last changes may not be kept.")); }, 0); }
+            return false;
+        }
+    };
+    /* (2.4) Room in the screen's storage: each part of the app that keeps something it can get again gives a way to
+       free it (TV.onFull(fn): fn(need) frees and returns how many characters); the black box goes first */
+    var roomers = [], fullSaid = false;
+    TV.onFull = function (fn) { roomers.push(fn); };
+    TV.makeRoom = function (need) {
+        var freed = 0;
+        for (var i = 0; i < roomers.length && freed < need; i++) { try { freed += roomers[i](need - freed) || 0; } catch (e) {} }
+        return freed;
     };
     TV.drop = function (key) { key = sk(key); delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
+    // (2.4) a key by its full name ("favs@p2": a deleted profile's things), js/account.js notes it as taken out
+    TV.dropKey = function (full) { delete memo[full]; try { global.localStorage.removeItem(PFX + full); } catch (e) {} };
     // (2.0) the account (js/account.js): the name a key has in storage for the profile in use, and a key written there
     // from another screen read again
     TV.fullKey = sk;
@@ -328,6 +349,8 @@
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     // (2.3) live TV stops after this many hours without a key (js/idle.js; 0: never), the interface's margins (js/margins.js)
     DEFAULTS.idleStop = 4; DEFAULTS.screenMargin = 0;
+    DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
+    DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
@@ -336,13 +359,29 @@
                      startTab: 2, lastChannel: 2, startPlay: 2, moviesCat: 2, seriesCat: 2, moviesSort: 2, seriesSort: 2, moviesHideWatched: 2, seriesHideWatched: 2,
                      liveCat: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
-                     language: 1, sportsTab: 1 };                   // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
+                     language: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
+                     homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1 };   // (2.4, #137) its own Home: rows, order, services
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }
     function has(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
+    /* (2.4, #119) A profile with its own playlists (js/data.js forProfile) has its own hidden categories, their order
+       and the ones pinned: the first profile's until it changes one (a copy then, so nothing moves on the others), and
+       kept when it goes back to every playlist (unused then, back with its playlists) */
+    var OWN_CATS = { hiddenCats: 1, hiddenGroups: 1, catOrder: 1, pinnedCats: 1 }, ownCopy = {};
+    function ownCats(k) { if (!pprefs || !OWN_CATS[k]) return false; var p = cur(); return !!(p && p.srcs && p.srcs.length); }
     TV.pref = function (k) {
         if (kidNow && k === "showAdult") return false;
+        // (2.4, #114) a kids profile can't open Settings: its Sports tab is the grown-ups' choice, on its page (Settings >
+        // Profiles), off until they turn it on
+        if (kidNow && k === "sportsTab") return cur().sports === true;
         if (pprefs && PER_PREF[k]) { if (has(pprefs, k)) return pprefs[k]; if (PER_PREF[k] === 2) return DEFAULTS[k]; }
+        if (ownCats(k)) {
+            if (has(pprefs, k)) return pprefs[k];
+            // the first profile's, as a copy: a change made here never reaches it
+            if (!has(prefs, k)) return DEFAULTS[k];
+            if (!ownCopy[k] || ownCopy[k].of !== prefs[k]) ownCopy[k] = { of: prefs[k], v: JSON.parse(JSON.stringify(prefs[k])) };
+            return ownCopy[k].v;
+        }
         return has(prefs, k) ? prefs[k] : DEFAULTS[k];
     };
     /* (2.1.3, #114 #116) The first profile's own setting changed: the other profiles that never chose one read the first
@@ -359,7 +398,8 @@
         });
     }
     TV.setPref = function (k, v) {
-        if (pprefs && PER_PREF[k]) { pprefs[k] = v; TV.save("prefs@" + profileId, pprefs); }
+        if (kidNow && k === "sportsTab") TV.profiles.update(profileId, { sports: v ? true : null });       // (2.4, #114) Settings opened with a grown-up's code
+        else if (pprefs && (PER_PREF[k] || ownCats(k))) { pprefs[k] = v; TV.save("prefs@" + profileId, pprefs); }
         else { if (PER_PREF[k] === 1) keepOthers(k, v); prefs[k] = v; TV.save("prefs", prefs); }
         prefListeners.forEach(function (fn) { try { fn(k, v); } catch (e) {} });
     };
@@ -419,7 +459,7 @@
             try {
                 var gone = [];
                 for (var i = 0; i < global.localStorage.length; i++) { var k = global.localStorage.key(i); if (k && k.indexOf(PFX) === 0 && /@/.test(k) && k.split("@")[1] === id) gone.push(k); }
-                gone.forEach(function (k) { global.localStorage.removeItem(k); delete memo[k.slice(PFX.length)]; });
+                gone.forEach(function (k) { TV.dropKey(k.slice(PFX.length)); });
             } catch (e) {}
             return true;
         },
@@ -645,6 +685,13 @@
         /* (2.2.1) and once a minute even with nothing new (a film writes nothing for 2 hours): "at" is then when it
            stopped, and "idle" how long the remote had slept, for the next start to tell a TV's standby from a stop */
         setInterval(function () { if (changed || Date.now() - savedAt > 60000) save(); }, 5000);
+        // (2.4) the storage full: your things before these lines (written again at the next save, shorter)
+        TV.onFull(function () {
+            var v = null;
+            try { v = global.localStorage.getItem(KEY); if (v) global.localStorage.removeItem(KEY); } catch (e) {}
+            if (logs.length > 40) logs.splice(0, logs.length - 40);
+            return v ? v.length : 0;
+        });
         document.addEventListener("visibilitychange", save);
         // a reload (an update, a new language) or the page closed by the screen: not a stop without warning
         global.addEventListener("pagehide", function () { if (!end) end = "unload"; save(); });
@@ -961,7 +1008,7 @@
         min = Math.round(min || 0);
         if (!min) return "";
         var h = Math.floor(min / 60), m = min % 60;
-        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : h + "h " + (m ? m + "m" : "")) : m + " min";
+        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : " min");
     };
     TV.dayName = function (d) {
         try { return d.toLocaleDateString(TV.locale, { weekday: "long" }); } catch (e) { return ""; }

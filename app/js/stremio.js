@@ -131,19 +131,22 @@
         if (isLocal(src)) { save(src, { localAddons: list }); return addons(src); }
         return api("addonCollectionSet", { type: "AddonCollectionSet", authKey: src.authKey, addons: list }).then(function () { return addons(src); });
     }
-    /* The address of an addon however it was copied: its stremio:// install link, its configure page, its manifest */
+    /* The address of an addon however it was copied: its stremio:// install link (2.4: or Nuvio's nuvio://), its configure
+       page, its manifest */
     function addonUrl(u) {
-        u = String(u || "").trim().replace(/^stremio:\/\//i, "https://");
+        u = String(u || "").trim().replace(/^(stremio|nuvio):\/\//i, "https://");
         if (!/^https?:\/\//i.test(u)) return "";
         u = u.replace(/[?#].*$/, "").replace(/\/configure\/?$/i, "").replace(/\/+$/, "");
         return /\/manifest\.json$/i.test(u) ? u : u + "/manifest.json";
     }
-    function isAddonUrl(u) { u = String(u || "").trim(); return /^stremio:\/\//i.test(u) || /\/manifest\.json(\?.*)?$/i.test(u); }
+    function isAddonUrl(u) { u = String(u || "").trim(); return /^(stremio|nuvio):\/\//i.test(u) || /\/manifest\.json(\?.*)?$/i.test(u); }
     /* Adds an addon to your account (or replaces it: the same addon configured again) */
     function install(src, url) {
         var u = addonUrl(url);
         if (!u) return Promise.reject(new Error(T("This is not the address of a Stremio addon.")));
         return getJSON(u, 20000).then(function (m) {
+            // (2.4) a Nuvio provider repository's link (its manifest lists scrapers): one more repository of providers (js/nuvio.js)
+            if (TV.nuvio && TV.nuvio.canRun() && TV.nuvio.isRepo(m)) return TV.nuvio.addRepo(u, m).then(function (r) { return { name: r.name, replaced: false, repo: true }; });
             if (!m || !m.id || !m.name || !m.resources) throw new Error(T("This is not the address of a Stremio addon."));
             return collection(src).then(function (list) {
                 var d = { transportUrl: u, transportName: "http", manifest: m, flags: {} }, at = -1;
@@ -207,9 +210,28 @@
     /* ---------- does a title play through your addons? ----------
        A title of a TMDB list (Trending, a genre, More Like This, an actor's films…) that your playlist doesn't have is shown
        only when one of your addons has a stream for it that plays here (a direct link, or a torrent with a streaming
-       server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
+       server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not.
+       (2.4, #144) No more by default: an AIOStreams user saw 3,727 titles asked in 3 days, each one fanned out by the
+       addon to its own sources. Your addons are now asked when you open or play a title (what they said is kept: 30 days
+       when it plays, 7 when not), and Home shows the titles of its lists as Stremio's app does. Settings, the Stremio
+       playlist, Check Titles Ahead: 40 titles a day at most, one at a time, never an aggregator or a debrid addon. */
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
-    var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
+    var HAS_OK = 30 * 86400000, HAS_NO = 7 * 86400000, HAS_DAY = 40;
+    function checksOn() { return TV.pref("addonCheck") === true; }
+    /* an addon that asks other services for each title (an aggregator, a debrid service, a scraper of many sites): never
+       asked ahead, only when you open or play a title */
+    var BULKY = /aio|aggregat|debrid|torbox|premiumize|easynews|stremthru|mediafusion|comet|jackett|prowlarr|knightcrawler|annatar|orion|peerflix|torrentio/i;
+    function bulky(x) { var m = x.m || {}; return BULKY.test([m.id, m.name, x.url].join(" ")); }
+    function budgetLeft() {
+        var d = TV.load("stremioHasDay", null) || {}, day = Math.floor(Date.now() / 86400000);
+        return d.d !== day || (d.n || 0) < HAS_DAY;
+    }
+    function spend() {
+        var d = TV.load("stremioHasDay", null) || {}, day = Math.floor(Date.now() / 86400000);
+        TV.save("stremioHasDay", { d: day, n: (d.d === day ? d.n || 0 : 0) + 1 });
+    }
+    /* an addon of the account gives streams of this kind for IMDb titles: a title of a list may play from it */
+    function mayPlay(type) { var a = account(); return !!a && (a.addons || []).some(function (x) { return gives(x, "stream", type === "series" ? "series" : "movie", "tt0000001"); }); }
     if ((TV.load("stremioHasV", 0) || 0) < 2) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 2); }
     var keepSoon = TV.debounce(function () {
         var k = Object.keys(has);
@@ -252,9 +274,19 @@
     }
     /* true / false when known lately, null when not asked yet */
     function knownHas(type, tmdbId) {
-        var e = has[hk(type, tmdbId)];
-        if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : HAS_NO)) return null;
-        return !!e[0];
+        // (2.4) or what the addons said when the title was opened (kept by its IMDb id)
+        var e = fresh(has[hk(type, tmdbId)]), i = imdbs[hk(type, tmdbId)], o = i ? fresh(has[hk(type, "i" + i)]) : null;
+        if (o && (!e || o[1] > e[1])) e = o;
+        return e ? !!e[0] : null;
+    }
+    function fresh(e) { return e && Date.now() - e[1] <= (e[0] ? HAS_OK : HAS_NO) ? e : null; }
+    /* (2.4, #144) what your addons answered for a title you opened: kept, so its card stays in (or leaves) Home's lists.
+       Not when an addon did not answer (it may have it), nor an episode without a stream (another one may play) */
+    function noteHas(type, id, r) {
+        var imdb = String(id).split(":")[0], ok = !!((r.playable || []).length || (r.hidden || []).length);
+        if (!/^tt\d+$/.test(imdb) || (!ok && (r.failed || type === "series"))) return;
+        has[hk(type, "i" + imdb)] = [ok ? 1 : 0, Date.now()];
+        keepSoon();
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
     function checkHas(type, tmdbId, imdbKnown) {
@@ -264,7 +296,10 @@
         return engine(false).then(function (u) { up = u; return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
             if (!imdb) return false;
             // the addons of the TV's Stremio engine (its local addon) only when that engine runs
-            var id = type === "series" ? imdb + ":1:1" : imdb, list = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id) && (up || !isLocalLink(String(x.url) + "/")); }), i = 0;
+            // (2.4) never an aggregator or a debrid addon; nothing left to ask: not known (null), nothing kept
+            var id = type === "series" ? imdb + ":1:1" : imdb, list = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id) && (up || !isLocalLink(String(x.url) + "/")) && !bulky(x); }), i = 0;
+            if (!list.length) return null;
+            spend();
             function next() {
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++];
@@ -273,14 +308,14 @@
                 }, next);
             }
             return next();
-        }).then(function (v) { has[hk(type, tmdbId)] = [v ? 1 : 0, Date.now()]; keepSoon(); return v; }, function () { return false; });
+        }).then(function (v) { if (v === null) return null; has[hk(type, tmdbId)] = [v ? 1 : 0, Date.now()]; keepSoon(); return v; }, function () { return null; });
     }
     function pumpHas() {
-        while (hasRunning < 2 && hasQueue.length) {
+        while (hasRunning < 1 && hasQueue.length) {           // (2.4) one at a time
             var j = hasQueue.shift();
             hasRunning++;
             (function (j) {
-                checkHas(j.type, j.id, j.imdb).then(function (v) {
+                (budgetLeft() ? checkHas(j.type, j.id, j.imdb) : Promise.resolve(null)).then(function (v) {
                     hasRunning--;
                     var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
                     cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
@@ -294,7 +329,8 @@
     function wantHas(type, tmdbId, cb, first, imdb) {
         var k = hk(type, tmdbId), v = knownHas(type, tmdbId);
         if (v !== null) { if (cb) cb(v); return; }
-        if (!account()) { if (cb) cb(false); return; }
+        // (2.4, #144) only when you chose it, and within the day's 40
+        if (!account() || !checksOn() || !budgetLeft()) { if (cb) cb(null); return; }
         if (hasWaiting[k]) { if (cb) hasWaiting[k].push(cb); return; }
         hasWaiting[k] = cb ? [cb] : [];
         var job = { k: k, type: type === "series" ? "series" : "movie", id: tmdbId, imdb: imdb || "" };
@@ -771,7 +807,10 @@
     var slowUntil = {};
     function streams(src, type, id, onPart) {
         // the addon of Stremio's own server ("Local Files", 127.0.0.1:11470) only when that server runs here
-        var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id) && (engineUp || !isLocalLink(String(a.url) + "/")); }), got = list.map(function () { return []; });
+        var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id) && (engineUp || !isLocalLink(String(a.url) + "/")); });
+        // (2.4) your Nuvio providers switched on, asked like the addons (js/nuvio.js)
+        if (TV.nuvio && TV.nuvio.addonsFor) list = list.concat(TV.nuvio.addonsFor(type, id));
+        var got = list.map(function () { return []; }), failed = 0;
         function sortOut(all) {
             var out = [], others = [];
             all.forEach(function (l) { l.forEach(function (x) { x.link = linkOf(src, x.s); if (x.link) out.push(x); else if (x.s.infoHash) { x.why = "torrent"; others.push(x); } else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); } }); });
@@ -780,7 +819,7 @@
         }
         return Promise.all(list.map(function (a, n) {
             // (2.0) an addon that did not answer lately is waited for 4 s, not 15
-            return getJSON(addonBase(a.url) + "/stream/" + type + "/" + pathId(id) + ".json", slowUntil[a.url] > Date.now() ? 4000 : 15000).then(function (r) {
+            return (a.ask ? a.ask() : getJSON(addonBase(a.url) + "/stream/" + type + "/" + pathId(id) + ".json", slowUntil[a.url] > Date.now() ? 4000 : 15000)).then(function (r) {
                 // (2.0) the iPhone and iPad App Store build: no torrents at all, not even listed
                 got[n] = ((r && r.streams) || []).filter(function (s) { return !(TV.NO_TORRENTS && s && s.infoHash && !s.url); }).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
                 if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
@@ -788,6 +827,7 @@
             }, function (e) {
                 TV.log("stremio streams " + (a.m.name || a.url) + ": " + e.message);
                 if (/timeout|time ?out|HTTP 5\d\d/i.test(e.message)) slowUntil[a.url] = Date.now() + 600000;
+                failed++;
                 return [];
             });
         })).then(function (all) {
@@ -806,7 +846,7 @@
                 TV.log("stremio " + (list[n].m.name || "addon") + ": " + l.length + " streams, " + ok + " play here" + (tor ? ", " + tor + " torrents" : ""));
             });
             out.sort(function (a, b) { return a.order - b.order; });
-            return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
+            return { playable: out, others: others, any: all.some(function (l) { return l.length; }), failed: failed };
         });
     }
     /* ---------- the streams as versions ----------
@@ -830,7 +870,7 @@
     function languagesOf(t) {
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
-         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i], ["DE", /\b(german|deutsch)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
+         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i], ["DE", /\b(german|deutsch)\b/i], ["TR", /\b(turkish|turkce)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
         flags(t).forEach(function (c) { if (out.indexOf(c) < 0 && !(fr && c === "FR")) out.push(c); });
@@ -1027,6 +1067,7 @@
             return Promise.race([dCheck(hs), wait(3500)]).then(function () { return r; });
         }).then(function (r) {
             finish(r, u.type, u.id, u.src);
+            noteHas(u.type, u.id, r);
             cache[url] = { at: Date.now(), r: r, sig: prefSig() + "#" + filterSig(), orig: origNow };
             delete flying[url];
             return r;
@@ -1044,7 +1085,7 @@
     /* Stremio for every title: the linked account, a title's Stremio address from its IMDb id (a movie "tt…", an episode
        "tt…:season:episode"), and whether a Stremio version was chosen for it (Play then takes it before the playlist's) */
     // a Stremio account switched off in Settings (#58) counts as none: no streams, no titles of its addons
-    function account() { return TV.data.sources().filter(function (x) { return x.type === "stremio" && !x.off && (x.authKey || x.local) && (x.addons || []).length; })[0] || null; }
+    function account() { return TV.data.sources().filter(function (x) { return x.type === "stremio" && !x.off && TV.data.forProfile(x) && (x.authKey || x.local) && (x.addons || []).length; })[0] || null; }
     function urlFor(type, id) { var a = account(); return a && id ? "stremio:" + a.id + ":" + type + ":" + encodeURIComponent(id) : ""; }
     function prefers(url) { return !!url && !!(chosen[url] || picks["t:" + url]); }
     function isPick(url, x) {
@@ -1204,5 +1245,7 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,
                    account: account, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
-                   debrid: { services: DEBRID, get: dGet, set: dSet, name: dName, test: dTest, link: dLink }, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas };
+                   debrid: { services: DEBRID, get: dGet, set: dSet, name: dName, test: dTest, link: dLink }, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, mayPlay: mayPlay,
+                   // (2.4, #128) an addon's own JSON (js/ytaddon.js: the YouTube addon's channels and videos)
+                   addonJSON: function (a, path, ms) { return getJSON(addonBase(a.url) + path, ms || 15000); } };
 })(window);

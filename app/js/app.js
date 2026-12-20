@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.3.4";
+    TV.VERSION = "2.4.0";
     TV.DONATE = "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
@@ -445,9 +445,19 @@
         // (its own tab); inside the Search tab the TV's own keyboard
         "search": function () { return current === "search" ? !!(TV.search && TV.search.keyboard()) : TV.openSearch(); },
         "last-channel": function () { var ch = D.channel(TV.pref("lastChannel")); if (!ch) return false; TV.live.play(ch); return true; },
-        "home": function () { go("home", true); return true; }
+        "home": function () { go("home", true); return true; },
+        // (2.4) PRE-CH outside the player: the channel watched before the one playing, or the last one, full screen
+        // (in the player, js/osd.js recall)
+        "previous-channel": function () { return !!(TV.live && TV.live.recall && TV.live.recall()); },
+        // (2.4) the categories of the Guide when it shows, else of Live TV (the CH LIST key)
+        "categories": function () {
+            if (current === "guide" && TV.views.guide && TV.views.guide.categories) return TV.views.guide.categories();
+            if (current !== "live") go("live", true);
+            return !!(TV.live && TV.live.categories && TV.live.categories());
+        }
     };
-    var KEYS_DEFAULT = { 405: "search", 170: "search" };                                    // the yellow key, the search key
+    // the yellow key, the search key; (2.4) PRE-CH, GUIDE and CH LIST outside the player too (they did nothing there)
+    var KEYS_DEFAULT = { 405: "search", 170: "search", 10190: "previous-channel", 458: "tab:guide", 10073: "categories" };
     var KEYS_FIXED = { 13: 1, 27: 1, 8: 1, 37: 1, 38: 1, 39: 1, 40: 1, 10009: 1, 461: 1 };  // OK, Back, the arrows: never remapped
     TV.actions = function () { return Object.keys(ACTIONS).concat(TABS.map(function (t) { return "tab:" + t.id; })); };
     TV.action = function (name) {
@@ -469,6 +479,13 @@
         return true;
     };
     TV.keyMap = function () { var o = {}, k, mine = TV.pref("keymap") || {}; for (k in KEYS_DEFAULT) o[k] = KEYS_DEFAULT[k]; for (k in mine) o[k] = mine[k]; return o; };
+    // (2.4, #84) for Settings › Remote Buttons (js/remotekeys.js): a key's own function, and each function's name
+    TV.keyDefault = function (code) { return KEYS_DEFAULT[code] || ""; };
+    TV.actionLabel = function (name) {
+        var m = /^tab:(.+)$/.exec(String(name || ""));
+        if (m) { var t = TABS.filter(function (x) { return x.id === m[1]; })[0]; return t ? t.label : ""; }
+        return { "search": T("Search"), "last-channel": T("Last Channel"), "previous-channel": T("Previous Channel"), "categories": T("Channel Categories"), "home": T("Home") }[name] || "";
+    };
     TV.addHotkey(function (code) {
         var name = TV.keyMap()[code];
         return !!name && !KEYS_FIXED[code] && TV.topNav() === screen && TV.action(name);          // not over a menu or a video
@@ -548,7 +565,7 @@
         var now = Date.now(), said = TV.load("expSaid", {}) || {}, today = new Date().toDateString(), changed = false;
         D.sources().forEach(function (s) {
             var exp = s.account && s.account.exp;
-            if (s.off || !exp || exp - now > 7 * 86400000 || now - exp > 30 * 86400000 || said[s.id] === today) return;
+            if (s.off || !D.forProfile(s) || !exp || exp - now > 7 * 86400000 || now - exp > 30 * 86400000 || said[s.id] === today) return;
             said[s.id] = today; changed = true;
             TV.log("subscription of " + s.name + " ends " + new Date(exp).toISOString().slice(0, 10));
             // (an ended one says so: "until 06/12" read on the 7th, its channels refused, looked like APL TV's fault)
@@ -802,12 +819,22 @@
         if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { if (tries < 30) setTimeout(function () { supportNote(tries + 1); }, 60000); return; }
         st.days = 0; TV.save("supportNote", st);
         TV.log("support note shown");
-        var qr = el("div", "alert__qr");
-        qr.appendChild(TV.qr.canvas(TV.DONATE, 360));
-        qr.appendChild(el("div", "alert__qrurl", esc(TV.DONATE.replace(/^https?:\/\//, ""))));
         dropIfBusy(TV.alert({ title: T("Support APL TV"),
-            message: T("APL TV is free, with no ads, and made by one person. Its guides, sports, account sync and updates run on servers paid for every month. Becoming a Supporter keeps them running and new versions coming: scan the code with your phone's camera. Thank you!"),
-            node: qr, buttons: [{ label: T("Close") }] }));
+            message: TV.TOUCH ? T("APL TV is free, with no ads, and made by one person. Its guides, sports, account sync and updates run on servers paid for every month. Becoming a Supporter keeps them running and new versions coming: the address below opens the Supporter page. Thank you!")
+                : T("APL TV is free, with no ads, and made by one person. Its guides, sports, account sync and updates run on servers paid for every month. Becoming a Supporter keeps them running and new versions coming: scan the code with your phone's camera. Thank you!"),
+            node: supportCode(), buttons: [{ label: T("Close") }] }));
+    }
+    /* (2.4) the Supporter page: its code to scan on a TV; on a phone or a computer (nothing there to scan it with) its
+       address instead, which opens it in the browser (the note above keeps Close as its only button) */
+    function supportCode() {
+        var box = el("div", "alert__qr"), addr = TV.DONATE.replace(/^https?:\/\//, ""), url = el("div", "alert__qrurl" + (TV.TOUCH ? " is-link" : ""), esc(addr));
+        if (!TV.TOUCH) box.appendChild(TV.qr.canvas(TV.DONATE, 360));
+        else {
+            url.setAttribute("data-own-touch", "");             // js/touch.js leaves the tap to it
+            url.onclick = function () { if (!(TV.openSite && TV.openSite(TV.DONATE))) TV.toast(addr); };
+        }
+        box.appendChild(url);
+        return box;
     }
     function dropIfBusy(close) {
         var root = TV.$("alert"), box = root.firstChild, slow = Date.now() + 30000;
@@ -880,6 +907,16 @@
         if (hits()) top.classList.add("is-tighter");
     }
     TV.paintProfile = paintProfile;
+    /* (2.4) Reddit: a playlist being read again (data.js busy), a small wheel in the clock's pill (Light Mode: still) */
+    if (D.onBusy) D.onBusy(function (on) {
+        var st = TV.$("status"), w = TV.$("busyDot");
+        if (!st || TV.PORTRAIT) return;
+        if (on && !w) {
+            w = el("span", "status__busy"); w.id = "busyDot"; w.title = T("Updating your playlist…");
+            w.innerHTML = TV.SMALL ? TV.icon("restart", 26) : TV.spinner(26);
+            st.insertBefore(w, st.firstChild); fitTop();
+        } else if (!on && w) { w.parentNode.removeChild(w); fitTop(); }
+    });
     function boot() {
         TV.registerKeys();
         buildTabs();
@@ -904,6 +941,12 @@
         }
         startData();
     }
+    /* (2.4, #138) the guide kept from the last time, on screen with the Home page (not 1.5 s after it, filling in bit
+       by bit): read before it is drawn, a second and a half at most */
+    function warmGuide() {
+        if (!TV.epg || !TV.epg.warm) return null;
+        return Promise.race([TV.epg.warm(), new Promise(function (r) { setTimeout(r, 1500); })]).catch(function () {});
+    }
     function startData() {
         var bootMsg = TV.$("bootMsg");
         TV.log("profile " + TV.profiles.current().id + (TV.profiles.isKid() ? " (kids, up to " + TV.profiles.kidAge() + ")" : ""));
@@ -927,7 +970,7 @@
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}
         /* (2.1, #84) a playlist loading at the start says so on screen: this version works (boot.js set a downloaded
            update aside after 20 s of a big portal's loading, and the version installed loaded it all again) */
-        D.start(function (m) { bootMsg.textContent = m; global.TV_BOOT_OK = true; }).then(function () {
+        D.start(function (m) { bootMsg.textContent = m; global.TV_BOOT_OK = true; }).then(warmGuide).then(function () {
             D.loadKidTitles();
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
             var tab = TV.pref("startTab") || "home";

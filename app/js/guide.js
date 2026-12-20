@@ -263,6 +263,12 @@
             });
         } });
     }
+    // the playlist's category shown (not Favorites, All Channels nor one of your groups)
+    function heldCat() {
+        if (catId === "fav" || catId === "all" || String(catId).indexOf("grp:") === 0) return null;
+        var c = D.catOf({ cat: catId });
+        return c && c.kind ? c : null;
+    }
     function toCategory() { row = 0; zone = "cat"; lens = false; catAt = 0; TV.sound.tick(); drawRows(); markFocus(); }
     function pickCategory() {
         TV.live.pickCategory(catId, function (c) { TV.setPref("liveCat", c.id); load(true); zone = "grid"; markFocus(); },
@@ -361,7 +367,8 @@
                     var target = p ? p[0] - 60000 : focusTime - 30 * 60000;
                     // as far back as the channel's replay goes (up to 30 days), else two hours
                     var rc = chans[row] && TV.catchup ? TV.catchup.archOf(chans[row]) : chans[row], back = rc && rc.arch && TV.catchup && TV.catchup.can(rc, Date.now() - 60000) ? Math.min(30, rc.arch) * 86400000 : 2 * 3600000;
-                    if (target < Date.now() - back) { TV.sound.edge(); return true; }
+                    // (2.4, a user's mail) as far back as it goes: the categories, without going up to the first channel
+                    if (target < Date.now() - back) { TV.sound.tick(); pickCategory(); return true; }
                     focusTime = Math.max(target, t0 - 1);
                     if (focusTime < t0) { t0 -= 30 * 60000; drawRuler(); drawRows(); } else markFocus();
                     var c2 = focusedCell(); if (c2) focusTime = Math.max(c2._p[0], t0);
@@ -433,8 +440,16 @@
             if (o.tab) TV.shell.go(o.tab, true);
             return true;
         },
-        canHold: function () { return zone === "grid" && !!chans[row]; },
+        // (2.4) the CH LIST key, or a key you gave it (js/app.js "categories")
+        categories: function () { if (!visible) return false; pickCategory(); return true; },
+        // (2.4) OK held on the category's button: all its channels in Favorites (as in Live TV), hide it
+        canHold: function () { return zone === "grid" ? !!chans[row] : zone === "cat" && !lens && catAt === 0 && !!heldCat(); },
         longOk: function () {
+            if (zone === "cat") {
+                var hc = heldCat();
+                if (hc) TV.categoryMenu(hc, function () { load(true); markFocus(); }, TV.live.catFavItem ? TV.live.catFavItem(hc) : []);
+                return;
+            }
             var ch = chans[row], fav = D.isFav(ch.id);
             // the programme focused, kept by the provider: its replay first (issue #10)
             var c0 = focusedCell(), p0 = c0 && c0._p, replay = p0 && !p0[4] && !p0[6] && p0[0] <= Date.now() && TV.catchup && TV.catchup.can(ch, p0[0]);

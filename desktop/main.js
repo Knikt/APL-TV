@@ -111,7 +111,7 @@ function createWindow() {
     win.once("ready-to-show", () => { if (st.max && !win.isFullScreen()) win.maximize(); win.show(); });
     win.on("close", saveWinState);
     win.loadFile(path.join(WWW, "index.html"));
-    // Links meant for a browser (Ko-fi, GitHub…) open in the computer's browser, never inside APL TV
+    // Links meant for a browser (the Supporter page, GitHub…) open in the computer's browser, never inside APL TV
     win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: "deny" }; });
     win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("file:")) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
     win.webContents.on("before-input-event", (e, input) => {
@@ -157,6 +157,61 @@ ipcMain.on("apl:ua", (e, origin, ua) => {
     if (!h || h.length > 300) return;
     if (typeof ua === "string" && ua && ua.length <= 300 && !/[\r\n]/.test(ua)) { uaOfHost.set(h, ua); hookUa(); }
     else uaOfHost.delete(h);
+});
+
+/* (2.4, #96, #122) VLC or mpv installed on the computer (Settings > Playback > Player, js/external.js): they play
+   Dolby Digital and DTS, which Chromium can't. Found where their installers and the systems put them, or on the PATH;
+   never from the Flatpak (it can't start a program of the computer). Started on their own, with the video's title,
+   where to start and the next episodes as their playlist; the page's addresses only (http and https). */
+function findPlayers() {
+    if (process.env.FLATPAK_ID) return [];
+    const env = process.env, home = os.homedir(), win32 = process.platform === "win32";
+    const places = win32 ? {
+        vlc: [path.join(env.ProgramFiles || "C:\\Program Files", "VideoLAN", "VLC", "vlc.exe"), path.join(env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "VideoLAN", "VLC", "vlc.exe")],
+        mpv: [path.join(env.ProgramFiles || "C:\\Program Files", "mpv", "mpv.exe"), path.join(env.LOCALAPPDATA || home, "Programs", "mpv", "mpv.exe"),
+              path.join(home, "scoop", "apps", "mpv", "current", "mpv.exe"), path.join(env.ProgramData || "C:\\ProgramData", "chocolatey", "bin", "mpv.exe")]
+    } : process.platform === "darwin" ? {
+        vlc: ["/Applications/VLC.app/Contents/MacOS/VLC", path.join(home, "Applications/VLC.app/Contents/MacOS/VLC")],
+        mpv: ["/Applications/mpv.app/Contents/MacOS/mpv", "/opt/homebrew/bin/mpv", "/usr/local/bin/mpv"]
+    } : {
+        vlc: ["/usr/bin/vlc", "/usr/local/bin/vlc", "/snap/bin/vlc", "/var/lib/flatpak/exports/bin/org.videolan.VLC", path.join(home, ".local/share/flatpak/exports/bin/org.videolan.VLC")],
+        mpv: ["/usr/bin/mpv", "/usr/local/bin/mpv", "/snap/bin/mpv", "/var/lib/flatpak/exports/bin/io.mpv.Mpv", path.join(home, ".local/share/flatpak/exports/bin/io.mpv.Mpv")]
+    };
+    const dirs = String(env.PATH || "").split(path.delimiter).filter(Boolean), out = [];
+    [["vlc", "VLC"], ["mpv", "mpv"]].forEach(([id, name]) => {
+        const list = places[id].concat(dirs.map((d) => path.join(d, win32 ? id + ".exe" : id)));
+        for (const f of list) { try { if (fs.statSync(f).isFile()) { out.push({ id, name, file: f }); return; } } catch (e) {} }
+    });
+    return out;
+}
+let players = null;
+ipcMain.handle("apl:players", () => { if (!players) players = findPlayers(); return players.map((p) => ({ id: p.id, name: p.name })); });
+ipcMain.on("apl:open-player", (e, o) => {
+    if (!players) players = findPlayers();
+    const web = (u) => typeof u === "string" && u.length < 8000 && /^https?:\/\/[^\s]+$/i.test(u);
+    const p = o && players.find((x) => x.id === o.player);
+    if (!p || !web(o.url)) return;
+    const line = (t) => String(t || "").replace(/[\r\n]+/g, " ").slice(0, 300);
+    const ua = typeof o.ua === "string" && o.ua.length < 300 && !/[\r\n]/.test(o.ua) ? o.ua : "";
+    const items = [{ url: o.url, title: line(o.title), start: Math.max(0, Math.floor(+o.start || 0)) }]
+        .concat((Array.isArray(o.list) ? o.list : []).filter((x) => x && web(x.url)).slice(0, 30).map((x) => ({ url: x.url, title: line(x.title), start: 0 })));
+    const args = [];
+    if (p.id === "vlc") {
+        // VLC: an option after an address is that address's own (":meta-title", ":start-time"); closed at the end of the list
+        args.push("--fullscreen", "--play-and-exit");
+        if (ua) args.push("--http-user-agent=" + ua);
+        items.forEach((it) => { args.push(it.url, ":meta-title=" + it.title); if (it.start) args.push(":start-time=" + it.start); });
+    } else {
+        // mpv: each address with its own options between --{ and --}
+        args.push("--fs", "--force-window=immediate");
+        if (ua) args.push("--user-agent=" + ua);
+        items.forEach((it) => { args.push("--{", "--force-media-title=" + it.title); if (it.start) args.push("--start=" + it.start); args.push(it.url, "--}"); });
+    }
+    try {
+        const child = require("child_process").spawn(p.file, args, { detached: true, stdio: "ignore" });
+        child.on("error", () => {});
+        child.unref();
+    } catch (x) {}
 });
 
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

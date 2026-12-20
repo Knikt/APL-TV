@@ -102,7 +102,19 @@
                      run: function () { onPick(c); } };
         }
         top = top || [];
-        if (all.length <= 40) { TV.menu(title || T("Category"), top.concat(all).map(item)); return; }
+        /* (2.4, Reddit) a long list: a category found by a few letters of its name (a big provider's hundreds of movie
+           categories took minutes of scrolling, country after country) */
+        function find() {
+            TV.prompt({ title: T("Find a Category"), placeholder: T("A few letters of its name"), value: "", onDone: function (v) {
+                var fold = S && S.fold ? S.fold : function (x) { return String(x || "").toLowerCase(); }, q = fold(v).replace(/\s+/g, " ").trim();
+                if (!q) return;
+                var hits = all.filter(function (c) { return fold((c.tag ? c.tag + " " : "") + c.name + " " + (c.raw || "")).indexOf(q) >= 0; });
+                if (!hits.length) { TV.toast(T("No category has “{q}” in its name.", { q: String(v).trim() })); return; }
+                TV.menu(T("Categories with “{q}”", { q: String(v).trim() }), hits.map(item));
+            } });
+        }
+        var finder = all.length > 12 ? [{ label: T("Find a Category"), icon: "search", run: find }] : [];
+        if (all.length <= 40) { TV.menu(title || T("Category"), finder.concat(top.concat(all).map(item))); return; }
         var groups = [], by = {}, curGroup = null;
         all.forEach(function (c) {
             var g = c.grp || "";
@@ -112,7 +124,7 @@
         });
         var other = by[""];
         if (other) { groups.splice(groups.indexOf(other), 1); groups.push(other); }    // the categories of no country last
-        TV.menu(title || T("Category"), top.map(item).concat(groups.map(function (g) {
+        TV.menu(title || T("Category"), finder.concat(top.map(item)).concat(groups.map(function (g) {
             return { label: g.name + "  ·  " + g.cats.length, check: g.id === curGroup, focus: g.id === curGroup && top.every(function (t) { return t.id !== currentId; }),
                      run: function () { TV.menu(g.name, g.cats.map(item)); } };
         })));
@@ -355,16 +367,17 @@
         }
         /* An Xtream channel in HLS that never started (a provider without HLS): the same channel in MPEG-TS after two
            tries, not the player's five (20 s). When it plays, the account's channels go back to MPEG-TS, unless you
-           chose HLS yourself in Settings. */
+           chose HLS yourself in Settings. (2.4, #127) that playlist's channels only, on this screen: another playlist
+           keeps its own format */
         function tryTs(later) {
             var src = D.sourceOf(ch);
-            if (url || seen || !src || src.type !== "xtream" || !/\.m3u8(\?|$)/i.test(addr) || TV.pref("liveFormatMine")) return false;
+            if (url || seen || !src || src.type !== "xtream" || !/\.m3u8(\?|$)/i.test(addr) || D.liveFormatOf(src).mine) return false;
             var go = function () {
                 if (playing !== ch || seen) return;
                 TV.log("channel " + ch.name + ": HLS failed, MPEG-TS tried");
                 var back = false;
                 playChannel(ch, rectAgain(rect), addr.replace(/\.m3u8(\?|$)/i, ".ts$1"), { onError: more.onError, backup: true, ts: true, onTime: function (ms) {
-                    if (!back && TV.pref("liveFormat") === "m3u8") { TV.setPref("liveFormat", "ts"); TV.setPref("noAutoHls", 1); TV.toast(T("HLS does not play with this provider: back to MPEG-TS"), true); }
+                    if (!back && D.liveFormatOf(src).f === "m3u8") { D.setLiveFormatAuto(src, "ts"); TV.toast(T("HLS does not play with this provider: back to MPEG-TS"), true); }
                     back = true;
                     if (more.onTime) more.onTime(ms);
                 } });
@@ -373,13 +386,18 @@
             if (later) setTimeout(go, 0); else go();
             return true;
         }
+        // (2.4, #139) Samsung: the cushion this channel needs, and what tells it comes unevenly (timeshift's copy aside)
+        var even = TV.TIZEN && (!url || more.ts || more.srv);
         TV.player.play(addr, playOpts = {
             live: true, rect: rect || FULL, uhd: ch.q === "4K",
+            buf: even ? LIVE_BUF[bufLevel(ch)] : null,
+            onHiccup: even ? function (why) { hiccup(ch, why, rect); } : null,
             onBuffering: function (b) { if (TV.osd.playing()) TV.osd.buffering(b); else wait.classList.toggle("is-hidden", !b); },
             onPlaying: function () { wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); },
             // the picture moves: no spinner left, in Live TV or full screen
-            onTime: function (ms) { seen = true; if (!wait.classList.contains("is-hidden")) wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); if (more.onTime) more.onTime(ms); },
+            onTime: function (ms) { seen = true; if (!wait.classList.contains("is-hidden")) wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); if (even) hiccupFree(ch); if (more.onTime) more.onTime(ms); },
             onReconnect: function (n) {
+                if (even && seen && hiccup(ch, "reconnect", rect)) return;
                 if (n >= 2 && tryTs(true)) return;
                 if (n >= 2 && fromBackup()) return;
                 if (n >= 2 && (!url || more.ts || more.srv) && playing === ch && takeOver(ch, rect, more)) return;           // (2.0) n°144
@@ -400,7 +418,10 @@
                 if (!ck && TV.WEB && !seen && /^(HLS (manifest|level|frag)Load|TS (NetworkError|Exception)|video error [24]\b)/.test(String(e))) hint = T("Your provider may not let a web browser play its channels: try this one in the APL TV app, on your TV, phone or computer.");
                 // (2.3) the provider's refusal said as it is: in use elsewhere, gone, its server's trouble
                 var code = +((/^HTTP (\d{3})/.exec(String(e)) || [])[1] || 0);
-                var msg = ck ? T("This channel can't play on a computer.") : code === 401 ? T("Your provider refuses this channel: your subscription may have ended.")
+                var msg = ck ? T("This channel can't play on a computer.")
+                    // (2.4) only in 4K, and 4K is off on this screen since APL TV closed during one (js/player.js TV.noUhd)
+                    : /^UHD_BLOCKED/.test(String(e)) ? T("This channel is only in 4K, and 4K is off on this screen since APL TV closed during a 4K picture. Settings > Playback turns it back on.")
+                    : code === 401 ? T("Your provider refuses this channel: your subscription may have ended.")
                     : code === 403 ? T("Your provider refused this channel: your account may be in use on another screen, or its subscription may have ended.")
                     : code === 429 || code === 458 || code === 509 ? T("Too many screens are using your account right now: stop one of them, then try again.")
                     : code === 404 || code === 410 ? T("This channel is no longer at this address. Refresh the playlist in Settings > Playlists, or try again later.")
@@ -419,8 +440,15 @@
         }, 12000);
     }
 
-    function fullScreen(ch, ctx) {
+    function fullScreen(ch, ctx, here) {
         if (!built) build();
+        /* (2.4, #96) another player chosen in Settings (js/external.js): it takes the channel, and the one playing here
+           stops (a provider's account often allows one connection). here: it couldn't, the channel plays here */
+        if (!here && TV.external && TV.external.on() && !(TV.party && TV.party.active()) && !TV.multiview.isOpen() &&
+            TV.external.live(ch, function () { fullScreen(ch, ctx, true); })) {
+            if (playing && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); }
+            return;
+        }
         // the same channel opened again after it was stopped (from Home, the Guide…): it starts again
         if (!playing || playing.id !== ch.id || TV.player.state() === "NONE") playChannel(ch, FULL);
         else {
@@ -429,6 +457,8 @@
         }
         if (!ctx) ctx = visible && cards.items.length ? cards.items : (D.isFav(ch.id) ? D.favChannels() : D.channelsIn(ch.cat));
         TV.osd.live(ch, ctx, function onClose(last) {
+            // (2.4) the corner closed with Stop (js/osd.js pipEnd): nothing plays any more, nothing is kept playing
+            if (TV.player.state() === "NONE") { playing = null; markPlaying(); if (last) select(last.id); return; }
             // Back from full screen: the interface comes back over the same picture
             if (last) { playing = last; select(last.id); markPlaying(); }
             /* (2.1) back to the TV Guide it was opened from: the channel goes on behind the grid when the Guide keeps one
@@ -442,6 +472,27 @@
     function select(id) {
         for (var i = 0; i < cards.items.length; i++) if (cards.items[i].id === id) { cards.focus(i, true); showInfo(cards.items[i]); return; }
     }
+    /* Every category in a list: its first chip, and (2.4) the CH LIST key from anywhere (js/app.js "categories") */
+    function chooseCategory() {
+        pickCategory(TV.pref("liveCat"), function (c) {
+            for (var i = 0; i < cats.length; i++) if (cats[i].id === c.id) { catIndex = i; break; }
+            loadCategory();
+            zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips();
+        }, cats.filter(function (x) { return x.id === "fav" || x.id === "recent" || x.id === "all" || x.mine || isPinned(x); }));
+    }
+    /* (2.4) PRE-CH outside the player (js/app.js "previous-channel", the mail of a user): the channel played before the
+       one playing now (in Live TV's window, the Guide's), or the last one watched when nothing plays, full screen. The
+       player has its own (js/osd.js recall). Two versions of one channel count as one. */
+    function recall() {
+        var now = playing && TV.player.state() !== "NONE" ? playing : null, list = D.recentChannels(), prev = null;
+        function same(a, b) { return a.id === b.id || (!!a.key && a.key === b.key && a.cat === b.cat) || !!(b.variants && b.variants.some(function (v) { return v.id === a.id; })); }
+        for (var i = 0; i < list.length && !prev; i++) if (!now || !same(list[i], now)) prev = list[i];
+        if (!prev) { TV.sound.edge(); TV.toast(T("No channel before this one yet")); return true; }
+        TV.sound.select();
+        TV.log("previous channel: " + prev.name);
+        fullScreen(prev);
+        return true;
+    }
 
     /* ---------- menus ---------- */
     /* A channel renamed from its menu ("": the provider's name again): the chips, the cards and the header follow */
@@ -453,6 +504,13 @@
         TV.toast(now && now.orig ? T("Now “{name}”", { name: now.name }) : T("The provider's name is back"));
         cats = categories(); buildChips(); paintChips(); loadCategory(id);
         if (TV.pushShelf) TV.pushShelf();                    // APL Launcher's Last Channel and channel row
+    }
+    /* (Reddit) A channel's logo changed from its menu ("": the provider's again): the cards follow */
+    function logoSet(ch, url) {
+        D.setChannelLogo(ch.variants ? ch.variants.map(function (x) { return x.id; }) : ch.id, url);
+        TV.toast(url ? T("New logo for “{name}”", { name: ch.name }) : T("The provider's logo is back"));
+        cats = categories(); buildChips(); paintChips(); loadCategory(ch.id);
+        if (TV.pushShelf) TV.pushShelf();
     }
     function channelMenu(ch) {
         var fav = D.isFav(ch.id), inFav = cats[catIndex] && cats[catIndex].id === "fav";
@@ -476,6 +534,15 @@
                                       renamed(ch, v === (ch.orig || ch.name) ? "" : v);
                                   } });
                               } });
+        // (Reddit) your own logo for it: an image's address (http or https); the provider's back from the same menu
+        items.splice(4, 0, { label: T("Change Logo"), icon: "link", run: function () {
+            TV.prompt({ title: T("Change Logo"), message: T("The address of an image (PNG or JPEG) to show for this channel."),
+                value: ch.ologo !== undefined ? ch.logo : "", placeholder: "https://…", url: true, onDone: function (v) {
+                    if (!/^https?:\/\/\S{3,500}$/i.test(v)) { TV.toast(T("This isn't an image address")); return; }
+                    logoSet(ch, v);
+                } });
+        } });
+        if (ch.ologo !== undefined) items.splice(5, 0, { label: T("Provider's Logo"), icon: "restart", run: function () { logoSet(ch, ""); } });
         if (ch.orig) items.splice(4, 0, { label: T("Provider's Name: {name}", { name: ch.orig }), icon: "restart", run: function () { renamed(ch, ""); } });
         // (2.3) js/friends.js: this channel with friends, each on the same channel of their own playlists
         if (TV.friends && TV.friends.canInvite()) items.splice(2, 0, { label: T("Watch With a Friend"), icon: "friends", run: function () { TV.friends.inviteChannel(ch); } });
@@ -574,14 +641,16 @@
     function catFavItem(c) {
         var ids = D.channelsIn(c.id).map(function (x) { return x.id; });
         if (!ids.length) return [];
-        var missing = ids.filter(function (id) { return !D.isFav(id); }).length;
-        if (!missing) return [{ label: T("Remove All from Favorites"), icon: "starLine", run: function (done) {
-            var n = D.setFavs(ids, false);
-            TV.toast(T("{n} channels removed from Favorites", { n: n })); done();
+        var out = ids.filter(function (id) { return !D.isFav(id); }), missing = out.length;
+        // (2.4) one channel: said as one ("Add All 1 Channels to Favorites", "1 channels added")
+        var one = function (id) { var c = ids.length === 1 || missing === 1 ? D.channel(id) : null; return c && c.name ? c : null; };
+        if (!missing) return [{ label: ids.length === 1 ? T("Remove from Favorites") : T("Remove All from Favorites"), icon: "starLine", run: function (done) {
+            var n = D.setFavs(ids, false), c = ids.length === 1 && one(ids[0]);
+            TV.toast(c ? T("“{name}” removed from Favorites", { name: c.name }) : T("{n} channels removed from Favorites", { n: n })); done();
         } }];
-        return [{ label: T("Add All {n} Channels to Favorites", { n: missing }), icon: "star", run: function (done) {
-            var n = D.setFavs(ids, true);
-            TV.toast(T("{n} channels added to Favorites", { n: n })); done();
+        return [{ label: missing === 1 ? T("Add to Favorites") : T("Add All {n} Channels to Favorites", { n: missing }), icon: "star", run: function (done) {
+            var n = D.setFavs(ids, true), c = missing === 1 && one(out[0]);
+            TV.toast(c ? T("“{name}” added to Favorites", { name: c.name }) : T("{n} channels added to Favorites", { n: n })); done();
         } }];
     }
     function groupChipMenu(c) {
@@ -690,15 +759,7 @@
         },
         ok: function () {
             if (zone === "chips" && lens) { TV.openSearch(); return; }
-            if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") {
-                var cur = TV.pref("liveCat");
-                pickCategory(cur, function (c) {
-                    for (var i = 0; i < cats.length; i++) if (cats[i].id === c.id) { catIndex = i; break; }
-                    loadCategory();
-                    zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips();
-                }, cats.filter(function (x) { return x.id === "fav" || x.id === "recent" || x.id === "all" || x.mine || isPinned(x); }));
-                return;
-            }
+            if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") { chooseCategory(); return; }
             if (zone === "chips") { clearTimeout(chipTimer); loadCategory(); if (cards.items.length) { zone = "cards"; cards.setActive(true); paintChips(); } return; }
             var ch = cards.current();
             // (iPhone 08/12) upright: a channel plays first in the picture at the top, as phone apps do; the same one again: full screen
@@ -785,10 +846,18 @@
        once when the first is refused (playCatchup). */
     /* A channel shown as one row for its qualities (HD, FHD, 4K): the replay is often on one of them only (seen: 9665
        with 3 days, its FHD 9666 in the row without any). The version that has it plays the replay. */
+    /* (2.4, #132, thanks heeeedi) a channel shown alone (Favorites, Recent, your groups) has no row of versions: its
+       other versions are found (js/data.js variantsOf). The same channel only: one of its own category, or another
+       category's with the same guide id (a country's other feed of the same name is another programme). The one that
+       keeps the most days plays the replay. */
     function archOf(ch) {
-        if (!ch || ch.arch || !ch.variants) return ch;
-        for (var i = 0; i < ch.variants.length; i++) if (ch.variants[i].arch) return ch.variants[i];
-        return ch;
+        if (!ch || ch.arch) return ch;
+        var vs = ch.variants || (D.variantsOf ? D.variantsOf(ch) : []), best = null;
+        for (var i = 0; i < vs.length; i++) {
+            var v = vs[i];
+            if (v.arch && (v.cat === ch.cat || (!!v.epg && v.epg === ch.epg)) && (!best || v.arch > best.arch)) best = v;
+        }
+        return best || ch;
     }
     function catchupUrl(ch, start, end, fmt) {
         ch = archOf(ch);
@@ -832,7 +901,9 @@
             var other = src.tsFmt === "php" ? "path" : "php";
             alts.push({ url: catchupUrl(ch, p[0], p[1], other), fmt: other });
         }
-        TV.osd.vod({ url: url, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: ch.name + " · " + day + " · " + TV.hhmm(p[0]),
+        // (2.4, #132) the version whose replay plays, when it is another one (a favorite's FHD, its HD keeps the archive)
+        var named = ac === ch ? ch.name : ac.name === ch.name && ac.q ? ac.name + " " + ac.q : ac.name;
+        TV.osd.vod({ url: url, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
                      start: 0, noResume: true, onClose: onClose || function () {}, alts: alts,
                      onAlt: function (a) { TV.log("replay: " + (a.fmt === "php" ? "/streaming/timeshift.php" : "/timeshift/") + " tried, the other address was refused"); },
                      onAltPlays: function (a) { if (src && src.tsFmt !== (a.fmt === "php" ? "php" : undefined)) { D.updateSource(src.id, { tsFmt: a.fmt === "php" ? "php" : "" }); TV.log("replay: this server's address kept"); } } });
@@ -847,6 +918,74 @@
          has no HLS, or HLS already failed with this provider (js/live.js playChannel goes back to MPEG-TS then).
        - Still frozen, or already HLS (a 4K stream a Fire TV Stick cannot keep up with): the channel's next lower
          quality, and 4K no longer comes first on this device. */
+    /* An Xtream channel in MPEG-TS whose picture froze (Android) or came unevenly (Samsung, below): its playlist's
+       channels in HLS, on this screen. Not when you chose the format (here or for the playlist), when HLS did not play
+       with this playlist before, or when its account doesn't offer HLS. (2.4, #127) that playlist only: it was all of
+       them, by the setting for every playlist */
+    function toHls(ch, rect, say) {
+        var src = D.sourceOf(ch), lf = D.liveFormatOf(src), formats = (src && src.account && src.account.formats) || [];
+        if (!src || src.type !== "xtream" || ch.url || lf.f === "m3u8" || lf.mine || lf.auto || TV.pref("noAutoHls")) return false;
+        if (formats.length && formats.indexOf("m3u8") < 0) return false;
+        D.setLiveFormatAuto(src, "m3u8");
+        TV.log("channel " + ch.name + ": " + src.name + " goes to HLS on this screen");
+        TV.toast(say);
+        playChannel(ch, rect);
+        return true;
+    }
+
+    /* (2.4, #139) Samsung: a live channel whose stream comes unevenly (the picture raced to catch the sound up, jumped
+       back, or stopped for a second) gets a bigger cushion: 3 s before it starts as before (a quick start), then 6 s,
+       then 10 s. Each channel keeps its own on this screen, one step back after 30 minutes without a hiccup. An Xtream
+       channel in MPEG-TS that still hiccups with 6 s goes to HLS, as Android's frozen picture does. Settings › Playback ›
+       Live Buffer: Automatic, Short (always 3 s), Long (always 10 s). */
+    var LIVE_BUF = [[3, 8], [6, 12], [10, 15]], hic = { id: null, at: [], good: 0 };
+    function bufMem() { return TV.load("liveBuf", {}) || {}; }
+    function bufAuto() { var p = TV.pref("liveBuffer"); return p !== "short" && p !== "long"; }
+    function bufLevel(ch) {
+        var p = TV.pref("liveBuffer");
+        if (p === "short") return 0;
+        if (p === "long") return 2;
+        var m = bufMem()[ch.id];
+        return m && Date.now() - m.at < 30 * 86400000 ? m.l : 0;
+    }
+    function setBufLevel(ch, l) {
+        var m = bufMem(), k = Object.keys(m);
+        delete m[ch.id];
+        if (k.length > 300) delete m[k[0]];                // the oldest one (kept in the order they were set)
+        if (l > 0) m[ch.id] = { l: l, at: Date.now() };
+        TV.save("liveBuf", m);
+    }
+    // true: the channel was started again in HLS
+    function hiccup(ch, why, rect) {
+        var cur = TV.player.current();
+        if (playing !== ch || !cur || cur.opts !== playOpts) return false;
+        var now = Date.now();
+        if (hic.id !== ch.id) hic = { id: ch.id, at: [], good: now };
+        hic.at = hic.at.filter(function (t) { return now - t < 600000; });
+        hic.at.push(now); hic.good = now;
+        var l = bufLevel(ch);
+        TV.log("live hiccup on " + ch.name + ": " + why + " (" + hic.at.length + " in 10 min, cushion " + LIVE_BUF[l][0] + " s)");
+        if (hic.at.length < 2 || !bufAuto()) return false;
+        hic.at = [];
+        // 6 s were not enough for an MPEG-TS channel: its playlist in HLS (a short wait rather than a race)
+        if (l >= 1 && toHls(ch, rect, T("Uneven picture: switching to {quality}", { quality: "HLS" }))) return true;
+        if (l >= 2) return false;
+        setBufLevel(ch, l + 1);
+        playOpts.buf = LIVE_BUF[l + 1];
+        TV.log("live cushion for " + ch.name + ": " + LIVE_BUF[l + 1][0] + " s from now on");
+        // taken by the player when it opens the stream: opened again now (a reconnect already on its way takes it)
+        if (why !== "reconnect" && TV.player.reopen) TV.player.reopen();
+        return false;
+    }
+    // 30 minutes without a hiccup: one step back toward the quick start, for the next time
+    function hiccupFree(ch) {
+        if (hic.id !== ch.id) { hic = { id: ch.id, at: [], good: Date.now() }; return; }
+        if (Date.now() - hic.good < 1800000) return;
+        hic.good = Date.now();
+        var l = bufAuto() ? bufLevel(ch) : 0;
+        if (l > 0) { setBufLevel(ch, l - 1); TV.log("live cushion for " + ch.name + ": back to " + LIVE_BUF[l - 1][0] + " s next time"); }
+    }
+
     var frozeAt = {};
     TV.player.onVideoStall = function (dropped) {
         var ch = playing;
@@ -856,14 +995,7 @@
         var again = frozeAt[ch.id] && now - frozeAt[ch.id] < 120000;
         frozeAt[ch.id] = now;
         if (!again || now - TV.player.backAt() < 60000) { TV.log("picture frozen: " + ch.name + " starts again"); playChannel(ch, rect); return; }
-        var src = D.sources().filter(function (s) { return s.id === ch.src; })[0];
-        var formats = (src && src.account && src.account.formats) || [];
-        if (src && src.type === "xtream" && TV.pref("liveFormat") !== "m3u8" && !TV.pref("liveFormatMine") && !TV.pref("noAutoHls") && (!formats.length || formats.indexOf("m3u8") >= 0)) {
-            TV.setPref("liveFormat", "m3u8");
-            TV.toast(T("Picture frozen: switching to {quality}", { quality: "HLS" }));
-            playChannel(ch, rect);
-            return;
-        }
+        if (toHls(ch, rect, T("Picture frozen: switching to {quality}", { quality: "HLS" }))) return;
         var group = null;
         D.channelsIn(ch.cat).forEach(function (x) { if (x.id === ch.id || (x.variants && x.variants.some(function (v) { return v.id === ch.id; }))) group = x; });
         var S = TV.smart, all = (group && group.variants) || [], r = S.qualityRank(ch.q), next = null;
@@ -889,7 +1021,8 @@
     }
     TV.live = { stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
         // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
-        release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, guideMenu: guideMenu };
+        release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, guideMenu: guideMenu,
+        recall: recall, categories: function () { if (!built || !visible) return false; chooseCategory(); return true; }, catFavItem: catFavItem };          // (2.4) the Guide's category held: all its channels in Favorites
     // a phone turned while Live TV shows: the picture at the top (upright) or behind everything (sideways)
     if (TV.turned) TV.turned(function () {
         if (visible && playing && !TV.osd.isOpen() && !(TV.multiview && TV.multiview.isOpen())) TV.player.setRect(rectNow());

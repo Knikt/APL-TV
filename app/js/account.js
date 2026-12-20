@@ -36,7 +36,7 @@
     function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
     function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1 };
+    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1 };
     var PFX = "apltv.";
 
     /* ---------- this screen's sign in (never synced) ---------- */
@@ -61,8 +61,18 @@
     // written a second later, all the changes of that second at once (and at once when the app goes away)
     function writeTimes() { clearTimeout(timesTimer); timesTimer = null; try { if (timesMemo) global.localStorage.setItem(PFX + "syncTimes", JSON.stringify(timesMemo)); } catch (e) {} }
     function setTimes(t) { timesMemo = t; if (!timesTimer) timesTimer = setTimeout(writeTimes, 1000); }
-    global.addEventListener("pagehide", writeTimes);
-    document.addEventListener("visibilitychange", function () { if (document.hidden && timesTimer) writeTimes(); });
+    /* (2.4, #133) What was taken out here, by the person or the app (an entry that was in the last saved value and is not
+       in the new one, a key dropped): { key: { "": when the key went, "entry": when, "field/entry": when } }. Sent with
+       the rest; only these go from the other screens. A key or an entry missing without one was lost, not taken out. */
+    var goneMemo = null, goneTimer = null;
+    function gone() {
+        if (!goneMemo) { try { goneMemo = JSON.parse(global.localStorage.getItem(PFX + "syncGone") || "{}") || {}; } catch (e) { goneMemo = {}; } }
+        return goneMemo;
+    }
+    function writeGone() { clearTimeout(goneTimer); goneTimer = null; try { if (goneMemo) global.localStorage.setItem(PFX + "syncGone", JSON.stringify(goneMemo)); } catch (e) {} }
+    function setGone(g) { goneMemo = g; if (!goneTimer) goneTimer = setTimeout(writeGone, 1000); }
+    global.addEventListener("pagehide", function () { writeTimes(); writeGone(); });
+    document.addEventListener("visibilitychange", function () { if (document.hidden) { if (timesTimer) writeTimes(); if (goneTimer) writeGone(); } });
     var listeners = [];
     function fire() { listeners.forEach(function (f) { try { f(); } catch (e) {} }); }
 
@@ -165,8 +175,11 @@
         var c = e && (e.code || e.message);
         return c === "wrong" ? T("Wrong e-mail or password.") : c === "wrong_code" ? T("Wrong e-mail or recovery code.") : c === "taken" ? T("An account already uses this e-mail address.") : c === "too_many" ? T("Too many tries: wait 15 minutes.") : c === "slow" ? T("Too many tries from this connection: wait a little, then try again.")
             : c === "email" ? T("This e-mail address does not look right.") : c === "signed_out" ? T("This screen was signed out.") : c === "no_crypto" ? T("This screen cannot encrypt your data, so it cannot use an account.")
-            : /Failed to fetch|NetworkError|Load failed/i.test(String(c)) ? T("No connection to APL TV's server.") : T("It did not work: {e}", { e: c });
+            : /Failed to fetch|NetworkError|Load failed/i.test(String(c)) ? T("No connection to APL TV's server.")
+            : c === "bad_answer" ? T("Something on the network answered instead of APL TV's server: nothing was changed, it tries again later.") : T("It did not work: {e}", { e: c });
     }
+    // (2.4, #133) an answer that is not the server's (a page of the network, a proxy's): nothing is read from it
+    function badAnswer(what) { var e = new Error("bad_answer"); e.code = "bad_answer"; e.what = what; return e; }
 
     /* ---------- whose history this screen holds ---------- */
     /* The account last signed in here owns what the screen holds (a mark of its address, kept after a sign out).
@@ -310,11 +323,34 @@
         });
         return { toMark: toMark, toLocal: toLocal };
     }
+    function swapText(t, pairs) {
+        pairs.forEach(function (p) { if (t.indexOf(p[0]) >= 0) t = t.split(p[0]).join(p[1]); });
+        return t;
+    }
     function swap(v, pairs) {
         if (v === null || v === undefined || !pairs.length) return v;
         var t = JSON.stringify(v), was = t;
-        pairs.forEach(function (p) { if (t.indexOf(p[0]) >= 0) t = t.split(p[0]).join(p[1]); });
+        t = swapText(t, pairs);
         return t === was ? v : JSON.parse(t);
+    }
+    /* (2.4) The tombstones (noteGone) name an entry as this screen saved it, its playlists by their own numbers; the
+       merge names them by their marks, as snapshot() does: swapped both ways at each sync, else a removal here never
+       matched and came back. Either form is read (marks kept by a test version, this screen's numbers on the account's
+       copy); two names of one entry keep the latest time. The keys themselves are never swapped (nor in snapshot). */
+    function swapGone(g, pairs) {
+        var out = {};
+        if (!isObj(g)) return out;
+        Object.keys(g).forEach(function (k) {
+            var t = g[k], o = {}, n = 0;
+            if (!isObj(t)) return;
+            Object.keys(t).forEach(function (p) {
+                if (typeof t[p] !== "number") return;
+                var q = swapText(p, pairs);
+                if (!(o[q] >= t[p])) { if (o[q] === undefined) n++; o[q] = t[p]; }
+            });
+            if (n) out[k] = o;
+        });
+        return out;
     }
     // this screen's synced keys, as the others see them (playlists by their mark, this screen's own settings left out)
     function snapshot(m) {
@@ -344,46 +380,194 @@
     function isObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
     function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
     function itemId(x) { return isObj(x) && x.id !== undefined ? "id:" + x.id : canon(x); }
-    /* Three ways: base (what both had at the last sync), here, there. What only one side changed is taken from it; an
-       entry one side removed goes (unless the other changed it); a list keeps what either added; a resume point, a
-       reminder (anything with its own time "at") is taken whole from the side that played it last; for the rest,
-       the side whose key changed last (newer) */
-    function merge3(b, l, r, remoteNewer) {
+
+    /* ---------- (2.4) what was taken out here, seen at each save ---------- */
+    // the entries of a value, named as the merge names them (an object's fields, a list's items)
+    function entries(v) {
+        var out = {};
+        if (Array.isArray(v)) v.forEach(function (x) { out[itemId(x)] = 1; });
+        else if (isObj(v)) Object.keys(v).forEach(function (k) { out[k] = 1; });
+        return out;
+    }
+    // a profile's settings: one level more (the hidden categories, their order, the channels' names…)
+    function deep(key) { return /^prefs(@|$)/.test(key); }
+    function shape(key, v) {
+        var o = { top: entries(v), sub: {} };
+        if (deep(key) && isObj(v)) Object.keys(v).forEach(function (f) { if (isObj(v[f]) || Array.isArray(v[f])) o.sub[f] = entries(v[f]); });
+        return o;
+    }
+    // each key as it was last saved here (its entries only), so a save tells what it took out
+    var lastShape = {};
+    function shapeBefore(full) {
+        if (lastShape[full]) return lastShape[full];
+        var v;
+        try { v = JSON.parse(global.localStorage.getItem(PFX + full)); } catch (e) { return null; }    // unreadable: nothing told
+        return shape(full, v);
+    }
+    var GONE_KEEP = 60 * 24 * 3600 * 1000, GONE_MAX = 3000;
+    function noteGone(full, v) {
+        var was = shapeBefore(full), g = gone(), t = g[full] || {}, now = Date.now(), changed = false;
+        if (v === null || v === undefined) { if (was && Object.keys(was.top).length) { t[""] = now; changed = true; } lastShape[full] = shape(full, null); }
+        else {
+            var nowS = shape(full, v);
+            if (t[""]) { delete t[""]; changed = true; }
+            if (was) {
+                Object.keys(was.top).forEach(function (id) { if (!nowS.top[id]) { t[id] = now; changed = true; } });
+                Object.keys(was.sub).forEach(function (f) {
+                    if (!nowS.sub[f]) return;                     // the whole field went: its tombstone is the field's own
+                    Object.keys(was.sub[f]).forEach(function (id) { if (!nowS.sub[f][id]) { t[f + "/" + id] = now; changed = true; } });
+                });
+            }
+            // back again: no longer taken out
+            Object.keys(t).forEach(function (p) {
+                var i = deep(full) ? p.indexOf("/") : -1, f = i < 0 ? p : p.slice(0, i), id = i < 0 ? "" : p.slice(i + 1);
+                if (p && (i < 0 ? nowS.top[p] : nowS.sub[f] && nowS.sub[f][id])) { delete t[p]; changed = true; }
+            });
+            lastShape[full] = nowS;
+        }
+        if (changed) { g[full] = trimGone(t); setGone(g); }
+    }
+    function trimGone(t) {
+        var ks = Object.keys(t), old = Date.now() - GONE_KEEP;
+        ks.forEach(function (k) { if (!(t[k] > old)) delete t[k]; });
+        ks = Object.keys(t);
+        if (ks.length > GONE_MAX) ks.sort(function (a, b) { return t[a] - t[b]; }).slice(0, ks.length - GONE_MAX).forEach(function (k) { delete t[k]; });
+        return t;
+    }
+    /* Three ways: base (what both had at the last sync), here, there. What only one side changed is taken from it; a
+       list keeps what either added; a resume point, a reminder (anything with its own time "at") is taken whole from the
+       side that played it last; for the rest, the side whose key changed last (newer).
+       (2.4, #133) A key or an entry one side does not have goes only if that side took it out (its tombstones, c.gl
+       here and c.gr there: see noteGone). Otherwise it was lost there (an answer of the network's own instead of the
+       server's, a screen whose storage lost a key, settings read back empty), and it comes back from the other side or
+       from the base. Before, such a loss was read as "taken out" and went from every screen. The tombstones cover the
+       keys and their entries (a profile's settings one level more: the hidden categories, their order); deeper down,
+       the rule of before. A copy from a screen before 2.4 (c.old: no tombstones in it) is taken at its word, but never
+       for most of a list at once (mergeKey). */
+    function oneSide(inB, bv, v, miss, p, track, c) {
+        var t = miss === "l" ? c.gl[p] : c.gr[p];
+        if (!inB) {
+            // added on one side; with no base (a screen signing in again), taken out on the other side after that side's save: stays out
+            if (t && t > (miss === "l" ? c.tr : c.tl)) { c.drop++; return undefined; }
+            return v;
+        }
+        // (a whole key missing from an older screen's copy: lost there, never taken at its word)
+        if (!track || t || (miss === "r" && c.old && p !== "")) {
+            if (!same(v, bv)) return v;                       // changed on the side that has it since: kept
+            if (!t && track) c.oldDrop++;
+            c.drop++;
+            return undefined;
+        }
+        c.back.push(p || "(all)");                            // lost there, not taken out: back
+        return v;
+    }
+    function trackAt(c, depth) { return depth < (c.deep ? 2 : 1); }
+    function m4(b, l, r, c, depth, pre) {
         if (same(l, r)) return l;
-        if (l === undefined) return b !== undefined && same(r, b) ? undefined : r;
-        if (r === undefined) return b !== undefined && same(l, b) ? undefined : l;
-        if (b !== undefined && same(l, b)) return r;
-        if (b !== undefined && same(r, b)) return l;
+        var track = trackAt(c, depth);
         if (isObj(l) && isObj(r)) {
             if (typeof l.at === "number" && typeof r.at === "number") return r.at > l.at ? r : l;
             var out = {}, bb = isObj(b) ? b : {}, keys = {};
             Object.keys(l).forEach(function (k) { keys[k] = 1; });
             Object.keys(r).forEach(function (k) { keys[k] = 1; });
             Object.keys(keys).forEach(function (k) {
-                var v = merge3(has(bb, k) ? bb[k] : undefined, has(l, k) ? l[k] : undefined, has(r, k) ? r[k] : undefined, remoteNewer);
+                var inL = has(l, k), inR = has(r, k), inB = has(bb, k), p = pre ? pre + "/" + k : k, v;
+                if (inL && inR) v = m4(inB ? bb[k] : undefined, l[k], r[k], c, depth + 1, p);
+                else if (inL) v = oneSide(inB, bb[k], l[k], "r", p, track, c);
+                else v = oneSide(inB, bb[k], r[k], "l", p, track, c);
                 if (v !== undefined) out[k] = v;
             });
             return out;
         }
-        if (Array.isArray(l) && Array.isArray(r)) {
-            var inB = {}, inL = {}, inR = {}, res = [];
-            (Array.isArray(b) ? b : []).forEach(function (x) { inB[itemId(x)] = 1; });
-            l.forEach(function (x) { inL[itemId(x)] = 1; });
-            r.forEach(function (x) { inR[itemId(x)] = 1; });
-            // (2.1.1) not removed there; an entry with an id changed there only (a playlist's new password) taken from there
-            var bById = {}, rById = {};
-            (Array.isArray(b) ? b : []).forEach(function (x) { if (isObj(x) && x.id !== undefined) bById[x.id] = x; });
-            r.forEach(function (x) { if (isObj(x) && x.id !== undefined) rById[x.id] = x; });
-            l.forEach(function (x) {
-                var id = itemId(x);
-                if (inB[id] && !inR[id]) return;
-                if (isObj(x) && x.id !== undefined && bById[x.id] && rById[x.id] && same(x, bById[x.id]) && !same(x, rById[x.id])) x = rById[x.id];
-                res.push(x);
-            });
-            r.forEach(function (x) { var id = itemId(x); if (!inL[id] && !inB[id]) res.push(x); });            // added there
-            return res;
+        if (Array.isArray(l) && Array.isArray(r)) return mergeList(b, l, r, c, depth, pre, track);
+        if (b !== undefined && same(l, b)) return r;
+        if (b !== undefined && same(r, b)) return l;
+        return c.newer ? r : l;
+    }
+    function mergeList(b, l, r, c, depth, pre, track) {
+        var bl = Array.isArray(b) ? b : [], inB = {}, inL = {}, inR = {}, keep = {};
+        bl.forEach(function (x) { var id = itemId(x); if (!has(inB, id)) inB[id] = x; });
+        l.forEach(function (x) { inL[itemId(x)] = 1; });
+        r.forEach(function (x) { var id = itemId(x); if (!has(inR, id)) inR[id] = x; });
+        // what stays, and in which version: (2.1.1) an entry with an id changed there only (a playlist's new password) from there
+        var outL = [], outR = [];
+        l.forEach(function (x) {
+            var id = itemId(x), p = pre ? pre + "/" + id : id;
+            if (has(inR, id)) {
+                var y = inR[id];
+                if (isObj(x) && x.id !== undefined && has(inB, id) && same(x, inB[id]) && !same(x, y)) x = y;
+                outL.push(x); keep[id] = 1; return;
+            }
+            var v = oneSide(has(inB, id), inB[id], x, "r", p, track, c);
+            if (v !== undefined) { outL.push(v); keep[id] = 1; }
+        });
+        r.forEach(function (y) {
+            var id = itemId(y);
+            if (inL[id]) return;
+            var v = oneSide(has(inB, id), inB[id], y, "l", pre ? pre + "/" + id : id, track, c);
+            if (v !== undefined) { outR.push(v); keep[id] = 1; }
+        });
+        // the order: there's when only there it was moved (the favorites ordered on the phone), else here's; what only
+        // the other side has goes after the entry it follows there
+        var dup = false;
+        function seq(list) {
+            var s = [], seen = {};
+            list.forEach(function (x) { var id = itemId(x); if (seen[id]) dup = true; else if (keep[id] && has(inR, id) && inL[id]) { seen[id] = 1; s.push(id); } });
+            return s.join("\n");
         }
-        return remoteNewer ? r : l;
+        var sl = seq(l), sb = seq(bl), sr = seq(r), useR = !dup && sl === sb && sr !== sb, main, extra, from;
+        if (!useR) { main = outL.slice(); extra = outR; from = r; }
+        else {
+            var byL = {};
+            outL.forEach(function (x) { var id = itemId(x); if (has(inR, id) && !has(byL, id)) byL[id] = x; });
+            main = [];
+            r.forEach(function (y) {
+                var id = itemId(y);
+                if (has(byL, id)) { main.push(byL[id]); delete byL[id]; } else if (outR.indexOf(y) >= 0) main.push(y);
+            });
+            extra = outL.filter(function (x) { return !has(inR, itemId(x)); });
+            from = l;
+        }
+        extra.forEach(function (x) {
+            var id = itemId(x), prev = null, at = -1, i;
+            for (i = 0; i < from.length; i++) { if (itemId(from[i]) === id) break; prev = itemId(from[i]); }
+            if (prev !== null) for (i = main.length - 1; i >= 0; i--) if (itemId(main[i]) === prev) { at = i; break; }
+            if (at >= 0) main.splice(at + 1, 0, x); else if (prev === null) main.unshift(x); else main.push(x);
+        });
+        return main;
+    }
+    // one key: c holds the tombstones of both sides for it, whether the other side is from before 2.4, which side saved it last
+    function mergeKey(b, l, r, c) {
+        c.back = []; c.drop = 0; c.oldDrop = 0;
+        if (l === undefined && r === undefined) {
+            if (b === undefined || c.gl[""] || c.gr[""]) return undefined;
+            c.back.push("(all)");
+            return b;                                         // gone from both without a word: the last copy both had
+        }
+        var v = l === undefined ? oneSide(b !== undefined, b, r, "l", "", true, c)
+              : r === undefined ? oneSide(b !== undefined, b, l, "r", "", true, c)
+              : m4(b, l, r, c, 0, "");
+        // a screen before 2.4 that left out most of it: lost there, not taken out (a list taken out by hand goes item by item, and a few at a time)
+        var size = Object.keys(entries(l)).length;
+        if (c.old && c.oldDrop >= 3 && c.oldDrop * 2 >= size) { c.old = false; TV.log("account: a copy from an older screen lacks " + c.oldDrop + " of " + size + " entries: kept"); return mergeKey(b, l, r, c); }
+        return v;
+    }
+    // the tombstones of both sides, minus what is there again (put back on one side), the old ones and the excess
+    function goneMerged(gl, gr, merged) {
+        var out = {};
+        Object.keys(Object.assign({}, gl, gr)).forEach(function (k) {
+            var t = {}, a = gl[k] || {}, z = gr[k] || {}, v = merged[k], s = v === undefined ? null : shape(k, v);
+            Object.keys(Object.assign({}, a, z)).forEach(function (p) { t[p] = Math.max(a[p] || 0, z[p] || 0); });
+            Object.keys(t).forEach(function (p) {
+                if (!s) return;
+                if (p === "") { delete t[p]; return; }
+                var i = deep(k) ? p.indexOf("/") : -1;
+                if (i < 0 ? s.top[p] : s.sub[p.slice(0, i)] && s.sub[p.slice(0, i)][p.slice(i + 1)]) delete t[p];
+            });
+            trimGone(t);
+            if (Object.keys(t).length) out[k] = t;
+        });
+        return out;
     }
     /* (2.0) A playlist added after the sync that brought its things (My List, resume points… kept under its mark, it
        was not on this screen yet): the same on both sides, so nothing "changed", and they stayed under the mark, out
@@ -413,6 +597,7 @@
                 if (gone && !Object.keys(v).length) v = null;
             }
             rawSave(key, v);
+            lastShape[key] = shape(key, v);              // (2.4) what the next save here is compared with
         } finally { applying = false; }
     }
     // written with the screen's storage as TV.save does, without the profile's renaming (the keys are already full)
@@ -444,28 +629,47 @@
             key = k;
             return (function round() {
                 return api("/v1/sync", {}, a.token).then(function (r) {
-                    var remote = {}, rt = {};
+                    var remote = {}, rt = {}, rg = null;
+                    /* (2.4, #133) only the server's own answer is read: a page of the network (a hotel's, an operator's while
+                       a SIM card changes) or a proxy answers 200 too, its text read as {}: "the account has nothing", and
+                       everything not changed since the last sync went, here and then on every screen */
+                    if (!isObj(r) || typeof r.version !== "number" || (r.data !== null && r.data !== undefined && typeof r.data !== "string") || (r.version > 0 && !r.data)) throw badAnswer("sync");
                     var got = r.data ? open(key, r.data).then(function (b) {
                         var o = JSON.parse(new TextDecoder().decode(b));
-                        if (o.v === 2) { remote = o.keys || {}; rt = o.times || {}; }
+                        if (!isObj(o) || (o.keys !== undefined && !isObj(o.keys))) throw badAnswer("copy");
+                        if (o.v === 2) { remote = o.keys || {}; rt = o.times || {}; rg = isObj(o.gone) ? o.gone : null; }
                         else Object.keys(o.keys || {}).forEach(function (k2) { var e = o.keys[k2]; if (e && e.v !== null) { remote[k2] = e.v; rt[k2] = e.t; } });   // (the first test accounts)
                     }) : Promise.resolve();
                     return got.then(function () {
-                        var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {}, notHere = {};
+                        var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {}, notHere = {}, back = [];
+                        // (2.4) the tombstones by the marks, as the keys (gl0: as noted here, for what is noted while this sync runs)
+                        var gl0 = JSON.parse(JSON.stringify(gone())), gl = swapGone(gl0, m.toMark), gr = rg ? swapGone(rg, m.toMark) : null;
                         if (a.fresh && !a.aside) {      // another account's history: not merged, put aside
                             local = putAside(a, here);
                             if (here.prefs && !remote.prefs && !local.prefs) local.prefs = here.prefs;    // (its settings stay if the account has none yet)
+                            gl = {};
                         }
                         [local, remote, b0].forEach(function (o) { Object.keys(o).forEach(function (k2) { ks[k2] = 1; }); });
                         Object.keys(ks).forEach(function (k2) {
                             // (2.1.1) not this screen's to take (its playlists with Sync Playlists and Accounts off): kept as it is
                             // (and left out of this screen's base: taken later, they are new here, not removed)
                             if (!syncs(k2)) { notHere[k2] = 1; if (remote[k2] !== undefined) { merged[k2] = remote[k2]; mt[k2] = rt[k2] || 1; } return; }
-                            var v = merge3(b0[k2], local[k2], remote[k2], (rt[k2] || 0) > (t[k2] || 0));
+                            // (2.4) the tombstones of both sides, by the marks (swapGone above), as the keys came
+                            var c = { gl: gl[k2] || {}, gr: (gr && gr[k2]) || {}, old: !rg && !!r.data, newer: (rt[k2] || 0) > (t[k2] || 0), deep: deep(k2), tl: t[k2] || 0, tr: rt[k2] || 0 };
+                            var v = mergeKey(b0[k2], local[k2], remote[k2], c);
+                            if (c.back.length) back.push(k2 + " (" + c.back.slice(0, 3).join(", ") + (c.back.length > 3 ? "…" : "") + ")");
                             if (v === undefined) return;
                             merged[k2] = v;
                             mt[k2] = Math.max(rt[k2] || 0, t[k2] || 0) || 1;
                         });
+                        if (back.length) TV.log("account: kept, lost on one side but never taken out: " + back.slice(0, 6).join("; "));
+                        // (2.4) a copy of what goes here first, when it takes favorites, hidden categories or their order away (js/safety.js)
+                        var shrinks = Object.keys(here).some(function (k2) {
+                            if (!syncs(k2) || !/^(prefs|favs|hidden|hiddenChans|chanGroups|mylist|profiles)(@|$)/.test(k2)) return false;
+                            var e2 = entries(merged[k2]);
+                            return Object.keys(entries(here[k2])).some(function (id) { return !e2[id]; });
+                        });
+                        if (shrinks && TV.safety) TV.safety.keep("sync");
                         // here: what came from there (and for another account, what the screen held goes)
                         Object.keys(Object.assign({}, here, ks)).forEach(function (k2) {
                             if (!syncs(k2)) return;
@@ -473,12 +677,25 @@
                             apply(k2, merged[k2] === undefined ? null : merged[k2], m);
                             changed.push(k2);
                         });
+                        var mg = goneMerged(gl, gr || {}, merged);
                         // there: when it differs from what the server has
-                        var pushNeeded = !r.data || Object.keys(ks).some(function (k2) { return !same(merged[k2], remote[k2]); });
-                        var done = function (version) { var nb = {}; Object.keys(merged).forEach(function (k2) { if (!notHere[k2]) nb[k2] = merged[k2]; }); setBase(nb); Object.keys(mt).forEach(function (k2) { t[k2] = mt[k2]; }); setTimes(t); return version; };
+                        var pushNeeded = !r.data || !rg || Object.keys(ks).some(function (k2) { return !same(merged[k2], remote[k2]); }) || !same(mg, rg);
+                        var done = function (version) {
+                            var nb = {}; Object.keys(merged).forEach(function (k2) { if (!notHere[k2]) nb[k2] = merged[k2]; }); setBase(nb);
+                            Object.keys(mt).forEach(function (k2) { t[k2] = mt[k2]; }); setTimes(t);
+                            // (2.4) taken out here since the snapshot (a save while it was sent) stays noted for the next time;
+                            // kept here with this screen's own numbers, as noteGone notes them
+                            var g = gone(), mine = swapGone(mg, m.toLocal);
+                            Object.keys(g).forEach(function (k2) { Object.keys(g[k2]).forEach(function (p) { if (!(gl0[k2] && gl0[k2][p] >= g[k2][p])) { mine[k2] = mine[k2] || {}; mine[k2][p] = g[k2][p]; } }); });
+                            setGone(mine); writeGone();
+                            return version;
+                        };
                         if (!pushNeeded) return done(r.version);
-                        return seal(key, te.encode(JSON.stringify({ v: 2, keys: merged, times: mt }))).then(function (blob) {
-                            return api("/v1/sync", { method: "PUT", body: { base: r.version, data: blob } }, a.token).then(function (w) { sent = true; return done(w.version); }, function (e) {
+                        return seal(key, te.encode(JSON.stringify({ v: 2, keys: merged, times: mt, gone: mg }))).then(function (blob) {
+                            return api("/v1/sync", { method: "PUT", body: { base: r.version, data: blob } }, a.token).then(function (w) {
+                                if (!isObj(w) || typeof w.version !== "number" || w.version <= r.version) throw badAnswer("put");
+                                sent = true; return done(w.version);
+                            }, function (e) {
                                 if (e.status === 409 && ++tries < 3) return round();       // another screen wrote first: again, with its data
                                 throw e;
                             });
@@ -532,10 +749,12 @@
     var save0 = TV.save, lastPush = 0, syncFire = false;
     function playing() { return !!(TV.player && TV.player.current && TV.player.current()); }
     TV.save = function (key, value) {
+        var full = TV.fullKey ? TV.fullKey(key) : key;
+        // (2.4) before it is written: what this save takes out of the value saved last (the only entries that go elsewhere)
+        if (!applying && acct() && syncs(full)) noteGone(full, value);
         var r = save0.apply(this, arguments);
         // signed in only: without an account the times serve nothing (a first sign in merges both sides)
         if (!applying && acct()) {
-            var full = TV.fullKey ? TV.fullKey(key) : key;
             if (syncs(full)) {
                 var t = times(); t[full] = Date.now(); setTimes(t); dirty = true;
                 if (!/^resume(@|$)/.test(full) || !playing()) syncSoon(3000);
@@ -546,6 +765,11 @@
         }
         return r;
     };
+    // (2.4) a key dropped by the app (a profile's things when it is deleted): taken out, said to the others
+    function dropped(full) { if (!applying && acct() && syncs(full)) { noteGone(full, null); var t = times(); t[full] = Date.now(); setTimes(t); dirty = true; syncSoon(3000); } }
+    var drop0 = TV.drop, dropKey0 = TV.dropKey;
+    if (drop0) TV.drop = function (key) { dropped(TV.fullKey ? TV.fullKey(key) : key); return drop0.apply(this, arguments); };
+    if (dropKey0) TV.dropKey = function (full) { dropped(full); return dropKey0.apply(this, arguments); };
     // a video stopped (js/osd.js): its resume point sent now
     if (TV.data && TV.data.resumeChanged) {
         var rc0 = TV.data.resumeChanged;
@@ -610,6 +834,19 @@
         // this screen's own settings (picture mode, sound delay…) stay as they are here
         var mine = {};
         drop.forEach(function (f) { if (/^apltv\.prefs(@|$)/.test(f)) { try { mine[f] = JSON.parse(global.localStorage.getItem(f)) || {}; } catch (e) {} } });
+        // (2.4) what "Replace" takes out here is taken out, not lost: the account's copy follows (see noteGone)
+        if (acct()) {
+            var t = times(), now = Date.now(), ks = {};
+            drop.forEach(function (f) { ks[f.slice(PFX.length)] = 1; });
+            Object.keys(pk.keys).forEach(function (k) { ks[k] = 1; });
+            Object.keys(ks).forEach(function (k) {
+                if (!syncs(k)) return;
+                var v = null;
+                try { if (pk.keys[k] !== undefined) v = JSON.parse(pk.keys[k]); } catch (e) {}
+                noteGone(k, v); t[k] = now;
+            });
+            setTimes(t); writeTimes(); writeGone();
+        }
         drop.forEach(function (f) { global.localStorage.removeItem(f); });
         Object.keys(pk.keys).forEach(function (k) {
             if (!moveKey(k)) return;
@@ -658,7 +895,7 @@
     };
 
     TV.account = {
-        remote: remote,
+        remote: remote, markOf: markOf,            // (2.4) js/data.js removeSource: a profile's playlist deleted here, still known on the other screens
         moveOut: moveOut, moveIn: moveIn, packAll: packAll, unpackAll: unpackAll, summary: summary,
         signedIn: function () { return !!acct(); },
         email: function () { var a = acct(); return a ? a.email : ""; },

@@ -124,7 +124,7 @@
             kind = /memory/i.test(exit.reason) ? "memory" : exit.reason === "crash" || exit.reason === "native crash" ? "crash" : "closed";
             why = kind === "memory" ? "the TV closed it to free memory" : exit.reason === "not responding" ? "it stopped answering" : kind === "crash" ? "an error in the app" : "";
             reason = "Android: " + exit.reason + (exit.desc ? " (" + exit.desc + ")" : "") + (exit.importance ? ", " + ({ 100: "on screen", 125: "foreground service", 200: "visible", 230: "perceptible", 300: "service", 400: "in the background" }[exit.importance] || "importance " + exit.importance) : "") + (exit.pss ? ", memory " + Math.round(exit.pss / 1024) + " MB" : "")
-                     + (exit.trace ? "\n\nmain thread (Android's trace):\n" + exit.trace : "");   // (2.0.1) where it froze
+                     + (exit.trace ? (exit.reason === "native crash" ? "\n\nwhere it crashed (Android's tombstone):\n" : "\n\nmain thread (Android's trace):\n") + exit.trace : "");   // (2.0.1) where it froze, (2.4) where it crashed
         }
         if (!why && reopened >= 0) why = "opened again " + (reopened < 120 ? reopened + " min" : Math.round(reopened / 60) + " h") + " later";
         return {
@@ -233,21 +233,31 @@
        2 GB, 3 to 8 s into a 4K HEVC 10-bit channel): its HD version first from now on (js/player.js TV.noUhd, as for a
        picture that froze in 4K, js/live.js). The last video started must be that 4K one, 30 s at most before the last
        line kept. Android 10 and older give no reason: a stop on screen counts there. */
+    /* (2.4, #150 #198) A 4K video kept playing after that (a channel only in 4K, or chosen in 4K): the screen closed
+       again and again. Now 4K is not played at all there (TV.noUhd(true), Player.java), until Settings > Playback turns
+       it back on. And a native crash seconds after an HD channel that came right after 4K ones (#198: 11 s after) counts
+       too: a 4K start in the last 3 minutes, the last start 60 s before at most. */
     function after4k() {
         var s = seen;
         if (!s || !TV.ANDROID || !TV.noUhd || !s.p || !s.p.lines || s.java || s.page) return;
         var native = !!(s.exit && s.exit.reason === "native crash"), unsaid = !s.exit && s.onScreen;
         if (!native && !unsaid) return;
-        var lines = s.p.lines, lastT = -1, playT = -1, uhd = false;
+        var lines = s.p.lines, lastT = -1, playT = -1, uhd = false, uhdT = -1;
         function secs(l) { var m = /^(\d\d):(\d\d):(\d\d) /.exec(String(l)); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : -1; }
-        for (var i = lines.length - 1; i >= 0 && i >= lines.length - 60; i--) {
+        function ago(t) { return (lastT - t + 86400) % 86400; }
+        for (var i = lines.length - 1; i >= 0 && i >= lines.length - 80; i--) {
             if (lastT < 0) lastT = secs(lines[i]);
-            if (/^\d\d:\d\d:\d\d (play|reopen) /.test(lines[i])) { playT = secs(lines[i]); uhd = /^\d\d:\d\d:\d\d (play|reopen) (live )?4K /.test(lines[i]); break; }
+            if (!/^\d\d:\d\d:\d\d (play|reopen) /.test(lines[i])) continue;
+            var is4k = /^\d\d:\d\d:\d\d (play|reopen) (live )?4K /.test(lines[i]);
+            if (playT < 0) { playT = secs(lines[i]); uhd = is4k; }
+            if (is4k) { uhdT = secs(lines[i]); break; }
         }
-        if (!uhd || playT < 0 || lastT < 0 || ((lastT - playT + 86400) % 86400) > 30) return;
-        TV.noUhd();
+        if (playT < 0 || lastT < 0) return;
+        var soon = uhd && ago(playT) <= 30, after = native && !uhd && uhdT >= 0 && ago(uhdT) <= 180 && ago(playT) <= 60;
+        if (!soon && !after) return;
+        TV.noUhd(native);
         if (TV.data && TV.data.regroup) TV.data.regroup();
-        TV.log("the last session stopped (" + (native ? "a native crash" : "no reason given") + ") seconds after a 4K channel started: HD first from now on");
+        TV.log("the last session stopped (" + (native ? "a native crash" : "no reason given") + ") " + (soon ? "seconds after a 4K channel started" : "soon after 4K channels") + ": " + (native ? "4K off on this screen from now on (Settings > Playback)" : "HD first from now on"));
     }
 
     TV.crash = {

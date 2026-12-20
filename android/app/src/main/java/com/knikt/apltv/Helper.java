@@ -75,7 +75,8 @@ final class Helper {
     private String sessionToken = null; private long sessionAt = 0; private int wrong = 0;
     // the phone editor (1.0.11): what the app sent, what the phone sends back
     private String editToken = null, editData = null, editSaved = null; private long editAt = 0; private int editWrong = 0;
-    private static final long EDIT_MS = 30 * 60 * 1000L;
+    // (2.4) ends 4 hours after the phone's last request (or the TV's, while its code screen is shown): service.js the same
+    private static final long EDIT_MS = 4 * 3600 * 1000L;
     private final List<JSONObject> pending = new ArrayList<>();
     private final LinkedList<String> logs = new LinkedList<>();
     private volatile boolean devLog = false;
@@ -164,6 +165,7 @@ final class Helper {
 
     private static final class Req {
         String method, path, query = "", origin = null, lang = "", remote = "", range = null, ua = null;
+        boolean nv = false;            // (2.4) X-APL-NV: a Nuvio provider's request (nvFetch), never one of the helper's own
         Map<String, String> q = new HashMap<>();
         byte[] body = new byte[0];
         boolean sent = false;          // the answer has begun (relay): an error after that can only cut it
@@ -201,6 +203,7 @@ final class Helper {
                 else if (k.equals("accept-language")) r.lang = v;
                 else if (k.equals("range")) r.range = v;
                 else if (k.equals("user-agent")) r.ua = v;           // (2.1.4) passed on by proxy()
+                else if (k.equals("x-apl-nv")) r.nv = true;
             }
             if (length > 0 && length <= 8000000) {          // the phone editor's playlist, sealed: a third bigger
                 byte[] b = new byte[length]; int got = 0;
@@ -314,6 +317,7 @@ final class Helper {
 
     /* ---------- the requests ---------- */
     private void handle(Req r, OutputStream out) throws Exception {
+        if (r.nv) { send(out, r, 403, "text/plain", new byte[0]); return; }
         if (!originOk(r)) { log("refused a request from a website: " + r.origin); send(out, r, 403, "text/plain", new byte[0]); return; }
         if ("OPTIONS".equals(r.method)) { send(out, r, 204, "text/plain", new byte[0]); return; }
         boolean post = "POST".equals(r.method);
@@ -382,7 +386,7 @@ final class Helper {
             JSONObject b = parse(r.body);
             if (b == null || !editOk(b.optString("k", null)) || b.optJSONObject("data") == null) { editWrongCode(); json(out, r, 403, "{\"ok\":0}"); return; }
             synchronized (lock) { editSaved = b.getJSONObject("data").toString(); }
-            log("phone sent playlist changes");
+            if (!b.optBoolean("auto", false)) log("phone sent playlist changes");
             json(out, r, 200, "{\"ok\":1}");
             return;
         }
@@ -394,16 +398,22 @@ final class Helper {
             if (r.body == null || r.body.length == 0) { json(out, r, 400, err("too big")); return; }
             JSONArray urls = new JSONArray();
             synchronized (lock) {
-                editToken = newToken(); editAt = System.currentTimeMillis(); editData = new String(r.body, StandardCharsets.UTF_8); editSaved = null; editWrong = 0;
+                // (2.4) the code screen shown again while the phone is still at it: the same code
+                String keep = r.q.get("keep");
+                boolean same = keep != null && keep.equals(editToken) && System.currentTimeMillis() - editAt < EDIT_MS;
+                if (!same) { editToken = newToken(); editSaved = null; }
+                editAt = System.currentTimeMillis(); editData = new String(r.body, StandardCharsets.UTF_8); editWrong = 0;
                 for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/edit?k=" + editToken);
                 json(out, r, 200, "{\"token\":" + JSONObject.quote(editToken) + ",\"sealed\":1,\"urls\":" + urls + "}");   // sealed: the playlist comes locked (2.0)
             }
             return;
         }
         if (p.equals("/edit/pending")) {
+            long keepAt; synchronized (lock) { keepAt = editAt; }
             if (!editOk(r.q.get("k"))) { json(out, r, 200, "{\"data\":null,\"expired\":true}"); return; }
             String sv;
-            synchronized (lock) { sv = editSaved; editSaved = null; editAt = System.currentTimeMillis(); }
+            // the TV still shows the code: it stays valid; asked in the background (2.4): the phone's time only
+            synchronized (lock) { sv = editSaved; editSaved = null; if (r.q.get("shown") == null) editAt = keepAt; }
             json(out, r, 200, "{\"data\":" + (sv != null ? sv : "null") + "}");
             return;
         }
@@ -440,6 +450,7 @@ final class Helper {
                     recLoad();
                     if (recList != null) for (int i = 0; i < recList.length(); i++) { JSONObject x = recList.optJSONObject(i); if (x != null) a.put(recPublic(x)); }
                     o.put("dir", recDirNow == null ? JSONObject.NULL : (recUsb ? "USB/" : "") + "APL TV Recordings"); o.put("usb", recUsb);
+                    o.put("hls", 1);           // (2.4) HLS channels recorded too (recordings.js)
                 }
                 o.put("list", a);
                 json(out, r, 200, o.toString());
@@ -458,6 +469,10 @@ final class Helper {
                     rc.put("id", Long.toString(now, 36) + Integer.toString((int) (Math.random() * 1296), 36));
                     rc.put("url", b.optString("url")); rc.put("ch", cut(b.optString("ch"), 120)); rc.put("title", cut(b.optString("title"), 200)); rc.put("logo", cut(b.optString("logo"), 500));
                     rc.put("start", Math.max(b.optLong("start"), now - 60000)); rc.put("end", b.optLong("end")); rc.put("state", "scheduled"); rc.put("bytes", 0);
+                    // (2.4) the HLS address an Xtream .ts was made from, the playlist's User-Agent, the app's mark of the channel
+                    if (b.optString("alt").matches("(?i)^https?://.+")) rc.put("alt", b.optString("alt"));
+                    if (!b.optString("ua").isEmpty()) rc.put("ua", cut(b.optString("ua"), 200));
+                    if (!b.optString("tag").isEmpty()) rc.put("tag", cut(b.optString("tag"), 40));
                     recList.put(rc);
                     if (rc.optLong("start") <= now + 1000) recBegin(rc); else { recSchedule(rc, now); recSave(); }
                 }
@@ -486,8 +501,8 @@ final class Helper {
             json(out, r, 200, "{\"ok\":1}");
             return;
         }
-        if (p.startsWith("/rec/file/") && p.endsWith(".ts")) {
-            String id = p.substring(10, p.length() - 3);
+        if (p.startsWith("/rec/file/") && (p.endsWith(".ts") || p.endsWith(".mp4"))) {       // (2.4) .mp4: an HLS channel in fMP4
+            String id = p.substring(10, p.lastIndexOf('.'));
             JSONObject rc;
             synchronized (recLock) { recLoad(); rc = recFind(id); }
             if (rc == null) { json(out, r, 404, err("none")); return; }
@@ -542,6 +557,28 @@ final class Helper {
             try (Got g = get(u, b.optInt("t", 60000), 0, false, hd)) {
                 relay(out, r, g, "text/plain; charset=utf-8");
             } catch (Exception e) { if (!r.sent) { log("stalker request failed " + redact(u) + ": " + e.getMessage()); json(out, r, 502, err(e.getMessage())); } else throw e; }
+            return;
+        }
+        // (2.4) js/nuvio.js: a Nuvio provider's request, as the provider wrote it (nvFetch; service.js does the same)
+        if (p.equals("/nv/fetch") && post) {
+            if (!isLocal(r)) { json(out, r, 403, err("local only")); return; }
+            JSONObject b = parse(r.body);
+            if (b == null || !b.optString("url").matches("(?i)^https?://.*")) { json(out, r, 400, err("bad request")); return; }
+            Map<String, String> hd = new HashMap<>();
+            JSONObject h = b.optJSONObject("headers");
+            if (h != null) for (Iterator<String> it = h.keys(); it.hasNext() && hd.size() < 40; ) {
+                String k = it.next();
+                if (!k.matches("^[A-Za-z0-9-]{1,60}$") || k.matches("(?i)^(host|connection|content-length|transfer-encoding|keep-alive|upgrade|te|trailer|proxy-.*)$")) continue;
+                String v = h.optString(k).replaceAll("[\\r\\n]", " ");
+                hd.put(k, v.length() > 4000 ? v.substring(0, 4000) : v);
+            }
+            String m = b.optString("method", "GET").toUpperCase(Locale.US);
+            if (!m.matches("^(GET|POST|HEAD|PUT|DELETE|OPTIONS)$")) m = "GET";
+            String body = b.optString("body", "");
+            if (body.length() > 250000) body = body.substring(0, 250000);
+            int t = Math.min(Math.max(b.optInt("t", 20000), 1000), 60000);
+            try { json(out, r, 200, nvFetch(b.getString("url"), m, hd, body, "manual".equals(b.optString("redirect")), t, b.optBoolean("lan"), 0).toString()); }
+            catch (Exception e) { json(out, r, 502, err(e.getMessage())); }
             return;
         }
         if (p.equals("/fetch")) {
@@ -672,7 +709,12 @@ final class Helper {
     private JSONArray recList = null;
     private File recDirNow = null;
     private boolean recUsb = false;
-    private static final class RecJob { JSONObject r; volatile boolean stopped; volatile Got got; java.io.FileOutputStream f; }
+    private static final class RecJob {
+        JSONObject r; volatile boolean stopped; volatile Got got; java.io.FileOutputStream f;
+        boolean alt;                                   // (2.4) the panel refused its .ts: its HLS address
+        java.io.RandomAccessFile raf; long size;       // (2.4) the HLS recorder writes at known places (a cut piece taken off)
+        volatile Hls hls;
+    }
     private File recDir() {
         File usb = null, own = null;
         try {
@@ -709,7 +751,7 @@ final class Helper {
                 String st = r.optString("state");
                 try {
                     // the app stopped meanwhile: what the file holds is the recording
-                    if (st.equals("recording") && !recLive.containsKey(r.optString("id"))) { r.put("bytes", new File(d, r.optString("id") + ".ts").length()); r.put("state", r.optLong("bytes") > 0 ? "done" : "failed"); }
+                    if (st.equals("recording") && !recLive.containsKey(r.optString("id"))) { r.put("bytes", new File(d, r.optString("id") + "." + r.optString("ext", "ts")).length()); r.put("state", r.optLong("bytes") > 0 ? "done" : "failed"); }
                     if (st.equals("scheduled")) recSchedule(r, now);
                 } catch (Exception e) {}
             }
@@ -728,7 +770,7 @@ final class Helper {
         for (int i = 0; i < recList.length(); i++) { JSONObject r = recList.optJSONObject(i); if (r != null && id.equals(r.optString("id"))) return r; }
         return null;
     }
-    private File recFile(JSONObject r) { return new File(recDirNow, r.optString("id") + ".ts"); }
+    private File recFile(JSONObject r) { return new File(recDirNow, r.optString("id") + "." + r.optString("ext", "ts")); }      // (2.4) .mp4: fMP4
     private void recSchedule(final JSONObject r, long now) throws Exception {
         if (r.optLong("end") <= now) { r.put("state", "failed"); r.put("err", "missed"); return; }
         final String id = r.optString("id");
@@ -755,16 +797,37 @@ final class Helper {
         byte[] buf = new byte[65536], rest;
         int retries = 0;
         while (!job.stopped) {
+            // (2.4) an HLS address (m3u8) goes to the HLS recorder below; the HLS one an Xtream .ts was made from when the
+            // panel refused its .ts (job.alt)
+            String target = job.alt ? job.r.optString("alt") : job.r.optString("url");
+            if (hlsIs(target)) { hlsRun(job, target, null, null); return; }
             Got g = null;
             try {
-                g = get(job.r.optString("url"), 30000);
+                // (2.4) the User-Agent the playlist's server is asked with (Settings, or the one it let in), as the player
+                g = get(target, 30000, 0, false, recHeaders(job, null));
                 job.got = g;
                 if (g.status != 200) throw new IOException("HTTP " + g.status);
-                boolean synced = false;
+                // (2.4) an address that answers an HLS playlist (said by its type, or by its first bytes): recorded as HLS
+                if (g.type.toLowerCase(Locale.US).contains("mpegurl")) {
+                    String base = g.conn.getURL().toString(), text = new String(readMax(g.in, HLS_MAX_LIST, null), StandardCharsets.UTF_8);
+                    g.close(); g = null;
+                    hlsRun(job, target, text, base);
+                    return;
+                }
+                boolean synced = false, first = true;
                 rest = new byte[0];
                 long okSince = System.currentTimeMillis();
                 int n;
                 while (!job.stopped && (n = g.in.read(buf)) > 0) {
+                    if (first) {
+                        first = false;
+                        if (n >= 7 && new String(buf, 0, 7, StandardCharsets.ISO_8859_1).equals("#EXTM3U")) {
+                            String base = g.conn.getURL().toString(), text = new String(readMax(g.in, HLS_MAX_LIST, Arrays.copyOf(buf, n)), StandardCharsets.UTF_8);
+                            g.close(); g = null;
+                            hlsRun(job, target, text, base);
+                            return;
+                        }
+                    }
                     byte[] c = new byte[rest.length + n];
                     System.arraycopy(rest, 0, c, 0, rest.length);
                     System.arraycopy(buf, 0, c, rest.length, n);
@@ -788,11 +851,718 @@ final class Helper {
                 throw new IOException("the channel stopped");
             } catch (Exception e) {
                 if (job.stopped) break;
-                try { job.r.put("err", String.valueOf(e.getMessage())); } catch (Exception x) {}
+                String why = String.valueOf(e.getMessage());
+                try { job.r.put("err", why); } catch (Exception x) {}
+                // (2.4) a panel that gives no MPEG-TS: its HLS address, when nothing was written yet and the answer said no
+                // (not a busy account: 429, 458)
+                if (!job.alt && !job.r.optString("alt").isEmpty() && job.r.optLong("bytes") == 0 && why.matches("HTTP 4\\d\\d") && !why.matches("HTTP 4(29|58)")) {
+                    job.alt = true;
+                    log("recording " + job.r.optString("id") + ": " + why + " for MPEG-TS, recorded from its HLS address");
+                    continue;
+                }
                 long wait = ++retries > 10 ? 30000 : 5000;
                 if (retries == 1 || retries % 10 == 0) log("recording " + job.r.optString("id") + ": " + e.getMessage() + ", again in " + wait / 1000 + " s");
                 try { Thread.sleep(wait); } catch (InterruptedException x) { return; }
             } finally { if (g != null) g.close(); }
+        }
+    }
+    // (2.4) a recording's own headers: the playlist's User-Agent; a piece's range, as it is (no gzip: the range counts bytes)
+    private static Map<String, String> recHeaders(RecJob job, String range) {
+        Map<String, String> h = new HashMap<>();
+        if (!job.r.optString("ua").isEmpty()) h.put("User-Agent", job.r.optString("ua"));
+        h.put("Accept-Encoding", "identity");
+        if (range != null) h.put("Range", range);
+        return h;
+    }
+    private static byte[] readMax(InputStream in, int max, byte[] first) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        if (first != null) b.write(first);
+        byte[] buf = new byte[65536]; int n;
+        while ((n = in.read(buf)) > 0) { b.write(buf, 0, n); if (b.size() > max) throw new IOException("too big"); }
+        return b.toByteArray();
+    }
+
+    /* ---------- (2.4) HLS channels recorded too (service.js does the same on the TVs and computers) ----------
+       A user's channels all came in HLS (m3u8): Record said "not possible". Here the playlist is read (a master: its best
+       picture up to 1080p, the same one at each reading), then again every target duration, and each new piece is
+       written once, in the order of its sequence number: MPEG-TS pieces to the .ts, fMP4 pieces (EXT-X-MAP) after their
+       init, written once, to an .mp4 (their times moved to start at 0). AES-128 pieces are decrypted with their key. DRM
+       (SAMPLE-AES, a key system), a key that can't be read, a sound sent apart from the picture: stopped, with a word the
+       app shows (recordings.js errText). One piece at a time, written as it comes. */
+    private static final int HLS_EDGE = 3, HLS_MAX_LIST = 4 * 1024 * 1024, HLS_MAX_H = 1080, HLS_IDX = 65536;
+    private static final class HlsEnd extends Exception { final String code; HlsEnd(String why, String code) { super(why); this.code = code; } }
+    private static final class HlsHttp extends IOException { final int status; HlsHttp(int s) { super("HTTP " + s); status = s; } }
+    private static final class HKey { String m, uri, iv; }
+    private static final class HMap { String uri; long[] range; HKey key; }
+    private static final class HSeg { long seq; String uri; HKey key; HMap map; boolean disc; long[] range; double dur; }
+    private static final class HVar { long bw; int h; String uri, audio; }
+    private static final class HList {
+        boolean master, end; double target;
+        List<HVar> vars = new ArrayList<>(); List<String[]> media = new ArrayList<>(); List<HSeg> segs = new ArrayList<>();
+    }
+    private static final class Hls {
+        String list, media, lastUri = "", kind = "", mapId = ""; byte[] mapBuf; long[] want; long next = -1;
+        int fails, mediaFails, ok, missed, restarts, runFails; boolean apart, probed; double origin = Double.NaN;
+        Map<Long, Long> scales = new HashMap<>(); Map<String, byte[]> keys = new HashMap<>();
+        long refId, idxAt = -1, idxTime, pieceMoof = -1; Long pieceT; List<Object[]> frags;      // the fMP4 index (hlsIndex)
+        long tsMax = -1, tsOff, pcrLast = -1; boolean tsSeen, tsDisc;                         // times moved on (tsShift)
+        boolean firstMoof, pieceDisc; double nextT = Double.NaN, pieceStart = Double.NaN, td;      // (mp4Moof)
+    }
+    static boolean hlsIs(String u) {
+        String s = u == null ? "" : u.toLowerCase(Locale.US), p = s.split("#")[0];
+        return p.matches("(?s).*\\.m3u8(\\?.*)?$") || s.matches("(?s).*[?&](format|output|type)=m3u8.*");
+    }
+    private static Map<String, String> hlsAttrs(String s) {
+        Map<String, String> o = new HashMap<>();
+        Matcher m = Pattern.compile("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)").matcher(s);
+        while (m.find()) { String v = m.group(2); o.put(m.group(1), v.startsWith("\"") && v.length() >= 2 ? v.substring(1, v.length() - 1) : v); }
+        return o;
+    }
+    private static String attr(Map<String, String> a, String k, String def) { String v = a.get(k); return v != null ? v : def; }
+    private static long[] hlsRange(String v, long after) {
+        Matcher m = Pattern.compile("^(\\d+)(?:@(\\d+))?").matcher(v == null ? "" : v.trim());
+        return m.find() ? new long[] { Long.parseLong(m.group(1)), m.group(2) != null ? Long.parseLong(m.group(2)) : after } : null;
+    }
+    private static String abs(String base, String u) { try { return new URL(new URL(base), u).toString(); } catch (Exception e) { return ""; } }
+    // a playlist read: a master (vars, media) or a media one (target, segs, end); null when it is not one
+    static HList hlsParse(String text, String base) {
+        String[] lines = text.replace("\uFEFF", "").split("\r?\n");
+        if (lines.length == 0 || !lines[0].trim().startsWith("#EXTM3U")) return null;
+        HList p = new HList();
+        long seq = 0; HKey key = null; HMap map = null; boolean disc = false; long[] range = null; Map<String, String> inf = null; double dur = 0;
+        Map<String, Long> ends = new HashMap<>();
+        for (int i = 1; i < lines.length; i++) {
+            String t = lines[i].trim();
+            if (t.isEmpty()) continue;
+            if (!t.startsWith("#")) {
+                String u = abs(base, t);
+                if (u.isEmpty()) continue;
+                if (inf != null) {
+                    HVar v = new HVar();
+                    try { v.bw = Long.parseLong(attr(inf, "BANDWIDTH", "0").trim()); } catch (Exception e) {}
+                    Matcher r = Pattern.compile("x(\\d+)").matcher(attr(inf, "RESOLUTION", ""));
+                    if (r.find()) v.h = Integer.parseInt(r.group(1));
+                    v.uri = u; v.audio = attr(inf, "AUDIO", "");
+                    p.vars.add(v); inf = null;
+                    continue;
+                }
+                if (range != null && range[1] < 0) range[1] = ends.containsKey(u) ? ends.get(u) : 0;
+                if (range != null) ends.put(u, range[1] + range[0]);
+                HSeg s = new HSeg();
+                s.seq = seq++; s.uri = u; s.key = key; s.map = map; s.disc = disc; s.range = range; s.dur = dur;
+                p.segs.add(s);
+                disc = false; range = null; dur = 0;
+                continue;
+            }
+            int c = t.indexOf(':');
+            String tag = (c < 0 ? t : t.substring(0, c)).toUpperCase(Locale.US), v = c < 0 ? "" : t.substring(c + 1);
+            Map<String, String> a;
+            switch (tag) {
+                case "#EXT-X-STREAM-INF": p.master = true; inf = hlsAttrs(v); break;
+                case "#EXT-X-MEDIA": a = hlsAttrs(v); p.media.add(new String[] { attr(a, "TYPE", ""), attr(a, "GROUP-ID", ""), a.containsKey("URI") ? abs(base, a.get("URI")) : "" }); break;
+                case "#EXT-X-TARGETDURATION": try { p.target = Double.parseDouble(v.trim()); } catch (Exception e) {} break;
+                case "#EXTINF": try { dur = Double.parseDouble(v.split(",")[0].trim()); } catch (Exception e) { dur = 0; } break;
+                case "#EXT-X-MEDIA-SEQUENCE": try { seq = Long.parseLong(v.trim()); } catch (Exception e) {} break;
+                case "#EXT-X-DISCONTINUITY": disc = true; break;
+                case "#EXT-X-BYTERANGE": range = hlsRange(v, -1); break;
+                case "#EXT-X-ENDLIST": p.end = true; break;
+                case "#EXT-X-KEY": {
+                    a = hlsAttrs(v);
+                    String method = attr(a, "METHOD", "NONE").toUpperCase(Locale.US), fmt = attr(a, "KEYFORMAT", "identity").toLowerCase(Locale.US);
+                    // AES-128 with its key at an address: decrypted here; anything else (SAMPLE-AES, a DRM's key system): DRM
+                    if (method.equals("NONE")) key = null;
+                    else {
+                        key = new HKey();
+                        key.m = method.equals("AES-128") && fmt.equals("identity") && a.containsKey("URI") ? "AES-128" : "DRM";
+                        key.uri = a.containsKey("URI") ? abs(base, a.get("URI")) : ""; key.iv = attr(a, "IV", "");
+                    }
+                    break;
+                }
+                case "#EXT-X-MAP": {
+                    a = hlsAttrs(v);
+                    if (!a.containsKey("URI")) { map = null; break; }
+                    map = new HMap(); map.uri = abs(base, a.get("URI")); map.range = a.containsKey("BYTERANGE") ? hlsRange(a.get("BYTERANGE"), 0) : null; map.key = key;
+                    break;
+                }
+                default: break;
+            }
+        }
+        return p;
+    }
+    // the picture to record: the best up to 1080p (the smallest above when there is none), the same one at each reading
+    static HVar hlsPick(List<HVar> vars, long[] want) {
+        if (want != null) for (HVar v : vars) if (v.bw == want[0] && v.h == want[1]) return v;
+        List<HVar> ok = new ArrayList<>();
+        for (HVar v : vars) if (v.h == 0 || v.h <= HLS_MAX_H) ok.add(v);
+        HVar best = null;
+        for (HVar v : ok.isEmpty() ? vars : ok) {
+            if (best == null || (!ok.isEmpty() ? v.bw > best.bw : v.h < best.h || (v.h == best.h && v.bw > best.bw))) best = v;
+        }
+        return best;
+    }
+    // a piece's IV: given by the key, or its sequence number (RFC 8216, 5.2)
+    private static byte[] hlsIv(HKey k, long seq) {
+        byte[] iv = new byte[16];
+        String h = k.iv == null ? "" : k.iv.replaceFirst("^0[xX]", "");
+        if (h.matches("[0-9a-fA-F]{1,32}")) {
+            StringBuilder z = new StringBuilder(h);
+            while (z.length() < 32) z.insert(0, '0');
+            for (int i = 0; i < 16; i++) iv[i] = (byte) Integer.parseInt(z.substring(2 * i, 2 * i + 2), 16);
+            return iv;
+        }
+        for (int i = 0; i < 8; i++) iv[15 - i] = (byte) (seq >>> (8 * i));
+        return iv;
+    }
+    /* The stream types an MPEG-TS piece's PMT lists (null: not found in these bytes). A master that sends its sound apart
+       (EXT-X-MEDIA with an address) may still put it in the picture's pieces: only those without any are refused */
+    static List<Integer> tsTypes(byte[] b, int len) {
+        int pmt = -1;
+        for (int i = 0; i + 188 <= len; i += 188) {
+            if ((b[i] & 255) != 0x47 || (b[i + 1] & 0x40) == 0) continue;
+            int pid = ((b[i + 1] & 0x1f) << 8) | (b[i + 2] & 255), o = i + 4;
+            if ((b[i + 3] & 0x20) != 0) o += 1 + (b[i + 4] & 255);
+            if (o >= i + 188) continue;
+            o += 1 + (b[o] & 255);
+            if (o + 12 > i + 188) continue;
+            int end = Math.min(o + 3 + (((b[o + 1] & 0x0f) << 8) | (b[o + 2] & 255)) - 4, i + 188);
+            if (pid == 0 && pmt < 0) {
+                for (int k = o + 8; k + 4 <= end; k += 4) if ((((b[k] & 255) << 8) | (b[k + 1] & 255)) != 0) { pmt = ((b[k + 2] & 0x1f) << 8) | (b[k + 3] & 255); break; }
+            } else if (pid == pmt) {
+                List<Integer> types = new ArrayList<>();
+                for (int j = o + 12 + (((b[o + 10] & 0x0f) << 8) | (b[o + 11] & 255)); j + 5 <= end; j += 5 + (((b[j + 3] & 0x0f) << 8) | (b[j + 4] & 255))) types.add(b[j] & 255);
+                return types;
+            }
+        }
+        return null;
+    }
+    static boolean tsHasSound(List<Integer> types) {
+        if (types == null) return true;
+        for (int t : types) if (t == 0x03 || t == 0x04 || t == 0x06 || t == 0x0f || t == 0x11 || t == 0x1c || (t >= 0x81 && t <= 0x87) || t == 0x8a) return true;
+        return false;
+    }
+    /* fMP4 pieces keep the stream's own clock (a channel on air for hours: its first piece at 48 s, or at 5 h): each
+       fragment's time (tfdt) is moved so the recording starts at 0, as an .mp4 player expects. One origin for every track
+       (their own timescales, from the init), so they stay in sync */
+    private interface Box { void on(String type, int start, int end); }
+    private static long u32(byte[] b, int i) { return ((b[i] & 255L) << 24) | ((b[i + 1] & 255L) << 16) | ((b[i + 2] & 255L) << 8) | (b[i + 3] & 255L); }
+    private static void put32(byte[] b, int i, long v) { b[i] = (byte) (v >>> 24); b[i + 1] = (byte) (v >>> 16); b[i + 2] = (byte) (v >>> 8); b[i + 3] = (byte) v; }
+    private static void mp4Boxes(byte[] b, int s, int e, Box fn) {
+        while (s + 8 <= e) {
+            long size = u32(b, s); int hl = 8;
+            String type = new String(b, s + 4, 4, StandardCharsets.ISO_8859_1);
+            if (size == 1) { if (s + 16 > e) return; size = (u32(b, s + 8) << 32) | u32(b, s + 12); hl = 16; }
+            else if (size == 0) size = e - s;
+            if (size < hl || s + size > e) return;
+            fn.on(type, s + hl, (int) (s + size));
+            s += (int) size;
+        }
+    }
+    // track_ID: timescale, from the init's moov (tkhd, mdhd); ref[0]: the picture's track (hdlr vide), else the first one
+    static Map<Long, Long> mp4Scales(byte[] init, long[] ref) {
+        Map<Long, Long> out = new HashMap<>();
+        boolean[] vided = { false };
+        mp4Boxes(init, 0, init.length, (t, s, e) -> {
+            if (!t.equals("moov")) return;
+            mp4Boxes(init, s, e, (t2, s2, e2) -> {
+                if (!t2.equals("trak")) return;
+                long[] idSc = new long[3];
+                mp4Boxes(init, s2, e2, (t3, s3, e3) -> {
+                    if (t3.equals("tkhd")) idSc[0] = u32(init, s3 + (init[s3] == 1 ? 20 : 12));
+                    else if (t3.equals("mdia")) mp4Boxes(init, s3, e3, (t4, s4, e4) -> {
+                        if (t4.equals("mdhd")) idSc[1] = u32(init, s4 + (init[s4] == 1 ? 20 : 12));
+                        else if (t4.equals("hdlr") && s4 + 12 <= e4) idSc[2] = new String(init, s4 + 8, 4, StandardCharsets.ISO_8859_1).equals("vide") ? 1 : 0;
+                    });
+                });
+                if (idSc[0] != 0 && idSc[1] != 0) {
+                    out.put(idSc[0], idSc[1]);
+                    if (ref[0] == 0 || (idSc[2] == 1 && !vided[0])) { ref[0] = idSc[0]; vided[0] = idSc[2] == 1; }
+                }
+            });
+        });
+        return out;
+    }
+    private static void mp4Moof(Hls h, byte[] b) {
+        List<long[]> trafs = new ArrayList<>();          // { tfdt's place, version 1, timescale, time }
+        mp4Boxes(b, 8, b.length, (t, s, e) -> {
+            if (!t.equals("traf")) return;
+            long[] x = { -1, 0, 90000, 0, 0 }, id = { 0 };
+            mp4Boxes(b, s, e, (t2, s2, e2) -> { if (t2.equals("tfhd")) id[0] = u32(b, s2 + 4); else if (t2.equals("tfdt")) x[0] = s2; });
+            if (x[0] < 0) return;
+            int at = (int) x[0];
+            x[1] = b[at] == 1 ? 1 : 0;
+            Long sc = h.scales.get(id[0]);
+            x[2] = sc != null && sc > 0 ? sc : 90000;
+            x[3] = x[1] == 1 ? (u32(b, at + 4) << 32) | u32(b, at + 8) : u32(b, at + 4);
+            x[4] = id[0];
+            trafs.add(x);
+        });
+        // a piece's first moof: at a discontinuity, or a jump of more than 10 s, its times go on from the last piece's end
+        if (h.firstMoof && !trafs.isEmpty()) {
+            double t = Double.MAX_VALUE;
+            for (long[] x : trafs) t = Math.min(t, x[3] / (double) x[2]);
+            h.firstMoof = false;
+            if (Double.isNaN(h.origin)) h.origin = t;
+            else if (!Double.isNaN(h.nextT) && (h.pieceDisc || Math.abs(t - h.origin - h.nextT) > 10)) h.origin = t - h.nextT;
+            h.pieceStart = t - h.origin;
+        }
+        for (long[] x : trafs) {
+            long n = Math.max(0, Math.round(x[3] - h.origin * x[2]));
+            if (h.pieceT == null && x[4] == h.refId) h.pieceT = n;
+            int at = (int) x[0];
+            if (x[1] == 1) { put32(b, at + 4, n >>> 32); put32(b, at + 8, n & 0xffffffffL); } else put32(b, at + 4, n & 0xffffffffL);
+        }
+    }
+    private void recWrite(RecJob job, byte[] b, int off, int len) throws HlsEnd {
+        if (len <= 0) return;
+        synchronized (recLock) {
+            if (job.stopped) return;
+            try { job.raf.seek(job.size); job.raf.write(b, off, len); }
+            catch (IOException e) { throw new HlsEnd(String.valueOf(e.getMessage()), "disk: " + e.getMessage()); }
+            job.size += len;
+            try { job.r.put("bytes", job.r.optLong("bytes") + len); } catch (Exception ignored) {}
+        }
+    }
+    // a piece's boxes as they come: a moof held whole to move its times, the rest written on; its sidx left out (it
+    // tells a player the times and sizes of that piece alone: ExoPlayer took the first one for the whole file)
+    private final class Mp4Piece {
+        final RecJob job; final Hls h; byte[] head = new byte[0], box = null; int boxFill = 0; long left = 0; boolean skip = false;
+        Mp4Piece(RecJob job, Hls h) { this.job = job; this.h = h; }
+        void feed(byte[] c, int off, int len) throws HlsEnd {
+            while (len > 0) {
+                if (left > 0) { int n = (int) Math.min(left, len); if (!skip) recWrite(job, c, off, n); left -= n; off += n; len -= n; continue; }
+                if (box != null) {
+                    int n = Math.min(box.length - boxFill, len);
+                    System.arraycopy(c, off, box, boxFill, n); boxFill += n; off += n; len -= n;
+                    if (boxFill == box.length) { mp4Moof(h, box); recWrite(job, box, 0, box.length); box = null; }
+                    continue;
+                }
+                // a box's header: 8 bytes (16 with a 64-bit size), gathered across chunks
+                int take = Math.min(len, 16 - head.length);
+                byte[] hd = new byte[head.length + take];
+                System.arraycopy(head, 0, hd, 0, head.length); System.arraycopy(c, off, hd, head.length, take);
+                off += take; len -= take;
+                if (hd.length < 8 || (u32(hd, 0) == 1 && hd.length < 16)) { head = hd; continue; }
+                head = new byte[0];
+                long size = u32(hd, 0); int hl = 8;
+                String type = new String(hd, 4, 4, StandardCharsets.ISO_8859_1);
+                if (size == 1) { size = (u32(hd, 8) << 32) | u32(hd, 12); hl = 16; }
+                skip = type.equals("sidx");
+                if (type.equals("moof") && h.pieceMoof < 0) h.pieceMoof = job.size;      // where the index points
+                if (size == 0) size = Long.MAX_VALUE;
+                else if (size < hl) throw new HlsEnd("not fMP4", "format");
+                if (type.equals("moof") && size <= 4194304) {
+                    box = new byte[(int) size];
+                    boxFill = (int) Math.min(hd.length, size);
+                    System.arraycopy(hd, 0, box, 0, boxFill);
+                    // more header bytes taken than the box holds: they belong to the next one
+                    if (boxFill < hd.length) { int back = hd.length - boxFill; off -= back; len += back; }
+                    if (boxFill == box.length) { mp4Moof(h, box); recWrite(job, box, 0, box.length); box = null; }
+                } else {
+                    left = size;
+                    int n = (int) Math.min(left, hd.length);
+                    if (!skip) recWrite(job, hd, 0, n);
+                    left -= n;
+                    if (n < hd.length) { int back = hd.length - n; off -= back; len += back; }
+                }
+            }
+        }
+    }
+    // (2.4) an fMP4 recording is an .mp4: the file changes name while nothing is in it yet
+    private boolean recExt(RecJob job, String ext) {
+        synchronized (recLock) {
+            if (job.stopped) return false;
+            if (job.r.optString("ext", "ts").equals(ext)) return true;
+            if (job.r.optLong("bytes") > 0) return false;
+            try { if (job.raf != null) job.raf.close(); } catch (IOException ignored) {}
+            recFile(job.r).delete();
+            try {
+                if (ext.equals("ts")) job.r.remove("ext"); else job.r.put("ext", ext);
+                job.raf = new java.io.RandomAccessFile(recFile(job.r), "rw"); job.size = 0;
+            } catch (Exception e) { return false; }
+            recSave();
+            return true;
+        }
+    }
+    private Got hlsGet(RecJob job, String url, long[] range) throws IOException {
+        Got g = get(url, 30000, 0, false, recHeaders(job, range != null ? "bytes=" + range[1] + "-" + (range[1] + range[0] - 1) : null));
+        job.got = g;
+        if (g.status != 200 && g.status != 206) { g.close(); throw new HlsHttp(g.status); }
+        return g;
+    }
+    // a playlist, a key or an init piece: whole, max bytes at most; out[0]: the address it came from
+    private byte[] hlsSmall(RecJob job, String url, long[] range, int max, String[] out) throws IOException {
+        Got g = hlsGet(job, url, range);
+        try {
+            if (out != null) out[0] = g.conn.getURL().toString();
+            byte[] b = readMax(g.in, max, null);
+            String cl = g.conn.getContentEncoding() == null ? g.conn.getHeaderField("Content-Length") : null;
+            long want = -1;
+            try { if (cl != null) want = Long.parseLong(cl.trim()); } catch (NumberFormatException ignored) {}
+            if (want >= 0 && b.length < want) throw new IOException("cut");
+            return b;
+        } finally { g.close(); }
+    }
+    private boolean hlsSleep(RecJob job, long ms) {
+        long until = System.currentTimeMillis() + Math.max(0, ms);
+        while (!job.stopped && System.currentTimeMillis() < until) { try { Thread.sleep(Math.max(1, Math.min(250, until - System.currentTimeMillis()))); } catch (InterruptedException e) { return false; } }
+        return !job.stopped;
+    }
+    private void hlsRun(RecJob job, String list, String text, String base) {
+        String id = job.r.optString("id");
+        synchronized (recLock) {
+            if (job.stopped) return;
+            if (job.hls == null) {
+                try { job.f.close(); } catch (IOException ignored) {}
+                try { job.raf = new java.io.RandomAccessFile(recFile(job.r), "rw"); job.size = job.raf.length(); }
+                catch (IOException e) { job.raf = null; }
+                job.hls = new Hls();
+                log("recording " + id + ": HLS");
+            }
+        }
+        if (job.raf == null) { recEnd(id, "disk"); return; }
+        Hls h = job.hls;
+        h.list = list;
+        long t0 = System.currentTimeMillis();
+        int masters = 0;
+        while (!job.stopped) {
+            String url = h.media != null ? h.media : h.list;
+            if (text == null) {
+                t0 = System.currentTimeMillis();
+                try { String[] fin = new String[1]; text = new String(hlsSmall(job, url, null, HLS_MAX_LIST, fin), StandardCharsets.UTF_8); base = fin[0]; }
+                catch (Exception e) {
+                    if (job.stopped) return;
+                    // the picture's own address may have expired (a token in it): the master again after 3 tries
+                    if (h.media != null && ++h.mediaFails >= 3) { h.media = null; h.mediaFails = 0; }
+                    if (!hlsLater(job, h, String.valueOf(e.getMessage()))) return;
+                    continue;
+                }
+            }
+            HList p = hlsParse(text, base);
+            text = null;
+            if (p == null) { if (!hlsLater(job, h, "not a playlist")) return; continue; }
+            if (p.master) {
+                HVar v = hlsPick(p.vars, h.want);
+                if (v == null || ++masters > 3) { masters = 0; if (!hlsLater(job, h, v == null ? "no picture in the playlist" : "a master playlist in a loop")) return; continue; }
+                if (h.want == null) log("recording " + id + ": " + p.vars.size() + " pictures, " + (v.h > 0 ? v.h + "p at " : "") + (v.bw / 1000) + " kb/s chosen");
+                h.want = new long[] { v.bw, v.h };
+                // its sound apart: every rendition of its group has its own address (none in the picture's pieces, RFC 8216 4.3.4.1)
+                int n = 0, withUri = 0;
+                for (String[] m : p.media) if (m[0].equalsIgnoreCase("AUDIO") && m[1].equals(v.audio)) { n++; if (!m[2].isEmpty()) withUri++; }
+                h.apart = !v.audio.isEmpty() && n > 0 && withUri == n;
+                h.media = v.uri;
+                continue;
+            }
+            masters = 0;
+            h.fails = 0; h.mediaFails = 0; h.td = p.target;
+            List<HSeg> segs = p.segs;
+            long td = (long) (Math.max(1, Math.min(30, p.target > 0 ? p.target : 6)) * 1000);
+            if (segs.isEmpty()) { if (!hlsSleep(job, td / 2)) return; continue; }
+            for (HSeg s : segs) if (s.key != null && s.key.m.equals("DRM")) { recEnd(id, "drm"); return; }
+            String kind = segs.get(segs.size() - 1).map != null ? "mp4" : "ts";
+            if (!kind.equals(h.kind)) {
+                if (!recExt(job, kind)) { if (!job.stopped) recEnd(id, h.kind.isEmpty() ? "disk" : "format"); return; }
+                h.kind = kind; h.mapId = ""; h.mapBuf = null;
+                if (kind.equals("mp4") && h.apart) { recEnd(id, "audio"); return; }
+            }
+            int from = 0;
+            long first = segs.get(0).seq, last = segs.get(segs.size() - 1).seq;
+            if (h.next < 0) from = Math.max(0, segs.size() - HLS_EDGE);                 // the live edge, as players start
+            else if (last < h.next - 1) {
+                // the numbers went back: the stream started again (from 0, or another server). After the last piece
+                // written when it is still listed, else at the live edge
+                from = -1;
+                for (int i = segs.size() - 1; i >= 0 && from < 0; i--) if (segs.get(i).uri.equals(h.lastUri)) from = i + 1;
+                if (from < 0) from = Math.max(0, segs.size() - HLS_EDGE);
+                h.restarts++;
+                log("recording " + id + ": the HLS stream started again (piece " + first + " after " + (h.next - 1) + ")");
+            } else {
+                if (first > h.next) { h.missed += (int) (first - h.next); log("recording " + id + ": " + (first - h.next) + " HLS pieces gone before they were read"); }
+                while (from < segs.size() && segs.get(from).seq < h.next) from++;
+            }
+            boolean changed = from < segs.size();
+            for (int i = from; i < segs.size() && !job.stopped; i++) {
+                HSeg s = segs.get(i);
+                Exception err = null;
+                for (int tries = 0; ; tries++) {
+                    try { hlsSeg(job, h, s); err = null; break; }
+                    catch (HlsEnd e) { if (!job.stopped) recEnd(id, e.code); return; }
+                    catch (Exception e) {
+                        err = e;
+                        if (job.stopped) return;
+                        int st = e instanceof HlsHttp ? ((HlsHttp) e).status : 0;
+                        // a piece that fails is asked 3 times more (1, 2, 3 s later), then left (its absence noted)
+                        if (st == 404 || st == 410 || tries >= 3) break;
+                        if (!hlsSleep(job, 1000L * (tries + 1))) return;
+                    }
+                }
+                h.next = s.seq + 1; h.lastUri = s.uri;
+                if (err != null) {
+                    h.missed++;
+                    try { job.r.put("err", String.valueOf(err.getMessage())); } catch (Exception ignored) {}
+                    log("recording " + id + ": HLS piece " + s.seq + " left out (" + err.getMessage() + ")");
+                    // the network is gone: the playlist again (it waits longer and longer), not each piece of it
+                    if (++h.runFails >= 2 && !(err instanceof HlsHttp)) { h.runFails = 0; break; }
+                } else { h.ok++; h.runFails = 0; try { job.r.put("err", ""); } catch (Exception ignored) {} }
+            }
+            if (job.stopped) return;
+            // the next reading: a target duration after the last one when it brought new pieces, half of it when not (RFC 8216 6.3.4)
+            long wait = p.end && !changed ? 10000 : (changed ? td : td / 2) - (System.currentTimeMillis() - t0);
+            if (p.end && !changed) try { job.r.put("err", "the channel stopped"); } catch (Exception ignored) {}
+            if (!hlsSleep(job, Math.max(500, wait))) return;
+        }
+    }
+    // the playlist could not be read: again in 2, 4, 8, 16, then every 30 s, until the end
+    private boolean hlsLater(RecJob job, Hls h, String why) {
+        long wait = Math.min(30000, 1000L << Math.min(5, ++h.fails));
+        try { job.r.put("err", why); } catch (Exception ignored) {}
+        if (h.fails == 1 || h.fails % 10 == 0) log("recording " + job.r.optString("id") + ": " + why + ", the playlist again in " + wait / 1000 + " s");
+        return hlsSleep(job, wait);
+    }
+    private void hlsSeg(RecJob job, Hls h, HSeg s) throws Exception {
+        if (s.disc && h.ok > 0) log("recording " + job.r.optString("id") + ": HLS discontinuity at piece " + s.seq);
+        // fMP4: the init piece first, once; another one later (a new format) can't follow in the same file
+        if (s.map != null && h.kind.equals("mp4")) {
+            String mid = s.map.uri + "@" + (s.map.range != null ? s.map.range[1] + "+" + s.map.range[0] : "");
+            if (!mid.equals(h.mapId)) {
+                byte[] b = hlsSmall(job, s.map.uri, s.map.range, 4 * 1024 * 1024, null);
+                if (s.map.key != null) {
+                    if (s.map.key.m.equals("DRM")) throw new HlsEnd("drm", "drm");
+                    b = hlsDecrypt(hlsKey(job, h, s.map.key), hlsIv(s.map.key, s.seq), b);
+                }
+                if (h.mapBuf != null && !Arrays.equals(b, h.mapBuf)) throw new HlsEnd("another format", "format");
+                if (h.mapBuf == null) {
+                    if (job.size > 0) throw new HlsEnd("init after pieces", "format");
+                    recWrite(job, b, 0, b.length);
+                    // room for the index (hlsIndex): a free box until it is written
+                    byte[] room = new byte[HLS_IDX];
+                    put32(room, 0, HLS_IDX); System.arraycopy("free".getBytes(StandardCharsets.ISO_8859_1), 0, room, 4, 4);
+                    recWrite(job, room, 0, room.length);
+                    h.idxAt = b.length; h.frags = new ArrayList<>();
+                }
+                long[] ref = { 0 };
+                h.mapId = mid; h.mapBuf = b; h.scales = mp4Scales(b, ref); h.refId = ref[0];
+            }
+        }
+        byte[] key = s.key != null ? hlsKey(job, h, s.key) : null;
+        hlsPiece(job, h, s, key);
+    }
+    // an AES-128 key: 16 bytes, kept while it is used. One the server refuses, or that isn't one: the recording stops
+    private byte[] hlsKey(RecJob job, Hls h, HKey k) throws Exception {
+        byte[] b = h.keys.get(k.uri);
+        if (b != null) return b;
+        try { b = hlsSmall(job, k.uri, null, 4096, null); }
+        catch (HlsHttp e) { throw new HlsEnd(e.getMessage(), "key"); }
+        catch (IOException e) { if ("too big".equals(e.getMessage())) throw new HlsEnd("key too big", "key"); throw e; }
+        if (b.length != 16) throw new HlsEnd("key of " + b.length + " bytes", "key");
+        if (h.keys.size() >= 8) h.keys.clear();
+        h.keys.put(k.uri, b);
+        return b;
+    }
+    private static javax.crypto.Cipher hlsCipher(byte[] key, byte[] iv, boolean padding) throws HlsEnd {
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance(padding ? "AES/CBC/PKCS5Padding" : "AES/CBC/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+            return c;
+        } catch (Exception e) { throw new HlsEnd(String.valueOf(e.getMessage()), "key"); }
+    }
+    private static byte[] hlsDecrypt(byte[] key, byte[] iv, byte[] b) throws HlsEnd {
+        javax.crypto.Cipher c = hlsCipher(key, iv, true);
+        try { return c.doFinal(b); } catch (Exception e) { throw new HlsEnd(String.valueOf(e.getMessage()), "key"); }
+    }
+    /* A piece, written as it comes (decrypted as it comes). MPEG-TS: from its first packet, whole packets only. Cut on
+       the way: what it wrote is taken off the file (asked again, it is written once) */
+    private void hlsPiece(RecJob job, Hls h, HSeg s, byte[] key) throws Exception {
+        final boolean ts = h.kind.equals("ts");
+        final long at = job.size;
+        // MPEG-TS: the padding is past its last whole packet and left out with it (a provider's odd padding stops nothing)
+        javax.crypto.Cipher dec = key != null ? hlsCipher(key, hlsIv(s.key, s.seq), !ts) : null;
+        Mp4Piece boxes = ts ? null : new Mp4Piece(job, h);
+        h.pieceT = null; h.pieceMoof = -1;
+        // the times moved at a discontinuity (tsShift, mp4Moof): as they were, when this piece is taken off again
+        final long keepMax = h.tsMax, keepOff = h.tsOff, keepPcr = h.pcrLast;
+        h.tsSeen = false; h.tsDisc = s.disc; h.firstMoof = true; h.pieceDisc = s.disc; h.pieceStart = Double.NaN;
+        ByteArrayOutputStream probe = h.apart && !h.probed && ts ? new ByteArrayOutputStream() : null;
+        byte[] rest = new byte[0];
+        boolean synced = !ts;
+        Got g = null;
+        try {
+            g = hlsGet(job, s.uri, s.range);
+            String cl = g.conn.getContentEncoding() == null ? g.conn.getHeaderField("Content-Length") : null;
+            long want = -1, got = 0;
+            try { if (cl != null) want = Long.parseLong(cl.trim()); } catch (NumberFormatException ignored) {}
+            byte[] buf = new byte[65536];
+            boolean eof = false;
+            while (!job.stopped && !eof) {
+                byte[] c;
+                int n = g.in.read(buf);
+                if (n > 0) { got += n; c = dec != null ? dec.update(buf, 0, n) : Arrays.copyOf(buf, n); }
+                else {
+                    eof = true;
+                    if (want >= 0 && got < want) throw new IOException("cut");
+                    try { c = dec != null ? dec.doFinal() : null; }
+                    catch (Exception e) { if (ts) throw new IOException(String.valueOf(e.getMessage())); throw new HlsEnd(String.valueOf(e.getMessage()), "key"); }
+                }
+                if (c == null || c.length == 0) {
+                    if (!(eof && ts && synced && rest.length > 0)) continue;
+                    c = new byte[0];                    // the first bytes held back (below), written at the end of a short piece
+                }
+                if (!ts) { boxes.feed(c, 0, c.length); continue; }
+                byte[] d = c;
+                if (rest.length > 0) { d = new byte[rest.length + c.length]; System.arraycopy(rest, 0, d, 0, rest.length); System.arraycopy(c, 0, d, rest.length, c.length); }
+                int off = 0;
+                if (!synced) {
+                    while (off + 376 < d.length && !((d[off] & 255) == 0x47 && (d[off + 188] & 255) == 0x47 && (d[off + 376] & 255) == 0x47)) off++;
+                    if (off + 376 >= d.length) {
+                        if (d.length > 65536) throw new HlsEnd("not MPEG-TS", dec != null ? "key" : "format");     // a wrong key, or not a stream
+                        rest = d; continue;
+                    }
+                    synced = true;
+                }
+                // its first 128 KB together: the times of every stream at its start say how they go on (tsShift)
+                if (!h.tsSeen && !eof && d.length - off < 131072) { rest = Arrays.copyOfRange(d, off, d.length); continue; }
+                int whole = (d.length - off) - ((d.length - off) % 188);
+                rest = Arrays.copyOfRange(d, off + whole, d.length);
+                tsShift(h, d, off, whole);
+                if (probe != null && probe.size() < 262144) probe.write(d, off, whole);
+                recWrite(job, d, off, whole);
+            }
+            if (job.stopped) return;
+            if (ts && !synced && rest.length >= 376) throw new HlsEnd("not MPEG-TS", dec != null ? "key" : "format");
+            if (probe != null) {
+                h.probed = true;
+                byte[] pb = probe.toByteArray();
+                if (!tsHasSound(tsTypes(pb, pb.length))) throw new HlsEnd("sound apart", "audio");
+            }
+            if (!ts && !Double.isNaN(h.pieceStart)) h.nextT = h.pieceStart + (s.dur > 0 ? s.dur : h.td > 0 ? h.td : 6);
+            if (!ts && h.frags != null) { synchronized (recLock) { h.frags.add(new Object[] { h.pieceMoof >= 0 ? h.pieceMoof : at, h.pieceT, s.dur }); } hlsIndex(job, false); }
+        } catch (HlsEnd e) {
+            h.tsMax = keepMax; h.tsOff = keepOff; h.pcrLast = keepPcr;
+            if (!e.code.startsWith("disk")) undo(job, at);
+            throw e;
+        } catch (Exception e) {
+            h.tsMax = keepMax; h.tsOff = keepOff; h.pcrLast = keepPcr;
+            undo(job, at);
+            throw e;
+        } finally { if (g != null) g.close(); }
+    }
+    /* MPEG-TS times kept going on. At a discontinuity (EXT-X-DISCONTINUITY: an ad, the channel's encoder started again)
+       or a jump of more than 10 s, the stream's clock starts elsewhere: written as it is, a player took the file for 26
+       hours long and stopped at the jump (ExoPlayer did). The times that follow (PCR, PTS, DTS) are moved to go on */
+    private static final long TS_WRAP = 1L << 33, TS_JUMP = 10 * 90000L;
+    private static long tsWrap(long d) { return ((d % TS_WRAP) + TS_WRAP) % TS_WRAP; }
+    private static long tsSigned(long d) { d = tsWrap(d); return d >= TS_WRAP / 2 ? d - TS_WRAP : d; }
+    /* A piece's first time decides: what follows it goes on 40 ms after the latest time written (every stream's: none
+       overlaps the one before). Its smallest DTS (PTS without one) in the first bytes; else its first PCR, which runs
+       behind the pictures' times by the stream's own delay (about 0.7 s): that much earlier */
+    private static void tsDecide(Hls h, long v, boolean pcr) {
+        h.tsSeen = true;
+        if (h.tsMax < 0) { h.tsOff = 0; return; }
+        long want = h.tsMax + 3600 - (pcr && h.pcrLast >= 0 ? Math.max(0, Math.min(180000, tsSigned(h.tsMax - h.pcrLast))) : 0);
+        if (h.tsDisc || Math.abs(tsSigned(v + h.tsOff - want)) > TS_JUMP) h.tsOff = tsSigned(want - v);
+    }
+    private static long tsMove(Hls h, long v, boolean pcr) {
+        if (!h.tsSeen) tsDecide(h, v, pcr);
+        v = tsWrap(v + h.tsOff);
+        if (pcr) h.pcrLast = v;
+        return v;
+    }
+    private static long tsPts(byte[] b, int o) {
+        return ((long) ((b[o] >> 1) & 7) << 30) | ((b[o + 1] & 255L) << 22) | (((b[o + 2] & 255L) >> 1) << 15) | ((b[o + 3] & 255L) << 7) | ((b[o + 4] & 255L) >> 1);
+    }
+    private static void tsPutPts(byte[] b, int o, long v) {
+        b[o] = (byte) ((b[o] & 0xf0) | (((v >> 30) & 7) << 1) | 1);
+        b[o + 1] = (byte) (v >> 22); b[o + 2] = (byte) ((((v >> 15) & 127) << 1) | 1); b[o + 3] = (byte) (v >> 7); b[o + 4] = (byte) (((v & 127) << 1) | 1);
+    }
+    // where a packet's PES header is (a PES start, not scrambled, an MPEG-2 header, a stream with times), else -1
+    private static int tsPes(byte[] b, int i) {
+        int afc = (b[i + 3] >> 4) & 3, o = (afc & 2) != 0 ? i + 5 + (b[i + 4] & 255) : i + 4;
+        if ((b[i] & 255) != 0x47 || (afc & 1) == 0 || (b[i + 1] & 0x40) == 0 || (b[i + 3] & 0xc0) != 0 || o + 14 > i + 188
+            || b[o] != 0 || b[o + 1] != 0 || b[o + 2] != 1 || (b[o + 6] & 0xc0) != 0x80) return -1;
+        int sid = b[o + 3] & 255;
+        return sid == 0xbc || sid == 0xbe || sid == 0xbf || (sid >= 0xf0 && sid <= 0xf2) || sid == 0xf8 || sid == 0xff ? -1 : o;
+    }
+    private static void tsShift(Hls h, byte[] b, int off, int len) {
+        int end = off + len, o, f;
+        long v;
+        if (!h.tsSeen) {
+            long min = -1;
+            for (int i = off; i + 188 <= end; i += 188) {
+                if ((o = tsPes(b, i)) < 0 || ((f = (b[o + 7] & 255) >> 6) & 2) == 0) continue;
+                v = f == 3 && o + 19 <= i + 188 ? tsPts(b, o + 14) : tsPts(b, o + 9);
+                if (min < 0 || tsSigned(v - min) < 0) min = v;
+            }
+            if (min >= 0) tsDecide(h, min, false);
+        }
+        for (int i = off; i + 188 <= end; i += 188) {
+            if ((b[i] & 255) != 0x47) continue;
+            if (((b[i + 3] >> 4) & 2) != 0 && (b[i + 4] & 255) >= 7 && (b[i + 5] & 0x10) != 0) {          // a PCR
+                v = tsMove(h, ((b[i + 6] & 255L) << 25) | ((b[i + 7] & 255L) << 17) | ((b[i + 8] & 255L) << 9) | ((b[i + 9] & 255L) << 1) | ((b[i + 10] & 255L) >> 7), true);
+                b[i + 6] = (byte) (v >> 25); b[i + 7] = (byte) (v >> 17); b[i + 8] = (byte) (v >> 9); b[i + 9] = (byte) (v >> 1);
+                b[i + 10] = (byte) (((v & 1) << 7) | (b[i + 10] & 127));
+            }
+            if ((o = tsPes(b, i)) < 0) continue;
+            f = (b[o + 7] & 255) >> 6;
+            if ((f & 2) != 0) { v = tsMove(h, tsPts(b, o + 9), false); tsPutPts(b, o + 9, v); if (h.tsMax < 0 || tsSigned(v - h.tsMax) > 0) h.tsMax = v; }
+            if (f == 3 && o + 19 <= i + 188) tsPutPts(b, o + 14, tsMove(h, tsPts(b, o + 14), false));
+        }
+    }
+    /* An fMP4 recording's index (sidx), in the room left after its init: the size and length of each piece. Without it a
+       player can't tell how long the file is nor go to a moment in it (ExoPlayer: no seeking, no duration). Written again
+       every 15 s while it records (a recording watched as it grows), and at its end. 65536 bytes hold 5457 pieces (3 h of
+       2 s pieces); more, and each line holds 2 pieces, or 3... */
+    private void hlsIndex(RecJob job, boolean force) {
+        Hls h = job.hls;
+        if (h == null || !h.kind.equals("mp4") || h.frags == null || h.frags.isEmpty() || h.idxAt < 0) return;
+        if (!force && System.currentTimeMillis() - h.idxTime < 15000) return;
+        h.idxTime = System.currentTimeMillis();
+        Long sc0 = h.scales.get(h.refId);
+        long scale = sc0 != null && sc0 > 0 ? sc0 : 90000;
+        List<long[]> refs = new ArrayList<>();
+        List<Object[]> f;
+        synchronized (recLock) { f = new ArrayList<>(h.frags); }
+        for (int i = 0; i < f.size(); i++) {
+            // the next piece's time says how long this one is; the playlist's own figure when they don't agree
+            Long a = (Long) f.get(i)[1], b2 = i + 1 < f.size() ? (Long) f.get(i + 1)[1] : null;
+            long d = a != null && b2 != null ? b2 - a : -1, guess = Math.round((Double) f.get(i)[2] * scale);
+            if (d <= 0 || (guess > 0 && (d > guess * 3 || d * 3 < guess))) d = guess;
+            refs.add(new long[] { (i + 1 < f.size() ? (Long) f.get(i + 1)[0] : job.size) - (Long) f.get(i)[0], Math.max(0, d) });
+        }
+        int per = (int) Math.ceil(refs.size() / (double) ((HLS_IDX - 48) / 12));
+        if (per > 1) {
+            List<long[]> g = new ArrayList<>();
+            for (int i = 0; i < refs.size(); i += per) {
+                long sz = 0, du = 0;
+                for (int j = i; j < Math.min(i + per, refs.size()); j++) { sz += refs.get(j)[0]; du += refs.get(j)[1]; }
+                g.add(new long[] { sz, du });
+            }
+            refs = g;
+        }
+        int n = refs.size(), len = 40 + 12 * n;
+        byte[] b = new byte[len + 8];
+        Long first = (Long) f.get(0)[1];
+        long t0 = first != null ? first : 0;
+        put32(b, 0, len); System.arraycopy("sidx".getBytes(StandardCharsets.ISO_8859_1), 0, b, 4, 4); put32(b, 8, 0x01000000L);   // version 1
+        put32(b, 12, h.refId != 0 ? h.refId : 1); put32(b, 16, scale);
+        put32(b, 20, t0 >>> 32); put32(b, 24, t0 & 0xffffffffL);
+        put32(b, 28, 0); put32(b, 32, (Long) f.get(0)[0] - h.idxAt - len);                          // its first moof, past the free box
+        b[36] = 0; b[37] = 0; b[38] = (byte) (n >>> 8); b[39] = (byte) n;
+        for (int i = 0; i < n; i++) {
+            put32(b, 40 + 12 * i, Math.min(refs.get(i)[0], 0x7fffffffL));
+            put32(b, 44 + 12 * i, Math.min(refs.get(i)[1], 0xffffffffL));
+            put32(b, 48 + 12 * i, 0x90000000L);                                                    // starts with a key frame
+        }
+        put32(b, len, HLS_IDX - len); System.arraycopy("free".getBytes(StandardCharsets.ISO_8859_1), 0, b, len + 4, 4);
+        synchronized (recLock) {
+            if (job.raf == null) return;
+            try { job.raf.seek(h.idxAt); job.raf.write(b); } catch (IOException ignored) {}
+        }
+    }
+    private void undo(RecJob job, long at) {
+        synchronized (recLock) {
+            if (job.stopped || job.size == at || job.raf == null) return;
+            try { job.raf.setLength(at); } catch (IOException ignored) {}
+            try { job.r.put("bytes", Math.max(0, job.r.optLong("bytes") - (job.size - at))); } catch (Exception ignored) {}
+            job.size = at;
         }
     }
     private void recEnd(String id, String why) {
@@ -809,19 +1579,25 @@ final class Helper {
                 if (why != null && !why.isEmpty()) r.put("err", why); else if (r.optLong("bytes") > 0) r.put("err", "");
             } catch (Exception e) {}
             recSave();
-            log("recording " + id + " " + r.optString("state") + " (" + (r.optLong("bytes") >> 20) + " MB)");
+            if (job != null && job.hls != null) log("recording " + id + ": " + job.hls.ok + " HLS pieces written, " + job.hls.missed + " missed" + (job.hls.restarts > 0 ? ", the stream started again " + job.hls.restarts + " times" : ""));
+            log("recording " + id + " " + r.optString("state") + " (" + (r.optLong("bytes") >> 20) + " MB)" + (why != null && !why.isEmpty() ? ": " + why : ""));
         }
         // closed apart, after: closing a live stream can wait on the network (a list asked meanwhile must not)
         if (job != null) bg(() -> {
             // the socket first: closing the stream of a live channel alone waits to read it to its end, which never comes
             try { if (job.got != null && job.got.conn != null) job.got.conn.disconnect(); } catch (Throwable e) {}
             try { if (job.got != null) job.got.close(); } catch (Throwable e) {}
-            synchronized (recLock) { try { job.f.close(); } catch (Throwable e) {} }
+            synchronized (recLock) {
+                try { job.f.close(); } catch (Throwable e) {}
+                try { hlsIndex(job, true); } catch (Throwable e) {}
+                try { if (job.raf != null) job.raf.close(); } catch (Throwable e) {}
+            }
         });
     }
     private JSONObject recPublic(JSONObject r) throws Exception {
         JSONObject o = new JSONObject();
-        for (String k : new String[] { "id", "ch", "title", "start", "end", "state", "bytes", "err", "logo" }) o.put(k, r.opt(k) == null ? (k.equals("bytes") || k.equals("start") || k.equals("end") ? (Object) 0 : "") : r.opt(k));
+        for (String k : new String[] { "id", "ch", "title", "start", "end", "state", "bytes", "err", "logo", "tag" }) o.put(k, r.opt(k) == null ? (k.equals("bytes") || k.equals("start") || k.equals("end") ? (Object) 0 : "") : r.opt(k));
+        o.put("ext", r.optString("ext", "ts"));
         return o;
     }
     /* A recording read back: the file as it is now (it may still grow), with Range for seeking */
@@ -837,7 +1613,7 @@ final class Helper {
         StringBuilder hd = new StringBuilder("HTTP/1.1 ").append(part ? "206 Partial Content" : "200 OK").append("\r\n");
         String o = allowOrigin(r);
         if (o != null) hd.append("Access-Control-Allow-Origin: ").append(o).append("\r\nVary: Origin\r\n");
-        hd.append("Content-Type: video/mp2t\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: ").append(b - a + 1).append("\r\n");
+        hd.append("Content-Type: ").append("mp4".equals(rc.optString("ext")) ? "video/mp4" : "video/mp2t").append("\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: ").append(b - a + 1).append("\r\n");
         if (part) hd.append("Content-Range: bytes ").append(a).append("-").append(b).append("/").append(size).append("\r\n");
         hd.append("\r\n");
         out.write(hd.toString().getBytes(StandardCharsets.UTF_8));
@@ -990,15 +1766,19 @@ final class Helper {
     }
 
     private boolean editOk(String k) {
-        synchronized (lock) { return editToken != null && k != null && k.equals(editToken) && System.currentTimeMillis() - editAt < EDIT_MS; }
+        synchronized (lock) {
+            boolean ok = editToken != null && k != null && k.equals(editToken) && System.currentTimeMillis() - editAt < EDIT_MS;
+            if (ok) editAt = System.currentTimeMillis();                 // (2.4) each request of the phone keeps it alive
+            return ok;
+        }
     }
     private void editWrongCode() {
         synchronized (lock) { if (editToken != null && ++editWrong >= 20) { log("too many wrong editor codes: closed"); editToken = null; editData = null; editSaved = null; } }
     }
-    /** The language of the phone's pages (tools/make-android.py makes them in English, French, Polish and Italian). */
+    /** The language of the phone's pages (tools/make-android.py makes them in English, French, Polish, Italian, Portuguese, German and Turkish). */
     private static String pageLang(String lang) {
         String l = lang == null ? "" : lang.toLowerCase(Locale.US);
-        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : "en";
+        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : l.startsWith("tr") ? "tr" : "en";
     }
     private String editPage(String lang, String token) {
         String name = (token != null ? "edit-" : "edit-expired-") + pageLang(lang) + ".html";
@@ -1098,6 +1878,127 @@ final class Helper {
     }
 
     /* ---------- outgoing requests (redirects, gzip, providers with a broken certificate) ---------- */
+    /* (2.4) A Nuvio provider's request (js/nuvio.js): someone else's code, run in the app's sandbox; only its requests
+       come here, as it wrote them (method, headers, body, redirects followed or not). The answer back whole as JSON
+       { status, url, headers, body }. Public addresses only, unless the provider's repository is itself on the home
+       network (lan). */
+    private static boolean nvPrivate(String host) {
+        String h = host == null ? "" : host.toLowerCase(Locale.US).replaceAll("^\\[|\\]$", "");
+        return h.isEmpty() || h.equals("localhost") || h.endsWith(".local") || h.matches("^(127|10|0)\\..*") || h.startsWith("192.168.") || h.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*")
+            || h.startsWith("169.254.") || h.equals("::1") || h.equals("::") || h.matches("^f[cd][0-9a-f]{2}:.*") || h.startsWith("fe80:");
+    }
+    /* (2.4) The name alone said nothing: localtest.me or 192-168-1-1.nip.io lead to this device or the home network, as
+       2130706433 (127.0.0.1 in one number) or [::ffff:127.0.0.1] do. Every address of the name is checked (service.js
+       does the same); plain http goes to the address checked, https by its name (Android keeps the answer 2 s, and a
+       certificate for that name is needed: a device of the home network has none). */
+    private static boolean nvBadV4(int a, int b, int c) {
+        return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
+            || (a == 192 && b == 168) || (a == 192 && b == 0 && c == 0) || (a == 198 && (b == 18 || b == 19)) || a >= 224;
+    }
+    private static boolean nvBadIp(byte[] x) {
+        if (x == null) return true;
+        if (x.length == 4) return nvBadV4(x[0] & 255, x[1] & 255, x[2] & 255);
+        if (x.length != 16) return true;
+        int[] g = new int[8];
+        for (int i = 0; i < 8; i++) g[i] = ((x[2 * i] & 255) << 8) | (x[2 * i + 1] & 255);
+        if (g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0) return g[5] != 0xffff || nvBadV4(g[6] >> 8, g[6] & 255, g[7] >> 8);   // ::ffff:a.b.c.d, ::1, ::
+        if (g[0] == 0x64 && g[1] == 0xff9b) return g[2] != 0 || g[3] != 0 || g[4] != 0 || g[5] != 0 || nvBadV4(g[6] >> 8, g[6] & 255, g[7] >> 8);   // NAT64
+        if (g[0] == 0x2002) return nvBadV4(g[1] >> 8, g[1] & 255, g[2] >> 8);                                                                 // 6to4
+        return (g[0] & 0xfe00) == 0xfc00 || (g[0] & 0xffc0) == 0xfe80 || (g[0] & 0xffc0) == 0xfec0 || (g[0] & 0xff00) == 0xff00
+            || (g[0] == 0x2001 && g[1] == 0xdb8) || (g[0] == 0x100 && g[1] == 0 && g[2] == 0 && g[3] == 0);
+    }
+    // an IPv4 address written as one number or in hex (2130706433, 0x7f.1), as browsers read it; "" when it is not one
+    static String nvAton(String h) {
+        String[] p = h.split("\\.", -1);
+        if (p.length > 4) return "";
+        long[] n = new long[p.length];
+        for (int i = 0; i < p.length; i++) {
+            String x = p[i];
+            try {
+                if (x.matches("(?i)^0x[0-9a-f]*$")) n[i] = x.length() > 2 ? Long.parseLong(x.substring(2), 16) : 0;
+                else if (x.matches("^0[0-7]+$")) n[i] = Long.parseLong(x, 8);
+                else if (x.matches("^\\d+$")) n[i] = Long.parseLong(x);
+                else return "";
+            } catch (NumberFormatException e) { return ""; }
+        }
+        for (int i = 0; i < p.length - 1; i++) if (n[i] > 255) return "";
+        long last = n[p.length - 1], max = 1L << (8 * (5 - p.length));
+        if (last >= max) return "";
+        long[] o = new long[4];
+        for (int i = 0; i < p.length - 1; i++) o[i] = n[i];
+        for (int i = 3; i >= p.length - 1; i--) { o[i] = last % 256; last /= 256; }
+        return o[0] + "." + o[1] + "." + o[2] + "." + o[3];
+    }
+    // the helper's own ports (8765, and the next ones the computers' and TVs' helpers take): never asked by a provider
+    private static boolean nvHelperPort(int port) { return port >= 8765 && port <= 8769; }
+    private JSONObject nvFetch(String target, String method, Map<String, String> hd, String body, boolean manual, int t, boolean lan, int hops) throws Exception {
+        URL url = new URL(target);
+        String proto = url.getProtocol().toLowerCase(Locale.US), host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.US).replaceAll("^\\[|\\]$", "");
+        int port = url.getPort() > 0 ? url.getPort() : url.getDefaultPort();
+        if (!(proto.equals("http") || proto.equals("https")) || host.isEmpty() || nvHelperPort(port) || (!lan && nvPrivate(host))) throw new IOException("address refused");
+        String num = nvAton(host);
+        InetAddress[] all = num.isEmpty() ? InetAddress.getAllByName(host) : new InetAddress[] { InetAddress.getByName(num) };
+        if (all == null || all.length == 0) throw new IOException("address refused");
+        // every address of the name: the home network only for a repository that is on it
+        if (!lan) for (InetAddress a : all) if (nvBadIp(a.getAddress())) throw new IOException("address refused");
+        InetAddress pick = all[0];
+        for (InetAddress a : all) if (a instanceof Inet4Address) { pick = a; break; }
+        URL to = url;
+        if (proto.equals("http")) {
+            String lit = pick.getHostAddress();
+            int z = lit.indexOf('%');
+            if (z >= 0) lit = lit.substring(0, z);
+            to = new URL("http", pick instanceof Inet4Address ? lit : "[" + lit + "]", port, url.getFile());
+        }
+        HttpURLConnection c = (HttpURLConnection) to.openConnection();
+        try {
+            if (to != url) c.setRequestProperty("Host", url.getHost() + (url.getPort() > 0 ? ":" + url.getPort() : ""));
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(t); c.setReadTimeout(t);
+            c.setRequestMethod(method);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Accept", "*/*");
+            c.setRequestProperty("Accept-Encoding", "gzip");
+            for (Map.Entry<String, String> e : hd.entrySet()) if (!e.getKey().equalsIgnoreCase("x-apl-nv")) c.setRequestProperty(e.getKey(), e.getValue());
+            c.setRequestProperty("X-APL-NV", "1");          // (2.4) the helper refuses any request that carries it (handle)
+            if (body != null && !body.isEmpty() && !method.equals("GET") && !method.equals("HEAD")) {
+                byte[] bb = body.getBytes(StandardCharsets.UTF_8);
+                c.setDoOutput(true); c.setFixedLengthStreamingMode(bb.length);
+                try (OutputStream o = c.getOutputStream()) { o.write(bb); }
+            }
+            int status = c.getResponseCode();
+            String loc = c.getHeaderField("Location");
+            if (!manual && status >= 300 && status < 400 && loc != null && hops < 8) {
+                String next = new URL(url, loc).toString();
+                // a form sent, then sent elsewhere: asked there with GET, as browsers do
+                boolean toGet = status == 303 || ((status == 301 || status == 302) && method.equals("POST"));
+                Map<String, String> h2 = new HashMap<>();
+                for (Map.Entry<String, String> e : hd.entrySet()) if (!toGet || !e.getKey().equalsIgnoreCase("content-type")) h2.put(e.getKey(), e.getValue());
+                return nvFetch(next, toGet ? "GET" : method, h2, toGet ? "" : body, false, t, lan, hops + 1);
+            }
+            JSONObject h = new JSONObject();
+            for (Map.Entry<String, List<String>> e : c.getHeaderFields().entrySet()) {
+                if (e.getKey() == null || e.getValue() == null) continue;
+                StringBuilder v = new StringBuilder();
+                for (String s : e.getValue()) { if (v.length() > 0) v.append(", "); v.append(s); }
+                h.put(e.getKey().toLowerCase(Locale.US), v.toString());
+            }
+            InputStream in = null;
+            try { in = status >= 400 ? c.getErrorStream() : method.equals("HEAD") ? null : c.getInputStream(); } catch (IOException ignored) {}
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            if (in != null) {
+                String enc = c.getContentEncoding() == null ? "" : c.getContentEncoding().toLowerCase(Locale.US);
+                if (enc.contains("gzip")) in = new GZIPInputStream(in, 65536);
+                byte[] buf = new byte[65536]; int n;
+                try { while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > 6 * 1024 * 1024) throw new IOException("too big"); } }
+                finally { in.close(); }
+            }
+            JSONObject o = new JSONObject();
+            o.put("status", status); o.put("url", target); o.put("headers", h); o.put("body", new String(bo.toByteArray(), StandardCharsets.UTF_8));
+            return o;
+        } finally { c.disconnect(); }
+    }
+
     private static final class Got implements AutoCloseable {
         int status; String type = ""; InputStream in; HttpURLConnection conn;
         @Override public void close() { try { if (in != null) in.close(); } catch (IOException ignored) {} if (conn != null) conn.disconnect(); }

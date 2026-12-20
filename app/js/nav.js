@@ -187,6 +187,9 @@
         if (!s) return;
         e.preventDefault();
         if (code === KEY.ENTER) {
+            // (2.4) the repeats of an OK whose press a menu took (and closed it): nothing for the page now on top. OK held
+            // on a category of Live TV's list picked it, then its first channel played full screen.
+            if (e.repeat && !hold) return;
             if (s.longOk && (!s.canHold || s.canHold())) { holdStart(s); return; }
             if (!e.repeat) { TV.sound.select(); pressed(); okShort(s); }
             return;

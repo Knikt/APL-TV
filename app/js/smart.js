@@ -20,7 +20,7 @@
         FR: "fr", FRA: "fr", FRANCE: "fr", BE: "fr", BEL: "fr", CH: "fr", SUI: "fr", CA: "", QC: "fr", QUEBEC: "fr", AF: "af", AFR: "af", AFRICA: "af", MAG: "ar", MAGHREB: "ar",
         UK: "en", GB: "en", EN: "en", ENG: "en", US: "en", USA: "en", IE: "en", AU: "en", NZ: "en",
         DE: "de", GER: "de", DEU: "de", GE: "de", AT: "de", ES: "es", SP: "es", ESP: "es", LAT: "es", MX: "es", IT: "it", ITA: "it", PT: "pt", POR: "pt", BR: "pt",
-        NL: "nl", PL: "pl", POL: "pl", TR: "tr", AR: "ar", ARAB: "ar", ARABIC: "ar", IN: "hi", IND: "hi", PK: "ur", RU: "ru", RO: "ro", GR: "el", AL: "sq", ALB: "sq", EXYU: "sr", YU: "sr",
+        NL: "nl", PL: "pl", POL: "pl", TR: "tr", TUR: "tr", AR: "ar", ARAB: "ar", ARABIC: "ar", IN: "hi", IND: "hi", PK: "ur", RU: "ru", RO: "ro", GR: "el", AL: "sq", ALB: "sq", EXYU: "sr", YU: "sr",
         SE: "sv", SW: "sv", NO: "no", DK: "da", FI: "fi", SC: "sv", CN: "zh", JP: "ja", KR: "ko", KO: "ko", IR: "fa", AFG: "fa", KU: "ku", VOSTFR: "fr", MULTI: "multi",
         HU: "hu", BG: "bg", CZ: "cs", SK: "sk", UA: "uk", MT: "mt", IL: "he", MY: "ms", ID: "id", PH: "tl", TH: "th"
     };
@@ -30,7 +30,7 @@
     var DECOR = /[★☆●◆■□▶►◀◄♦♥♠♣✪✦✧⭐🔥⚽🎬📺🎥🇫🇷]|[☀-➿]|[\ud83c-\ud83e][\udc00-\udfff]/g;
     var QUALITY = /\b(UHD|4K|2160P?|FHD|1080P?|HD|720P?|SD|576P?|480P?|HEVC|H\.?265|H\.?264|HDR|50FPS|60FPS|LOW|HQ|RAW|BACKUP)\b/gi;
 
-    var PRIMARY = { fr: ["FR", "FRA", "FRANCE"], it: ["IT", "ITA", "ITALIA", "ITALY"], pt: ["BR", "BRA", "BRASIL", "BRAZIL"], de: ["DE", "GER", "DEU", "DEUTSCHLAND", "GERMANY"], en: ["UK", "GB", "US", "USA", "EN", "ENG"] };
+    var PRIMARY = { fr: ["FR", "FRA", "FRANCE"], it: ["IT", "ITA", "ITALIA", "ITALY"], pt: ["BR", "BRA", "BRASIL", "BRAZIL"], de: ["DE", "GER", "DEU", "DEUTSCHLAND", "GERMANY"], tr: ["TR", "TUR", "TURKIYE", "TURKEY"], en: ["UK", "GB", "US", "USA", "EN", "ENG"] };
     /* "SOUTH AFRICA" -> "South Africa"; short words (TV, HD, TNT, C+) stay as they are */
     function readable(s) {
         var letters = String(s).replace(/[^A-Za-z\u00c0-\u024f]/g, "");
@@ -84,7 +84,7 @@
 
     /* The country or region a category belongs to (Settings > Countries and Categories): spellings of one country together */
     var GROUP_OF = { FRA: "FR", FRANCE: "FR", BEL: "BE", SUI: "CH", QUEBEC: "QC", AFR: "AF", AFRICA: "AF", MAGHREB: "MAG", GB: "UK", ENG: "EN", USA: "US",
-        GER: "DE", DEU: "DE", GE: "DE", SP: "ES", ESP: "ES", ITA: "IT", POR: "PT", POL: "PL", ARAB: "AR", ARABIC: "AR", IND: "IN", YU: "EXYU", SW: "SE", ALB: "AL", KO: "KR",
+        GER: "DE", DEU: "DE", GE: "DE", SP: "ES", ESP: "ES", ITA: "IT", POR: "PT", POL: "PL", TUR: "TR", ARAB: "AR", ARABIC: "AR", IND: "IN", YU: "EXYU", SW: "SE", ALB: "AL", KO: "KR",
         EUR: "EU", EUROPE: "EU", ASIA: "AS", AMERICA: "AM", LATAM: "LAT", LATINO: "LAT", WORLD: "INT" };
     var GROUP_NAMES = { FR: "France", BE: "Belgium", CH: "Switzerland", CA: "Canada", QC: "Quebec", AF: "Africa", MAG: "Maghreb", UK: "United Kingdom",
         EN: "English", US: "United States", IE: "Ireland", AU: "Australia", NZ: "New Zealand", DE: "Germany", AT: "Austria", ES: "Spain", LAT: "Latin America",

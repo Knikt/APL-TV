@@ -371,7 +371,7 @@
         }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
-            TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
+            TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), noRefuse: true, hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
         });
         // (2.3) js/friends.js: friends invited to watch it with you, each from their own playlists (it waits for them, paused)
         if (TV.friends && TV.friends.canInvite()) {
@@ -939,14 +939,20 @@
     }
 
     /* ---------- playing ---------- */
-    function play(it, start) {
+    function play(it, start, more) {
         var title = (meta && meta.title) || it.title || it.name, url = playUrl(it);
         /* (2.0) a version that doesn't play: the other copies of your playlists tried by themselves, at once */
-        var alts = playlistVersions(it).map(function (v) { return { url: D.vodUrl(v), label: v.name || srcName(v) }; })
+        // (2.4, #143) the others in the order Play takes them (js/data.js rankVersions), and the one that plays remembered
+        var vs = D.rankVersions ? D.rankVersions(playlistVersions(it)) : playlistVersions(it), tried = [it.id];
+        var alts = vs.map(function (v) { return { url: D.vodUrl(v), label: v.name || srcName(v), id: v.id }; })
             .filter(function (a, i, l) { return a.url && a.url !== url && l.map(function (x) { return x.url; }).indexOf(a.url) === i; }).slice(0, 4);
-        TV.osd.vod({ url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts.length ? alts : null,
-                     onAlt: function (a) { TV.toast(T("This version doesn't play: trying another one ({name})", { name: a.label })); TV.log("version fallback: " + a.label); },
-                     onClose: function () { if (isOpen) draw(); } });
+        var o = { url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts.length ? alts : null,
+                     onAlt: function (a) { tried.push(a.id); TV.toast(T("This version doesn't play: trying another one ({name})", { name: a.label })); TV.log("version fallback: " + a.label); },
+                     onAltPlays: function (a) { if (D.versionWorked && url === D.vodUrl(it)) D.versionWorked(it, a.id, tried.slice(0, tried.indexOf(a.id))); },
+                     onClose: function () { if (isOpen) draw(); } };
+        // (2.4) js/universes.js: the next title of the universe after this one (next, onEpisode, nextWord)
+        if (more) for (var k in more) o[k] = more[k];
+        TV.osd.vod(o);
     }
     function playEp(ep, start, via) {
         var it = item, title = (meta && meta.title) || it.title || it.name;
@@ -962,6 +968,8 @@
             imdb: (meta && meta.imdbId) || it._imdb || (/^tt\d+$/.test(it.seriesId || "") ? it.seriesId : ""),
             next: n ? { ep: n, label: label(n) } : null,
             prev: p ? { ep: p, label: label(p) } : null,
+            // (2.4, #122) another player (js/external.js): the next episodes as its playlist, from the playlist's own files
+            rest: function () { return all.slice(all.indexOf(ep) + 1).filter(function (e) { return !e.fromStremio && !isStremio(e); }).map(function (e) { return { url: D.vodUrl(it, e), title: title + " · " + label(e) }; }); },
             onEpisode: function (e) { playEp(e, 0); },
             // (2.0) 2 minutes before the end: the next episode's Stremio versions asked, and its file's start fetched by
             // the torrent engine, so it starts at once (it waited for every addon, 15 s for a slow one)
@@ -1019,7 +1027,7 @@
             if (zone === "cast") { var who = castStrip && castStrip.current(); if (who) TV.person.open(who, item); return; }
             if (zone === "eps") { var ep = epStrip && epStrip.current(); if (ep) playEp(ep, 0); return; }
             var x = extraOf(zone), t = x && x.strip.current();
-            if (t && t._yt) { TV.video.play({ id: t._yt, title: t.title, channel: T(t.type), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") }); return; }
+            if (t && t._yt) { TV.video.play({ id: t._yt, title: t.title, channel: T(t.type), noRefuse: true, hint: T("OK pause · ◀ ▶ 10 s · Back to the title") }); return; }
             if (t) open(t, { push: true });
         },
         canHold: function () { var x = extraOf(zone), t = x && x.strip.current(); return zone === "btns" || zone === "eps" || (!!x && !(t && t._yt)); },
@@ -1035,7 +1043,7 @@
     D.onChange(function (w) { if (w === "virtual" && isOpen && meta) { extraLists = {}; loadExtras(token); } });
 
     TV.detail = { open: open, close: close, isOpen: function () { return isOpen; },
-        play: function (it, start) { if (it.kind === "movie") { item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start); } else open(it); },
+        play: function (it, start, more) { if (it.kind === "movie") { item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start, more); } else open(it); },
         /* Another version of what is playing (its sound in your language): the movie, or the same episode, at that moment */
         playVersion: function (v, ep, pos) {
             if (v.kind === "movie" || !ep) { item = v; meta = null; TV.meta.lookup(v).then(function (m) { meta = m; }); play(v, pos); if (isOpen) draw(); return; }

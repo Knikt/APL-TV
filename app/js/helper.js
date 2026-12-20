@@ -299,6 +299,16 @@
         if (Date.now() < deadUntil) { TV.log("helper: not tried again before " + TV.hhmm(deadUntil) + " (" + ((deadWhy && deadWhy.message) || "unavailable") + ")"); return Promise.reject(deadWhy || new Error("helper unavailable")); }
         lastAnswer = "";
         starting = new Promise(function (resolve) {
+            /* (2.4, #125) "Starting…" for ever on a 2026 Samsung (firmware 1242): a start whose answer never comes (the
+               system's callbacks, wrt:service's promise) held everything that needs the helper. After 20 s: waited for
+               all the same (12 s more), then a clear "unavailable" with what the TV said, in the log too */
+            var wd = setTimeout(function () {
+                TV.log("helper: the TV did not answer its start in 20 s" + (lastAnswer ? " (" + lastAnswer + ")" : "") + ", waiting for the helper all the same");
+                if (!lastAnswer) lastAnswer = "the TV did not answer the start";
+                resolve();
+            }, 20000);
+            var resolve0 = resolve;
+            resolve = function () { clearTimeout(wd); resolve0(); };
             if (TV.WEBOS) { startWebos(resolve); return; }
             // Android: the helper is part of the app (Helper.java), started with it
             if (TV.ANDROID) { try { global.APLAndroid.startHelper(); } catch (e) {} resolve(); return; }
@@ -352,7 +362,12 @@
                 try {
                     var st = new wrtSvc(id).start();
                     TV.log("helper " + id + ": started through wrt:service (Tizen " + platformMajor() + ")" + (again ? ", second try" : ""));
-                    if (st && typeof st.then === "function") st.then(function () { ok(); }, refused);
+                    if (st && typeof st.then === "function") {
+                        // (2.4, #125) a promise that never settles: the usual start after 6 s
+                        var settled = false;
+                        st.then(function () { settled = true; ok(); }, function (e) { settled = true; refused(e); });
+                        setTimeout(function () { if (!settled) { TV.log("helper " + id + ": wrt:service did not answer in 6 s, the usual start"); usual(); } }, 6000);
+                    }
                     else ok();
                 } catch (e) { refused(e); }
             }
@@ -459,6 +474,15 @@
                 var e = new Error("HTTP " + r.status); e.status = r.status; e.body = r.text; throw e;
             });
         },
+        /* (2.4) A Nuvio provider's request as it wrote it (js/nuvio.js): { url, method, headers, body, redirect, t, lan } ->
+           { status, url, headers, body }. A helper from before 2.4 does not know it (e.old) */
+        nvFetch: function (o) {
+            return call("/nv/fetch", { method: "POST", body: JSON.stringify(o), timeout: (o.t || 20000) + 5000 }).then(function (r) {
+                if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
+                if (r.status !== 200) { var e = new Error("HTTP " + r.status); try { e.message = JSON.parse(r.text).error || e.message; } catch (x) {} throw e; }
+                return json(r);
+            });
+        },
         /* A Stalker portal's movie through the helper, asked with the portal's headers (#30: its server refused the TV's
            own player, HTTP 403). Gives the address to play; a helper from before 1.4.6 doesn't have it (e.old). */
         relay: function (url, id, headers) {
@@ -486,12 +510,13 @@
                 var e = new Error("HTTP " + r.status); e.status = r.status; e.body = r.text; throw e;
             });
         },
-        epg: function (url, ids, from, to, names, descUntil, fresh) {
+        epg: function (url, ids, from, to, names, descUntil, fresh, stale) {
             // ua: the player's name this server lets in, when it refused the screen's own requests (core.js)
             // descUntil (2.0.3): plots only for the programmes starting before it (a helper from before sends them all)
             var q = { url: url, ids: ids, from: from, to: to, names: !!names, ua: TV.uaFor(url) };
             if (typeof descUntil === "number") q.descUntil = descUntil;
             if (fresh) q.fresh = 1;                     // (2.0.3) the provider's guide read again, not the helper's copy
+            if (stale) q.stale = 1;                     // (2.4, #138) nothing to show meanwhile: the helper's copy of before will do
             return call("/epg", { method: "POST", timeout: 300000, body: JSON.stringify(q) }).then(function (r) {
                 if (r.status !== 200) throw new Error("guide: " + (json(r).error || r.status));
                 return json(r);
@@ -543,20 +568,22 @@
             });
         },
         /* The phone editor (1.0.11): the playlist goes to the helper, the phone's changes come back */
-        editStart: function (data) {
+        // (2.4) again: { token, key } of the code shown before, kept when the phone is still at it (a helper before 2.4 makes a new one)
+        editStart: function (data, again) {
             function start(body) {
-                return call("/edit/start", { method: "POST", timeout: 30000, body: body }).then(function (r) {
+                return call("/edit/start" + (again && again.token ? "?keep=" + encodeURIComponent(again.token) : ""), { method: "POST", timeout: 30000, body: body }).then(function (r) {
                     if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                     if (r.status !== 200) { var e2 = new Error("HTTP " + r.status); e2.status = r.status; throw e2; }
                     return json(r);
                 });
             }
             // the playlist goes locked (2.0); a helper that doesn't say "sealed" has an older page: it gets it as it is
-            var key = box.newKey(), text = JSON.stringify(data);
+            var key = (again && again.key) || box.newKey(), text = JSON.stringify(data);
             return start(JSON.stringify({ box: box.seal(key, "edit-data", text) })).then(function (s) { return s && s.sealed ? withKey(s, key) : start(text); });
         },
-        editPending: function (token, key) {
-            return call("/edit/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json).then(function (r) {
+        // shown: the code is on screen (it keeps the code alive); without it, asked in the background (2.4)
+        editPending: function (token, key, shown) {
+            return call("/edit/pending?k=" + encodeURIComponent(token) + (shown ? "&shown=1" : ""), { timeout: 8000 }).then(json).then(function (r) {
                 if (r && r.data && key) {
                     var t = typeof r.data.box === "string" ? box.open(key, "edit-save", r.data.box) : null;
                     try { r.data = t === null ? null : JSON.parse(t); } catch (e) { r.data = null; }
@@ -587,7 +614,7 @@
         },
         recStop: function (id) { return call("/rec/stop", { method: "POST", timeout: 8000, body: JSON.stringify({ id: id }) }).catch(function () {}); },
         recDelete: function (id) { return call("/rec/delete", { method: "POST", timeout: 8000, body: JSON.stringify({ id: id }) }).catch(function () {}); },
-        recUrl: function (id) { return hosts()[baseIndex] + "/rec/file/" + encodeURIComponent(id) + ".ts"; },
+        recUrl: function (id, ext) { return hosts()[baseIndex] + "/rec/file/" + encodeURIComponent(id) + (ext === "mp4" ? ".mp4" : ".ts"); },     // (2.4) .mp4: an HLS channel in fMP4
         tsUrl: function (id, t) { return hosts()[baseIndex] + "/ts/stream.ts?id=" + encodeURIComponent(id) + "&t=" + Math.floor(t); },
         pending: function (token, key) {
             return call("/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json).then(function (r) {

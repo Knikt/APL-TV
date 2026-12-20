@@ -112,7 +112,7 @@
            vertical list, like Live TV's Categories (a row of 30 chips to scroll through was too long). The chip shows
            the genre or category you are on. */
         // (2.1, #95) All has its own chip now (it was only in Genres > Provider's Categories): not one of the list's
-        function inList(id) { return !!id && ["sort", "filter", "all", "recent", "top", "mylist", "watched", "genres", "surprise", "calendar"].indexOf(String(id)) < 0; }
+        function inList(id) { return !!id && ["sort", "filter", "all", "recent", "top", "mylist", "watched", "genres", "surprise", "calendar", "universes"].indexOf(String(id)) < 0; }
         /* (2.0, #71) Filter: the quality and the audio language of the versions your playlists have (data.js versionInfo).
            A title stays when one of its versions fits both. Kept for Movies and for Series apart. */
         function filterNow() { var f = TV.pref(key + "Filter"); return f && typeof f === "object" ? f : {}; }
@@ -191,6 +191,9 @@
                 if (kind === "series" && (TV.meta.enabled() || (TV.trakt && TV.trakt.list && TV.trakt.list("cal")))) chips.push({ id: "calendar", name: T("Calendar") });
                 if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
                 chips.push({ id: "surprise", name: T("Surprise Me") });
+                // (2.4) the universes with this kind of title in your playlists (js/universes.js): a list, then a universe's page
+                if (TV.universes && TV.universes.has(kind)) chips.push({ id: "universes", name: T("Universes") });
+                else if (TV.universes && !TV.universes.fresh() && !uniAsked) { uniAsked = true; TV.universes.ready(function () { uniAsked = false; if (visible && TV.universes.has(kind)) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } }); }
                 chips = chips.concat(prov);
             }
             if (!genreList) TV.meta.genres(kind === "movies" ? "movie" : "tv").then(function (l) { genreList = l; if (visible) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } });
@@ -241,10 +244,12 @@
             if (!genreList || !genreList.length) { provider(); return; }
             var mine = String(cur).indexOf("g:") === 0;
             // (2.1, #95) All first: every title again, whatever genre or category you were on
-            TV.menu(T("Genres"), [{ label: T("All"), check: cur === "all", focus: cur === "all", run: function () { pick("all"); } }].concat([{ id: "x:premium", name: T("IMAX and Dolby") }].concat(genreList).map(function (g) {
+            // (2.4, Reddit) the provider's categories right after it, not under twenty genres
+            TV.menu(T("Genres"), [{ label: T("All"), check: cur === "all", focus: cur === "all", run: function () { pick("all"); } },
+                                  { label: T("Provider's Categories"), icon: "list", focus: inList(cur) && !mine, run: provider }].concat([{ id: "x:premium", name: T("IMAX and Dolby") }].concat(genreList).map(function (g) {
                 var id = "g:" + g.id;
                 return { label: g.name, check: id === cur, focus: id === cur, run: function () { pick(id); } };
-            })).concat([{ label: T("Provider's Categories"), icon: "list", focus: inList(cur) && !mine, run: provider }]));
+            })));
         }
 
         /* Sort (first chip): the same titles in another order, for every category. Remembered for Movies and Series apart. */
@@ -275,6 +280,7 @@
                 } };
             }).concat(grid.items.length > 24 && catId !== "top" && catId !== "trend" ? [{ label: T("Jump to a Letter"), icon: "sort", run: jumpLetter }] : []).concat([{ label: T("Hide Watched"), sub: hide ? T("On") : T("Off"), icon: "eyeOff", check: hide, run: function () {
                 TV.setPref(key + "HideWatched", !hide); load(catId); zone = "chips"; grid.setActive(false); paintChips();
+                if (TV.views && TV.views.home && TV.views.home.invalidate) TV.views.home.invalidate();     // (2.4) Home's rows follow it
             } }]));
         }
         /* (2.0) Jump to a letter: the list goes A to Z, then the letters it has, OK on one goes to its first title */
@@ -386,7 +392,7 @@
         }
         function load(id, keep) {
             keep = keep && id === catId && grid.items.length;
-            if (id === "sort" || id === "filter" || id === "genres" || id === "surprise") return;
+            if (id === "sort" || id === "filter" || id === "genres" || id === "surprise" || id === "universes") return;
             catId = id;
             TV.setPref(key + "Cat", id);
             var isCal = id === "calendar";
@@ -517,7 +523,7 @@
                     if (code === K.DOWN) {
                         var c = lens ? null : chips[chipIndex];
                         lens = false;
-                        if (c && c.id !== "sort" && c.id !== "filter" && c.id !== "genres" && c.id !== "surprise" && c.id !== catId) load(c.id);     // Genres: down to the one you are on
+                        if (c && c.id !== "sort" && c.id !== "filter" && c.id !== "genres" && c.id !== "surprise" && c.id !== "universes" && c.id !== catId) load(c.id);     // Genres: down to the one you are on
                         if (grid.items.length) { zone = "grid"; TV.sound.tick(); paintChips(); grid.setActive(true); } else TV.sound.edge();
                         return true;
                     }
@@ -538,6 +544,7 @@
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "filter") { clearTimeout(loadTimer); chooseFilter(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "genres") { clearTimeout(loadTimer); openGenres(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "surprise") { surprise(); return; }
+                if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "universes") { TV.universes.menu(kind); return; }
                 if (zone === "chips") { clearTimeout(loadTimer); lens = false; load(chips[chipIndex].id); if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); } return; }
                 var it = grid.current();
                 if (it) TV.detail.open(it);
@@ -553,8 +560,15 @@
                 var it = grid.current();
                 TV.titleMenu(it, function () { load(catId, true); grid.refreshCard(grid.index); grid.draw(); });
             },
-            invalidate: function () { dirty = true; if (visible) render(true); }
+            // (2.4, #84) a refreshed catalog drawn again once the remote is still: the covers never move under a press
+            invalidate: function () {
+                dirty = true;
+                if (!visible) return;
+                TV.uncalm(invJob);
+                invJob = TV.calm(function () { if (dirty && visible) render(true); }, 900);
+            }
         };
+        var invJob = null, uniAsked = false;
         TV.onPref(function (k) { if (k === "vodCatMode") view.invalidate(); });
         D.onChange(function (w) {
             if (w === "catalog" || w === "hidden") view.invalidate();

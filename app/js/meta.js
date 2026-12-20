@@ -227,6 +227,15 @@
             return here();
         });
     }
+    /* (2.4) a title's name in your language (js/universes.js: a universe's titles your provider names in its language) */
+    function lookupTitle(kind, id) {
+        if (!on() || !id) return Promise.resolve(null);
+        var key = "uname:" + kind + ":" + id + ":" + TV.lang;
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && saved.t) return saved;
+            return details(kind, id).then(function (d) { var r = { t: d.title || "", o: d.original || "" }; if (r.t) TV.idb.set(key, r); return r; });
+        }).catch(function () { return null; });
+    }
     function details(kind, id) {
         return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang, function () { return detailsHere(kind, id); }).then(function (d) { d.at = Date.now(); return d; });
     }
@@ -703,21 +712,112 @@
     }
     /* The ratings up to an age in a country, as a TMDB filter; above: the ones over it (the titles to leave out) */
     function ageFilter(kind, age, cc, above) {
-        return certList(kind).then(function (all) {
-            var seen = {}, ok = (all[cc] || certsHere(kind)[cc] || []).map(function (x) { return x.certification; }).filter(function (v) {
-                if (seen[v]) return false;
-                seen[v] = 1;
-                if (cc === "CA" && /^(E|EXEMPT|NR|A)$/i.test(v)) return false;
-                var n = minAge(cc, v); return n >= 0 && (above ? n > age : n <= age);
-            });
-            return ok.length ? "certification_country=" + cc + "&certification=" + ok.map(encodeURIComponent).join("|") + (!above && age < 15 ? "&without_genres=27" : "") : "";
+        return certList(kind).then(function (all) { return certPick(all[cc] || certsHere(kind)[cc] || [], cc, age, above); });
+    }
+    function certPick(list, cc, age, above) {
+        var seen = {}, ok = list.map(function (x) { return x.certification; }).filter(function (v) {
+            if (seen[v]) return false;
+            seen[v] = 1;
+            if (cc === "CA" && /^(E|EXEMPT|NR|A)$/i.test(v)) return false;
+            var n = minAge(cc, v); return n >= 0 && (above ? n > age : n <= age);
+        });
+        return ok.length ? "certification_country=" + cc + "&certification=" + ok.map(encodeURIComponent).join("|") + (!above && age < 15 ? "&without_genres=27" : "") : "";
+    }
+    /* (2.4, #137) A streaming service's page (js/person.js): all it offers, not only Home's row. Its own series (its network)
+       and what it streams in your country (TMDB's watch providers, movies and series), 15 pages of each, the most popular first */
+    function platformAll(kind, pid) {
+        var sp = SPECIAL[pid], big = { pages: 15 }, lists = [];
+        if (kind === "tv" && sp.q && sp.q.tv) lists.push(titlesFor(kind, "x:" + pid + ":own", big, sp.q.tv));
+        lists.push(titlesFor(kind, "x:" + pid + ":wp", big, "with_watch_providers=" + sp.wp + "&watch_region=" + watchRegion() + "&with_watch_monetization_types=flatrate"));
+        return Promise.all(lists).then(function (r) {
+            var seen = {}, out = [];
+            r.forEach(function (l) { l.forEach(function (x) { if (!seen[x.id]) { seen[x.id] = 1; out.push(x); } }); });
+            return out;
         });
     }
     function genreTitles(kind, id) {
         if (!on()) return Promise.resolve([]);
+        var all = /^x:([a-z]+):all$/.exec(String(id));
+        if (all && SPECIAL[all[1]] && SPECIAL[all[1]].wp) return platformAll(kind, all[1]);
         var sp = special(id);
         if (sp && sp.age) return ageTitles(kind, id, sp);
+        if (sp && sp.kids) {
+            // (2.4, #135) the cartoons and family series too lose the titles over the age (their list asks no rating)
+            var age = parseInt(String(id).replace(/\D/g, ""), 10) || 12;
+            return Promise.all([titlesFor(kind, id, sp, filterOf(kind, id)), kidDeny(kind, age)]).then(function (r) { return kidMerge([r[0]], r[1]); });
+        }
         return titlesFor(kind, id, sp, filterOf(kind, id));
+    }
+    /* (2.4, #135) A kids profile's lists, read period by period: APL TV's server gives 300 titles a list (15 pages), and
+       France alone rates more than 6,000 films up to 12. Maleficent: Mistress of Evil (Tous publics) was in neither the
+       300 most voted nor the 300 most popular, so it was missing. Each period now brings its own 300. */
+    var KID_YEARS = {
+        movie: [[0, 1979], [1980, 1994], [1995, 2004], [2005, 2011], [2012, 2016], [2017, 2020], [2021, 2023], [2024, 0]],
+        tv: [[0, 1999], [2000, 2009], [2010, 2014], [2015, 2017], [2018, 2019], [2020, 2021], [2022, 2023], [2024, 0]],
+        // the US's TV-MA series: 300 to 560 a period from 2015, one year each so that none is left out
+        tvDeny: [[0, 1999], [2000, 2009], [2010, 2014], [2015, 2016], [2017, 2018], [2019, 2019], [2020, 2020], [2021, 2021], [2022, 2022], [2023, 2023], [2024, 2024], [2025, 0]]
+    };
+    function yearsQs(kind, y) {
+        var f = kind === "tv" ? "first_air_date" : "primary_release_date", out = [];
+        if (y[0]) out.push(f + ".gte=" + y[0] + "-01-01");
+        if (y[1]) out.push(f + ".lte=" + y[1] + "-12-31");
+        return out.join("&");
+    }
+    /* The lists a kids profile reads (f: TMDB filters, "" when the country has none). Allowed: rated up to the age in your
+       country, each period, and the most popular now; then the titles your country doesn't rate, by the US's ratings
+       (the UK's for the US: Chaplin's The Kid is only "NR" there, U in the UK). Left out ("deny"): the titles over the
+       age in your country (a series rated both -10 and -16 in France, New Amsterdam, was in the -12 list), and the ones
+       for grown-ups in the US. tools/kids-ages-check.js tries it on TMDB's own ratings. */
+    function kidPlan(kind, f) {
+        var out = [], mine = f.mine || f.second;
+        function sliced(filter, deny, tag) {
+            if (!filter) return;
+            (deny && KID_YEARS[kind + "Deny"] || KID_YEARS[kind]).forEach(function (y, i) { out.push({ key: tag + i, filter: filter + "&" + yearsQs(kind, y), sort: "vote_count.desc", deny: deny }); });
+            out.push({ key: tag + "p", filter: filter, sort: "popularity.desc", deny: deny });
+        }
+        sliced(f.over, true, "o");
+        sliced(f.usOver, true, "u");
+        sliced(mine, false, "m");
+        if (f.mine && f.second) {
+            out.push({ key: "s0", filter: f.second + "&" + yearsQs(kind, KID_YEARS[kind][0]), sort: "vote_count.desc", deny: false });     // the old films most of all
+            out.push({ key: "s", filter: f.second, sort: "vote_count.desc", deny: false });
+            out.push({ key: "sp", filter: f.second, sort: "popularity.desc", deny: false });
+        }
+        return out;
+    }
+    /* The titles allowed, after the ones left out: these come first, marked "bad", so that data.js gives them the copies
+       of the catalog with their name (Gossip Girl of 2021, -18, before the one of 2007) and keeps them out */
+    function kidMerge(allow, deny) {
+        var bad = {}, seen = {}, out = [];
+        deny.forEach(function (x) { if (bad[x.id]) return; bad[x.id] = 1; out.push({ id: x.id, t: x.t, o: x.o, y: x.y, v: x.v, n: x.n, bad: 1 }); });
+        allow.forEach(function (l) { l.forEach(function (x) { if (bad[x.id] || seen[x.id]) return; seen[x.id] = 1; out.push(x); }); });
+        return out;
+    }
+    /* Two lists at a time, one after the other: the server reads 40 pages a request, and lists it leaves out are asked
+       again page by page, which its limit of requests a minute stops */
+    function inTurn(kind, id, plan) {
+        var got = [], i = 0;
+        function next() {
+            if (i >= plan.length) return Promise.resolve(got);
+            var two = plan.slice(i, i + 2); i += 2;
+            return Promise.all(two.map(function (p) {
+                var s = { kids: true, pages: 15, sort: p.sort };
+                return titlesFor(kind, id + ":" + p.key, s, p.filter).then(function (l) { got.push({ p: p, list: l }); });
+            })).then(next);
+        }
+        return next();
+    }
+    var denyMemo = {};
+    function kidDeny(kind, age) {
+        var cc = ageCountry(), k = kind + ":" + age + ":" + cc;
+        if (!denyMemo[k]) denyMemo[k] = Promise.all([ageFilter(kind, age, cc, true), cc === "US" ? "" : ageFilter(kind, age <= 7 ? 8 : 14, "US", true)]).then(function (f) {
+            return inTurn(kind, "x:deny" + age, kidPlan(kind, { over: f[0], usOver: f[1] })).then(function (r) {
+                var out = [];
+                r.forEach(function (x) { out = out.concat(x.list); });
+                return out;
+            });
+        });
+        return denyMemo[k];
     }
     /* Rated up to the age in your country, and not for grown-ups in the US (TMDB's ratings there are the fullest): France
        gives -12 to Pulp Fiction, Game of Thrones and Dexter, the US R and TV-MA. The Mandalorian (-12, TV-14) and Lost
@@ -726,24 +826,11 @@
        server reads), and the US's grown-up titles taken out rather than kept only when also in the US's own top list:
        two top lists crossed lost most titles on the way. */
     function ageTitles(kind, id, sp) {
-        var cc = ageCountry(), ceil = sp.age <= 7 ? 8 : 14, pop = {};
-        for (var k in sp) pop[k] = sp[k];
-        pop.sort = "popularity.desc";
-        function both(key, filter) {
-            if (!filter) return Promise.resolve([]);
-            return Promise.all([titlesFor(kind, key, sp, filter), titlesFor(kind, key + ":pop", pop, filter)]).then(function (r) {
-                var seen = {}, out = [];
-                r[0].concat(r[1]).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = 1; out.push(x); } });
-                return out;
-            });
-        }
-        return Promise.all([ageFilter(kind, sp.age, cc), ageFilter(kind, sp.age, "US"), cc === "US" ? "" : ageFilter(kind, ceil, "US", true)]).then(function (f) {
-            var mine = f[0] ? both(id, f[0]) : both(id + ":US", f[1]);
-            var over = f[0] && f[2] ? both(id + ":USover" + ceil, f[2]) : Promise.resolve([]);
-            return Promise.all([mine, over]).then(function (r) {
-                var bad = {};
-                r[1].forEach(function (x) { bad[x.id] = 1; });
-                return r[0].filter(function (x) { return !bad[x.id]; });
+        var cc = ageCountry();
+        // (2.4, #135) every period, the titles your country doesn't rate, and the ones over the age left out (kidPlan)
+        return Promise.all([ageFilter(kind, sp.age, cc), ageFilter(kind, sp.age, cc === "US" ? "GB" : "US"), kidDeny(kind, sp.age)]).then(function (f) {
+            return inTurn(kind, id, kidPlan(kind, { mine: f[0], second: f[1] })).then(function (r) {
+                return kidMerge(r.map(function (x) { return x.list; }), f[2]);
             });
         });
     }
@@ -1078,7 +1165,7 @@
     function esc0(s) { return String(s).replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]; }); }
 
     /* "7.8" with a decimal comma in French and Polish */
-    function fmt(n) { return n ? n.toFixed(1).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" || TV.lang === "pt" || TV.lang === "de" ? "," : ".") : ""; }
+    function fmt(n) { return n ? n.toFixed(1).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" || TV.lang === "pt" || TV.lang === "de" || TV.lang === "tr" ? "," : ".") : ""; }
     function known(item) { return memo[cacheKey(item)] || null; }      // what is already known, without asking TMDB
     function imdbBadge(n) { return n ? '<span class="imdb"><b>IMDb</b><span>' + fmt(n) + "</span></span>" : ""; }
 
@@ -1097,5 +1184,7 @@
     function testKey(k) {
         return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on };
+    TV.meta = { goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
+    // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
+    TV.meta.ask = tmdb;
 })(window);

@@ -62,7 +62,23 @@
         if (TV.osd.isOpen()) TV.osd.close();
         TV.player.stop();
         calm(ch);
+        rest();
     }
+    /* (2.4, #84) nobody there: LG turns its screen off as well (Settings > Playback > Turn the Screen Off Too, any key
+       turns it on: js/saver.js); Android lets the screen go to its own screen saver and sleep (APL TV keeps it on while
+       it is open), until the next key */
+    function rest() {
+        if (screenOff() && TV.pref("idleScreenOff") !== false) { TV.log("idle: the screen turned off too"); TV.saver.screenOff(); return; }
+        var A = global.APLAndroid;
+        if (TV.ANDROID && !TV.IOS && A && typeof A.keepScreenOn === "function") {
+            try { A.keepScreenOn(false); } catch (e) { return; }
+            TV.log("idle: the screen is left to Android's own sleep");
+            var wake = function () { document.removeEventListener("keydown", wake, true); global.removeEventListener("pointerdown", wake, true); try { A.keepScreenOn(true); } catch (e) {} };
+            document.addEventListener("keydown", wake, true);
+            global.addEventListener("pointerdown", wake, true);
+        }
+    }
+    function screenOff() { return !!(TV.saver && TV.saver.screenOff); }
 
     /* The calm screen: black, the time, why the channel stopped; OK watches it again, Back closes it */
     function calm(ch) {
@@ -100,9 +116,11 @@
         ".calm__time { font-size: 180px; font-weight: 200; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.55); }" +
         ".calm__msg { font-size: 36px; margin: 24px 0 56px; max-width: 1200px; line-height: 1.4; }" +
         ".calm__btns { display: flex; gap: 24px; } .calm__btns .alert__btn { flex: none; width: auto; min-width: 300px; padding: 0 56px; }" +
-        ".is-portrait .calm__time { font-size: 120px; } .is-portrait .calm__msg { font-size: 30px; padding: 0 30px; } .is-portrait .calm__btns { flex-direction: column; }";
+        ".is-portrait .calm__time { font-size: 120px; } .is-portrait .calm__msg { font-size: 30px; padding: 0 30px; } .is-portrait .calm__btns { flex-direction: column; }" +
+        // (2.4) webOS 4 to 6 and Tizen 6 have no flex gap: margins instead (js/core.js no-gap; tv2.css only does its own rules)
+        ".no-gap .calm__btns > * + * { margin-left: 24px; } .no-gap.is-portrait .calm__btns > * + * { margin-left: 0; margin-top: 24px; }";
     (document.head || document.documentElement).appendChild(css);
 
     // check(): a test can call it at once (it runs every 30 s)
-    TV.idle = { check: check, calm: calm };
+    TV.idle = { check: check, calm: calm, halt: halt, screenOff: screenOff };
 })(window);

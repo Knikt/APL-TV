@@ -354,8 +354,11 @@ public class MainActivity extends Activity {
         field.requestFocus();
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null) {
-            // (an explicit ask (0) kept the keyboard on the page after the typing, on a phone: implicit everywhere)
-            final int how = InputMethodManager.SHOW_IMPLICIT;
+            /* (an explicit ask (0) kept the keyboard on the page after the typing, on a phone: implicit there.)
+               (2.3.5) A TV: explicit. Android's own keyboard code refuses an implicit ask when the keyboard opens in
+               full screen, which is every keyboard on a landscape screen that doesn't say otherwise (TCL's T_IME on
+               a TCL Android 9 TV: bound to APL TV, never shown). Gboard and Fire TV's keyboard showed anyway. */
+            final int how = isTouchDevice() ? InputMethodManager.SHOW_IMPLICIT : 0;
             im.restartInput(field);
             im.showSoftInput(field, how);
             // a keyboard asked before the field had the window's focus doesn't open: asked again once it has. (2.0) A
@@ -471,8 +474,98 @@ public class MainActivity extends Activity {
                 return false;
             }
         }
+        /* (2.4, #137) A streaming service's page (js/person.js): its own app, the first of these packages that is installed
+           (a TV's, then a phone's), opened. Package names only; the ones asked for are listed in the manifest (queries) */
+        private Intent appIntent(String pkgs) {
+            if (pkgs == null) return null;
+            android.content.pm.PackageManager pm = getPackageManager();
+            for (String p : pkgs.split(",")) {
+                p = p.trim();
+                if (!p.matches("[A-Za-z0-9_.]{3,100}")) continue;
+                Intent i = pm.getLeanbackLaunchIntentForPackage(p);
+                if (i == null) i = pm.getLaunchIntentForPackage(p);
+                if (i != null) return i;
+            }
+            return null;
+        }
+        @JavascriptInterface public boolean hasApp(String pkgs) { try { return appIntent(pkgs) != null; } catch (Exception e) { return false; } }
+        @JavascriptInterface public boolean openApp(String pkgs) {
+            try {
+                Intent i = appIntent(pkgs);
+                if (i == null) return false;
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
         // What APL TV was opened for, once ("" when nothing)
         @JavascriptInterface public String request() { String r = request; request = ""; return r; }
+        /* (2.4, #84) Stop Live TV When Idle (js/idle.js): the screen left to its own saver and sleep, until a key */
+        @JavascriptInterface public void keepScreenOn(boolean on) {
+            runOnUiThread(() -> { if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); });
+        }
+        /* (2.4, #96) the players of this screen that open a video (VLC, MX Player, Just Player…), browsers left out:
+           [{ id: package, name }] for Settings > Playback > Player (js/external.js) */
+        @JavascriptInterface public String videoPlayers() {
+            org.json.JSONArray out = new org.json.JSONArray();
+            try {
+                android.content.pm.PackageManager pm = getPackageManager();
+                java.util.HashSet<String> browsers = new java.util.HashSet<>();
+                for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com/")), 0)) browsers.add(r.activityInfo.packageName);
+                Intent q = new Intent(Intent.ACTION_VIEW);
+                q.setDataAndType(android.net.Uri.parse("http://127.0.0.1/video.mp4"), "video/*");
+                java.util.HashSet<String> seen = new java.util.HashSet<>();
+                for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(q, 0)) {
+                    String pkg = r.activityInfo.packageName;
+                    if (pkg.equals(getPackageName()) || browsers.contains(pkg) || !seen.add(pkg)) continue;
+                    JSONObject o = new JSONObject();
+                    o.put("id", pkg);
+                    o.put("name", String.valueOf(r.loadLabel(pm)));
+                    out.put(o);
+                }
+            } catch (Exception e) {}
+            return out.toString();
+        }
+        /* (2.4, #96) A video handed to one of them: { pkg, url, title, start (s), ua, list: [{ url, title }] }. The title
+           and the start as MX Player, VLC and Just Player read them; the next episodes as MX Player's and Just
+           Player's playlist. Where it stopped comes back in onActivityResult. */
+        @JavascriptInterface public boolean openExternal(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                String url = o.getString("url"), pkg = o.optString("pkg", ""), title = o.optString("title", "");
+                if (!(url.startsWith("http://") || url.startsWith("https://"))) return false;
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(android.net.Uri.parse(url), "video/*");
+                if (!pkg.isEmpty()) i.setPackage(pkg);
+                if (i.resolveActivity(getPackageManager()) == null) return false;
+                long start = Math.round(o.optDouble("start", 0) * 1000);
+                i.putExtra("title", title);
+                if (start > 0) {
+                    if (pkg.startsWith("com.mxtech.videoplayer")) i.putExtra("position", (int) start); else i.putExtra("position", start);
+                    i.putExtra("from_start", false);
+                }
+                i.putExtra("return_result", true);
+                String ua = o.optString("ua", "");
+                if (!ua.isEmpty()) i.putExtra("headers", new String[] { "User-Agent", ua });
+                org.json.JSONArray list = o.optJSONArray("list");
+                if (list != null && list.length() > 0) {
+                    int n = Math.min(list.length(), 30);
+                    android.net.Uri[] uris = new android.net.Uri[n + 1];
+                    String[] names = new String[n + 1];
+                    uris[0] = android.net.Uri.parse(url); names[0] = title;
+                    for (int k = 0; k < n; k++) { JSONObject x = list.getJSONObject(k); uris[k + 1] = android.net.Uri.parse(x.getString("url")); names[k + 1] = x.optString("title", ""); }
+                    i.putExtra("video_list", uris);
+                    i.putExtra("video_list.name", names);
+                }
+                final Intent go = i;
+                runOnUiThread(() -> { try { startActivityForResult(go, REQ_EXTERNAL); } catch (Exception e) { pageEvent("external", "{\"failed\":true}"); } });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
         /* (2.3) a friend's invitation or request while APL TV is in the background (js/friends.js, Notify.java); never
            while it is on screen, where its banner says it */
         @JavascriptInterface public boolean notify(String key, String title, String text, String channel) { return !visible && Notify.show(MainActivity.this, key, title, text, channel); }
@@ -490,7 +583,7 @@ public class MainActivity extends Activity {
                 WebView w = web;
                 if (im == null || w == null) return;
                 // the page takes a keyboard only while editing (makePage): its link is made again each way
-                if (on) { w.requestFocus(); im.restartInput(w); im.showSoftInput(w, InputMethodManager.SHOW_IMPLICIT); }
+                if (on) { w.requestFocus(); im.restartInput(w); im.showSoftInput(w, isTouchDevice() ? InputMethodManager.SHOW_IMPLICIT : 0); }
                 else { im.hideSoftInputFromWindow(w.getWindowToken(), 0); im.restartInput(w); }
             });
         }
@@ -536,6 +629,11 @@ public class MainActivity extends Activity {
         /* (2.0.1) Tunneled playback (Settings > Playback): whether a decoder here can, and on or off */
         @JavascriptInterface public boolean canTunnel() { return Player.canTunnel(); }
         @JavascriptInterface public void tunneling(boolean on) { player.tunneling(on); }
+        /* (2.4) Match Frame Rate (Settings > Playback): a TV whose screen has more than one refresh rate (Player.rateFound) */
+        @JavascriptInterface public boolean canMatchRate() { return !isTouchDevice() && Player.canMatchRate(MainActivity.this); }
+        @JavascriptInterface public void matchRate(boolean on) { player.matchRate(on); }
+        /* (2.4, crash reports #150 #198) pictures over 1080 lines refused on this device (it closed during a 4K one) */
+        @JavascriptInterface public void uhdOff(boolean on) { Player.noUhd = on; }
         /* (2.0.1) The page hidden over a video while nothing is drawn on it (js/osd.js), and shown again */
         @JavascriptInterface public void still(boolean on) { runOnUiThread(() -> setStill(on)); }
         /* js/crash.js: what Android knows about the last stop without warning, then "answered" */
@@ -587,6 +685,12 @@ public class MainActivity extends Activity {
             Player.mp2First = on;
             runOnUiThread(() -> player.release());
         }
+        /* (2.4) Development builds: try our Dolby decoder on a device that has its own */
+        @JavascriptInterface public void ac3First(boolean on) {
+            if (!BuildConfigDebug.on(MainActivity.this)) return;
+            Player.ac3First = on;
+            runOnUiThread(() -> player.release());
+        }
     }
 
     // (2.3) APL TV left the screen: the Home gets its lists in a moment (HomeScreen.push)
@@ -601,6 +705,26 @@ public class MainActivity extends Activity {
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
         web.onPause();
+    }
+    /* (2.4, #96) back from another player (Bridge.openExternal): where it stopped, in ms. MX Player and Just Player say
+       "position" and "end_by", VLC "extra_position" and "extra_duration" */
+    static final int REQ_EXTERNAL = 4096;
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_EXTERNAL) return;
+        long pos = -1, dur = -1;
+        boolean ended = false;
+        Bundle x = data != null ? data.getExtras() : null;
+        if (x != null) {
+            Object p = x.get("position"), d = x.get("duration");
+            if (p instanceof Number) pos = ((Number) p).longValue();
+            if (d instanceof Number) dur = ((Number) d).longValue();
+            Object vp = x.get("extra_position"), vd = x.get("extra_duration");
+            if (vp instanceof Number) pos = ((Number) vp).longValue();
+            if (vd instanceof Number) dur = ((Number) vd).longValue();
+            ended = "playback_completion".equals(x.getString("end_by"));
+        }
+        pageEvent("external", "{\"pos\":" + pos + ",\"dur\":" + dur + ",\"ended\":" + ended + "}");
     }
     @Override protected void onResume() { super.onResume(); away = false; if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
     @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }

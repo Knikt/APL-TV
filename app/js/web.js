@@ -42,6 +42,16 @@
         xlistMiss: function () { return "none"; },              // the page reads the lists itself (js/data.js xBig)
         sget: function (url, headers, timeout) { return viaRelay(url, headers, timeout); },
         fetch: function (url, timeout) { return viaRelay(url, null, timeout); },
+        /* (2.4) a Nuvio provider's request (js/nuvio.js) through the relay: its method, headers and body; its answer
+           with its status, without the provider's headers (the relay passes the text only) */
+        nvFetch: function (o) {
+            var q = { url: String(o.url), method: o.method === "POST" ? "POST" : "GET", headers: o.headers || {} };
+            if (q.method === "POST" && o.body) q.body = String(o.body);
+            return TV.http(RELAY + "/v1/fetch", { method: "POST", body: JSON.stringify(q), timeout: (o.t || 20000) + 5000, headers: { "Content-Type": "text/plain" } }).then(function (r) {
+                if (r.status === 0) throw new Error("relay unreachable");
+                return { status: r.status, url: String(o.url), headers: {}, body: r.text || "" };
+            });
+        },
         // asked by pages this version doesn't open (a guide file matched by name, editing on the phone): refused at once
         epgMatch: none("guide file"),
         session: none("phone page"),

@@ -549,6 +549,12 @@ body.reduce .glass, body.reduce .menu, body.reduce .alert { background-color: rg
 .card__art.has-shot .card__logo { left: auto; right: 12px; top: 10px; bottom: auto; width: 92px; height: 46px; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.8)); }
 .card__art.has-shot .card__logo--txt { display: none; }
 .card__art.has-shot .card__now { color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.8); }
+/* (2.4, #84) a recent search (js/search.js recentCard): a magnifier over its words, no LIVE badge */
+.card--recent .card__logo--txt { flex-direction: column; font-size: 30px; padding: 0 18px; }
+.card--recent .card__logo--txt.is-long { top: 22px; bottom: 22px; }
+.card--recent .card__logo--txt svg { flex: none; opacity: 0.7; margin-bottom: 10px; }
+.card--recent .card__logo--txt span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.card--recent .card__cap { visibility: hidden; }
 
 /* New Episodes (home.js): when the episode came or comes, at the bottom of the cover */
 .card__air { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); height: 34px; padding: 0 12px; border-radius: 17px; background: rgba(0,0,0,0.76); color: #fff;
@@ -703,6 +709,20 @@ html.is-oled .tabs, html.is-oled .status, html.is-oled .menu__panel, html.is-ole
 .coll__name b { font-size: 30px; font-weight: 800; letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .coll__name span { font-size: 20px; color: rgba(255,255,255,0.72); margin-top: 4px; }
 .person__photo--coll { border-radius: 28px; width: 568px; background-position: center; }
+/* (2.4, #137) a service's page: its logo, and Open the App at the top right; (2.4) a universe's page: Watch in Order,
+   the order's switch, each cover's place in the story */
+.person__photo--logo { background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important; width: 568px; }
+.person__head { position: relative; }
+.person__btns { display: flex; flex-wrap: wrap; margin-top: 26px; }
+.person__btns:empty { display: none; }
+.person__btn { margin: 0 22px 14px 0; }
+.person__btn svg { flex: none; }
+.person__btns--corner { position: absolute; top: 110px; right: 96px; margin: 0; }
+.is-portrait .person__btns--corner { position: static; }
+.person__picname { display: flex; align-items: center; justify-content: center; height: 100%; padding: 0 24px; font-size: 44px; font-weight: 800; text-align: center; line-height: 1.1; }
+.card__uninum { position: absolute; left: 12px; top: 12px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: 22px; background: rgba(0,0,0,0.72);
+    color: #fff; font-size: 24px; font-weight: 800; line-height: 44px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }
+.is-portrait .person__photo--logo { width: 300px; height: 170px; }
 
 /* (2.0, #74) two subtitles at once: the video's own above, a little smaller */
 .osd__sub2 { margin-bottom: 14px; }
@@ -890,7 +910,9 @@ html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
 .is-portrait .vod__chipstrip { left: var(--pad); }
 .is-portrait .vod__count { display: none; }
 .is-portrait .lv__empty { left: var(--pad); white-space: normal; width: var(--cw); }
-.is-portrait .steps--wide { left: var(--pad); width: var(--cw); }       /* Settings > Addons' help */
+/* Settings > Addons' help. (2.4) Its scroll box 20 wider on each side, the words where they were: a button zoomed by
+   the focus (1.08) was cut at its left */
+.is-portrait .steps--wide { left: calc(var(--pad) - 20px); width: calc(var(--cw) + 40px); padding-left: 20px; padding-right: 20px; }
 /* (iPhone 08/12) upright, its first step touched the Back button: under it (the page starts at --safe-top - 96px, the button ends at --safe-top + 94px) */
 .is-portrait:not(.is-wide) .steps--wide { top: 216px; }
 /* a small iPhone (SE): the help went on under the tab bar, out of reach; it scrolls under the finger (js/touch.js) */
@@ -957,6 +979,10 @@ html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
    sat over it); a phone that opens the page itself shows no QR code (qr--here: Trakt, Plex, Stremio) */
 .is-portrait:not(.is-wide) .view--settings > .qr { position: relative; left: auto; top: auto; margin: 216px auto 0; }
 .is-portrait:not(.is-wide) .view--settings > .steps:not(.steps--wide) { position: relative; left: auto; top: auto; margin: 40px auto 0; }
+/* (2.4) a small iPhone upright (SE): the code and its steps went on under the tabs, the last button out of reach; such a
+   page (js/settings.js is-own) scrolls under the finger, with room under its last button */
+.is-portrait:not(.is-wide) .view--settings.is-own { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.is-portrait:not(.is-wide) .view--settings.is-own::after { content: ""; display: block; height: calc(var(--bar-room) + 30px); }
 .is-portrait .qr--here .qr__box { display: none; }
 .is-portrait .qr--here .qr__url { margin-top: 0; }
 .is-portrait .who__row { flex-wrap: wrap; gap: 48px 40px; max-width: 700px; margin: 0 auto; }
@@ -989,7 +1015,10 @@ html.is-portrait { --lvh: calc(var(--pw, 760px) * 0.5625); }            /* the c
 .lv__cards.is-down .lcard { left: 18px; right: 18px; width: auto; top: 0; height: 116px; box-sizing: border-box; padding: 0 18px 0 10px; border-radius: 24px;
                             display: grid; grid-template-columns: 168px 1fr; grid-template-rows: auto auto; column-gap: 22px; align-content: center; transition: background 160ms ease, transform 160ms ease; }
 .lv__cards.is-down .lcard__art { grid-row: 1 / 3; width: 168px; height: 96px; border-radius: 16px; }
-.lv__cards.is-down .lcard__logo { left: 18px; right: 18px; top: 30px; bottom: 15px; }    /* (08/12) under the quality badge, not over it */
+.lv__cards.is-down .lcard__logo { left: 14px; right: 14px; top: 28px; bottom: 22px; }    /* (08/12) under the quality badge, not over it */
+/* (2.4) a channel without a logo: its name smaller, above the programme's bar (at 30 px, two lines ran over the bar
+   and the number on a phone) */
+.lv__cards.is-down .lcard__logo { font-size: 19px; overflow: hidden; }
 .lv__cards.is-down .lcard__t { margin-top: 0; align-self: end; font-size: 28px; }
 .lv__cards.is-down .lcard__p { margin-top: 4px; align-self: start; font-size: 22px; }
 .lv__cards.is-down .lcard.is-focused { transform: none; background: rgba(255,255,255,0.1); }
@@ -1141,8 +1170,12 @@ html.is-wide { --lvw: calc((var(--pw) - var(--safe-left, 0px) - var(--safe-right
 .is-wide .sheet__hero { left: var(--pad); right: auto; width: 480px; top: 110px; }
 .is-wide .sheet__icon { width: 130px; height: 130px; border-radius: 32px; }
 .is-wide .sheet__listwrap { left: calc(var(--pad) + 520px); right: var(--pad-r); top: 90px; bottom: 0; }
-.is-wide .qr { left: var(--pad); top: 40px; width: 560px; }
-.is-wide .steps:not(.steps--wide) { left: calc(var(--pad) + 600px); top: 80px; width: calc(var(--cw) - 600px); }
+/* (2.4) under the page's name (the page starts 96 above the screen: at 40 and 80 the code's top and the first step were
+   cut off). The steps beside the code end above the tabs and scroll under the finger (a small iPhone's buttons went under
+   the tabs), 20 wider on each side for the focus' zoom, the words where they were */
+.is-wide .qr { left: var(--pad); top: calc(106px + var(--head-h, 84px)); width: 560px; }
+.is-wide .steps:not(.steps--wide) { left: calc(var(--pad) + 580px); top: calc(106px + var(--head-h, 84px)); bottom: var(--bar-room); width: calc(var(--cw) - 560px);
+                                    max-width: 940px; box-sizing: border-box; padding: 40px 20px 20px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 /* Sports: a lower banner, the crests and the score back at its right */
 .is-wide .sports { padding-top: 110px; }
 .is-wide .sh { height: 630px; }     /* the match's lines start under the bar of days (at 560 they ran under it) */
@@ -1275,6 +1308,8 @@ html.has-accent .lookprev__prog i { background: var(--blue); }
 .card--land .card__tags { flex-direction: row; align-items: center; }
 .card--land .card__tags > * + * { margin-top: 0; margin-left: 6px; }
 .card__tags .card__seen { position: static; }
+/* (2.4) a title's place in a universe, first in the column of its marks (js/universes.js) */
+.card__tags .card__uninum { position: static; }
 
 /* (2.0, n°80) Series > Calendar: the day of the episode under each cover */
 .card__sub.is-cal { color: rgba(255,255,255,0.78); }
@@ -1457,6 +1492,8 @@ html.is-wide .tback { width: 72px; height: 72px; top: calc(var(--safe-top, 0px) 
 html.is-wide .is-ph .sheet__ptitle { font-size: 42px; }
 html.is-wide .is-ph .sheet__ptitle.is-long { font-size: 36px; }
 html.is-wide .is-ph .sheet__ptitle.is-longer { font-size: 32px; }
+/* (2.4) an iPad turned sideways (the TV's layout) on a page drawn for its upright layout: no phone title over it */
+html:not(.is-portrait) .is-ph .sheet__ptitle { display: none; }
 .is-ph .sheet__hero { display: none; }
 .is-portrait .is-ph .sheet__listwrap { left: 0; right: 0; width: auto; top: calc(96px + var(--head-h, 112px)); bottom: 0; height: auto; box-sizing: border-box;
                                        padding: 6px var(--pad-r) 0 var(--pad); overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
@@ -1883,6 +1920,11 @@ html[class] .osd--vod .osd__bar::before { display: none; }
    58 to 68 px high): in a wide browser window "Form" stood out of the bar and the current tab's pill out of line */
 html .match__tabs.seg, html.is-wide .match__tabs.seg { -webkit-box-flex: 0; -webkit-flex: none; flex: none; height: auto; max-width: 100%; }
 html.is-portrait .match__tabs.seg { max-width: var(--cw); }
+
+/* ===================== (2.4) a playlist being read again, Sports' Konferenz (js/app.js, js/sports.js) ===================== */
+.status__busy { display: flex; align-items: center; margin-right: 14px; opacity: .85; }
+.match__note--fresh { margin-top: 18px; font-size: 22px; color: rgba(255,255,255,0.5); text-align: center; }
+.mc--conf .mc__ev .mc__tick { font-size: 19px; font-weight: 600; }
 
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }

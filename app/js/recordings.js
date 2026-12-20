@@ -4,24 +4,75 @@
    The helper records (service.js on Samsung, LG and computers; Helper.java on Android) and keeps the list on the
    drive, so the screen must stay on while it records (on Samsung and LG with APL TV open). The recordings play back
    like a movie (seeking, pause) from the helper, even while they are being written.
-   Only channels whose stream the helper can write as it comes: MPEG-TS (an Xtream account's channels always: their
-   .ts address is asked); a portal's (Stalker) link made at play time, and HLS-only channels, are not offered.
+   MPEG-TS channels are written as they come (an Xtream panel's channels from their .ts address, lighter), and (2.4)
+   HLS ones too, piece by piece (the helpers read their playlist). A portal's (Stalker) link made at play time cannot be,
+   nor a channel the helper found protected (DRM): (2.4) their menus say so (Record, not possible for this channel, and
+   why) instead of leaving the line out.
    ============================================================ */
 (function (global) {
     "use strict";
     var TV = global.TV, T = TV.t;
     var BEFORE = 60000, AFTER = 3 * 60000;
-    var state = { list: [], dir: null, usb: false, known: false }, timer = null;
+    var state = { list: [], dir: null, usb: false, known: false, hls: false }, timer = null;
     function D() { return TV.data; }
 
+    /* (2.4, a user's mail: "did you remove recording?") An M3U made by an Xtream panel and asked in HLS
+       (get.php?...&output=m3u8) gives its channels as /live/<user>/<pass>/<id>.m3u8: the same panel gives each one
+       in MPEG-TS at <id>.ts, as for an Xtream account, so they are recorded too */
+    var XTREAM_HLS = /\/live\/[^\/?#]+\/[^\/?#]+\/\d+\.m3u8(\?|$)/i, HLS = /\.m3u8(\?|#|$)/i;
+    function streamOf(ch) { return String((D() && D().streamUrl(ch)) || ""); }
     function urlOf(ch) {
-        var u = String((D() && D().streamUrl(ch)) || "");
+        var u = streamOf(ch);
         if (!/^https?:\/\//i.test(u)) return "";
-        var src = D().sourceOf(ch);
-        if (src && src.type === "xtream") u = u.replace(/\.m3u8(\?|$)/i, ".ts$1");
-        return /\.m3u8(\?|$)/i.test(u) ? "" : u;
+        var src = D().sourceOf(ch), fm = src && src.account && src.account.formats;
+        // (2.4) HLS too now: the panel's MPEG-TS address only when it gives one (an account that lists only m3u8 doesn't)
+        if (((src && src.type === "xtream") || XTREAM_HLS.test(u)) && !(fm && fm.length && fm.indexOf("ts") < 0)) u = u.replace(/\.m3u8(\?|$)/i, ".ts$1");
+        return u;
     }
-    function can(ch) { return !!ch && !!TV.helper && !!TV.helper.recAdd && !!urlOf(ch); }
+    // (2.4) the HLS address a .ts one was made from: the helper records from it when the panel refuses its .ts
+    function altOf(ch, u) { var o = streamOf(ch); return o !== u && HLS.test(o) ? o : ""; }
+    // a screen that records (a helper that records: never in a browser, js/web.js)
+    function recorder() { return !!TV.helper && !!TV.helper.recAdd && !TV.WEB; }
+    /* (2.4) What the helper found about a channel it could not record (DRM, a key it could not read, its sound apart, a
+       format it can't write), kept 7 days by a mark of its address (tag): its menus then say why at once */
+    var CODES = { drm: 1, key: 1, audio: 1, format: 1 }, NO_DAYS = 7;
+    function tagOf(u) { var h = 5381; for (var i = 0; i < u.length; i++) h = ((h << 5) + h + u.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + u.length.toString(36); }
+    function marks() { var m = TV.load("recNo", {}); return m && typeof m === "object" ? m : {}; }
+    function markOf(ch) {
+        var u = urlOf(ch), m = u && marks()[tagOf(u)];
+        return m && Date.now() - (m.at || 0) < NO_DAYS * 86400000 ? m.e : "";
+    }
+    function learn(list) {
+        var m = marks(), n = 0, now = Date.now();
+        list.forEach(function (r) { if (r.tag && CODES[r.err] && !m[r.tag]) { m[r.tag] = { e: r.err, at: now }; n++; } });
+        if (!n) return;
+        Object.keys(m).forEach(function (k) { if (now - (m[k].at || 0) > NO_DAYS * 86400000) delete m[k]; });
+        TV.save("recNo", m);
+    }
+    function errText(r) {
+        var e = String((r && r.err) || "");
+        if (e === "drm") return T("This channel is protected (DRM): it cannot be recorded.");
+        if (e === "key") return T("This channel is encrypted and its key could not be read: it cannot be recorded.");
+        if (e === "audio") return T("This channel sends its sound apart from its picture: it cannot be recorded.");
+        if (e === "format") return T("This channel's stream is in a format APL TV cannot record.");
+        return e;
+    }
+    // an HLS channel needs a helper that records HLS (an older one on a TV, never updated, said nothing of it)
+    function can(ch) { var u = ch && recorder() ? urlOf(ch) : ""; return !!u && (!HLS.test(u) || state.hls || !state.known) && !markOf(ch); }
+    /* (2.4, same mail) Why a channel cannot be recorded. Its Record lines were left out of the menus without a word,
+       so a playlist whose channels became HLS (or a portal) looked like recording taken out of APL TV */
+    function whyNot(ch) {
+        var u = streamOf(ch), e = markOf(ch);
+        if (e) return errText({ err: e });
+        if (/^stalker:/i.test(u)) return T("The channels of a portal (MAG, Stalker) get a new address each time they play: they cannot be recorded.");
+        if (HLS.test(urlOf(ch)) && state.known && !state.hls) return T("Recording needs the new APL TV package, installed once.");
+        return T("This channel's address cannot be recorded.");
+    }
+    function cannotItem(ch) {
+        return { label: T("Record"), sub: T("Not possible for this channel"), icon: "rec", run: function () {
+            TV.alert({ title: T("Record {name}", { name: ch.name }), message: whyNot(ch) });
+        } };
+    }
     function shown() { return state.list.filter(function (r) { return r.state === "done" || r.state === "recording"; }); }
     // Home's row: made again the next time Home shows (not while you browse it: its rows would jump)
     function changed() {
@@ -33,7 +84,8 @@
         if (!TV.helper || !TV.helper.recList) return Promise.resolve(state);
         return TV.helper.recList().then(function (r) {
             var before = JSON.stringify(state.list.map(function (x) { return x.id + x.state; }));
-            state = { list: r.list || [], dir: r.dir || null, usb: !!r.usb, known: true };
+            state = { list: r.list || [], dir: r.dir || null, usb: !!r.usb, known: true, hls: !!r.hls };
+            learn(state.list);
             if (JSON.stringify(state.list.map(function (x) { return x.id + x.state; })) !== before) changed();
             // while one records or one is to come, looked at again every minute (its size, its end)
             clearTimeout(timer);
@@ -42,7 +94,11 @@
         }, function () { return state; });
     }
     function add(ch, title, start, end, quiet) {
-        return TV.helper.recAdd({ url: urlOf(ch), ch: ch.name, title: title || ch.name, logo: ch.logo || "", start: start, end: end }).then(function (r) {
+        var u = urlOf(ch);
+        // (2.4) the HLS address behind an Xtream .ts, the User-Agent the player sends that server, the channel's mark
+        return TV.helper.recAdd({ url: u, alt: altOf(ch, u), ua: (TV.uaFor && TV.uaFor(u)) || "", tag: tagOf(u), ch: ch.name, title: title || ch.name, logo: ch.logo || "", start: start, end: end }).then(function (r) {
+            // (2.4) a channel found protected or unreadable a few seconds after its start: said, rather than an empty recording
+            if (r && r.state === "recording" && r.id) setTimeout(function () { refresh().then(function () { var x = byId(r.id); if (x && CODES[x.err]) TV.toast(errText(x), true); }); }, 15000);
             if (quiet) { TV.log("rec: \"" + (title || ch.name) + "\" on " + ch.name + " scheduled by a series rule"); refresh(); return r; }
             TV.toast(r.state === "recording" ? T("Recording “{title}” until {time}", { title: title || ch.name, time: TV.hhmm(end) })
                                              : T("“{title}” will be recorded on {day} at {time}", { title: title || ch.name, day: TV.dayName(new Date(start)), time: TV.hhmm(start) }), true);
@@ -128,7 +184,7 @@
     }
     // the menu lines for a channel (Live TV) or a programme of the guide (p: [start, end, title])
     function items(ch, p) {
-        if (!can(ch)) return [];
+        if (!can(ch)) return ch && recorder() ? [cannotItem(ch)] : [];
         var now = Date.now(), out = [];
         if (p && p[1] > now && p[0] > now) out.push({ label: T("Record This Programme"), icon: "rec", run: function () { add(ch, p[2], p[0] - BEFORE, p[1] + AFTER); } });
         else if (p && p[1] > now) out.push({ label: T("Record This Programme"), icon: "rec", run: function () { add(ch, p[2], now, p[1] + AFTER); } });
@@ -147,7 +203,7 @@
     function play(r) {
         // (2.0) still recording: its length is the time written so far (the file's own grows with no end)
         var growing = r.state === "recording" ? function () { var it = byId(r.id) || r; return it.state === "recording" ? Math.max(1, (Math.min(Date.now(), it.end) - it.start) / 1000) : 0; } : null;
-        TV.osd.vod({ url: TV.helper.recUrl(r.id), item: { id: "rec:" + r.id, kind: "movie", name: r.title, title: r.title, logo: r.logo },
+        TV.osd.vod({ url: TV.helper.recUrl(r.id, r.ext), item: { id: "rec:" + r.id, kind: "movie", name: r.title, title: r.title, logo: r.logo },
                      ep: null, title: r.title, sub: label(r), resumeKey: "rec:" + r.id, start: 0, noResume: true, lengthNow: growing });
     }
     function byId(id) { for (var i = 0; i < state.list.length; i++) if (state.list[i].id === id) return state.list[i]; return null; }
@@ -167,7 +223,7 @@
     }
 
     TV.rec = { can: can, items: items, shown: shown, list: function () { return state.list.slice(); }, where: function () { return state; },
-               refresh: refresh, play: play, menu: menu, label: label, matchItem: matchItem, rules: rules, dropRule: dropRule };
+               refresh: refresh, play: play, menu: menu, label: label, matchItem: matchItem, rules: rules, dropRule: dropRule, errText: errText };
     setTimeout(function () {
         if (TV.helper && TV.helper.ready) TV.helper.ready().then(function () { refresh(); applyRules(); }, function () {}); else { refresh(); applyRules(); }
         // the series rules: when the guide changes (a minute later, once it settled), and every hour

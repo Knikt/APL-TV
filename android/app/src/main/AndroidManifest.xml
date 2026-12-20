@@ -21,6 +21,30 @@
         <package android:name="com.knikt.apllauncher" />
         <!-- (2.3) the TV's Home database (HomeScreen.java): Play Next and the APL TV channel -->
         <provider android:authorities="android.media.tv" />
+        <!-- (2.4, #137) the streaming services' apps, opened from their page (js/person.js) -->
+        <package android:name="com.netflix.ninja" />
+        <package android:name="com.netflix.mediaclient" />
+        <package android:name="com.amazon.amazonvideo.livingroom" />
+        <package android:name="com.amazon.avod.thirdpartyclient" />
+        <package android:name="com.disney.disneyplus" />
+        <package android:name="com.wbd.stream" />
+        <package android:name="com.hbo.hbonow" />
+        <package android:name="com.apple.atve.androidtv.appletv" />
+        <package android:name="com.apple.atve.amazon.appletv" />
+        <package android:name="com.apple.atve.sony.appletv" />
+        <package android:name="com.cbs.ott" />
+        <package android:name="com.cbs.app" />
+        <package android:name="com.canal.android.canal" />
+        <!-- (2.4, #96) the video players of the screen (Settings > Playback > Player, js/external.js), and the browsers
+             left out of them -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
 
     <application
