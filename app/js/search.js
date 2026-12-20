@@ -20,6 +20,8 @@
     ];
     function home() { return realField ? "field" : "kb"; }
     var DEL_SVG = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>';
+    // the spacebar glyph (an open box, U+2423), an icon like Delete's instead of a label: "Leerzeichen" alone needed the capsule twice as wide
+    var SPACE_SVG = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8v8h4m6 0h4V8"/></svg>';
 
     function build() {
         root = TV.$("v-search");
@@ -52,7 +54,7 @@
         if (!realField) {                                                            // a phone types in its own field, no keyboard of ours
             kb = el("div", "search__kb"); root.appendChild(kb);
             // Space and Delete: a glass capsule that floats at the right end of the field, there as soon as the search opens (no room of its own)
-            acts = el("div", "kb1__acts"); spEl = el("div", "kb1__act kb1__act--space", esc(T("Space"))); delEl = el("div", "kb1__act kb1__act--del"); delEl.innerHTML = DEL_SVG;
+            acts = el("div", "kb1__acts"); spEl = el("div", "kb1__act kb1__act--space", SPACE_SVG); delEl = el("div", "kb1__act kb1__act--del"); delEl.innerHTML = DEL_SVG;
             acts.appendChild(spEl); acts.appendChild(delEl); root.appendChild(acts);
         }
         root.appendChild(results);
@@ -316,7 +318,10 @@
             /* (2.1.3) Light Mode: once you type, not when Search opens (694,690 titles took 21 s on a TV of 1.4 GB that
                then closed, crash report #123): the keyboard (tvKeyboard) and the search itself make them */
             if (!TV.SMALL) foldSoon = setTimeout(function () { if (visible && D.prefold) D.prefold(); }, 1500); },
-        hide: function () { visible = false; scope = ""; if (D.perfFlush) D.perfFlush(); TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); document.body.classList.remove("in-search"); document.body.classList.remove("search-compact"); },
+        // (left for another tab, or by whatever brings you back to Home on its own, such as the idle screen saver):
+        // empty for whoever opens Search next, not the last thing typed here
+        hide: function () { visible = false; scope = ""; query = ""; first = ""; if (root) { drawField(); run(); }
+            if (D.perfFlush) D.perfFlush(); TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); document.body.classList.remove("in-search"); document.body.classList.remove("search-compact"); },
         enter: function () { zone = home(); kbDel = false; paint(); },
         blur: function () { paint(); },
         pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js
