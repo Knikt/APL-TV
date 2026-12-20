@@ -2413,8 +2413,12 @@
     /* (2.1.4) the channels that keep their videos off other apps (YouTube's error 101 or 150: Ligue 1's, LaLiga's,
        CANAL+'s, beIN's, seen 13/12), for 30 days: their summary opens in YouTube's app straight away, the official one */
     var noEmbed = TV.load("sportsNoEmbed", {}) || {};
-    function embedRefused(v) { var t = v && v.channel && noEmbed[S.fold(v.channel)]; return !!t && Date.now() - t < 30 * 86400000; }
-    function refusedBy(v) { if (!v || !v.channel) return; noEmbed[S.fold(v.channel)] = Date.now(); TV.save("sportsNoEmbed", noEmbed); }
+    // v.noRefuse: a title's trailer (js/detail.js), not a broadcast channel - "channel" there is only the player's
+    // subtitle ("Trailer", the same text for every title), never a real source whose embedding refusal says
+    // anything about the next trailer. Remembering it as one would silently send every later trailer straight to
+    // the other app, for 30 days, the first time any one trailer happened to have embedding disabled.
+    function embedRefused(v) { var t = v && !v.noRefuse && v.channel && noEmbed[S.fold(v.channel)]; return !!t && Date.now() - t < 30 * 86400000; }
+    function refusedBy(v) { if (!v || v.noRefuse || !v.channel) return; noEmbed[S.fold(v.channel)] = Date.now(); TV.save("sportsNoEmbed", noEmbed); }
     function mmss(s) { s = Math.max(0, Math.floor(s || 0)); var m = Math.floor(s / 60), r = s % 60; return m + ":" + (r < 10 ? "0" : "") + r; }
     /* The player inside the app comes with APL TV 1.1's own install (Samsung: config.xml lets the frame in and the
        service has the page; LG: the service; Android: the page in the .apk). A screen still on an older install, with

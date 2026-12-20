@@ -371,7 +371,7 @@
         }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
-            TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
+            TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), noRefuse: true, hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
         });
         // (2.3) js/friends.js: friends invited to watch it with you, each from their own playlists (it waits for them, paused)
         if (TV.friends && TV.friends.canInvite()) {
@@ -1019,7 +1019,7 @@
             if (zone === "cast") { var who = castStrip && castStrip.current(); if (who) TV.person.open(who, item); return; }
             if (zone === "eps") { var ep = epStrip && epStrip.current(); if (ep) playEp(ep, 0); return; }
             var x = extraOf(zone), t = x && x.strip.current();
-            if (t && t._yt) { TV.video.play({ id: t._yt, title: t.title, channel: T(t.type), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") }); return; }
+            if (t && t._yt) { TV.video.play({ id: t._yt, title: t.title, channel: T(t.type), noRefuse: true, hint: T("OK pause · ◀ ▶ 10 s · Back to the title") }); return; }
             if (t) open(t, { push: true });
         },
         canHold: function () { var x = extraOf(zone), t = x && x.strip.current(); return zone === "btns" || zone === "eps" || (!!x && !(t && t._yt)); },
