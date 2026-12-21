@@ -49,7 +49,13 @@ final class Player {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private PlayerView view;
     private ExoPlayer exo;
-    private DefaultTrackSelector selector;
+    private Selector selector;
+    /* (2.4.2, #152) the track selector, asked again when the sound must move to another decoder (the MP2 guard) */
+    private static final class Selector extends DefaultTrackSelector {
+        Selector(android.content.Context c) { super(c); }
+        void again() { invalidate(); }
+    }
+    private com.knikt.apltv.mp2.Mp2Guard guard;
     private WebView web;
     private String url = null;
     private boolean prepared = false, wantPlay = false, suspended = false, wasPlaying = false;
@@ -82,15 +88,21 @@ final class Player {
        this device: pictures over 1080 lines are refused here (the page says so and takes an HD copy), until you turn 4K
        back on (Settings > Playback) */
     static volatile boolean noUhd = false;
-    private static final class SyncedRenderers extends DefaultRenderersFactory {
-        SyncedRenderers(android.content.Context c) { super(c); }
+    /* (2.4.2) also the multiview's tiles (Tiles.java): MP2 and Dolby sound there too */
+    static final class SyncedRenderers extends DefaultRenderersFactory {
+        // (2.4.2, #152) a device MP2 decoder that gives no sound: left out, or listened to (mp2/Mp2Guard.java)
+        final com.knikt.apltv.mp2.Mp2Guard guard = new com.knikt.apltv.mp2.Mp2Guard();
+        SyncedRenderers(android.content.Context c) { super(c); com.knikt.apltv.mp2.Mp2Guard.load(c); }
         /* (2.0, #33) MP2 sound (channels from satellite): our own decoder after the device's, for the devices with none
-           (Fire TV Stick 4K Plus). A device that has one keeps it: the player takes the first renderer that can. */
+           (Fire TV Stick 4K Plus). A device that has one keeps it: the player takes the first renderer that can.
+           (2.4.2, #152) Unless that one gives no sound (Realtek's): the device's list without it (Mp2Guard.filter). */
         @Override protected void buildAudioRenderers(android.content.Context c, int mode, androidx.media3.exoplayer.mediacodec.MediaCodecSelector sel, boolean fallback,
                 androidx.media3.exoplayer.audio.AudioSink sink, android.os.Handler handler, androidx.media3.exoplayer.audio.AudioRendererEventListener listener,
                 java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
-            super.buildAudioRenderers(c, mode, sel, fallback, sink, handler, listener, out);
+            super.buildAudioRenderers(c, mode, com.knikt.apltv.mp2.Mp2Guard.filter(sel), fallback, sink, handler, listener, out);
             out.add(mp2First ? 0 : out.size(), new com.knikt.apltv.mp2.Mp2Renderer(handler, listener, sink));
+            // (2.4.2) development builds: a silent stand-in for a device's MP2 decoder, before all (Mp2Guard.fake 3)
+            if (com.knikt.apltv.mp2.Mp2Guard.fake == 3) out.add(0, new com.knikt.apltv.mp2.Mp2Renderer(handler, listener, sink, com.knikt.apltv.mp2.Mp2Guard.FAKE_SILENT));
             // (2.4) Dolby Digital (Plus) the same way: the device's decoder or HDMI passthrough first, ours if it has neither
             out.add(ac3First ? 0 : out.size(), new com.knikt.apltv.ac3.Ac3Renderer(handler, listener, sink,
                     com.knikt.apltv.ac3.Ac3Renderer.multichannelOutput(c)));
@@ -103,6 +115,16 @@ final class Player {
                     long p = super.getCurrentPositionUs(sourceEnded);
                     return p == androidx.media3.exoplayer.audio.AudioSink.CURRENT_POSITION_NOT_SET ? p : Math.max(0, p + audioOffsetUs);
                 }
+                // (2.4.2, #152) the sound as the decoders give it: the MP2 guard hears whether it is only silence
+                @Override public void configure(Format f, int size, int[] channels) throws androidx.media3.exoplayer.audio.AudioSink.ConfigurationException {
+                    guard.configured(f);
+                    super.configure(f, size, channels);
+                }
+                @Override public boolean handleBuffer(java.nio.ByteBuffer b, long ptsUs, int units) throws androidx.media3.exoplayer.audio.AudioSink.InitializationException, androidx.media3.exoplayer.audio.AudioSink.WriteException {
+                    guard.pcm(b, ptsUs);
+                    return super.handleBuffer(b, ptsUs, units);
+                }
+                @Override public void flush() { guard.flushed(); super.flush(); }
             };
         }
     }
@@ -148,7 +170,7 @@ final class Player {
 
     private void ensure() {
         if (exo != null) return;
-        selector = new DefaultTrackSelector(act);
+        selector = new Selector(act);
         selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunnel));
         /* IPTV MPEG-TS streams: keyframes not always marked. (2.4, Reddit No_Concept6412) Access units no longer found by
            the slices by default: with the delimiters every H.264 stream in MPEG-TS has, each picture was cut in two
@@ -170,7 +192,9 @@ final class Player {
         int bufferBytes = (int) Math.max(16L << 20, Math.min(Crash.small(act) ? 32L << 20 : Crash.under2g5(act) ? 64L << 20 : 128L << 20, (heapMb << 20) / 4));
         DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(15000, 50000, 2500, 5000).setTargetBufferBytes(bufferBytes).build();
         meter = new DefaultBandwidthMeter.Builder(act).build();
-        exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true))
+        SyncedRenderers renderers = new SyncedRenderers(act);
+        guard = renderers.guard;
+        exo = new ExoPlayer.Builder(act, renderers.setEnableDecoderFallback(true))
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
@@ -193,6 +217,18 @@ final class Player {
                 firstFrameAt = android.os.SystemClock.elapsedRealtime();
                 log("first picture " + (firstFrameAt - openAt) + " ms after the start, " + (exo.getTotalBufferedDuration() / 100) / 10.0 + " s ahead" + (rescued ? " (" + rescuedAs + ")" : ""));
             }
+            // (2.4.2, #152) which decoder gives the sound: the MP2 guard listens to a device's own MP2 decoder
+            @Override public void onAudioDecoderInitialized(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, String name, long initializedMs, long durationMs) {
+                guard.decoder(name);
+                audioSaid();
+            }
+            // (2.4.2, #152) the sound's own format: its label in the Audio menu is the codec that plays, not the playlist's word
+            @Override public void onAudioInputFormatChanged(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, Format f, androidx.media3.exoplayer.DecoderReuseEvaluation r) {
+                guard.format(f);
+                audioSaid();
+                readTracks();
+            }
+            @Override public void onAudioDisabled(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, DecoderCounters c) { guard.off(); }
         });
         // (2.4) a stream that doesn't say its frame rate (most channels in MPEG-TS): read from the pictures' own times
         exo.setVideoFrameMetadataListener((ptsUs, releaseNs, format, mf) -> { if (matchRate && rateWanted) ratePts(ptsUs); });
@@ -213,7 +249,7 @@ final class Player {
                 } else if (s == androidx.media3.common.Player.STATE_ENDED) event("ended", null);
             }
             @Override public void onPlayerError(PlaybackException e) {
-                if (rescue(e)) return;
+                if (mp2Rescue(e) || rescue(e)) return;
                 // (2.4) the server's answer too (403, 458, 509...): the page tells a refusal from a missing film
                 String code = "";
                 Throwable c = e.getCause();
@@ -304,6 +340,7 @@ final class Player {
                 else if (firstFrameAt == 0 && url != null && exo.getPlaybackState() == androidx.media3.common.Player.STATE_BUFFERING && exo.getVideoFormat() != null
                          && android.os.SystemClock.elapsedRealtime() - openAt > 7000 && exo.getTotalBufferedDuration() < 300) tsAgain("no picture 7 s after the start");
                 if (System.currentTimeMillis() - statsWanted < 4000) readStats();
+                mp2Tick();
             }
             ui.postDelayed(this, 500);
         }
@@ -321,14 +358,20 @@ final class Player {
 
     /* ---------- AVPlay's calls ---------- */
     void open(String u) {
+        // (2.4.2) cleared at once too: the page asks the tracks right after open, before the lines below run on the UI
+        // thread, and was still given the video before's (zapping from an AAC channel to a Dolby one on the emulator)
+        tracksJson = "[]"; currentJson = "[]";
         ui.post(() -> {
             ensure();
             url = u; prepared = false; wantPlay = false; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
+            // (2.4.2) the tracks of the video before are not this one's: the page asked them at once and logged them as this one's
+            tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear();
             // (2.4) this video's start, its frame rate (Match Frame Rate), its 4K refusal and its format rescue
             openAt = android.os.SystemClock.elapsedRealtime(); firstFrameAt = 0; rebuffers = 0; highestOnce = false;
             rescued = false; rescuedAs = ""; uhdSaid = false; rateWanted = true; ptsN = 0;
+            guard.newVideo(); audioTold = "";              // (2.4.2, #152)
             ui.removeCallbacks(rateBack);
             DefaultTrackSelector.Parameters.Builder pb = selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setTunnelingEnabled(tunnel);
             if (noUhd) pb.setMaxVideoSize(1920, 1088).setExceedVideoConstraintsIfNecessary(false);
@@ -489,6 +532,61 @@ final class Player {
 
     /* ---------- (2.4) what the page writes in its log (js/android.js "log") ---------- */
     private void log(String line) { event("log", JSONObject.quote(line)); }
+
+    /* ---------- (2.4.2, #152) MP2 sound that the device's own decoder leaves silent (mp2/Mp2Guard.java) ---------- */
+    private String audioTold = "";
+    // which decoder plays an MP2 sound, once per video and decoder, for the log (a report says it at once)
+    private void audioSaid() {
+        Format f = exo != null ? exo.getAudioFormat() : null;
+        String d = guard.decoderName();
+        if (f == null || d.isEmpty() || !MimeTypes.AUDIO_MPEG_L2.equals(f.sampleMimeType)) return;
+        String left = com.knikt.apltv.mp2.Mp2Guard.leftOut();
+        String line = "MP2 sound: " + (guard.watching() ? "the device's decoder " + d + ", listened to" : "APL TV's own decoder")
+                    + (left.isEmpty() ? "" : " (the device's " + left + " left out)");
+        if (line.equals(audioTold)) return;
+        audioTold = line;
+        log(line);
+    }
+    private long mp2TickAt = 0;
+    private void mp2Tick() {
+        long now = android.os.SystemClock.elapsedRealtime(), dt = mp2TickAt == 0 ? 0 : Math.min(1000, now - mp2TickAt);
+        mp2TickAt = now;
+        String r = guard.tick(exo.isPlaying(), dt);
+        if (r == null) return;
+        if (r.startsWith("switch: ")) {
+            // the MP2 track goes to our decoder: the device's is no longer offered; same place in the stream, the picture goes on
+            log("MP2 sound: the device's decoder " + r.substring(8) + ": APL TV's own decoder takes over");
+            selector.again();
+        } else log("MP2 sound: APL TV's own decoder gives the sound that " + r.substring(6) + " did not: it is left out on this device from now on");
+    }
+    /* A device MP2 decoder that fails (it can't start, or stops with an error): left out, the video started again with
+       ours. Once per decoder: a second error is the page's to handle, as before. */
+    private boolean mp2Rescue(PlaybackException e) {
+        if (!(e instanceof androidx.media3.exoplayer.ExoPlaybackException) || exo == null || url == null) return false;
+        androidx.media3.exoplayer.ExoPlaybackException x = (androidx.media3.exoplayer.ExoPlaybackException) e;
+        if (x.type != androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER || x.rendererFormat == null
+            || !MimeTypes.AUDIO_MPEG_L2.equals(x.rendererFormat.sampleMimeType)) return false;
+        String name = null;
+        Throwable c = e.getCause();
+        if (c instanceof androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException && ((androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException) c).codecInfo != null)
+            name = ((androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException) c).codecInfo.name;
+        else if (c instanceof androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException && ((androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException) c).codecInfo != null)
+            name = ((androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException) c).codecInfo.name;
+        if (name == null || !guard.failed(name)) return false;
+        log("MP2 sound: the device's decoder " + name + " failed (" + e.getErrorCodeName() + "): APL TV's own decoder takes over");
+        exo.prepare();
+        return true;
+    }
+    /* The sound's codec as the page names it (js/osd.js codecName). MP1, MP2 and MP3 are all "MPEG" to their type
+       ("audio/mpeg-L2", "audio/mpeg"): the menu said "MPEG" for MP2 and the codec's code for AAC ("MP4A.40.2") */
+    static String audioCodec(Format f) {
+        String m = f.sampleMimeType;
+        if (MimeTypes.AUDIO_MPEG_L2.equals(m)) return "mp2";
+        if (MimeTypes.AUDIO_MPEG_L1.equals(m)) return "mp1";
+        if (MimeTypes.AUDIO_MPEG.equals(m)) return "mp3";
+        if (MimeTypes.AUDIO_AAC.equals(m)) return f.codecs != null && f.codecs.startsWith("mp4a.40.") ? f.codecs : "aac";     // HE-AAC: mp4a.40.5, 40.29
+        return m != null ? m : f.codecs != null ? f.codecs : "";
+    }
     private long openAt = 0, firstFrameAt = 0;
     private int rebuffers = 0;
     private boolean highestOnce = false;
@@ -628,6 +726,8 @@ final class Player {
         StringBuilder sum = new StringBuilder();
         boolean anyAudio = false, audioOk = false;
         String badAudio = "";
+        // (2.4.2, #152) the sound that plays now, as its decoder gets it: the label of the chosen track (a playlist can say AAC for MP2)
+        Format playing = exo.getAudioFormat();
         try {
             List<Tracks.Group> groups = exo.getCurrentTracks().getGroups();
             for (int g = 0; g < groups.size(); g++) {
@@ -665,7 +765,9 @@ final class Player {
                     else if (type == C.TRACK_TYPE_TEXT) { kind = "TEXT"; index = text.size(); text.add(new int[]{g, i}); }
                     else { kind = "VIDEO"; index = 0; }
                     extra.put("language", f.language != null ? f.language : "");
-                    extra.put("fourCC", f.codecs != null ? f.codecs : (f.sampleMimeType != null ? f.sampleMimeType : ""));
+                    // (2.4.2, #152) a sound's own codec (MP2, MP3, AAC...), the one that plays for the chosen track
+                    if (type == C.TRACK_TYPE_AUDIO) extra.put("fourCC", audioCodec(playing != null && grp.isTrackSelected(i) ? playing : f));
+                    else extra.put("fourCC", f.codecs != null ? f.codecs : (f.sampleMimeType != null ? f.sampleMimeType : ""));
                     if (type == C.TRACK_TYPE_AUDIO) extra.put("channels", f.channelCount > 0 ? String.valueOf(f.channelCount) : "");
                     if (type == C.TRACK_TYPE_VIDEO) {
                         extra.put("Width", f.width); extra.put("Height", f.height);
@@ -716,6 +818,8 @@ final class Player {
             case MimeTypes.AUDIO_TRUEHD: return "TrueHD";
             case MimeTypes.AUDIO_AAC: return "AAC";
             case MimeTypes.AUDIO_MPEG: return "MP3";
+            case MimeTypes.AUDIO_MPEG_L2: return "MP2";        // (2.4.2) "mpeg-L2" before
+            case MimeTypes.AUDIO_MPEG_L1: return "MP1";
             case MimeTypes.AUDIO_OPUS: return "Opus";
             case MimeTypes.AUDIO_FLAC: return "FLAC";
             case MimeTypes.VIDEO_H265: return "HEVC";
@@ -743,7 +847,7 @@ final class Player {
                 }
             }
             if (a != null) {
-                o.put("acodec", a.sampleMimeType != null ? a.sampleMimeType : (a.codecs != null ? a.codecs : ""));
+                o.put("acodec", audioCodec(a));     // (2.4.2, #152) MP2 or MP3, not "MPEG" for both
                 if (a.channelCount > 0) o.put("channels", a.channelCount);
                 if (a.sampleRate > 0) o.put("rate", a.sampleRate);
                 if (a.bitrate > 0) o.put("abitrate", a.bitrate);

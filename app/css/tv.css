@@ -172,7 +172,16 @@ body.is-preview { cursor: default; }
    near the screen are painted now (LG 3 to 20 ms a move; M8 one frame, 17 ms). First on LG, then everywhere (06/12),
    the media server pages too. The 40 px below each row keep the focused card's growth and shadow, which the row
    would otherwise cut, the rows staying where they were. */
-.view--home .row { content-visibility: auto; contain-intrinsic-size: auto 494px; padding-bottom: 40px; margin-bottom: -14px; }
+.view--home .row { content-visibility: auto; contain-intrinsic-size: auto 506px; padding-bottom: 40px; margin-bottom: -14px; }
+/* (2.4.2, #126) An engine with content-visibility but without "auto" in contain-intrinsic-size (Chromium 85 to 97:
+   Samsung Tizen 6.5 and 7.0, LG webOS 22 and 23, Android TV boxes with an old WebView) drops that size: each row out
+   of sight shrank to its 40 px, every row under it moved up, and Home jumped up and down by itself as you went down
+   (back to Continue Watching, then down again). There every row stays drawn, as on the screens before 06/12. */
+@supports not (contain-intrinsic-size: auto 1px) { .view--home .row { content-visibility: visible; } }
+/* (2.4.2) A focused card grows from its middle: a poster's top came 6 px under its row's title. 12 px more under every
+   Home title keeps it 16 px away or more; a phone used by touch does not grow its card, it keeps its rows as they were. */
+.view--home .row__title { margin-bottom: 12px; }
+html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .row__title { padding-left: 96px; height: 54px; font-size: 31px; font-weight: 700; letter-spacing: -0.2px; display: flex; align-items: center; gap: 14px; }
 .row__title small { font-size: 23px; font-weight: 500; color: var(--faint); }
 .row__clip { position: relative; height: var(--row-h, 300px); overflow: visible; }

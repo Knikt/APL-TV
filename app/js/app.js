@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.4.1";
+    TV.VERSION = "2.4.2";
     TV.DONATE = "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
@@ -371,6 +371,7 @@
             viewOf(current).ok();
         },
         canHold: function () { var v = viewOf(current); return focusOn === "view" && !!v.longOk && (!v.canHold || v.canHold()); },
+        onHoldStart: function () { var v = viewOf(current); if (focusOn === "view" && v.onHoldStart) v.onHoldStart(); },     // (2.4.2, #150) Search's microphone listens from the press
         longOk: function () { viewOf(current).longOk(); }
     };
     function askQuit() {
@@ -385,7 +386,12 @@
         if (now === mediaIds) return;
         retab();
     });
-    if (TV.turned) TV.turned(function () { if (tabEls.length) retab(); });       // a phone turned: the tabs at the bottom or the top
+    if (TV.turned) TV.turned(function () {
+        if (tabEls.length) retab();                    // a phone turned: the tabs at the bottom or the top
+        /* (2.4.2) back to the phone's layout after a video sideways, which had the TV's: Movies hid the tabs there (the plot
+           above the posters, topAway), and the phone's layout never showed them again (no tabs after a film) */
+        if (TV.PORTRAIT) TV.$("top").classList.remove("is-hidden");
+    });
     /* The tabs drawn again (a media server, the Sports tab switched on or off); the one you were on stays focused */
     function retab() {
         var was = TABS[tabIndex] && TABS[tabIndex].id;
@@ -502,7 +508,7 @@
         inPage: function (fn) { inPage++; try { return fn(); } finally { inPage--; } },
         /* (2.1) a TV page scrolled down (Movies' posters, with the plot at the top): the tabs and the clock go away,
            as tvOS's do; they are back with the tabs' focus or another page */
-        topAway: function (on) { if (!TV.PORTRAIT) TV.$("top").classList.toggle("is-hidden", !!on && focusOn === "view"); },
+        topAway: function (on) { TV.$("top").classList.toggle("is-hidden", !TV.PORTRAIT && !!on && focusOn === "view"); },     // (2.4.2) never on a phone's layout
         current: function () { return current; },
         // (2.0) in a tab's page, Back goes somewhere (a page of Settings, the guide over a channel): js/touch.js's Back button
         canBack: function () { var v = current && viewOf(current); return focusOn === "view" && !!(v && v.canBack && v.canBack()); },

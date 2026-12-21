@@ -6,7 +6,7 @@ Nothing about the person passes through it: no account, no playlist, no address 
 
 | What | Before (each screen) | Now |
 | --- | --- | --- |
-| Sports, one day | about 150 requests to ESPN, 2 MB of JSON read on the screen | 10 requests, 140 KB |
+| Sports, one day | about 150 requests to ESPN, 2 MB of JSON read on the screen | 10 requests, 140 KB; 1 or 2 since 2.4.2 (`/v1/boards`) |
 | A title's page (movie or series) | TMDB's details with every credit, logo and video, and Cinemeta's page for the IMDb rating: 100 to 400 KB | 3 to 4 KB |
 | A season's episodes | TMDB's season with its crews and guest stars | a tenth of it |
 | Movie and series information without a TMDB key | nothing (a key had to be typed) | TMDB through the server, with its own key |
@@ -38,6 +38,23 @@ read in a fraction of a millisecond). Above that, the paid plan ($5 a month) giv
 
 Not here yet: the public TV guides (iptv-epg.org, epg.pw). Their files are tens of MB of XML: reading one takes far
 more than 10 ms of computing, so they need either the paid plan or another machine that prepares them every few hours.
+
+## All the competitions in one request, and who shows them (2.4.2)
+
+`/v1/boards?d=20261221&l=soccer/eng.1,soccer/tur.1,...` gives the boards of up to 120 competitions for one day (or a
+month, `d=202612`) in one answer, in `/v1/espn`'s shape. The screens sort their list: the screens that follow the same
+competitions ask the same address, and the answer is kept in each browser (and at Cloudflare's edge on a custom domain;
+workers.dev keeps nothing there) as long as the day allows: 15 s with a match in play or about to start, 5 minutes
+for the rest of today, 30 minutes for the days ahead, 6 hours for the days gone. The boards also keep ESPN's
+broadcasters with their country (`geoBroadcasts`, the United States' only for now).
+
+`/v1/rights` gives [rights.json](rights.json): who shows each competition on TV, country by country, each line with
+where it was read. The screens look for those networks in their own lists, on the screen, each channel in its own
+country (its tag, its category's name): nothing of a playlist is sent. Edit rights.json and deploy again to change it.
+
+worker.js imports rights.json: deploy both (wrangler bundles them; with the dashboard's editor, add rights.json as a
+module beside worker.js). `/v1/info` says `"boards":1,"rights":1` when the deployed Worker has them. A Worker of
+before 2.4.2 keeps working: the screens then ask `/v1/espn` 16 boards at a time and use the rights table they carry.
 
 ## Try it on a PC
 

@@ -312,14 +312,24 @@
         TV.log("tracks: audio " + audio.map(function (a) { return a.lang || "?"; }).join(",") + "; subtitles " + (subs.map(function (s) { return s.lang || "?"; }).join(",") || "none"));
         var chosenAudio = audio[0] || null, curA = TV.player.currentTrack("AUDIO");
         audio.forEach(function (a) { if (a.index === curA) chosenAudio = a; });
+        // (2.5, #148) Samsung: a sound its player has no decoder for (DTS, TrueHD: the TV's or the file's own word for it)
+        // is not chosen while another one is there
+        var mute = function (a) { return !!a && !!TV.TIZEN && /dts|true-?hd|mlp/i.test((a.codec || "") + " " + (a.fcodec || "")); };
+        var heardOk = audio.filter(function (a) { return !mute(a); }), pool = heardOk.length ? heardOk : audio;
         if (audio.length > 1) {
             var wants = [TV.pref("audioLang"), TV.pref("audioLang2")];
             for (var i = 0; i < wants.length; i++) {
                 var w = wants[i], hit = null;
                 if (!w || w === "none") continue;
-                if (w === "orig") hit = audio[0];
-                else audio.forEach(function (a) { if (!hit && norm(a.lang) === wantLang(w)) hit = a; });
+                if (w === "orig") pool.forEach(function (a) { if (!hit && (a === audio[0] || norm(a.lang) === norm(audio[0].lang))) hit = a; });
+                else pool.forEach(function (a) { if (!hit && norm(a.lang) === wantLang(w)) hit = a; });
                 if (hit) { chosenAudio = hit; if (hit.index !== curA) TV.player.selectTrack("AUDIO", hit.index); break; }
+            }
+            if (mute(chosenAudio) && heardOk.length) {
+                var ok = heardOk.filter(function (a) { return norm(a.lang) === norm(chosenAudio.lang); })[0] || heardOk[0];
+                TV.log("audio: " + (chosenAudio.codec || chosenAudio.fcodec) + " can't be decoded here, track " + (ok.lang || "?") + " " + (ok.codec || ok.fcodec || "") + " instead");
+                chosenAudio = ok;
+                if (ok.index !== curA) TV.player.selectTrack("AUDIO", ok.index);
             }
         }
         if (audio.length) setTimeout(function () { offerVersion(audio); }, 1500);
@@ -704,7 +714,8 @@
             var st = TV.player.stats() || {};
             items = [{ label: T("Sound of the Video"), sub: [codecName(st.acodec), chName(st.channels)].filter(Boolean).join(" · "), check: true, run: function () { closePop(); } }];
         } else items = audio.map(function (a, i) {
-            var cn = codecs[String(a.codec).toLowerCase()] || String(a.codec || "").replace(/^audio\/(x-)?/i, "").toUpperCase();
+            // (2.4.2, #152) the names of Stream Info (MP2, MP3, AAC, HE-AAC...), not the codec's code ("MP4A.40.2", "MPEG-L2")
+            var cn = codecs[String(a.codec).toLowerCase()] || codecName(a.codec);
             var extra = [a.channels ? (a.channels >= 8 ? "7.1" : a.channels >= 6 ? "5.1" : a.channels == 2 ? T("Stereo") : "") : "", cn].filter(Boolean).join(" · ");
             var tl = trackLabel(a, i);
             return { label: tl.label, sub: [tl.sub, extra].filter(Boolean).join(" · "), check: a.index === curA, run: function () {
@@ -848,9 +859,10 @@
     /* ---------- Stream Info: what plays, as the player sees it (kept current while it is open) ---------- */
     function mbps(b) { b = +b || 0; return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + " Mb/s" : Math.round(b / 1000) + " kb/s"; }
     var CODECS = [[/^(avc|h\.?264|x264)/, "H.264"], [/^(hvc|hev|h\.?265|x265)/, "HEVC"], [/^av0?1/, "AV1"], [/^vp0?9/, "VP9"], [/^vp0?8/, "VP8"],
-                  [/^(mpeg2|mp2v|mpeg-2|mpeg2video)/, "MPEG-2"], [/^(mp4a\.(69|6b|40\.34)|mp3|mpga)/, "MP3"], [/^(mp4a|aac|mpeg4-generic)/, "AAC"],
+                  [/^(mpeg2|mp2v|mpeg-2|mpeg2video)/, "MPEG-2"], [/^(mp4a\.(69|6b|40\.34)|mp3|mpga)/, "MP3"], [/^mp4a\.40\.(5|29)$/, "HE-AAC"], [/^(mp4a|aac|mpeg4-generic)/, "AAC"],
                   [/^(ac-?3|dolby ?digital$)/, "Dolby Digital"], [/^(ec-?3|e-?ac-?3)/, "Dolby Digital Plus"], [/^ac-?4/, "Dolby AC-4"], [/^(true-?hd|mlp)/, "Dolby TrueHD"], [/^(dolby-vision|dv(h|a)[e1v])/, "Dolby Vision"],
-                  [/^dts[-.]?(hd|h|l|ma)/, "DTS-HD"], [/^dts/, "DTS"], [/^opus/, "Opus"], [/^flac/, "FLAC"], [/^(mpeg|mp2|mp1)/, "MPEG"], [/^(pcm|lpcm|raw)/, "PCM"]];
+                  [/^dts[-.]?(hd|h|l|ma)/, "DTS-HD"], [/^dts/, "DTS"], [/^opus/, "Opus"], [/^flac/, "FLAC"],
+                  [/^(mp2|mpeg-?l2)$/, "MP2"], [/^(mp1|mpeg-?l1)$/, "MP1"], [/^(mpeg|mp2|mp1)/, "MPEG"], [/^(pcm|lpcm|raw)/, "PCM"]];      // (2.4.2, #152) MP2 and MP1 by name
     function codecName(c) {
         var x = String(c || "").toLowerCase().replace(/^(video|audio)\//, "").replace(/^(x-|vnd\.)/, "").trim();
         if (!x) return "";
@@ -1356,8 +1368,10 @@
                     var a = o.alts.shift();
                     usingAlt = a;
                     freshOpts();
+                    // (2.5, #148) its own 4K or not (an HD version was opened in Samsung's 4K mode when the first one was 4K)
+                    if (a.uhd !== undefined) { uhd0 = !!a.uhd; popts.uhd = uhd0; }
                     if (!o.alts.length) popts.quickFail = false;
-                    if (o.onAlt) o.onAlt(a);
+                    if (o.onAlt) o.onAlt(a, e);                 // (2.4.2) and why the one before did not play
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
                     TV.player.play(a.url, popts);
                     return;
@@ -1380,6 +1394,9 @@
                 if (/^HTTP 401/.test(String(e))) { error(T("Your provider refuses this video."), String(e), T("Your subscription may have ended: check it with your provider.")); return; }
                 var ck = TV.player.codecInfo && TV.player.codecInfo(e);
                 if (ck) { error(T("This video can't play on a computer."), String(e), codecHint(ck)); return; }
+                // (2.5, #148) Samsung: a file whose sound is only in a format its player has no decoder for (js/mkv.js)
+                var nh = /^NOT_SUPPORTED_HERE sound (.+)$/.exec(String(e));
+                if (nh) { error(T("This TV can't play this video's sound."), String(e), T("Its sound is in {format}, which Samsung TVs don't decode. Choose another version of it, if there is one.", { format: nh[1] })); return; }
                 // (2.4) a 4K video on a screen where 4K is off (APL TV closed during a 4K picture there: js/player.js TV.noUhd)
                 if (/^UHD_BLOCKED/.test(String(e))) { error(T("4K is off on this screen."), String(e), T("APL TV closed during a 4K picture here, so 4K videos are not played. Choose an HD version, or turn 4K back on in Settings > Playback.")); return; }
                 // (2.3) a browser that doesn't read this file (an .mkv in Firefox or Safari, a format it lacks)

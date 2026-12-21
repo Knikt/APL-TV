@@ -32,6 +32,8 @@ final class XList {
 
     /* Gets the rows as they come: about 256 KB of them at a time, joined by commas */
     interface Out { void rows(String part) throws IOException; }
+    /* (2.4.2) Gets each row too: as sent, its fields as JSON, its name as the provider wrote it (CatStore keeps them) */
+    interface Each { void row(String json, String[] row, String name) throws IOException; }
     /* The answer is not a list (an error page, an object): nothing was sent yet */
     static final class NotAList extends IOException { NotAList() { super("not a list"); } }
 
@@ -43,8 +45,10 @@ final class XList {
     }
 
     /* Reads the list from in, gives its rows to out, and says how many there were */
-    static int read(Reader in, String kind, Out out) throws IOException {
+    static int read(Reader in, String kind, Out out) throws IOException { return read(in, kind, out, null); }
+    static int read(Reader in, String kind, Out out, Each each) throws IOException {
         String[] spec = FIELDS.get(kind), keys = keys(kind);
+        int nameAt = Arrays.asList(keys).indexOf("name");
         int nf = spec.length, alts = 1;
         Map<String, int[]> at = new HashMap<>();              // a provider's field: { its place in the row, its rank }
         for (int f = 0; f < nf; f++) {
@@ -66,10 +70,14 @@ final class XList {
         while (jr.hasNext()) {
             if (jr.peek() != JsonToken.BEGIN_OBJECT) { jr.skipValue(); continue; }
             for (String[] v : vals) Arrays.fill(v, null);
+            String name = null;
             jr.beginObject();
             while (jr.hasNext()) {
                 int[] w = at.get(jr.nextName());
-                if (w == null) jr.skipValue(); else vals[w[0]][w[1]] = value(jr, keys[w[0]]);   // the last one wins, as in JSON.parse
+                if (w == null) jr.skipValue();
+                // (2.4.2) the name as it is, for CatStore's Search (value() gives it as JSON)
+                else if (each != null && w[0] == nameAt && jr.peek() == JsonToken.STRING) { String s = jr.nextString(); name = s; vals[w[0]][w[1]] = s.isEmpty() ? null : quote(s); }
+                else vals[w[0]][w[1]] = value(jr, keys[w[0]]);   // the last one wins, as in JSON.parse
             }
             jr.endObject();
             String[] row = new String[nf];
@@ -79,9 +87,11 @@ final class XList {
                 if (row[f] != null) last = f;
             }
             if (part.length() > 0) part.append(',');
+            int at0 = part.length();
             part.append('[');
             for (int f = 0; f <= last; f++) { if (f > 0) part.append(','); part.append(row[f] == null ? "null" : row[f]); }
             part.append(']');
+            if (each != null) each.row(part.substring(at0), row, name);
             n++;
             if (part.length() > 256000) { out.rows(part.toString()); part.setLength(0); }
         }

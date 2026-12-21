@@ -71,6 +71,12 @@
             // an older Android package: the browser's own figure, rounded down (1 = 1 to 2 GB)
             var dm = global.navigator.deviceMemory;
             if (TV.ANDROID && dm) { TV.RAM_MB = dm * 1024; return dm <= 1; }
+            /* (2.4.2) Samsung: the TV's own figure; LG: the one its helper gave (js/helper.js learn, its /proc/meminfo) at an
+               earlier start. Crash reports #186 #301 #307: Samsung TVs of 2020-2021 with 17 to 65 MB free, closed by
+               a big playlist */
+            if (TV.TIZEN && global.tizen.systeminfo && global.tizen.systeminfo.getTotalMemory) TV.RAM_MB = global.tizen.systeminfo.getTotalMemory() / 1048576 || 0;
+            if (TV.WEBOS) TV.RAM_MB = +global.localStorage.getItem("apltv.helperRamMB") || 0;
+            if ((TV.TIZEN || TV.WEBOS) && TV.RAM_MB > 0) { TV.RAM_EXACT = true; return TV.RAM_MB < 1600; }
         } catch (e) {}
         return false;
     })();
@@ -351,6 +357,8 @@
     DEFAULTS.idleStop = 4; DEFAULTS.screenMargin = 0;
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
+    DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
+    DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
@@ -515,11 +523,13 @@
     /* Light Mode (Settings > Display): Automatic (the device's memory, TV.LOW_RAM), On (a TV that lags with 2 GB), Off.
        (2.1.3) Automatic is also on for a TV or a box (no touch screen) of 2.5 GB or less (#125: a TCL Smart TV Pro of
        2 GB, 5 to 7 times slower than a Shield, closed on a 4K channel with Light Mode off), and for one that proved slow
-       (js/data.js: its titles indexed far slower than any other TV, "slowBox"). Your own On or Off always wins. */
-    TV.TV_2G = TV.ANDROID && !TV.TOUCH && !!TV.RAM_EXACT && TV.RAM_MB < 2600;
+       (js/data.js: its titles indexed far slower than any other TV, "slowBox"). Your own On or Off always wins.
+       (2.4.2) Samsung and LG TVs too, by the same rules (their memory: TV.RAM_MB above) */
+    TV.LIGHT_HERE = TV.ANDROID || TV.TIZEN || TV.WEBOS;
+    TV.TV_2G = TV.LIGHT_HERE && !TV.TOUCH && !!TV.RAM_EXACT && TV.RAM_MB < 2600;
     TV.SLOW_BOX = TV.ANDROID && !TV.TOUCH && !!(TV.load("slowBox", null) || {}).slow;
     TV.AUTO_LIGHT = TV.LOW_RAM || TV.TV_2G || TV.SLOW_BOX;
-    TV.SMALL = TV.ANDROID && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.AUTO_LIGHT));
+    TV.SMALL = TV.LIGHT_HERE && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.AUTO_LIGHT));
     // (2.0.1) and flat menus (css/tv2.css html.lite): no glass edges, no soft shadows, nothing blurred behind
     if (TV.SMALL) document.documentElement.classList.add("lite");
     try { if (TV.ANDROID && global.APLAndroid.light) global.APLAndroid.light(TV.SMALL); } catch (e) {}     // Helper.java, Player.java
@@ -555,50 +565,229 @@
         });
         return dbp;
     }
-    var mem = {}, freed = null;
-    function freeSpace() {
-        if (!freed) freed = Promise.all([TV.idb.prune("meta:"), TV.idb.prune("shot:")]).then(function (n) {
-            TV.log("storage full: " + (n[0] + n[1]) + " kept title pages and channel pictures removed (made again when needed)");
-        }, function () {});
-        return freed;
+    var mem = {};
+    /* (2.4.2) Room for what is kept here only to go faster and is made again when needed (TMDB's title pages and lists,
+       channel pictures). A Samsung S90D's crash report (2.4.1, 38,890 channels, 7,000 films and series): "idb set failed
+       meta:v5:..." QuotaExceededError hundreds of times, then the app closed after 19 minutes. Each of these families has a
+       size limit (smaller on a small TV, and a share of the screen's room when the screen tells it): before a write that
+       would pass it, the entries not read for the longest time go. The screen full all the same: a big batch goes (half of
+       these, and half of the covers js/imgcache.js keeps), once a minute at most, then that write is tried once more, never
+       again; a family still refused waits 5 minutes, and its lower limit is kept for the next 7 days. The same failure goes
+       in the log once a minute at most. The catalog, the guides (js/epg.js keeps them under their own limit) and the safety
+       copies have no such limit: these caches can no longer take their room. Tried on Chromium with a forced quota
+       (tools/idb-room-check.js and a real one): its files keep what was removed for a while (Chromium frees it later), so
+       the limits before each write matter most; the batch frees the room for the next start. */
+    var MIN = 60000, BOOK = "keep:book";
+    var ROOMS = [
+        { name: "title pages", room: TV.SMALL || TV.LOW_RAM ? 8e6 : (TV.TIZEN || TV.WEBOS || (TV.ANDROID && !TV.TOUCH)) ? 24e6 : 48e6, share: 0.1,
+          pre: ["meta:", "cert:", "uname:", "season2:", "airing:", "extras:", "similar2:", "saga:", "theme2:", "person2:", "genre:", "genres3:", "top:", "trend:", "trendday:", "certlist:"] },
+        { name: "channel pictures", room: TV.SMALL || TV.LOW_RAM ? 3e6 : 8e6, share: 0.03, pre: ["shot:"] }
+    ];
+    // (2.4.2) not named "cut": that replaced cut() below (the same scope), and every refused or cut request failed with "cut is not a function"
+    var lowered = TV.load ? TV.load("idbRooms", null) : null;            // limits lowered by a full storage in the last 7 days
+    if (!lowered || !(Date.now() - lowered.at < 7 * 86400000)) lowered = null;
+    ROOMS.forEach(function (r, i) { r.keys = {}; r.total = 0; r.pause = 0; if (lowered && lowered.r && lowered.r[i] > 0) r.room = Math.min(r.room, lowered.r[i]); });
+    var ready = false, checked = false, bookP = null, bookTimer = null, used = {}, freeing = null, freedAt = 0, said = {}, tick = 0;
+    function roomOf(k) {
+        k = String(k);
+        for (var i = 0; i < ROOMS.length; i++) for (var j = 0; j < ROOMS[i].pre.length; j++) if (k.indexOf(ROOMS[i].pre[j]) === 0) return ROOMS[i];
+        return null;
     }
+    function stamp() { var t = Date.now(); tick = t > tick ? t : tick + 1; return tick; }      // a last read always after the one before
+    function weigh(k, v) { var n = 4000; try { n = typeof v === "string" ? v.length : JSON.stringify(v).length; } catch (e) {} return n + String(k).length + 40; }
+    // the same failure (a family, an error) in the log once a minute at most, with how many came in between
+    function say(what, line) {
+        var s = said[what] || (said[what] = { at: 0, n: 0 }), now = Date.now();
+        if (now - s.at < MIN) { s.n++; return; }
+        TV.log(line + (s.n ? " (and " + s.n + " more like it since)" : ""));
+        s.at = now; s.n = 0;
+    }
+    // the book of these families ({ key: [size, last read] }), kept here too, written 30 s after a change
+    function dirty() { if (!bookTimer) bookTimer = setTimeout(saveBook, 30000); }
+    function saveBook() {
+        bookTimer = null;
+        db().then(function (d) {
+            if (!d || !ready) return;
+            try { d.transaction("kv", "readwrite").objectStore("kv").put({ v: 1, r: ROOMS.map(function (r) { return r.keys; }) }, BOOK); } catch (e) {}
+        });
+    }
+    // once a start: the book read and checked against the keys really there (their names only, not their contents)
+    function settle(saved, keys) {
+        var old = saved && saved.v === 1 && saved.r || [];
+        ROOMS.forEach(function (r, i) { r.keys = old[i] && typeof old[i] === "object" ? old[i] : {}; });
+        if (checked) {
+            var have = ROOMS.map(function () { return {}; });
+            keys.forEach(function (x) { have[x[0]][x[1]] = 1; });
+            ROOMS.forEach(function (r, i) {
+                var n = 0, sum = 0, k, e;
+                for (k in r.keys) { e = r.keys[k]; if (!have[i][k] || !e || typeof e[0] !== "number") delete r.keys[k]; else { n++; sum += e[0]; } }
+                var avg = n ? Math.round(sum / n) : 3000;
+                for (k in have[i]) if (!r.keys[k]) r.keys[k] = [avg, 0];       // kept by an older version: its size guessed, read the longest ago
+            });
+        }
+        // the reads from now on always after the book's (a TV whose clock is late after a restart included)
+        ROOMS.forEach(function (r) { r.total = 0; for (var k in r.keys) { r.total += r.keys[k][0]; if (r.keys[k][1] > tick) tick = r.keys[k][1]; } });
+        for (var k in used) { var r = roomOf(k); if (r && r.keys[k]) r.keys[k][1] = stamp(); }
+        used = {};
+        ready = true;
+    }
+    function loadBook(d) {
+        if (bookP) return bookP;
+        bookP = new Promise(function (resolve) {
+            var saved = null, keys = [], over = false;
+            function end(ok) { if (over) return; over = true; if (!ok) checked = false; settle(saved, ok ? keys : []); resolve(); }
+            try {
+                var tx = d.transaction("kv", "readonly"), st = tx.objectStore("kv"), R = global.IDBKeyRange, b = st.get(BOOK);
+                b.onsuccess = function () { saved = b.result; };
+                if (R && (st.getAllKeys || st.openKeyCursor)) {
+                    checked = true;
+                    ROOMS.forEach(function (r, i) {
+                        r.pre.forEach(function (p) {
+                            var range = R.bound(p, p + "\uffff"), q;
+                            if (st.getAllKeys) { q = st.getAllKeys(range); q.onsuccess = function () { (q.result || []).forEach(function (k) { keys.push([i, String(k)]); }); }; }
+                            else { q = st.openKeyCursor(range); q.onsuccess = function () { var c = q.result; if (!c) return; keys.push([i, String(c.key)]); c.continue(); }; }
+                        });
+                    });
+                }
+                tx.oncomplete = function () { end(true); };
+                tx.onerror = tx.onabort = function () { end(false); };
+            } catch (e) { saved = null; end(false); }
+        }).then(function () {
+            return TV.storageRoom().then(function (s) {
+                if (s) ROOMS.forEach(function (r) { r.room = Math.min(r.room, Math.max(5e5, Math.round(s.quota * r.share))); });
+                return Promise.all(ROOMS.map(function (r) { return r.total > r.room ? evict(d, r, r.room * 0.8) : 0; })).then(function () {
+                    // the screen's room nearly all taken (by the catalog too): a batch goes now, not at the first refused write
+                    if (s && s.usage > s.quota * 0.85) freeSpace(d, "storage " + Math.round(s.usage / s.quota * 100) + "% full at the start");
+                });
+            });
+        });
+        return bookP;
+    }
+    // the entries read the longest ago go, until the family weighs at most target; all in one transaction
+    function evict(d, r, target) {
+        if (r.total <= target) return Promise.resolve(0);
+        var keys = Object.keys(r.keys).sort(function (a, b) { return r.keys[a][1] - r.keys[b][1]; }), out = [], t = r.total;
+        for (var i = 0; i < keys.length && t > target; i++) { t -= r.keys[keys[i]][0]; out.push(keys[i]); }
+        out.forEach(function (k) { delete r.keys[k]; });
+        r.total = t;
+        dirty();
+        return new Promise(function (resolve) {
+            try {
+                var tx = d.transaction("kv", "readwrite"), st = tx.objectStore("kv");
+                out.forEach(function (k) { st.delete(k); });
+                tx.oncomplete = function () { resolve(out.length); };
+                tx.onerror = tx.onabort = function () { resolve(0); };
+            } catch (e) { resolve(0); }
+        });
+    }
+    function makeRoom(d, r, w) { return r.total + w > r.room ? evict(d, r, Math.max(0, r.room * 0.8 - w)) : null; }
+    /* the screen's storage full: half of each family goes (the longest unread), and its limit comes down to what is left.
+       Once a minute at most for these caches; a write of the catalog or the guides (first) can make a batch go sooner. */
+    function freeSpace(d, why, first) {
+        if (freeing) return freeing;
+        if (!first && Date.now() - freedAt < MIN) return Promise.resolve(0);
+        freedAt = Date.now();
+        var pics = 0;
+        try { pics = TV.imgcache && TV.imgcache.free ? TV.imgcache.free() || 0 : 0; } catch (e) {}
+        freeing = (ready ? Promise.resolve() : loadBook(d)).then(function () {
+            return Promise.all(ROOMS.map(function (r) {
+                // an old screen that can't list the keys: all of that family goes, as before 2.4.2
+                if (!checked) return Promise.all(r.pre.map(function (p) { return TV.idb.drop(p); })).then(function () { r.keys = {}; r.total = 0; dirty(); return -1; });
+                return evict(d, r, r.total / 2).then(function (n) { r.room = Math.max(5e5, Math.min(r.room, r.total)); return n; });
+            }));
+        }).then(function (n) {
+            freeing = null;
+            if (TV.save) TV.save("idbRooms", { at: Date.now(), r: ROOMS.map(function (r) { return r.room; }) });
+            say("storage full", (why || "storage full") + ": " + ROOMS.map(function (r, i) { return (n[i] < 0 ? "all" : n[i]) + " " + r.name; }).join(", ") + (pics ? ", " + pics + " covers" : "") +
+                   " removed (made again when needed); title pages kept under " + Math.round(ROOMS[0].room / 1e5) / 10 + " MB from now on");
+            return n.reduce(function (a, b) { return a + Math.abs(b); }, pics);
+        }, function () { freeing = null; return 0; });
+        return freeing;
+    }
+    // a read: that entry is the last to go; not there (removed elsewhere): out of the book
+    function seen(r, k, there) {
+        if (!ready) { if (there) used[k] = 1; return; }
+        var e = r.keys[k];
+        if (!there) { if (e) { r.total -= e[0]; delete r.keys[k]; dirty(); } return; }
+        if (e) { e[1] = stamp(); dirty(); }
+    }
+    // removed by del, prune or drop: out of the book
+    function forget(prefix, exact) {
+        var r = roomOf(prefix);
+        if (!r) return;
+        for (var k in r.keys) if (exact ? k === prefix : k.indexOf(prefix) === 0) { r.total -= r.keys[k][0]; delete r.keys[k]; dirty(); }
+    }
+    // the book read 20 s after the start even with nothing new to keep (the limits applied, the storage nearly full seen)
+    setTimeout(function () { db().then(function (d) { if (d) loadBook(d); }); }, 20000);
+    /* The room this screen gives the app, { quota, usage } in bytes, or null when it doesn't tell; asked once a start */
+    var storeP = null;
+    TV.storageRoom = function () {
+        if (storeP) return storeP;
+        storeP = new Promise(function (resolve) {
+            var nav = global.navigator || {}, done = function (q, u) { resolve(q > 0 ? { quota: q, usage: u || 0 } : null); };
+            setTimeout(function () { done(0); }, 3000);
+            try {
+                if (nav.storage && nav.storage.estimate) return nav.storage.estimate().then(function (e) { done(e && e.quota, e && e.usage); }, function () { done(0); });
+                var w = nav.webkitTemporaryStorage;                       // Chromium before 61 (Tizen 4 and 5)
+                if (w && w.queryUsageAndQuota) return w.queryUsageAndQuota(function (u, q) { done(q, u); }, function () { done(0); });
+            } catch (e) {}
+            done(0);
+        });
+        return storeP;
+    };
     TV.idb = {
         get: function (k) {
+            var r = roomOf(k);
             return db().then(function (d) {
                 if (!d) return mem[k];
                 return new Promise(function (resolve) {
                     try {
                         var rq = d.transaction("kv", "readonly").objectStore("kv").get(k);
-                        rq.onsuccess = function () { resolve(rq.result); };
+                        rq.onsuccess = function () { if (r) seen(r, k, rq.result !== undefined); resolve(rq.result); };
                         rq.onerror = function () { resolve(undefined); };
                     } catch (e) { resolve(undefined); }
                 });
             });
         },
         set: function (k, v) {
+            var r = roomOf(k);
+            if (r && r.pause > Date.now()) return Promise.resolve(false);        // refused twice a moment ago: not tried for now
             return db().then(function (d) {
                 if (!d) { mem[k] = v; return; }
+                var w = r ? weigh(k, v) : 0;
+                if (r && w > r.room / 2) return false;          // bigger than half its family's room: not kept (it would push out all the rest)
                 function put(again) {
                     return new Promise(function (resolve) {
                         try {
                             var tx = d.transaction("kv", "readwrite"), failed = false;
                             tx.objectStore("kv").put(v, k);
-                            tx.oncomplete = function () { resolve(true); };
+                            tx.oncomplete = function () {
+                                if (r) { var e = r.keys[k]; if (e) r.total -= e[0]; r.keys[k] = [w, stamp()]; r.total += w; dirty(); }
+                                resolve(true);
+                            };
                             tx.onerror = tx.onabort = function () {
                                 if (failed) return;
                                 failed = true;
-                                var name = tx.error && tx.error.name;
-                                TV.log("idb set failed " + k + ": " + (tx.error && (name + " " + tx.error.message)));
-                                /* (2.0.1) the screen's storage full (QuotaExceededError): the catalog was no longer saved and
-                                   came again from the provider at each start (crash reports #51, #69, #76). The title pages and
-                                   channel pictures kept here are made again when needed: they go, once a session, then one more try. */
-                                if (name === "QuotaExceededError" && !again && !/^(meta|shot):/.test(k)) { freeSpace().then(function () { return put(true); }).then(resolve); return; }
+                                var name = (tx.error && tx.error.name) || "Error", full = name === "QuotaExceededError";
+                                say((r ? r.name : String(k).replace(/[:\/].*$/, "")) + " " + name, "idb set failed " + k + ": " + name + " " + ((tx.error && tx.error.message) || ""));
+                                /* (2.0.1) the screen's storage full: the catalog was no longer saved and came again from the
+                                   provider at each start (crash reports #51, #69, #76). (2.4.2) A big batch of these caches
+                                   goes (above), then one more try, never two. */
+                                if (full && !again) {
+                                    freeSpace(d, null, !r).then(function (n) {
+                                        if (r && !n) { r.pause = Date.now() + 5 * MIN; return false; }
+                                        return put(true);
+                                    }).then(resolve, function () { resolve(false); });
+                                    return;
+                                }
+                                if (full && r) r.pause = Date.now() + 5 * MIN;
                                 resolve(false);
                             };
                         } catch (e) { resolve(); }
                     });
                 }
-                return put(false);
+                if (!r) return put(false);
+                return loadBook(d).then(function () { return makeRoom(d, r, w); }).then(function () { return put(false); }, function () { return put(false); });
             });
         },
         /* Removes every key that starts with prefix (old caches), in the background */
@@ -611,9 +800,18 @@
                         var tx = d.transaction("kv", "readwrite"), store = tx.objectStore("kv");
                         var rq = store.openCursor(global.IDBKeyRange ? global.IDBKeyRange.bound(prefix, prefix + "\uffff") : null);
                         rq.onsuccess = function () { var c = rq.result; if (!c) return; if (String(c.key).indexOf(prefix) === 0) { c.delete(); n++; } c.continue(); };
-                        tx.oncomplete = function () { resolve(n); };
+                        tx.oncomplete = function () { forget(prefix); resolve(n); };
                         tx.onerror = tx.onabort = function () { resolve(n); };
                     } catch (e) { resolve(n); }
+                });
+            });
+        },
+        /* (2.4.2) Removes every key from prefix to prefix + "\uffff" without reading them (a big catalog's saved parts) */
+        drop: function (prefix) {
+            return db().then(function (d) {
+                if (!d) { Object.keys(mem).forEach(function (k) { if (k.indexOf(prefix) === 0) delete mem[k]; }); return; }
+                return new Promise(function (resolve) {
+                    try { var tx = d.transaction("kv", "readwrite"); tx.objectStore("kv").delete(global.IDBKeyRange.bound(prefix, prefix + "\uffff")); tx.oncomplete = function () { forget(prefix); resolve(); }; tx.onerror = tx.onabort = function () { resolve(); }; } catch (e) { resolve(); }
                 });
             });
         },
@@ -621,10 +819,12 @@
             return db().then(function (d) {
                 if (!d) { delete mem[k]; return; }
                 return new Promise(function (resolve) {
-                    try { var tx = d.transaction("kv", "readwrite"); tx.objectStore("kv").delete(k); tx.oncomplete = tx.onerror = function () { resolve(); }; } catch (e) { resolve(); }
+                    try { var tx = d.transaction("kv", "readwrite"); tx.objectStore("kv").delete(k); tx.oncomplete = function () { forget(k, true); resolve(); }; tx.onerror = function () { resolve(); }; } catch (e) { resolve(); }
                 });
             });
-        }
+        },
+        /* (2.4.2) what the families above weigh now, for the log and tools/idb-room-check.js */
+        rooms: function () { return ROOMS.map(function (r) { return { name: r.name, bytes: r.total, room: r.room, n: Object.keys(r.keys).length }; }); }
     };
 
     /* ---------- log (kept in memory; the helper service shows it to the PC while testing) ---------- */
@@ -876,7 +1076,7 @@
        its own (Sports' scoreboards, a title's page with its IMDb rating), read once there and given back trimmed to what
        the app keeps. Not answering: the screen asks the sources itself again, and the server only after 10 minutes. */
     (function () {
-        var URL0 = "https://apl-tv-data.apl-tv.workers.dev", downUntil = 0;
+        var URL0 = "https://apl-tv-data.apl-tv.workers.dev", downUntil = 0, infoP = null;
         function url() { try { return global.localStorage.getItem("apltv.dataServer") || URL0; } catch (e) { return URL0; } }
         TV.cloud = {
             url: url,
@@ -885,10 +1085,26 @@
             get: function (path, opts) {
                 return TV.fetchJSON(url() + path, opts || { timeout: 15000, noProxy: true });
             },
+            /* (2.4.2) what the server has (/v1/info): kept 6 hours (js/meta.js and js/sports.js each asked it at every
+               start) */
+            info: function () {
+                var c = TV.load("cloudInfo", null);
+                if (c && c.u === url() && c.j && Date.now() - c.at < 6 * 3600000 && Date.now() >= c.at) return Promise.resolve(c.j);
+                if (!infoP) infoP = TV.cloud.get("/v1/info", { timeout: 12000, noProxy: true }).then(function (j) {
+                    infoP = null;
+                    if (j && typeof j === "object") TV.save("cloudInfo", { u: url(), at: Date.now(), j: j });
+                    return j;
+                }, function (e) { infoP = null; throw e; });
+                return infoP;
+            },
+            // (2.4.2) what is known of it now, without asking (null before the first answer)
+            known: function () { var c = TV.load("cloudInfo", null); return c && c.u === url() && c.j ? c.j : null; },
             // a request with a body (the public guides: the names of the channels without programmes); 404: the server
             // has nothing for it (null), another refusal or no answer: an error
+            /* (2.4.2) sent as plain text (the server reads the JSON all the same): a JSON type made the screen ask the
+               server's leave first (a CORS "preflight"), one more request to it for each kind of request every 2 hours */
             post: function (path, body, timeout) {
-                return TV.http(url() + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, timeout: timeout || 45000 }).then(function (r) {
+                return TV.http(url() + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "text/plain" }, timeout: timeout || 45000 }).then(function (r) {
                     if (r.status === 404) return null;
                     if (r.status !== 200) { var e = new Error("HTTP " + r.status); e.status = r.status; throw e; }
                     return JSON.parse(r.text);
@@ -1099,6 +1315,7 @@
     }
     var P = {
         search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/>',
+        mic: '<rect x="8.75" y="2.5" width="6.5" height="11.5" rx="3.25"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5"/>',      // (2.4.2, #150) Search's voice
         wifi: '<path d="M2.5 9a14 14 0 0 1 19 0"/><path d="M5.5 12.4a9.6 9.6 0 0 1 13 0"/><path d="M8.6 15.8a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.3" r="1.3" fill="currentColor" stroke="none"/>',
         wifiOff: '<path d="M2.5 9a14 14 0 0 1 19 0"/><path d="M5.5 12.4a9.6 9.6 0 0 1 13 0"/><path d="M8.6 15.8a5 5 0 0 1 6.8 0"/><path d="M3.5 3.5l17 17"/>',
         lan: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>',

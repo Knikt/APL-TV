@@ -21,7 +21,8 @@
     var US = /^en-us/i.test(String((global.navigator && global.navigator.language) || ""));
 
     /* The leagues, in the order of the page, grouped by country or region (the choice of favourites shows the groups).
-       [ESPN's name, the name shown, kind: i national teams, w women, f friendlies, the group] */
+       [ESPN's name, the name shown, kind: i national teams, w women, f friendlies, n new in 2.4.2 (only when chosen, or
+       followed where you live: NEW_HERE), the group] */
     var SPORTS = [
         { id: "soccer", label: US ? "Soccer" : "Football", leagues: [
             ["uefa.champions", "Champions League", "", "European Cups"], ["uefa.europa", "Europa League", "", "European Cups"],
@@ -34,29 +35,54 @@
             ["caf.nations", "Africa Cup of Nations", "i", "National Teams"], ["conmebol.america", "Copa América", "i", "National Teams"],
             ["concacaf.gold", "Gold Cup", "i", "National Teams"], ["afc.asian.cup", "Asian Cup", "i", "National Teams"],
             ["fifa.friendly", "International Friendlies", "if", "National Teams"],
+            // (2.4.2) Reddit: more of the world (ESPN's own competitions)
+            ["fifa.worldq.ofc", "World Cup Qualifying (Oceania)", "in", "National Teams"], ["concacaf.nations.league", "Concacaf Nations League", "in", "National Teams"],
+            ["caf.nations_qual", "Africa Cup of Nations Qualifying", "in", "National Teams"], ["afc.cupq", "Asian Cup Qualifying", "in", "National Teams"],
+            ["aff.championship", "ASEAN Championship", "in", "National Teams"], ["global.gulf_cup", "Arabian Gulf Cup", "in", "National Teams"],
+            ["global.finalissima", "Finalissima", "in", "National Teams"], ["fifa.olympics", "Olympic Football Tournament", "in", "National Teams"],
+            ["fifa.world.u20", "U-20 World Cup", "in", "National Teams"], ["uefa.euro_u21", "U-21 Euro", "in", "National Teams"],
             ["fra.1", "Ligue 1", "", "France"], ["fra.2", "Ligue 2", "", "France"], ["fra.coupe_de_france", "Coupe de France", "", "France"],
             ["fra.super_cup", "Trophée des Champions", "", "France"],
             ["eng.1", "Premier League", "", "England"], ["eng.2", "Championship", "", "England"], ["eng.3", "League One", "", "England"],
             ["eng.fa", "FA Cup", "", "England"], ["eng.league_cup", "Carabao Cup", "", "England"], ["eng.charity", "Community Shield", "", "England"],
+            ["eng.4", "League Two", "n", "England"], ["eng.5", "National League", "n", "England"], ["eng.trophy", "EFL Trophy", "n", "England"],
             ["esp.1", "LaLiga", "", "Spain"], ["esp.2", "LaLiga 2", "", "Spain"], ["esp.copa_del_rey", "Copa del Rey", "", "Spain"], ["esp.super_cup", "Supercopa de España", "", "Spain"],
             ["ita.1", "Serie A", "", "Italy"], ["ita.2", "Serie B", "", "Italy"], ["ita.coppa_italia", "Coppa Italia", "", "Italy"], ["ita.super_cup", "Supercoppa Italiana", "", "Italy"],
             ["ger.1", "Bundesliga", "", "Germany"], ["ger.2", "2. Bundesliga", "", "Germany"], ["ger.dfb_pokal", "DFB-Pokal", "", "Germany"], ["ger.super_cup", "DFL-Supercup", "", "Germany"],
             ["por.1", "Liga Portugal", "", "Portugal"], ["por.taca.portugal", "Taça de Portugal", "", "Portugal"],
-            ["ned.1", "Eredivisie", "", "Netherlands"], ["ned.cup", "KNVB Beker", "", "Netherlands"],
+            ["ned.1", "Eredivisie", "", "Netherlands"], ["ned.cup", "KNVB Beker", "", "Netherlands"], ["ned.2", "Eerste Divisie", "n", "Netherlands"],
             ["bel.1", "Belgian Pro League", "", "Rest of Europe"], ["tur.1", "Süper Lig", "", "Rest of Europe"], ["sco.1", "Scottish Premiership", "", "Rest of Europe"],
             ["gre.1", "Greek Super League", "", "Rest of Europe"], ["sui.1", "Swiss Super League", "", "Rest of Europe"], ["aut.1", "Austrian Bundesliga", "", "Rest of Europe"],
             ["s365:153", "Ekstraklasa", "", "Rest of Europe"], ["s365:157", "Puchar Polski", "", "Rest of Europe"],   // not at ESPN: 365Scores, like the "s365:" leagues below
             ["den.1", "Danish Superliga", "", "Rest of Europe"], ["nor.1", "Eliteserien", "", "Rest of Europe"], ["swe.1", "Allsvenskan", "", "Rest of Europe"],
             ["rus.1", "Russian Premier League", "", "Rest of Europe"],
+            ["tur.2", "TFF 1. Lig", "n", "Rest of Europe"], ["cze.1", "Czech First League", "n", "Rest of Europe"], ["rou.1", "SuperLiga (Romania)", "n", "Rest of Europe"],
+            ["irl.1", "League of Ireland", "n", "Rest of Europe"],
+            ["sco.2", "Scottish Championship", "n", "Rest of Europe"], ["sco.tennents", "Scottish Cup", "n", "Rest of Europe"], ["sco.cis", "Scottish League Cup", "n", "Rest of Europe"],
             ["usa.1", "MLS", "", "Americas"], ["mex.1", "Liga MX", "", "Americas"], ["bra.1", "Brasileirão", "", "Americas"], ["arg.1", "Liga Profesional (Argentina)", "", "Americas"],
             ["conmebol.libertadores", "Copa Libertadores", "", "Americas"], ["conmebol.sudamericana", "Copa Sudamericana", "", "Americas"],
             ["concacaf.champions", "Concacaf Champions Cup", "", "Americas"],
+            ["concacaf.leagues.cup", "Leagues Cup", "n", "Americas"], ["usa.open", "U.S. Open Cup", "n", "Americas"], ["usa.usl.1", "USL Championship", "n", "Americas"],
+            ["mex.2", "Liga de Expansión MX", "n", "Americas"], ["bra.2", "Brasileirão Série B", "n", "Americas"], ["bra.copa_do_brazil", "Copa do Brasil", "n", "Americas"],
+            ["bra.camp.paulista", "Paulistão", "n", "Americas"], ["bra.camp.carioca", "Campeonato Carioca", "n", "Americas"], ["arg.copa", "Copa Argentina", "n", "Americas"],
+            ["arg.2", "Primera Nacional (Argentina)", "n", "Americas"], ["col.1", "Liga BetPlay (Colombia)", "n", "Americas"], ["chi.1", "Liga de Primera (Chile)", "n", "Americas"],
+            ["uru.1", "Liga AUF (Uruguay)", "n", "Americas"], ["per.1", "Liga 1 (Peru)", "n", "Americas"], ["ecu.1", "LigaPro (Ecuador)", "n", "Americas"],
+            ["par.1", "Primera División (Paraguay)", "n", "Americas"], ["conmebol.recopa", "Recopa Sudamericana", "n", "Americas"],
+            ["concacaf.central.american.cup", "Concacaf Central American Cup", "n", "Americas"], ["hon.1", "Liga Nacional (Honduras)", "n", "Americas"],
+            ["crc.1", "Primera División (Costa Rica)", "n", "Americas"], ["gua.1", "Liga Nacional (Guatemala)", "n", "Americas"], ["slv.1", "Primera División (El Salvador)", "n", "Americas"],
             ["ksa.1", "Saudi Pro League", "", "Asia, Africa, Oceania"], ["jpn.1", "J1 League", "", "Asia, Africa, Oceania"], ["aus.1", "A-League", "", "Asia, Africa, Oceania"],
             ["afc.champions", "AFC Champions League", "", "Asia, Africa, Oceania"], ["caf.champions", "CAF Champions League", "", "Asia, Africa, Oceania"],
+            ["ksa.kings.cup", "King's Cup (Saudi Arabia)", "n", "Asia, Africa, Oceania"], ["afc.cup", "AFC Champions League Two", "n", "Asia, Africa, Oceania"],
+            ["caf.confed", "CAF Confederation Cup", "n", "Asia, Africa, Oceania"], ["chn.1", "Chinese Super League", "n", "Asia, Africa, Oceania"],
+            ["ind.1", "Indian Super League", "n", "Asia, Africa, Oceania"], ["rsa.1", "South African Premiership", "n", "Asia, Africa, Oceania"],
             ["club.friendly", "Club Friendlies", "f", "Friendlies"],
             ["uefa.wchampions", "Women's Champions League", "w", "Women"], ["fifa.wwc", "Women's World Cup", "wi", "Women"], ["uefa.weuro", "Women's Euro", "wi", "Women"],
             ["fifa.friendly.w", "Women's International Friendlies", "wif", "Women"], ["fra.w.1", "Première Ligue", "w", "Women"], ["eng.w.1", "Women's Super League", "w", "Women"],
-            ["esp.w.1", "Liga F", "w", "Women"], ["usa.nwsl", "NWSL", "w", "Women"]
+            ["esp.w.1", "Liga F", "w", "Women"], ["usa.nwsl", "NWSL", "w", "Women"],
+            ["uefa.w.nations", "Women's Nations League", "wn", "Women"], ["eng.w.fa", "Women's FA Cup", "wn", "Women"], ["ned.w.1", "Vrouwen Eredivisie", "wn", "Women"],
+            ["mex.w.1", "Liga MX Femenil", "wn", "Women"], ["aus.w.1", "A-League Women", "wn", "Women"], ["can.w.nsl", "Northern Super League", "wn", "Women"],
+            ["conmebol.america.femenina", "Copa América Femenina", "win", "Women"], ["caf.w.nations", "Women's Africa Cup of Nations", "win", "Women"],
+            ["afc.w.asian.cup", "Women's Asian Cup", "win", "Women"]
         ] },
         // Rugby: one request a day for every competition ("all"), each match placed in its league (a new one comes last)
         { id: "rugby", label: "Rugby", all: true, leagues: [
@@ -68,17 +94,19 @@
         { id: "basketball", label: "Basketball", leagues: [["nba", "NBA"], ["s365:569", "EuroLeague"], ["s365:329", "EuroCup"], ["s365:38", "Betclic Élite"],
             ["s365:5835", "Pro B"], ["s365:14", "Liga ACB"], ["s365:19", "Lega Basket"], ["s365:27", "BBL"], ["s365:392", "PGE Basket Liga"],
             ["s365:6391", "Basketball Champions League"], ["wnba", "WNBA", "w"],
-            ["mens-college-basketball", "NCAA Men's Basketball"], ["womens-college-basketball", "NCAA Women's Basketball", "w"]] },     // (2.4) Reddit: every Division I game (ALL_GAMES)
+            ["mens-college-basketball", "NCAA Men's Basketball"], ["womens-college-basketball", "NCAA Women's Basketball", "w"],
+            ["nba-development", "NBA G League", "n"], ["nbl", "NBL (Australia)", "n"], ["nbb", "NBB (Brazil)", "n"], ["fiba", "FIBA Basketball World Cup", "in"]] },     // (2.4) Reddit: every Division I game (ALL_GAMES)
         { id: "handball", label: "Handball", leagues: [["s365:6182", "Liqui Moly Starligue"], ["s365:542", "EHF Champions League"], ["s365:536", "Liga Asobal"],
             ["s365:6334", "EHF Euro", "i"], ["s365:644", "World Championship", "i"], ["s365:531", "International Matches", "i"]] },
         { id: "volleyball", label: "Volleyball", leagues: [["s365:5712", "Ligue A"], ["s365:5723", "SuperLega"], ["s365:5772", "Tauron Liga"], ["s365:5706", "CEV Champions League"],
             ["s365:5715", "Ligue A Women", "w"], ["s365:8093", "Tauron Liga Women", "w"]] },
         // college football: ESPN's FBS games (about 60 on a Saturday of the season)
-        { id: "football", label: US ? "Football" : "American Football", leagues: [["nfl", "NFL"], ["college-football", "College Football"]] },
+        { id: "football", label: US ? "Football" : "American Football", leagues: [["nfl", "NFL"], ["college-football", "College Football"], ["cfl", "CFL", "n"], ["ufl", "UFL", "n"]] },
         { id: "hockey", label: "Hockey", leagues: [["nhl", "NHL"], ["s365:636", "KHL"], ["s365:373", "SHL"], ["s365:370", "Liiga"], ["s365:379", "DEL"],
-            ["s365:381", "National League"], ["s365:6180", "Champions Hockey League"]] },
+            ["s365:381", "National League"], ["s365:6180", "Champions Hockey League"], ["mens-college-hockey", "NCAA Men's Hockey", "n"], ["pwhl", "PWHL", "wn"]] },
         // (2.3) baseball: ESPN's MLB, its games read like the NBA's
-        { id: "baseball", label: "Baseball", leagues: [["mlb", "MLB"]] },
+        { id: "baseball", label: "Baseball", leagues: [["mlb", "MLB"], ["world-baseball-classic", "World Baseball Classic", "in"], ["caribbean-series", "Caribbean Series", "n"],
+            ["college-baseball", "NCAA Baseball", "n"]] },
         /* (2.3) ev: from APL TV's data server only (/v1/events, tools/data/worker.js), shown once it has them (evOk). A race
            weekend is a card a session (practice, qualifying, the race), a tennis tournament or a golf one a card for its
            days, a fight night a card; the matches and fights of the players you follow a card each, like a club's */
@@ -103,9 +131,21 @@
     var testFav = null, testCC = "";                                          // development tests only, never saved
     function fav() { if (testFav) return testFav; var f = TV.pref("sportsFav"); return f && typeof f === "object" ? f : null; }
     function chosen() { var f = fav(); return f && !f.skipped && f.leagues ? f : null; }
+    /* (2.4.2) the new competitions (kind n) followed without a choice only where they are: the screen's country's, and
+       its language's (nobody gets 200 competitions without asking) */
+    var NEW_HERE = { US: "usa.open concacaf.leagues.cup usa.usl.1 concacaf.nations.league", MX: "mex.2 concacaf.leagues.cup concacaf.nations.league",
+        CA: "cfl concacaf.leagues.cup concacaf.nations.league", BR: "bra.2 bra.copa_do_brazil bra.camp.paulista bra.camp.carioca nbb", AR: "arg.copa arg.2",
+        CO: "col.1", CL: "chi.1", UY: "uru.1", PE: "per.1", EC: "ecu.1", PY: "par.1", HN: "hon.1 concacaf.central.american.cup", CR: "crc.1 concacaf.central.american.cup",
+        GT: "gua.1 concacaf.central.american.cup", SV: "slv.1 concacaf.central.american.cup", GB: "eng.4 eng.5 sco.2 sco.tennents sco.cis", IE: "irl.1 eng.4 sco.tennents", TR: "tur.2", CZ: "cze.1", RO: "rou.1",
+        NL: "ned.2", SA: "ksa.kings.cup afc.cup global.gulf_cup", AE: "afc.cup global.gulf_cup", QA: "afc.cup global.gulf_cup", KW: "global.gulf_cup",
+        CN: "chn.1 afc.cup", IN: "ind.1 afc.cup", ZA: "rsa.1 caf.confed", EG: "caf.confed caf.nations_qual", MA: "caf.confed caf.nations_qual", DZ: "caf.confed caf.nations_qual",
+        TN: "caf.confed caf.nations_qual", NG: "caf.nations_qual", AU: "nbl afc.cupq", NZ: "fifa.worldq.ofc", JP: "afc.cupq", KR: "afc.cupq" };
+    function newHere(sp, lg) {
+        return (" " + (NEW_HERE[viewerCountry()] || "") + " ").indexOf(" " + lg[0] + " ") >= 0;
+    }
     function follows(sp, lg) {
         var f = chosen();
-        if (!f) return !kind(lg, "w") && !kind(lg, "x") && lg[0] !== "club.friendly";
+        if (!f) return !kind(lg, "w") && !kind(lg, "x") && lg[0] !== "club.friendly" && (!kind(lg, "n") || newHere(sp, lg));
         if (f.sports.indexOf(sp.id) < 0 || f.leagues.indexOf(sp.id + "/" + lg[0]) < 0) return false;
         if (kind(lg, "w") ? !f.types.women : !f.types.men) return false;
         return !kind(lg, "f") || !!f.types.friendly;
@@ -188,9 +228,32 @@
             batch.push({ key: key, direct: direct, resolve: resolve, reject: reject });
         });
     }
+    /* (2.4.2) A server with /v1/boards: the competitions of one day in one request (up to 120), the set sorted so the
+       screens following the same ones ask the same address (one answer at the server's edge, and kept by the browser
+       as long as the day allows). Before: 16 a request, 5 requests for a day of 70 competitions; 60 a request: the
+       server asks ESPN 8 at a time, an answer within a few seconds */
+    var BOARDS_MAX = 60;
+    function boardsOk() { var k = TV.cloud.known(); return !!(k && k.boards); }
     function sendBatch() {
         var all = batch || [];
         batch = null;
+        if (boardsOk()) {
+            var byDay = {};
+            all.forEach(function (it) { var at = it.key.lastIndexOf("/"), d = it.key.slice(at + 1); (byDay[d] = byDay[d] || []).push(it); });
+            Object.keys(byDay).forEach(function (d) {
+                var items = byDay[d].sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+                for (var i = 0; i < items.length; i += BOARDS_MAX) (function (part) {
+                    function direct(it) { limited(it.direct).then(it.resolve, it.reject); }
+                    limited(function () {
+                        return TV.cloud.get("/v1/boards?d=" + d + "&l=" + part.map(function (it) { return encodeURIComponent(it.key.slice(0, it.key.lastIndexOf("/"))).replace(/%2F/g, "/"); }).join(","), { timeout: 25000, noProxy: true });
+                    }).then(function (j) {
+                        var r = (j && j.r) || {};
+                        part.forEach(function (it) { var b = r[it.key.slice(0, it.key.lastIndexOf("/"))]; if (b && b.events) it.resolve(b); else direct(it); });
+                    }, function (e) { TV.cloud.down(e); part.forEach(direct); });
+                })(items.slice(i, i + BOARDS_MAX));
+            });
+            return;
+        }
         for (var i = 0; i < all.length; i += 16) (function (items) {
             function direct(it) { limited(it.direct).then(it.resolve, it.reject); }
             limited(function () {
@@ -212,7 +275,7 @@
         if (evP) return evP;
         if (evOk === true || (evOk === false && Date.now() - evAt < 30 * 60000) || !TV.cloud) return Promise.resolve(!!evOk);
         evAt = Date.now();
-        evP = TV.cloud.get("/v1/info", { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.events); }, function () { return false; }).then(function (ok) {
+        evP = TV.cloud.info().then(function (j) { return !!(j && j.events); }, function () { return false; }).then(function (ok) {
             evP = null;
             var was = evOk;
             evOk = ok;
@@ -241,9 +304,47 @@
                 return TV.cloud.get("/v1/events?q=" + items.map(function (it) { return encodeURIComponent(it.key).replace(/%2F/g, "/"); }).join(","), { timeout: 20000, noProxy: true });
             }).then(function (j) {
                 var r = (j && j.r) || {};
-                items.forEach(function (it) { if (r[it.key]) it.resolve(r[it.key]); else it.reject(new Error("no board")); });
-            }, function (e) { items.forEach(function (it) { it.reject(e); }); });
+                items.forEach(function (it) { if (r[it.key]) it.resolve(r[it.key]); else if (CRICKET_DAY.test(it.key)) cricketDirect(it, "no board"); else it.reject(new Error("no board")); });
+            }, function (e) { items.forEach(function (it) { if (CRICKET_DAY.test(it.key)) cricketDirect(it, e && e.message); else it.reject(e); }); });
         })(all.slice(i, i + 16));
+    }
+    /* (2.5, #84) Cricket's day the data server has not (ESPN refused it its page from 2.3 on: no cricket anywhere, an
+       Indian viewer on LG saw none): ESPN's own panel of the day's matches, made here into the server's shape (its
+       slimCricket, tools/data/worker.js): each match in its competition, a national team's tour in International Cricket */
+    var CRICKET_DAY = /^cricket\/all\/(\d{8})$/, cricketSaid = false;
+    function cricketDirect(it, why) {
+        var d = CRICKET_DAY.exec(it.key)[1];
+        limited(function () { return espnJSON(API + "cricket/scorepanel?dates=" + d, { timeout: 20000, noProxy: !!TV.WEB }); }).then(function (j) {
+            var b = cricketBoard(j);
+            if (!cricketSaid) { cricketSaid = true; TV.log("sports: cricket from ESPN itself (the data server: " + why + "), " + b.events.length + " matches on " + d); }
+            it.resolve(b);
+        }, function (e) { it.reject(e); });
+    }
+    function cricketBoard(j) {
+        var events = [];
+        function slimTeam(t) {
+            if (!t) return t;
+            var o = { id: t.id, displayName: t.displayName, name: t.name, shortDisplayName: t.shortDisplayName, location: t.location, color: t.color, alternateColor: t.alternateColor };
+            if (t.logo) o.logo = t.logo; else if (t.logos && t.logos[0]) o.logos = [{ href: t.logos[0].href }];
+            return o;
+        }
+        ((j && j.scores) || []).forEach(function (s) {
+            var l = (s.leagues && s.leagues[0]) || {};
+            (s.events || []).forEach(function (e) {
+                var c = (e.competitions && e.competitions[0]) || {}, cl = c["class"] || {}, st = e.status || c.status || {}, ty = st.type || {};
+                var intl = !!cl.internationalClassId && cl.internationalClassId !== "0";
+                var women = (c.competitors || []).some(function (x) { return /\bwomen\b/i.test((x.team && x.team.displayName) || ""); });
+                var ev = { id: e.id, date: e.date, status: { displayClock: st.displayClock, period: st.period, type: { state: ty.state, name: ty.name } }, sd: ty.shortDetail || "",
+                    league: intl ? { id: women ? "intlw" : "intl", name: women ? "Women's International Cricket" : "International Cricket" } : { id: String(l.id || ""), name: l.name || l.abbreviation || "" },
+                    note: [intl ? l.name : "", c.description].filter(Boolean).join(" · "),
+                    competitions: [{ competitors: (c.competitors || []).map(function (x) {
+                        return { homeAway: x.homeAway, score: String(x.score || "").replace(/\s*\([^)]*\)\s*$/, ""), winner: x.winner === true || x.winner === "true", team: slimTeam(x.team) };
+                    }), broadcasts: [] }] };
+                if (c.venue) ev.competitions[0].venue = { fullName: c.venue.fullName, address: c.venue.address && { city: c.venue.address.city } };
+                events.push(ev);
+            });
+        });
+        return { events: events };
     }
 
     /* (2.4) Boxing and wrestling: TheSportsDB's schedule (www.thesportsdb.com, its free key "123", 30 requests a minute,
@@ -325,13 +426,15 @@
         if (!c || !c.competitors || c.competitors.length !== 2) return null;
         var home = c.competitors[0].homeAway === "away" ? c.competitors[1] : c.competitors[0], away = home === c.competitors[0] ? c.competitors[1] : c.competitors[0];
         if (leftOut(home.team) || leftOut(away.team)) return null;
-        var st = e.status || c.status || {}, ty = st.type || {}, bc = [];
+        var st = e.status || c.status || {}, ty = st.type || {}, bc = [], geo = [];
         (c.broadcasts || []).forEach(function (b) { (b.names || []).forEach(function (n) { if (n && bc.indexOf(n) < 0) bc.push(n); }); });
+        // (2.4.2) ESPN's broadcasters and their country (the data server's, and ESPN's own answer): [name, "US"]
+        (c.geoBroadcasts || []).forEach(function (g) { var n = g.media && g.media.shortName; if (n && g.region && geo.length < 8) geo.push([n, String(g.region).toUpperCase()]); });
         var start = Date.parse(e.date);
         if (!start) return null;
         return { id: sp.id + ":" + e.id, sport: sp.id, lkey: sp.id + "/" + lg[0], league: lg, start: start, state: ty.state || "pre", status: ty.name || "",
                  clock: st.displayClock || "", period: st.period || 0, home: team(home), away: team(away), venue: (c.venue && c.venue.fullName) || "", city: (c.venue && c.venue.address && c.venue.address.city) || "",
-                 bc: bc.slice(0, 4), note: (c.notes && c.notes[0] && c.notes[0].headline) || e.note || "", detail: e.sd || "",
+                 bc: bc.slice(0, 4), geo: geo, note: (c.notes && c.notes[0] && c.notes[0].headline) || e.note || "", detail: e.sd || "",
                  post: /^post/.test((e.season && e.season.slug) || "") || (e.seasonType && +e.seasonType.type === 3) || false };    // (2.4.1) the playoffs (period()); a team's schedule: seasonType
     }
     // (2.3) a board's matches: an event of a person's or a field's sport can be several (a session each, your players' matches)
@@ -1228,8 +1331,128 @@
                 if (!r[2] || S.fold(m.home.name) === r[2] || S.fold(m.away.name) === r[2]) return { net: r[0], pats: r[1].split("|") };
             }
         }
+        // (2.4.2) the server's table when it came (many more countries), else this one
+        if (rightsData()) { var l = rightsIn(cc === "MC" ? "FR" : cc, m); return l.length ? { net: l[0].net, pats: l[0].pats } : null; }
         for (i = 0; i < list.length; i++) if ((" " + list[i][2] + " ").indexOf(" " + slug + " ") >= 0) return { net: list[i][0], pats: list[i][1].split("|") };
         return null;
+    }
+    /* ---------- (2.4.2) Reddit: the likely channels, without a TV guide ----------
+       Who shows a competition in each country (APL TV's server, tools/data/rights.json; TV_RIGHTS above until it has
+       answered) and ESPN's broadcasters of each match (the United States'), looked for in YOUR lists by their names,
+       each in its own country: a Turkish beIN SPORTS for the Süper Lig, not the French one. "beIN SPORTS 1 HD TR",
+       "TR| BEIN SPORTS 2" and "Bein Sport 1 FHD" are the same network. The table comes whole, the same for everyone:
+       nothing of your lists leaves the screen. */
+    var rightsTable = null, rightsAsked = 0, byCc = null;
+    function rightsData() {
+        if (!rightsTable) { var c0 = TV.load("sportsRights", null); rightsTable = c0 && c0.rights ? c0 : { at: 0, rights: null }; }
+        var k = TV.cloud && TV.cloud.known();
+        if (k && k.rights && TV.cloud.ok() && Date.now() - rightsTable.at > 86400000 && Date.now() - rightsAsked > 30 * 60000) {
+            rightsAsked = Date.now();
+            TV.cloud.get("/v1/rights", { timeout: 15000, noProxy: true }).then(function (j) {
+                if (!j || !j.rights || typeof j.rights !== "object") return;
+                rightsTable = { at: Date.now(), rights: j.rights, season: j.season || "" };
+                TV.save("sportsRights", rightsTable);
+                TV.log("sports: who shows what, " + Object.keys(j.rights).length + " countries (" + (j.season || "") + ")");
+                findSoon(500);
+            }, function (e) { TV.log("sports: rights: " + (e && e.message)); });
+        }
+        return rightsTable.rights;
+    }
+    // { "TR": [{ net, pats, lg: " tur.1 eng.1 " }] }: a key naming several countries ("SA AE QA") is each of them
+    function rightsByCc() {
+        var src = rightsData();
+        if (byCc && byCc.src === src) return byCc.map;
+        var map = {};
+        if (src) Object.keys(src).forEach(function (k) {
+            (Array.isArray(src[k]) ? src[k] : []).forEach(function (r) {
+                if (!r || !r.net || !r.chans) return;
+                var x = { net: String(r.net), pats: String(r.chans).split("|"), lg: " " + String(r.leagues || "") + " " };
+                k.split(" ").forEach(function (cc) { if (cc) (map[cc] = map[cc] || []).push(x); });
+            });
+        });
+        else Object.keys(TV_RIGHTS).forEach(function (cc) { map[cc] = TV_RIGHTS[cc].map(function (r) { return { net: r[0], pats: r[1].split("|"), lg: " " + r[2] + " " }; }); });
+        if (!map.MC && map.FR) map.MC = map.FR;
+        byCc = { src: src, map: map };
+        return map;
+    }
+    function rightsIn(cc, m) {
+        var slug = m.lkey.indexOf("soccer/") === 0 ? m.lkey.slice(7) : m.lkey, out = [];
+        (rightsByCc()[cc] || []).forEach(function (r) { if (r.lg.indexOf(" " + slug + " ") >= 0) out.push(r); });
+        return out;
+    }
+    // ESPN's short names of the US networks, as the lists write them
+    var ESPN_TV = { "USA Net": "USA NETWORK", Tele: "TELEMUNDO*", Universo: "UNIVERSO", CBSSN: "CBS SPORTS NETWORK|CBSSN", FS1: "FOX SPORTS 1|FS1", FS2: "FOX SPORTS 2|FS2",
+                    Fox: "FOX|FOX SPORTS", NBC: "NBC", CBS: "CBS", ABC: "ABC", "ESPN+": "ESPN+*|ESPN PLUS*", "Paramount+": "PARAMOUNT+*", Peacock: "PEACOCK*",
+                    "Apple TV": "MLS*|APPLE TV*", "ESPN Deportes": "ESPN DEPORTES", TUDN: "TUDN*", UniMas: "UNIMAS", Univision: "UNIVISION*", "TNT": "TNT|TNT SPORTS*", truTV: "TRUTV" };
+    // a channel's name as a network's: no country tag nor quality, "sports" as "sport", no spaces ("beinsport1")
+    function bcKey(name) {
+        var f = (" " + S.fold(name || "") + " ").replace(QUALITY, " ").replace(/ (\d+)(?=[a-z])/g, " $1 ");
+        f = f.replace(/(\S) ([a-z]{2}) +$/, "$1 ").replace(/ sports /g, " sport ");
+        return f.replace(/ /g, "");
+    }
+    /* Your channels by that name, read once per playlist (kept with it: a second look costs nothing), each with its
+       countries (its tag, its category's name; none: the screen's) */
+    var bcIdx = null;
+    function bcIndex(chans, cat) {
+        if (bcIdx && bcIdx.cat === cat && bcIdx.n === chans.length) return bcIdx;
+        var keys = {};
+        chans.forEach(function (ch) {
+            var k = bcKey(ch.cname || ch.name);
+            if (k.length >= 2) (keys[k] = keys[k] || []).push(ch);
+        });
+        bcIdx = { cat: cat, n: chans.length, keys: keys, all: Object.keys(keys), pat: {}, cc: {} };
+        return bcIdx;
+    }
+    function bcCcs(idx, ch) {
+        var c = idx.cc[ch.id];
+        if (c) return c;
+        var l = TV.epg.chanCountries ? TV.epg.chanCountries(ch, D.catOf(ch) || {}) : [];
+        return (idx.cc[ch.id] = l.length ? l.map(function (x) { return String(x).toUpperCase(); }) : [viewerCountry()]);
+    }
+    function bcFind(idx, p) {
+        if (idx.pat[p]) return idx.pat[p];
+        var star = p.slice(-1) === "*", k = bcKey(star ? p.slice(0, -1) : p), out = [];
+        if (k.length >= 2) (star ? idx.all.filter(function (x) { return x.indexOf(k) === 0; }) : idx.keys[k] ? [k] : []).forEach(function (x) { out = out.concat(idx.keys[x]); });
+        return (idx.pat[p] = out);
+    }
+    // a network has that channel (its names: "BEIN SPORTS*")
+    function netHas(pats, ch) {
+        var k = bcKey(ch.cname || ch.name);
+        return pats.some(function (p) { var star = p.slice(-1) === "*", pk = bcKey(star ? p.slice(0, -1) : p); return pk.length >= 2 && (star ? k.indexOf(pk) === 0 : k === pk); });
+    }
+    // any country has the competition, or ESPN names a broadcaster: worth a look weeks ahead
+    function hasLikely(m) {
+        if (m.geo && m.geo.length) return true;
+        var map = rightsByCc(), cc;
+        for (cc in map) if (rightsIn(cc, m).length) return true;
+        return false;
+    }
+    /* a network's channel given to one competition ("SKY SPORT BUNDESLIGA 1", "DAZN LALIGA"): never likely for
+       another one (folded name: the competitions it shows) */
+    var OWN_CHAN = [[/bundesliga/, "ger.1 ger.2 ger.super_cup"], [/laliga|la liga/, "esp.1 esp.2"], [/premier league/, "eng.1"], [/ligue ?1/, "fra.1"],
+                    [/serie a\b/, "ita.1"], [/champions/, "uefa.champions"], [/europa/, "uefa.europa uefa.europa.conf"], [/ f1|formula/, ""], [/golf/, ""], [/tennis/, ""],
+                    [/ nba|basket/, ""], [/ nfl/, "nfl"], [/ nhl/, "nhl"], [/cricket/, ""], [/ mlb/, "mlb"], [/racing|motogp/, ""]];
+    function ownOther(ch, m) {
+        var f = " " + S.fold(ch.cname || ch.name || "") + " ", slug = m.lkey.slice(m.lkey.indexOf("/") + 1);
+        for (var i = 0; i < OWN_CHAN.length; i++) if (OWN_CHAN[i][0].test(f)) return (" " + OWN_CHAN[i][1] + " ").indexOf(" " + slug + " ") < 0;
+        return false;
+    }
+    // the channels of your lists that likely show m: { ch, how: "rights" | "tv", net }, 16 at most
+    function likelyOf(m, idx) {
+        var out = [], seen = {}, scc = viewerCountry(), ccs = {};
+        function add(ch, net, how, pats) { if (seen[ch.id] || out.length >= 16) return; seen[ch.id] = 1; out.push({ ch: ch, how: how, net: net, pats: pats }); }
+        // ESPN's own broadcasters of the match: the US channels of that name
+        (m.geo || []).forEach(function (g) {
+            (ESPN_TV[g[0]] || g[0]).split("|").forEach(function (p) { bcFind(idx, p).forEach(function (ch) { if (bcCcs(idx, ch).indexOf(g[1]) >= 0) add(ch, g[0], "tv"); }); });
+        });
+        // the countries of your channels: the networks that have the competition in each
+        idx.all.length && Object.keys(rightsByCc()).forEach(function (cc) { ccs[cc] = rightsIn(cc, m); });
+        Object.keys(ccs).sort(function (a, b) { return (b === scc) - (a === scc); }).forEach(function (cc) {
+            ccs[cc].forEach(function (r) {
+                r.pats.forEach(function (p) { bcFind(idx, p).forEach(function (ch) { if (bcCcs(idx, ch).indexOf(cc) >= 0 && !ownOther(ch, m)) add(ch, r.net, "rights", r.pats); }); });
+            });
+        });
+        return out;
     }
     function tvPat(p) { var star = p.slice(-1) === "*"; return { key: tvKey(star ? p.slice(0, -1) : p), star: star }; }
     var HOW = { guide: 3, tv: 3, name: 2, team: 1.5, rights: 1 };
@@ -1243,7 +1466,7 @@
         var cat = D.catalog(), tok = ++findTok;
         var seenIds = {}, pool = matches.concat(mine, ovPool, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
-            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m)) && m.start < Date.now() + 17 * 86400000) ||
+            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m) || hasLikely(m)) && m.start < Date.now() + 17 * 86400000) ||
                    (sheet.open && sheet.m && sheet.m.id === m.id && m.start < Date.now() + AHEAD_MS)) && Date.now() - m.start < 5 * 3600000;
         });
         /* (2.1.3) Light Mode: the channels of the matches in play or starting within 3 hours, and the match whose page is
@@ -1267,7 +1490,7 @@
             chans.forEach(function (ch) { var k = tvKey(ch.cname || ch.name); if (k) (nm[k] = nm[k] || []).push(ch); });
             namedMemo = { cat: cat, n: chans.length, named: nm };
         }
-        var named = namedMemo.named;
+        var named = namedMemo.named, bidx = bcIndex(chans, cat), here = {};
         var keys = Object.keys(named), nets = {}, want = rights().cc === "US" ? "en" : TV.lang;
         function sliced(list, fn, done) {
             var k = 0;
@@ -1284,12 +1507,18 @@
             tvOf(m).forEach(function (n) { (named[tvKey(n)] || []).forEach(function (ch) { if (ok(ch)) found[m.id].push({ ch: ch, how: "tv" }); }); });
             // the network that has the competition where you live: its channels, until the guide says which one
             var r = tvRights(m);
-            if (!r) return;
-            nets[m.id] = r.net;
-            r.pats.map(tvPat).forEach(function (p) {
-                (p.star ? keys.filter(function (k) { return k.indexOf(p.key) === 0; }) : named[p.key] ? [p.key] : []).forEach(function (k) {
-                    named[k].forEach(function (ch) { if (ok(ch)) found[m.id].push({ ch: ch, how: "rights" }); });
+            if (r) {
+                nets[m.id] = r.net; here[m.id] = true;
+                r.pats.map(tvPat).forEach(function (p) {
+                    (p.star ? keys.filter(function (k) { return k.indexOf(p.key) === 0; }) : named[p.key] ? [p.key] : []).forEach(function (k) {
+                        named[k].forEach(function (ch) { if (ok(ch)) found[m.id].push({ ch: ch, how: "rights", pats: r.pats }); });
+                    });
                 });
+            }
+            // (2.4.2) your channels of other countries: their own network for the competition, ESPN's broadcasters of the match
+            likelyOf(m, bidx).forEach(function (x) {
+                found[m.id].push({ ch: x.ch, how: x.how, pats: x.pats });
+                if (x.how === "rights" && !nets[m.id]) nets[m.id] = x.net;
             });
         }
         // (2.4, #141) the network that has a competition's Konferenz where you live, a guess until the guide says
@@ -1373,8 +1602,13 @@
                 var l = found[m.id], sure = l.some(function (x) { return x.how === "guide" || x.how === "tv"; });
                 // a step that found nothing yet for a match keeps what an earlier search had found for it
                 if (!last && !l.length && where[m.id] && where[m.id].n) return;
-                where[m.id] = arrange(sure ? l.filter(function (x) { return x.how !== "rights"; }) : l);
+                /* (2.4.2) the guide named the match: the likely channels after it, those of a network it did not name
+                   only (the guide says beIN SPORTS 2: not beIN SPORTS 1 to 9 as well) */
+                var sureL = sure ? l.filter(function (x) { return x.how !== "rights"; }) : l;
+                if (sure) l.forEach(function (x) { if (x.how === "rights" && x.pats && !sureL.some(function (y) { return y.how !== "rights" && netHas(x.pats, y.ch); })) sureL.push(x); });
+                where[m.id] = arrange(sureL);
                 where[m.id].net = nets[m.id] || "";
+                where[m.id].here = !!here[m.id];
                 where[m.id].guess = !sure && l.some(function (x) { return x.how === "rights"; });
             });
             // (2.4, #141) the Konferenz slots: the same way
@@ -1766,7 +2000,8 @@
                 (board ? (st.live ? "<span class='mc__badge is-live'>" + esc(T("Live")) + "</span>" : "") : badge(m, dated)) +
                 (isFavMatch(m) ? "<span class='mc__fav'>" + TV.icon("star", 20) + "</span>" : "");
             if (withLeague) bits.push(T(m.league[1])); else if (m.note) bits.push(m.note);
-            var off = tvOf(m), tv = st.done ? "" : off.length ? off.slice(0, 2).join(", ") : w && w.net ? w.net : !w ? "" : w.n ? (w.n > 1 ? T("{n} channels", { n: w.n }) : T("1 channel")) : farAhead(m) ? "" : T("Not in your lists");
+            // (2.4.2) a network's channels, the match not in the guide yet: "Likely on beIN SPORTS"
+            var off = tvOf(m), tv = st.done ? "" : off.length ? off.slice(0, 2).join(", ") : w && w.net ? (w.guess && w.n ? T("Likely on {net}", { net: w.net }) : w.net) : !w ? "" : w.n ? (w.n > 1 ? T("{n} channels", { n: w.n }) : T("1 channel")) : farAhead(m) ? "" : T("Not in your lists");
             var subHtml = (withLeague ? leagueLogo(m, 40) : "") + (bits.length ? "<span>" + esc(bits.join(" · ")) + "</span>" : "") + (bits.length && tv ? "<b class='mc__dot'>·</b>" : "") +
                 (tv ? "<span class='mc__tv" + (w && w.n ? " is-on" : "") + "'>" + (w && w.n ? TV.icon("tv", 20) : "") + esc(tv) + "</span>" : "");
             /* the channels found, a refresh of the scores: each tile was made again from nothing (a screen of 120
@@ -1953,7 +2188,7 @@
         var meta = [cd.dated ? "" : longDay(m.start) + " · " + TV.hhmm(m.start), m.venue].filter(Boolean).join(" · ");
         var list = w ? (w.langs[w.order[0]] || []) : [], soon = isLive(m) || m.start - Date.now() < 45 * 60000;
         // "TF1, France 2 · French · Also in English, Spanish"
-        var tv = !w ? "" : w.n && w.guess ? T("On {net} where you live", { net: w.net }) + " · " + list.slice(0, 2).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 2 ? " +" + (list.length - 2) : "")
+        var tv = !w ? "" : w.n && w.guess ? (w.here ? T("On {net} where you live", { net: w.net }) : T("Likely on {net}", { net: w.net })) + " · " + list.slice(0, 2).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 2 ? " +" + (list.length - 2) : "")
                : w.n ? list.slice(0, 3).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 3 ? " +" + (list.length - 3) : "") + " · " + langName(w.order[0]) +
                                  (w.order.length > 1 ? " · " + T("Also in {langs}", { langs: w.order.slice(1, 4).map(langName).join(", ") }) : "")
                            : w.net ? T("On {net} where you live", { net: w.net }) : farAhead(m) ? T("The channel comes with your TV guide, the day before.") : T("Not in your lists");
@@ -3113,9 +3348,17 @@
         if (t === "where") {
             var reach = T("The channel comes with your TV guide, the day before.");
             if (list.length) {
-                if (w && w.guess) body.appendChild(el("div", "match__note match__note--top", esc(T("{net} has this competition where you live: the match should be on one of its channels. The exact one comes with the TV guide, the day before.", { net: w.net }))));
-                sheet.strip = new TV.Strip({ title: w && w.guess ? w.net : langName(sheet.lang), sub: list.length > 1 ? T("{n} channels", { n: list.length }) : T("1 channel"),
-                    items: list.map(function (x) { return x.ch; }), kind: "channel", height: 270, make: function (ch) { return TV.card.channel(ch); } });
+                if (w && w.guess) body.appendChild(el("div", "match__note match__note--top", esc(w.here ? T("{net} has this competition where you live: the match should be on one of its channels. The exact one comes with the TV guide, the day before.", { net: w.net }) :
+                    T("{net} has this competition in these channels' country: the match should be on one of them. The exact one comes with the TV guide, the day before.", { net: w.net }))));
+                // (2.4.2) the channels the guide names first, then the likely ones (a network that has the competition), marked
+                var likely = {};
+                list.forEach(function (x) { if (x.how === "rights") likely[x.ch.id] = 1; });
+                sheet.strip = new TV.Strip({ title: w && w.guess ? (w.here ? w.net : T("Likely on {net}", { net: w.net })) : langName(sheet.lang), sub: list.length > 1 ? T("{n} channels", { n: list.length }) : T("1 channel"),
+                    items: list.map(function (x) { return x.ch; }), kind: "channel", height: 270, make: function (ch) {
+                        var c = TV.card.channel(ch), cap = likely[ch.id] && !(w && w.guess) && c.querySelector(".card__cap");
+                        if (cap) cap.textContent = T("Likely") + " · " + ch.name;
+                        return c;
+                    } });
                 body.appendChild(sheet.strip.root);
                 if (keepCh) sheet.strip.focus(Math.min(keepCh, list.length - 1), true);
                 if (listFresh()) body.appendChild(el("div", "match__note match__note--fresh", esc(listFresh())));
@@ -3499,7 +3742,8 @@
         var f = chosen();
         if (f) return JSON.parse(JSON.stringify(f));
         var want = SUGGEST.concat(SUGGEST_LANG[TV.lang] || []).concat(US ? ["college-football"] : []), leagues = [];
-        SPORTS.forEach(function (sp) { sp.leagues.forEach(function (lg) { if (want.indexOf(lg[0]) >= 0) leagues.push(sp.id + "/" + lg[0]); }); });
+        // (2.4.2) and the new ones played where you live (NEW_HERE)
+        SPORTS.forEach(function (sp) { sp.leagues.forEach(function (lg) { if (want.indexOf(lg[0]) >= 0 || (kind(lg, "n") && newHere(sp, lg))) leagues.push(sp.id + "/" + lg[0]); }); });
         return { sports: ["soccer", "rugby", "basketball"].concat(US ? ["football", "hockey"] : []), types: { men: 1, women: 0, friendly: 1 }, leagues: leagues, teams: [] };
     }
     var SPORT_ICONS = {
@@ -3548,18 +3792,39 @@
     function wordStart(text, q) { return (" " + S.fold(text) + " ").indexOf(" " + q) >= 0; }
 
     var setup = { open: false, step: 0, d: null, sub: {}, nav: null, acts: [], grid: null, tok: 0, chipAt: -1, q: null, keepAt: -1, y: 0 };
-    function openSetup() {
+    /* (2.4.2) only: the competitions alone (Settings > Sports Competitions), Cancel and Done; every sport there,
+       men's and women's */
+    function openSetup(only) {
         var r = TV.$("sfav");
         if (!r || setup.open) return;
         evCheck();                                                          // (2.3) its sports listed once known
-        setup.el = r; setup.open = true; setup.step = 0; setup.d = draftOf(); setup.sub = {}; setup.q = null;
+        setup.el = r; setup.open = true; setup.step = only ? 1 : 0; setup.only = !!only; setup.d = draftOf(); setup.sub = {}; setup.q = null;
+        if (only) {
+            // nothing chosen yet: what Sports follows now ticked (not the suggestions), so Done alone changes nothing
+            var ds = setup.d, none = !chosen();
+            if (none) ds.leagues = [];
+            SPORTS.forEach(function (sp) {
+                if (!shownSport(sp)) return;
+                if (ds.sports.indexOf(sp.id) < 0) ds.sports.push(sp.id);
+                if (none) sp.leagues.forEach(function (lg) { if (follows(sp, lg)) ds.leagues.push(sp.id + "/" + lg[0]); });
+            });
+            ds.types = { men: 1, women: 1, friendly: 1 };
+        }
         r.classList.add("is-open");
         TV.pushNav(setupScreen);
         drawSetup(true);
     }
     function closeSetup(save) {
+        if (save && setup.only) {
+            // the sports and kinds of what was ticked
+            var dd = setup.d, ty = { men: 0, women: 0, friendly: 0 };
+            dd.sports = dd.sports.filter(function (id) { return dd.leagues.some(function (k) { return k.indexOf(id + "/") === 0; }) || dd.teams.some(function (t) { return t.s === id; }); });
+            SPORTS.forEach(function (sp) { sp.leagues.forEach(function (lg) { if (dd.leagues.indexOf(sp.id + "/" + lg[0]) < 0) return; if (kind(lg, "w")) ty.women = 1; else ty.men = 1; if (kind(lg, "f")) ty.friendly = 1; }); });
+            if (dd.teams.length) ty.men = 1;
+            dd.types = ty;
+        }
         if (save) TV.setPref("sportsFav", setup.d);
-        else if (!fav()) TV.setPref("sportsFav", { skipped: 1 });
+        else if (!fav() && !setup.only) TV.setPref("sportsFav", { skipped: 1 });
         setup.open = false;
         setup.el.classList.remove("is-open");
         TV.popNav(setupScreen);
@@ -3606,7 +3871,7 @@
         [T("Sports"), T("Competitions"), T("Clubs"), T("National Teams")].forEach(function (s, i) {
             steps.appendChild(el("div", "sfav__step" + (i === step ? " is-on" : i < step ? " is-done" : ""), "<b>" + (i < step ? TV.icon("check", 20) : i + 1) + "</b>" + esc(s)));
         });
-        inn.appendChild(steps);
+        if (!setup.only) inn.appendChild(steps);
         var frame = el("div", "sfav__grid" + (TV.NATIVE ? " nat-y" : "")), list = el("div", "sfav__list"), foot = el("div", "sfav__foot");
         frame.appendChild(list); inn.appendChild(frame); inn.appendChild(foot);
         list.appendChild(el("h1", "sfav__title", esc(searching ? FIND[step] : TITLES[step][0])));
@@ -3742,12 +4007,13 @@
         }
         // Back, Later, Next / Done; Back (or ▲ at the top) goes straight to Continue, however long the list
         var btns = [];
-        if (!searching) foot.appendChild(el("div", "sfav__hint", esc(T("Back: straight to “{b}”", { b: step < 3 ? T("Continue") : T("Done") }))));
+        if (!searching) foot.appendChild(el("div", "sfav__hint", esc(T("Back: straight to “{b}”", { b: step < 3 && !setup.only ? T("Continue") : T("Done") }))));
         function btn(html, run, primary) { var b = el("div", "btn" + (primary ? " btn--primary" : ""), html); foot.appendChild(b); btns.push([b, run]); }
         if (searching) btn(esc(T("Back to the list")), function () { setup.q = null; drawSetup(); });
+        else if (setup.only) btn(esc(T("Cancel")), function () { closeSetup(false); });
         else if (step > 0) btn(esc(T("Back")), function () { setup.step--; drawSetup(true); });
         else btn(esc(fav() && !fav().skipped ? T("Cancel") : T("Later")), function () { closeSetup(false); });
-        if (step < 3) btn(esc(T("Continue")) + TV.icon("chevron", 26), function () { setup.step++; drawSetup(true); }, true);
+        if (step < 3 && !setup.only) btn(esc(T("Continue")) + TV.icon("chevron", 26), function () { setup.step++; drawSetup(true); }, true);
         else btn(TV.icon("check", 26) + esc(T("Done")), function () { closeSetup(true); }, true);
         function finish(at) {
             var all2 = tiles.concat(btns.map(function (b) { return b[0]; })), runs = acts.concat(btns.map(function (b) { return b[1]; }));
@@ -4233,6 +4499,8 @@
     TV.views.sports = view;
     TV.sports = { open: openMatch, matches: function () { return matches; }, where: function (id) { return where[id]; }, channelKey: tvKey,
                   // (2.3) js/scores.js: the matches you follow in play and about to start, their channels; the switch of Settings
+                  // (2.4.2) Settings > Sports Competitions: the competitions you follow, how many
+                  competitions: function () { openSetup(true); }, followed: function () { var f = chosen(); return f ? f.leagues.length : 0; },
                   pulse: pulse, channels: channelsOf, behindOk: behindOk, behindOff: function () { if (TV.pref("sportsNoBehind")) behindStop(); else { behind.off = false; behindCheck(300); } } };
     /* Development builds: the test bench (other favourites, another country, a tab by name), nothing saved */
     if (TV.DEV) {

@@ -249,7 +249,7 @@
             });
         });
         // (2.0) the extras: making-of, behind the scenes, bloopers… played in the app's YouTube player
-        TV.meta.extrasOf(kind, meta.tmdbId).then(function (list) {
+        TV.meta.extrasOf(kind, meta.tmdbId, meta).then(function (list) {
             if (my !== token || !list.length) return;
             extraLists.bonus = { title: T("Extras"), items: list.map(function (v) { return { _yt: v.id, title: v.title, type: v.type }; }), video: true };
             drawSoon();
@@ -856,7 +856,10 @@
             if (st.length || order.length > 1) items.push({ header: n });
             groups[n].forEach(function (v) {
                 var c = D.catOf(v), vc = TV.codecOf(v.name + " " + (c.name || "")), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO)\b/gi) || []).concat(TV.formatsOf(v.name + " " + (c.name || "")), vc ? [vc] : []).join(" ");
-                items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref, run: function () {
+                // (2.5, #148) a version whose file this TV can't play, known since it was tried (js/mkv.js): said under it
+                var no = TV.mkv && TV.mkv.cantOf ? TV.mkv.cantOf(D.vodUrl(v)) : null;
+                items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref,
+                             sub: no ? (no.what === "sound" ? T("Its sound ({format}) doesn't play on this TV", { format: no.codec }) : T("Dolby Vision only: the colors may look wrong on this TV")) : "", run: function () {
                     if (url) TV.stremio.forget(url);
                     if (v === item) { if (pref) { TV.toast(T("Version changed: {name}", { name: n })); draw(); } return; }
                     // the page opens again on this version: its own links, remembered for next time
@@ -944,10 +947,19 @@
         /* (2.0) a version that doesn't play: the other copies of your playlists tried by themselves, at once */
         // (2.4, #143) the others in the order Play takes them (js/data.js rankVersions), and the one that plays remembered
         var vs = D.rankVersions ? D.rankVersions(playlistVersions(it)) : playlistVersions(it), tried = [it.id];
-        var alts = vs.map(function (v) { return { url: D.vodUrl(v), label: v.name || srcName(v), id: v.id }; })
+        // (2.5, #148) uhd: whether that version is 4K itself (an HD one was opened in Samsung's 4K mode after a 4K one)
+        var alts = vs.map(function (v) { return { url: D.vodUrl(v), label: v.name || srcName(v), id: v.id, uhd: /\b(4K|UHD|2160P?)\b/i.test((v.name || "") + " " + (D.catOf(v).name || "")) }; })
             .filter(function (a, i, l) { return a.url && a.url !== url && l.map(function (x) { return x.url; }).indexOf(a.url) === i; }).slice(0, 4);
         var o = { url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts.length ? alts : null,
-                     onAlt: function (a) { tried.push(a.id); TV.toast(T("This version doesn't play: trying another one ({name})", { name: a.label })); TV.log("version fallback: " + a.label); },
+                     onAlt: function (a, why) {
+                         tried.push(a.id);
+                         // (2.5, #148) a version whose file this TV can't play (js/player.js cantHere): said why
+                         var nh = /^NOT_SUPPORTED_HERE (sound|picture) (.+)$/.exec(String(why || ""));
+                         TV.toast(nh ? (nh[1] === "sound" ? T("This version's sound ({format}) doesn't play on this TV: trying another one ({name})", { format: nh[2], name: a.label })
+                                                          : T("This version is in Dolby Vision only, which this TV doesn't show: trying another one ({name})", { name: a.label }))
+                                     : T("This version doesn't play: trying another one ({name})", { name: a.label }));
+                         TV.log("version fallback: " + a.label);
+                     },
                      onAltPlays: function (a) { if (D.versionWorked && url === D.vodUrl(it)) D.versionWorked(it, a.id, tried.slice(0, tried.indexOf(a.id))); },
                      onClose: function () { if (isOpen) draw(); } };
         // (2.4) js/universes.js: the next title of the universe after this one (next, onEpisode, nextWord)

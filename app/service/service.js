@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.4.1") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.4.2") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -96,6 +96,8 @@ var http = require("http");
 var https = require("https");
 var zlib = require("zlib");
 var os = require("os");
+// (2.4.2) the TV's memory in MB (the /ping answer: js/helper.js learn)
+function totalMB() { try { return Math.round(os.totalmem() / 1048576) || 0; } catch (e) { return 0; } }
 var crypto = require("crypto");
 /* LG TVs of 2020 and before (webOS 5 and older) run Node 8: no http.get(address, options, callback), only
    (options, callback), so the options were taken for the callback and every guide failed with '"listener" argument
@@ -119,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.4.1";
+var PORT = 8765, VERSION = "2.4.2";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -141,6 +143,7 @@ function stopLater() {
         if (BT && BT.busy()) { stopLater(); return; }    // a film from a torrent is being watched (one long request)
         if (proxyOpen > 0) { stopLater(); return; }      // (2.1.4) a film from an addon through /bt/proxy/ (#84)
         if (recBusy()) { stopLater(); return; }          // (#80) a recording is on, or one is to come
+        if (mpaOpen > 0) { stopLater(); return; }        // (2.4.2, #153) a channel whose sound is converted here (one long request)
         try { server.close(); } catch (e) {}
         server = null;                  // on LG the process can stay: the next "start" opens the port again
         try { tizen.application.getCurrentApplication().exit(); } catch (e) {}
@@ -572,10 +575,17 @@ function hlsBest(text, base) {
     if (!best) return null;
     return head.concat(media, best).join("\n") + "\n";
 }
+/* (2.5, #134) The master asked with the player's own User-Agent: a CDN's session token for the next playlists and the
+   pieces (Akamai's hdntl, in RAI's relinker links) is salted with the User-Agent of the master's request, and the
+   player asks those itself. Asked with the helper's name, every one of them was refused to Samsung's player
+   ("prepare failed InvalidAccessError" after 25 s), and the channel went back to its smallest picture. */
 function hlsBestServe(req, res, q) {
     if (!isLocal(req) || !/^https?:\/\//i.test(q.u || "")) { send(res, 400, { error: "bad request" }); return; }
-    pxGet(q.u, {}, function (err, up, url) {
-        if (err) { send(res, 502, { error: err.message }); return; }
+    var hd = {};
+    ["user-agent", "x-playback-session-id"].forEach(function (k) { if (req.headers[k]) hd[k === "user-agent" ? "User-Agent" : "X-Playback-Session-Id"] = String(req.headers[k]).slice(0, 500); });
+    pxGet(q.u, hd, function (err, up, url) {
+        if (err) { log("best picture: " + redact(q.u).replace(/^(https?:\/\/[^\/]+).*$/, "$1") + ": " + err.message); send(res, 502, { error: err.message }); return; }
+        if (up.statusCode >= 400) log("best picture: HTTP " + up.statusCode + " for the master of " + redact(url).replace(/^(https?:\/\/[^\/]+).*$/, "$1"));
         var chunks = [];
         up.on("data", function (c) { chunks.push(c); });
         up.on("end", function () {
@@ -587,6 +597,587 @@ function hlsBestServe(req, res, q) {
             res.end(body);
         });
         up.on("error", function () { send(res, 502, { error: "read" }); });
+    });
+}
+
+/* ---------- (2.4.2, #153) MPEG sound at 44.1 kHz played at 48 kHz, for Samsung TVs that stutter on it ----------
+   Some Samsung TVs (an S85H of 2020) stutter on a channel whose sound is MPEG-1 Layer II at 44.1 kHz (384 kb/s), with
+   their speakers or Bluetooth, in every app; the same sound at 48 kHz plays well. Samsung's player has no setting for
+   it, so the app plays such a channel (MPEG-TS only) through here: /mpa/f/<name>.ts?u=<link>. Everything passes as it
+   comes but that sound, decoded here, made 48 kHz and coded again as Layer II (256 kb/s stereo), on its own PID with
+   its own times. All our own code, from ISO/IEC 11172-3 (the decoder is the one of the Android app, Mp2Decoder.java).
+   Any other sound (48 kHz, AAC, AC-3, MP3) passes untouched. Local requests only. */
+var mpa = (function () {
+    var BR = [[0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384], [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]];
+    var RATE = [[44100, 48000, 32000], [22050, 24000, 16000]];
+    // quantization classes (table B.4): steps, bits per granule of 3, bits per code, and their signal to noise (C.5)
+    var STEPS = [3, 5, 7, 9, 15, 31, 63, 127, 255, 511, 1023, 2047, 4095, 8191, 16383, 32767, 65535];
+    var GBITS = [5, 7, 9, 10, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48];
+    var CBITS = [5, 7, 3, 10, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    var SNR = [7.00, 11.00, 16.00, 20.84, 25.28, 31.59, 37.75, 43.84, 49.89, 55.93, 61.96, 67.98, 74.01, 80.03, 86.05, 92.01, 98.01];
+    var ROWS = [[0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16], [0, 1, 2, 3, 4, 5, 16], [0, 1, 16],
+        [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [0, 1, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], [0, 1, 3]];
+    var NBAL = [4, 4, 3, 2, 4, 3, 4, 2];
+    function rows(p) { var t = []; for (var i = 0; i < p.length; i += 2) for (var j = 0; j < p[i]; j++) t.push(p[i + 1]); return t; }
+    var TABLES = [rows([3, 0, 8, 1, 12, 2, 4, 3]), rows([3, 0, 8, 1, 12, 2, 7, 3]), rows([2, 4, 6, 5]), rows([2, 4, 10, 5]), rows([4, 6, 7, 5, 19, 7])];
+    // the synthesis window D of table B.3 (its first half, in 1/65536); the analysis window is D / 32
+    var WH = [0, -1, -1, -1, -1, -1, -1, -2, -2, -2, -2, -3, -3, -4, -4, -5, -5, -6, -7, -7, -8, -9, -10, -11, -13, -14, -16, -17, -19, -21, -24, -26,
+        -29, -31, -35, -38, -41, -45, -49, -53, -58, -63, -68, -73, -79, -85, -91, -97, -104, -111, -117, -125, -132, -139, -147, -154, -161, -169, -176, -183, -190, -196, -202, -208,
+        213, 218, 222, 225, 227, 228, 228, 227, 224, 221, 215, 208, 200, 189, 177, 163, 146, 127, 106, 83, 57, 29, -2, -36, -72, -111, -153, -197, -244, -294, -347, -401,
+        -459, -519, -581, -645, -711, -779, -848, -919, -991, -1064, -1137, -1210, -1283, -1356, -1428, -1498, -1567, -1634, -1698, -1759, -1817, -1870, -1919, -1962, -2001, -2032, -2057, -2075, -2085, -2087, -2080, -2063,
+        2037, 2000, 1952, 1893, 1822, 1739, 1644, 1535, 1414, 1280, 1131, 970, 794, 605, 402, 185, -45, -288, -545, -814, -1095, -1388, -1692, -2006, -2330, -2663, -3004, -3351, -3705, -4063, -4425, -4788,
+        -5153, -5517, -5879, -6237, -6589, -6935, -7271, -7597, -7910, -8209, -8491, -8755, -8998, -9219, -9416, -9585, -9727, -9838, -9916, -9959, -9966, -9935, -9863, -9750, -9592, -9389, -9139, -8840, -8492, -8092, -7640, -7134,
+        6574, 5959, 5288, 4561, 3776, 2935, 2037, 1082, 70, -998, -2122, -3300, -4533, -5818, -7154, -8540, -9975, -11455, -12980, -14548, -16155, -17799, -19478, -21189, -22929, -24694, -26482, -28289, -30112, -31947, -33791, -35640,
+        -37489, -39336, -41176, -43006, -44821, -46617, -48390, -50137, -51853, -53534, -55178, -56778, -58333, -59838, -61289, -62684, -64019, -65290, -66494, -67629, -68692, -69679, -70590, -71420, -72169, -72835, -73415, -73908, -74313, -74630, -74856, -74992,
+        75038];
+    var D = new Float64Array(512), C = new Float64Array(512), SCALE = new Float64Array(64), DCTF = [], i, n;
+    for (i = 0; i <= 256; i++) { D[i] = WH[i] / 65536; if (i > 0 && i < 256) D[512 - i] = (i & 63) === 0 ? D[i] : -D[i]; }
+    for (i = 0; i < 512; i++) C[i] = D[i] / 32;
+    for (i = 0; i < 64; i++) SCALE[i] = Math.pow(2, 1 - i / 3);
+    for (n = 2; n <= 32; n <<= 1) { var f = new Float64Array(n / 2); for (i = 0; i < n / 2; i++) f[i] = 0.5 / Math.cos((2 * i + 1) * Math.PI / (2 * n)); DCTF[n] = f; }
+
+    /* A Layer II frame's length from its 4-byte header at b[o] (padding included), -1 when it is not one */
+    function frameLen(b, o) {
+        if (b[o] !== 0xFF || (b[o + 1] & 0xE0) !== 0xE0) return -1;
+        var ver = (b[o + 1] >> 3) & 3, h2 = b[o + 2];
+        if (ver < 2 || ((b[o + 1] >> 1) & 3) !== 2) return -1;
+        var br = h2 >> 4, sr = (h2 >> 2) & 3;
+        if (br === 0 || br === 15 || sr === 3) return -1;
+        var lsf = ver === 3 ? 0 : 1;
+        return Math.floor(144000 * BR[lsf][br] / RATE[lsf][sr]) + ((h2 >> 1) & 1);
+    }
+    function rateOf(b, o) { return RATE[((b[o + 1] >> 3) & 1) ^ 1][(b[o + 2] >> 2) & 3]; }
+
+    /* In-place unnormalized DCT-II of x[xo..xo+n-1] (Lee), t is scratch: the decoder's matrixing */
+    function dct(x, xo, t, to, n) {
+        if (n === 1) return;
+        var h = n >> 1, f = DCTF[n], k;
+        for (k = 0; k < h; k++) { var p = x[xo + k], q = x[xo + n - 1 - k]; t[to + k] = p + q; t[to + h + k] = (p - q) * f[k]; }
+        dct(t, to, x, xo, h);
+        dct(t, to + h, x, xo + h, h);
+        for (k = 0; k < h - 1; k++) { x[xo + 2 * k] = t[to + k]; x[xo + 2 * k + 1] = t[to + h + k] + t[to + h + k + 1]; }
+        x[xo + n - 2] = t[to + h - 1];
+        x[xo + n - 1] = t[to + n - 1];
+    }
+
+    /* Its transpose, an unnormalized DCT-III in place: X[i] = sum x[k] cos(pi k (2i+1) / 2n), the encoder's matrixing.
+       Lee's steps backwards, each one transposed */
+    function dct3(x, xo, t, to, n) {
+        if (n === 1) return;
+        var h = n >> 1, f = DCTF[n], k;
+        t[to] = x[xo]; t[to + h] = x[xo + 1];
+        for (k = 1; k < h; k++) { t[to + k] = x[xo + 2 * k]; t[to + h + k] = x[xo + 2 * k + 1] + x[xo + 2 * k - 1]; }
+        dct3(t, to, x, xo, h);
+        dct3(t, to + h, x, xo + h, h);
+        for (k = 0; k < h; k++) { var e = t[to + k], o = t[to + h + k] * f[k]; x[xo + k] = e + o; x[xo + n - 1 - k] = e - o; }
+    }
+
+    /* ---- The decoder: one frame in, 1152 samples per channel out (-1..1) ---- */
+    function Dec() {
+        this.v = [new Float64Array(1024), new Float64Array(1024)]; this.vo = [0, 0];
+        this.alloc = [new Int32Array(32), new Int32Array(32)]; this.scfsi = [new Int32Array(32), new Int32Array(32)];
+        this.fac = [new Float64Array(96), new Float64Array(96)]; this.sb = [new Float64Array(96), new Float64Array(96)];
+        this.tmp = new Float64Array(32); this.acc = new Float64Array(32); this.buf = null; this.pos = 0; this.nch = 0;
+    }
+    Dec.prototype.bits = function (n) {
+        var b = this.buf, p = this.pos >>> 3, w = ((b[p] << 16) | (b[p + 1] << 8) | b[p + 2]) >>> 0;
+        var r = (w >>> (24 - (this.pos & 7) - n)) & ((1 << n) - 1);
+        this.pos += n;
+        return r;
+    };
+    // out: [left, right] Float64Arrays, 1152 samples written at oo; returns the channels, -1 when broken
+    Dec.prototype.frame = function (b, o, flen, out, oo) {
+        var h1 = b[o + 1], h2 = b[o + 2], h3 = b[o + 3], lsf = ((h1 >> 3) & 1) ^ 1, crc = (h1 & 1) === 0;
+        var rate = RATE[lsf][(h2 >> 2) & 3], kbps = BR[lsf][h2 >> 4], mode = h3 >> 6, nch = mode === 3 ? 1 : 2;
+        var table;
+        if (lsf === 1) table = TABLES[4];
+        else {
+            var per = kbps / nch;
+            if ((per >= 56 && per <= 80) || (rate === 48000 && per >= 56)) table = TABLES[0];
+            else if (rate !== 48000 && per >= 96) table = TABLES[1];
+            else if (rate !== 32000 && per <= 48) table = TABLES[2];
+            else table = TABLES[3];
+        }
+        var sbl = table.length, bound = mode === 1 ? Math.min(((h3 >> 4) & 3) * 4 + 4, sbl) : sbl, s, ch, c, k;
+        if (nch === 2 && this.nch === 1) { this.v[1].fill ? this.v[1].fill(0) : zero(this.v[1]); this.vo[1] = 0; }
+        // the frame and a few zero bytes after it: reading past a short frame stays in the copy
+        if (!this.buf || this.buf.length < flen + 8) this.buf = new Uint8Array(flen + 264);
+        for (k = 0; k < flen; k++) this.buf[k] = b[o + k];
+        for (k = flen; k < flen + 8; k++) this.buf[k] = 0;
+        this.pos = crc ? 48 : 32;
+        var alloc = this.alloc, scfsi = this.scfsi, fac = this.fac;
+        for (s = 0; s < sbl; s++) {
+            var row = table[s], nb = NBAL[row], cl = ROWS[row];
+            if (s < bound) { for (ch = 0; ch < nch; ch++) { c = this.bits(nb); alloc[ch][s] = c === 0 ? 0 : cl[c - 1] + 1; } }
+            else { c = this.bits(nb); alloc[0][s] = alloc[1][s] = c === 0 ? 0 : cl[c - 1] + 1; }
+        }
+        for (s = 0; s < sbl; s++) for (ch = 0; ch < nch; ch++) if (alloc[ch][s]) scfsi[ch][s] = this.bits(2);
+        for (s = 0; s < sbl; s++) for (ch = 0; ch < nch; ch++) {
+            c = alloc[ch][s];
+            if (!c) continue;
+            var qm = 2 / STEPS[c - 1], f0, f1, f2;
+            switch (scfsi[ch][s]) {
+                case 0: f0 = SCALE[this.bits(6)]; f1 = SCALE[this.bits(6)]; f2 = SCALE[this.bits(6)]; break;
+                case 1: f0 = f1 = SCALE[this.bits(6)]; f2 = SCALE[this.bits(6)]; break;
+                case 2: f0 = f1 = f2 = SCALE[this.bits(6)]; break;
+                default: f0 = SCALE[this.bits(6)]; f1 = f2 = SCALE[this.bits(6)]; break;
+            }
+            fac[ch][s] = f0 * qm; fac[ch][32 + s] = f1 * qm; fac[ch][64 + s] = f2 * qm;
+        }
+        var need = this.pos;
+        for (s = 0; s < sbl; s++) {
+            if (alloc[0][s]) need += 12 * GBITS[alloc[0][s] - 1];
+            if (nch === 2 && s < bound && alloc[1][s]) need += 12 * GBITS[alloc[1][s] - 1];
+        }
+        if (need > flen * 8) return -1;
+        var sb = this.sb;
+        for (var gr = 0; gr < 12; gr++) {
+            var part = (gr >> 2) * 32;
+            for (s = 0; s < sbl; s++) {
+                var chans = s < bound ? nch : 1;
+                for (ch = 0; ch < chans; ch++) {
+                    c = alloc[ch][s];
+                    var x = sb[ch];
+                    if (!c) {
+                        x[s] = x[32 + s] = x[64 + s] = 0;
+                        if (chans < nch) sb[1][s] = sb[1][32 + s] = sb[1][64 + s] = 0;
+                        continue;
+                    }
+                    c--;
+                    var v0, v1, v2, st = STEPS[c];
+                    if (c === 0 || c === 1 || c === 3) { var w = this.bits(CBITS[c]); v0 = w % st; w = (w - v0) / st; v1 = w % st; v2 = (w - v1) / st; }
+                    else { var nb2 = CBITS[c]; v0 = this.bits(nb2); v1 = this.bits(nb2); v2 = this.bits(nb2); }
+                    var off = (st - 1) / 2, d0 = v0 - off, d1 = v1 - off, d2 = v2 - off, fc = fac[ch][part + s];
+                    x[s] = d0 * fc; x[32 + s] = d1 * fc; x[64 + s] = d2 * fc;
+                    if (chans < nch) { var g = fac[1][part + s], y = sb[1]; y[s] = d0 * g; y[32 + s] = d1 * g; y[64 + s] = d2 * g; }
+                }
+            }
+            for (ch = 0; ch < nch; ch++) {
+                var xx = sb[ch];
+                for (s = sbl; s < 32; s++) xx[s] = xx[32 + s] = xx[64 + s] = 0;
+                for (var slot = 0; slot < 3; slot++) this.synth(ch, xx, slot * 32, out[ch], oo + (gr * 3 + slot) * 32);
+            }
+        }
+        this.nch = nch;
+        return nch;
+    };
+    Dec.prototype.synth = function (ch, x, xo, out, oo) {
+        dct(x, xo, this.tmp, 0, 32);
+        var vb = this.v[ch], vo = (this.vo[ch] - 64) & 1023, i, j;
+        this.vo[ch] = vo;
+        for (i = 0; i < 16; i++) vb[vo + i] = x[xo + 16 + i];
+        vb[vo + 16] = 0;
+        for (i = 17; i < 48; i++) vb[vo + i] = -x[xo + 48 - i];
+        for (i = 48; i < 64; i++) vb[vo + i] = -x[xo + i - 48];
+        var acc = this.acc;
+        for (j = 0; j < 32; j++) acc[j] = 0;
+        for (i = 0; i < 8; i++) {
+            var b1 = (vo + 128 * i) & 1023, b2 = (vo + 128 * i + 96) & 1023, d1 = 64 * i, d2 = d1 + 32;
+            for (j = 0; j < 32; j++) acc[j] += vb[b1 + j] * D[d1 + j] + vb[b2 + j] * D[d2 + j];
+        }
+        for (j = 0; j < 32; j++) out[oo + j] = acc[j];
+    };
+    function zero(a) { for (var i = 0; i < a.length; i++) a[i] = 0; }
+
+    /* ---- 44.1 to 48 kHz: a polyphase windowed sinc (160 up, 147 down, 32 taps a phase, Kaiser) ---- */
+    var RS_L = 160, RS_M = 147, RS_K = 32, RS_H = null;
+    function bessel0(x) { var s = 1, t = 1; for (var k = 1; k < 30; k++) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; }
+    function rsTable() {
+        if (RS_H) return RS_H;
+        var N = RS_L * RS_K, fc = 21500 / (RS_L * 44100), beta = 8, i0b = bessel0(beta), h = new Float64Array(N), p, k;
+        for (var m = 0; m < N; m++) {
+            var t = m - (N - 1) / 2, r = 2 * t / (N - 1), sinc = t === 0 ? 1 : Math.sin(2 * Math.PI * fc * t) / (2 * Math.PI * fc * t);
+            h[m] = 2 * fc * sinc * bessel0(beta * Math.sqrt(Math.max(0, 1 - r * r))) / i0b;
+        }
+        RS_H = new Float64Array(N);
+        for (p = 0; p < RS_L; p++) {
+            var sum = 0;
+            for (k = 0; k < RS_K; k++) sum += h[p + k * RS_L];
+            for (k = 0; k < RS_K; k++) RS_H[p * RS_K + k] = h[p + k * RS_L] / sum;      // each phase passes a constant as it is
+        }
+        return RS_H;
+    }
+    var RS_DELAY = (RS_L * RS_K - 1) / 2 / RS_L;                                       // in input samples
+    function Rs() { this.h = rsTable(); this.x = [new Float64Array(RS_K - 1 + 1152), new Float64Array(RS_K - 1 + 1152)]; this.base = -(RS_K - 1); this.n = 0; }
+    // 1152 input samples per channel in, the output samples appended to out ([l, r], from oo): their count
+    Rs.prototype.run = function (inp, nch, out, oo) {
+        var H = this.h, K = RS_K, ch, k, got = 0, last = this.base + K - 1 + 1152 - 1;    // the newest input sample's index
+        for (ch = 0; ch < nch; ch++) this.x[ch].set(inp[ch].subarray(0, 1152), K - 1);
+        for (ch = 0; ch < nch; ch++) {
+            var x = this.x[ch], y = out[ch], u = this.n * RS_M, i0 = Math.floor(u / RS_L), p = u - i0 * RS_L, at = i0 - this.base, end = last - this.base;
+            got = 0;
+            while (at <= end) {
+                var a = 0, hp = p * K;
+                for (k = 0; k < K; k++) a += H[hp + k] * x[at - k];
+                y[oo + got] = a;
+                got++;
+                p += RS_M;                                                               // 147 < 160: one input sample further at most
+                if (p >= RS_L) { p -= RS_L; at++; }
+            }
+        }
+        this.n += got;
+        for (ch = 0; ch < nch; ch++) this.x[ch].copyWithin ? this.x[ch].copyWithin(0, 1152) : move(this.x[ch], 1152, K - 1);
+        this.base += 1152;
+        return got;
+    };
+    function move(a, from, n) { for (var i = 0; i < n; i++) a[i] = a[from + i]; }
+
+    /* ---- The encoder: MPEG-1 Layer II at 48 kHz, 1152 samples per channel in, one frame out ---- */
+    var ENC_TABLE = TABLES[0], ENC_SBL = 27;                                          // table B.2a: 48 kHz, 56 kb/s a channel and up
+    var ATH = new Float64Array(32);                                                    // the threshold in quiet, in dB under full scale
+    for (i = 0; i < 32; i++) {
+        var fk = (i + 0.5) * 0.75;
+        ATH[i] = 3.64 * Math.pow(fk, -0.8) - 6.5 * Math.exp(-0.6 * (fk - 3.3) * (fk - 3.3)) + 0.001 * Math.pow(fk, 4) - 96;
+    }
+    function Enc(nch) {
+        this.nch = nch; this.kbps = nch === 2 ? 256 : 192; this.bytes = 144000 * this.kbps / 48000;
+        this.hist = [new Float64Array(480 + 1152), new Float64Array(480 + 1152)];       // 480 samples before the frame's
+        this.s = [new Float64Array(36 * 32), new Float64Array(36 * 32)];
+        this.sf = [new Int32Array(96), new Int32Array(96)]; this.scfsi = [new Int32Array(32), new Int32Array(32)];
+        this.idx = [new Int32Array(32), new Int32Array(32)]; this.lvl = [new Float64Array(32), new Float64Array(32)];
+        this.mask = [new Float64Array(32), new Float64Array(32)];
+        this.y = new Float64Array(64); this.bb = new Float64Array(32); this.t3 = new Float64Array(32);
+        this.nm = new Float64Array(64); this.co = new Float64Array(64);
+        for (var k = 0; k < 64; k++) { this.nm[k] = -1e9; this.co[k] = 1e9; }      // the subbands past 27: never
+        this.out = null; this.bp = 0;
+    }
+    Enc.prototype.analyse = function (ch) {
+        var h = this.hist[ch], S = this.s[ch], y = this.y, bb = this.bb, t, k, j, i2;
+        for (t = 0; t < 36; t++) {
+            var newest = 480 + t * 32 + 31;                                             // X[0], the newest of the 512
+            for (k = 0; k < 64; k++) {
+                var a = 0;
+                for (j = 0; j < 8; j++) a += C[k + 64 * j] * h[newest - k - 64 * j];
+                y[k] = a;
+            }
+            bb[0] = y[16];
+            for (k = 1; k <= 16; k++) bb[k] = y[16 + k] + y[16 - k];
+            for (k = 17; k < 32; k++) bb[k] = y[16 + k] - y[80 - k];
+            dct3(bb, 0, this.t3, 0, 32);
+            for (i2 = 0; i2 < 32; i2++) S[t * 32 + i2] = bb[i2];
+        }
+        if (h.copyWithin) h.copyWithin(0, 1152); else move(h, 1152, 480);
+    };
+    Enc.prototype.put = function (v, n) {
+        var o = this.out, bp = this.bp;
+        while (n > 0) {
+            var byte = bp >> 3, room = 8 - (bp & 7), take = n < room ? n : room;
+            o[byte] |= ((v >>> (n - take)) & ((1 << take) - 1)) << (room - take);
+            n -= take; bp += take;
+        }
+        this.bp = bp;
+    };
+    var NSF = [3, 2, 1, 2];                                                            // scalefactors sent for each scfsi
+    // the noise left over the mask in subband s if it gets its next allocation step (nm), and that step's bits (co)
+    Enc.prototype.next = function (ch, s) {
+        var k = ch * 32 + s, row = ENC_TABLE[s], a = this.idx[ch][s], lv = this.lvl[ch][s];
+        if (lv < ATH[s] || a >= (1 << NBAL[row]) - 1) { this.nm[k] = -1e9; this.co[k] = 1e9; return; }      // not heard, or full
+        var cls = ROWS[row][a];
+        this.nm[k] = lv - (a ? SNR[ROWS[row][a - 1]] : 0) - this.mask[ch][s];
+        this.co[k] = a ? 12 * (GBITS[cls] - GBITS[ROWS[row][a - 1]]) : 12 * GBITS[cls] + 2 + 6 * NSF[this.scfsi[ch][s]];
+    };
+    // the code of a sample already scaled to steps / 2: the nearest level, kept within them
+    function quant(x, half) { var v = ((x + 65536.5) | 0) - 65536; return (v > half ? half : v < -half ? -half : v) + half; }     // |x| <= 32768: | 0 is floor
+    // pcm: [l, r] of 1152 samples (-1..1) each; mode 0 stereo, 2 dual channel, 3 mono; out: a Buffer of this.bytes
+    Enc.prototype.frame = function (pcm, mode, out) {
+        var nch = this.nch, sbl = ENC_SBL, ch, s, p, t, k;
+        for (ch = 0; ch < nch; ch++) { this.hist[ch].set(pcm[ch].subarray(0, 1152), 480); this.analyse(ch); }
+        // scalefactors: the smallest that holds each part's peak (3 parts of 12 samples)
+        for (ch = 0; ch < nch; ch++) {
+            var S = this.s[ch], sf = this.sf[ch], sc = this.scfsi[ch], lv = this.lvl[ch];
+            for (s = 0; s < sbl; s++) {
+                for (p = 0; p < 3; p++) {
+                    var m = 0;
+                    for (t = p * 12; t < p * 12 + 12; t++) { var a = S[t * 32 + s]; if (a < 0) a = -a; if (a > m) m = a; }
+                    var ix = 0, hiS = 62;                                                  // the biggest index whose scale still holds m
+                    if (SCALE[62] >= m) ix = 62;
+                    else while (hiS - ix > 1) { var mid = (ix + hiS) >> 1; if (SCALE[mid] >= m) ix = mid; else hiS = mid; }
+                    sf[p * 32 + s] = ix;
+                }
+                // fewer scalefactors when the parts are close (2 steps, 4 dB): the biggest of them for all
+                var a0 = sf[s], a1 = sf[32 + s], a2 = sf[64 + s], lo = Math.min(a0, a1, a2), hi = Math.max(a0, a1, a2);
+                if (hi - lo <= 2) { sc[s] = 2; sf[s] = sf[32 + s] = sf[64 + s] = lo; }
+                else if (Math.abs(a0 - a1) <= 2) { sc[s] = 1; sf[s] = sf[32 + s] = Math.min(a0, a1); }
+                else if (Math.abs(a1 - a2) <= 2) { sc[s] = 3; sf[32 + s] = sf[64 + s] = Math.min(a1, a2); }
+                else sc[s] = 0;
+                lv[s] = 20 * Math.log(SCALE[lo]) * Math.LOG10E;                          // the subband's level, dB under full scale
+            }
+            // a simple mask: what the louder subbands nearby hide (spreading 3 dB a subband upwards, 8 downwards), or the quiet threshold
+            var mk = this.mask[ch];
+            for (s = 0; s < sbl; s++) {
+                var best = ATH[s];
+                for (k = 0; k < sbl; k++) { var mm = lv[k] - 20 - (k <= s ? 3 * (s - k) : 8 * (k - s)); if (mm > best) best = mm; }
+                mk[s] = best;
+            }
+        }
+        // bit allocation: the most audible noise first, while bits remain (each subband's next step known, the chosen one's
+        // worked out again)
+        var avail = this.bytes * 8 - 32, idx = this.idx, nm = this.nm, co = this.co, c2, best2, bi;
+        for (s = 0; s < sbl; s++) avail -= NBAL[ENC_TABLE[s]] * nch;
+        for (ch = 0; ch < nch; ch++) for (s = 0; s < sbl; s++) { idx[ch][s] = 0; this.next(ch, s); }
+        for (;;) {
+            bi = -1; best2 = -1e9;
+            for (c2 = 0; c2 < 64; c2++) if (co[c2] <= avail && nm[c2] > best2) { best2 = nm[c2]; bi = c2; }
+            if (bi < 0) break;
+            ch = bi >> 5; s = bi & 31;
+            avail -= co[bi]; idx[ch][s]++;
+            this.next(ch, s);
+        }
+        // the frame
+        var o = out; o.fill(0); this.out = o; this.bp = 0;
+        this.put(0xFFF, 12); this.put(1, 1); this.put(2, 2); this.put(1, 1);           // sync, MPEG-1, Layer II, no CRC
+        this.put(this.kbps === 256 ? 12 : 10, 4); this.put(1, 2); this.put(0, 1); this.put(0, 1);    // 256 or 192 kb/s, 48 kHz
+        this.put(mode, 2); this.put(0, 2); this.put(0, 1); this.put(1, 1); this.put(0, 2);
+        for (s = 0; s < sbl; s++) for (ch = 0; ch < nch; ch++) this.put(idx[ch][s], NBAL[ENC_TABLE[s]]);
+        for (s = 0; s < sbl; s++) for (ch = 0; ch < nch; ch++) if (idx[ch][s]) this.put(this.scfsi[ch][s], 2);
+        for (s = 0; s < sbl; s++) for (ch = 0; ch < nch; ch++) {
+            if (!idx[ch][s]) continue;
+            var f3 = this.sf[ch];
+            switch (this.scfsi[ch][s]) {
+                case 0: this.put(f3[s], 6); this.put(f3[32 + s], 6); this.put(f3[64 + s], 6); break;
+                case 1: this.put(f3[s], 6); this.put(f3[64 + s], 6); break;
+                case 2: this.put(f3[s], 6); break;
+                default: this.put(f3[s], 6); this.put(f3[32 + s], 6); break;
+            }
+        }
+        for (var gr = 0; gr < 12; gr++) {
+            var part = (gr >> 2) * 32;
+            for (s = 0; s < sbl; s++) for (ch = 0; ch < nch; ch++) {
+                var ai = idx[ch][s];
+                if (!ai) continue;
+                var c = ROWS[ENC_TABLE[s]][ai - 1], st = STEPS[c], half = (st - 1) / 2, mul = st / 2 / SCALE[this.sf[ch][part + s]], S2 = this.s[ch], g0 = gr * 96 + s;
+                var q0 = quant(S2[g0] * mul, half), q1 = quant(S2[g0 + 32] * mul, half), q2 = quant(S2[g0 + 64] * mul, half);
+                if (c === 0 || c === 1 || c === 3) this.put(q0 + st * (q1 + st * q2), CBITS[c]);
+                else { this.put(q0, CBITS[c]); this.put(q1, CBITS[c]); this.put(q2, CBITS[c]); }
+            }
+        }
+        return o;
+    };
+
+    /* ---- MPEG-TS: the sound's PID taken out, its new frames put back (one a PES, its time on each) ---- */
+    var WRAP = 8589934592, ENC_DELAY = 481;                                             // the two filter banks' delay, in samples
+    function wrap(v) { v = v % WRAP; return v < 0 ? v + WRAP : v; }
+    function sdiff(a, b) { var d = wrap(a - b); return d >= WRAP / 2 ? d - WRAP : d; }
+    function readPts(b, o) { return ((b[o] >> 1) & 7) * 1073741824 + ((((b[o + 1] << 22) | ((b[o + 2] >> 1) << 15) | (b[o + 3] << 7) | (b[o + 4] >> 1)) >>> 0)); }
+    function Track(pid) {
+        this.pid = pid; this.mode = 0; this.held = []; this.es = Buffer.alloc(8192); this.len = 0; this.abs = 0; this.marks = [];
+        this.sid = 0xC0; this.cc = 0; this.dec = null; this.rs = null; this.enc = null; this.anchor = null; this.inN = 0; this.outN = 0;
+        this.pcm = null; this.pl = 0; this.tmp = null; this.rsOut = null; this.chMode = 0; this.skipped = 0; this.sync = false; this.frameBuf = null;
+    }
+    function Conv(say) {
+        this.say = say || function () {}; this.rest = null; this.pmt = {}; this.tracks = {}; this.pcr = -1; this.out = [];
+        this.ms = 0; this.sec = 0; this.slow = false; this.state = "";
+    }
+    Conv.prototype.push = function (chunk) {
+        var b = chunk, o = 0;
+        if (this.rest) { b = Buffer.concat([this.rest, chunk]); this.rest = null; }
+        this.out = [];
+        var t0 = Date.now();
+        while (o + 188 <= b.length) {
+            if (b[o] !== 0x47) { var nx = o + 1; while (nx < b.length && b[nx] !== 0x47) nx++; this.out.push(b.slice(o, nx)); o = nx; continue; }
+            this.packet(b.slice(o, o + 188));
+            o += 188;
+        }
+        if (o < b.length) this.rest = Buffer.from(b.slice(o));
+        this.ms += Date.now() - t0;
+        return this.out;
+    };
+    Conv.prototype.packet = function (p) {
+        var pid = ((p[1] & 0x1F) << 8) | p[2], pusi = (p[1] & 0x40) !== 0, afc = (p[3] >> 4) & 3, at = 4;
+        if (afc === 2 || afc === 0) { this.pass(p, pid); return; }
+        if (afc === 3) at = 5 + p[4];
+        if (at >= 188) { this.pass(p, pid); return; }
+        if (pid === 0 && pusi) this.pat(p, at);
+        else if (this.pmt[pid] && pusi) this.pmtRead(p, at);
+        var tr = this.tracks[pid];
+        if (!tr || tr.mode === 2 || this.slow) { this.pass(p, pid); return; }
+        this.audio(tr, p, pusi, afc, at);
+    };
+    Conv.prototype.pass = function (p, pid) {
+        var tr = this.tracks[pid];
+        if (tr && tr.mode === 1 && !this.slow) { this.keepPcr(tr, p); return; }       // the old sound's packets carry no sound any more
+        this.out.push(p);
+    };
+    Conv.prototype.pat = function (p, at) {
+        var o = at + 1 + p[at];
+        if (o + 8 > 188 || p[o] !== 0) return;
+        var end = Math.min(188, o + 3 + (((p[o + 1] & 0x0F) << 8) | p[o + 2])) - 4;
+        for (var i = o + 8; i + 4 <= end; i += 4) {
+            var prog = (p[i] << 8) | p[i + 1], pid = ((p[i + 2] & 0x1F) << 8) | p[i + 3];
+            if (prog) this.pmt[pid] = 1;
+        }
+    };
+    Conv.prototype.pmtRead = function (p, at) {
+        var o = at + 1 + p[at];
+        if (o + 12 > 188 || p[o] !== 2) return;
+        var end = Math.min(188, o + 3 + (((p[o + 1] & 0x0F) << 8) | p[o + 2])) - 4;
+        this.pcr = ((p[o + 8] & 0x1F) << 8) | p[o + 9];
+        var i = o + 12 + (((p[o + 10] & 0x0F) << 8) | p[o + 11]);
+        while (i + 5 <= end) {
+            var type = p[i], pid = ((p[i + 1] & 0x1F) << 8) | p[i + 2];
+            if ((type === 3 || type === 4) && !this.tracks[pid]) this.tracks[pid] = new Track(pid);
+            i += 5 + (((p[i + 3] & 0x0F) << 8) | p[i + 4]);
+        }
+    };
+    // a dropped packet's clock (PCR) kept: the same adaptation field alone, no sound in it
+    Conv.prototype.keepPcr = function (tr, p) {
+        var afc = (p[3] >> 4) & 3;
+        if ((afc !== 2 && afc !== 3) || p[4] < 7 || !(p[5] & 0x10)) return;
+        var q = Buffer.alloc(188, 0xFF);
+        q[0] = 0x47; q[1] = p[1] & 0x1F; q[2] = p[2]; q[3] = 0x20 | ((tr.cc + 15) & 15);     // no payload: its counter stays
+        q[4] = 183; q[5] = p[5] & 0x90;                                                    // the discontinuity and PCR flags, then the PCR
+        p.copy(q, 6, 6, 12);
+        this.out.push(q);
+    };
+    Conv.prototype.audio = function (tr, p, pusi, afc, at) {
+        if (tr.mode === 1) this.keepPcr(tr, p); else tr.held.push(p);
+        if (pusi) {
+            if (p[at] !== 0 || p[at + 1] !== 0 || p[at + 2] !== 1) return;
+            tr.sid = p[at + 3];
+            var hl = p[at + 8], flags = p[at + 7];
+            if ((flags & 0x80) && at + 14 <= 188) tr.marks.push({ at: tr.abs + tr.len, pts: readPts(p, at + 9) });
+            at += 9 + hl;
+            if (at > 188) return;
+        }
+        var n = 188 - at;
+        if (tr.len + n > tr.es.length) { var nb = Buffer.alloc(Math.max(tr.es.length * 2, tr.len + n)); tr.es.copy(nb, 0, 0, tr.len); tr.es = nb; }
+        p.copy(tr.es, tr.len, at, 188);
+        tr.len += n;
+        this.frames(tr);
+        if (tr.mode === 0 && tr.held.length > 400) this.decide(tr, 2, "no MPEG sound header found");
+    };
+    Conv.prototype.decide = function (tr, mode, why) {
+        tr.mode = mode;
+        this.say("PID " + tr.pid + ": " + why);
+        if (mode === 2) { for (var i = 0; i < tr.held.length; i++) this.out.push(tr.held[i]); tr.es = null; tr.marks = []; }
+        tr.held = [];
+        if (mode === 1 && !this.state) this.state = "convert";
+        if (mode === 2 && !this.state) this.state = "pass";
+    };
+    Conv.prototype.frames = function (tr) {
+        var b = tr.es, o = 0;
+        while (tr.mode !== 2 && o + 4 <= tr.len) {
+            var fl = frameLen(b, o);
+            if (fl < 0) { tr.sync = false; o++; continue; }
+            if (o + fl > tr.len) break;
+            // out of step: the next header right after it first (a real frame, not 0xFFF in the middle of one)
+            if (!tr.sync) {
+                if (o + fl + 4 > tr.len) break;
+                if (frameLen(b, o + fl) < 0) { o++; continue; }
+                tr.sync = true;
+            }
+            if (tr.mode === 0) {
+                if (rateOf(b, o) !== 44100) { this.decide(tr, 2, "MPEG sound at " + rateOf(b, o) + " Hz: passed as it is"); return; }
+                this.decide(tr, 1, "MPEG sound at 44.1 kHz: made 48 kHz");
+                tr.chMode = (b[o + 3] >> 6) === 3 ? 3 : (b[o + 3] >> 6) === 2 ? 2 : 0;
+                tr.dec = new Dec(); tr.rs = new Rs(); tr.enc = new Enc(tr.chMode === 3 ? 1 : 2);
+                tr.tmp = [new Float64Array(1152), new Float64Array(1152)];
+                tr.rsOut = [new Float64Array(1400), new Float64Array(1400)];
+                tr.pcm = [new Float64Array(1152 + 1400), new Float64Array(1152 + 1400)];
+                tr.frameBuf = Buffer.alloc(tr.enc.bytes);
+            }
+            this.one(tr, b, o, fl);
+            o += fl;
+        }
+        if (tr.mode === 2 || !b) return;
+        if (o > 0) { b.copy(b, 0, o, tr.len); tr.len -= o; tr.abs += o; }
+        if (tr.len > 65536) { tr.abs += tr.len; tr.len = 0; }                              // no frame in 64 KB: dropped
+    };
+    Conv.prototype.one = function (tr, b, o, fl) {
+        var at = tr.abs + o, pts = null;
+        while (tr.marks.length && tr.marks[0].at <= at) pts = tr.marks.shift().pts;
+        if (pts !== null) {
+            if (tr.anchor === null) { tr.anchor = pts; tr.inN = 0; }
+            else {
+                var want = wrap(tr.anchor + tr.inN * 90000 / 44100);
+                if (Math.abs(sdiff(pts, want)) > 9000) { this.say("PID " + tr.pid + ": its times jumped " + Math.round(sdiff(pts, want) / 90) + " ms"); tr.anchor = wrap(pts - tr.inN * 90000 / 44100); }
+            }
+        }
+        if (tr.anchor === null) return;                                                    // no time known yet
+        if (rateOf(b, o) !== 44100) { tr.skipped++; return; }
+        var nch = tr.dec.frame(b, o, fl, tr.tmp, 0);
+        if (nch < 0) { tr.skipped++; return; }
+        tr.inN += 1152;
+        if (nch === 1 && tr.enc.nch === 2) tr.tmp[1].set(tr.tmp[0]);
+        if (nch === 2 && tr.enc.nch === 1) for (var i = 0; i < 1152; i++) tr.tmp[0][i] = (tr.tmp[0][i] + tr.tmp[1][i]) / 2;
+        var got = tr.rs.run(tr.tmp, tr.enc.nch, tr.rsOut, 0), ch;
+        for (ch = 0; ch < tr.enc.nch; ch++) tr.pcm[ch].set(tr.rsOut[ch].subarray(0, got), tr.pl);
+        tr.pl += got;
+        while (tr.pl >= 1152) {
+            var f = tr.enc.frame(tr.pcm, tr.chMode, tr.frameBuf);
+            var pts2 = wrap(Math.round(tr.anchor + 90000 * (tr.outN * 1152 - ENC_DELAY) / 48000 - 90000 * RS_DELAY / 44100));
+            this.pes(tr, f, pts2);
+            tr.outN++;
+            for (ch = 0; ch < tr.enc.nch; ch++) tr.pcm[ch].copyWithin ? tr.pcm[ch].copyWithin(0, 1152, tr.pl) : move(tr.pcm[ch], 1152, tr.pl - 1152);
+            tr.pl -= 1152;
+            this.sec += 0.024;
+        }
+        // too slow for this screen (more than 70 % of the time, after 20 s of sound): the sound passes as it is again
+        if (this.sec > 20 && this.ms > this.sec * 700) { this.slow = true; this.say("too slow here (" + Math.round(this.ms / this.sec) + " ms a second of sound): the sound passes as it is"); }
+    };
+    Conv.prototype.pes = function (tr, f, pts) {
+        var len = 14 + f.length, pes = Buffer.alloc(len);
+        pes[0] = 0; pes[1] = 0; pes[2] = 1; pes[3] = tr.sid;
+        pes[4] = ((len - 6) >> 8) & 255; pes[5] = (len - 6) & 255;
+        pes[6] = 0x84; pes[7] = 0x80; pes[8] = 5;                                          // aligned, a PTS
+        pes[9] = 0x21 | ((Math.floor(pts / 1073741824) & 7) << 1);
+        var lo = pts % 1073741824;
+        pes[10] = (lo >>> 22) & 255; pes[11] = (((lo >>> 15) & 127) << 1) | 1; pes[12] = (lo >>> 7) & 255; pes[13] = ((lo & 127) << 1) | 1;
+        f.copy(pes, 14);
+        for (var o = 0; o < len; o += 184) {
+            var q = Buffer.alloc(188, 0xFF), n = Math.min(184, len - o);
+            q[0] = 0x47; q[1] = (o === 0 ? 0x40 : 0) | ((tr.pid >> 8) & 0x1F); q[2] = tr.pid & 255;
+            if (n === 184) { q[3] = 0x10 | tr.cc; pes.copy(q, 4, o, o + 184); }
+            else {
+                var af = 183 - n;                                                          // the rest: stuffing in an adaptation field
+                q[3] = 0x30 | tr.cc; q[4] = af;
+                if (af > 0) q[5] = 0;
+                pes.copy(q, 188 - n, o, o + n);
+            }
+            tr.cc = (tr.cc + 1) & 15;
+            this.out.push(q);
+        }
+    };
+    return { Conv: Conv, Dec: Dec, Enc: Enc, Rs: Rs, frameLen: frameLen };
+})();
+var mpaOpen = 0;               // (2.4.2) streams being converted now: the service does not stop under them
+var mpaSeen = {};             // (2.4.2) a link: what its sound became here ("convert", "pass", "slow"), for the app (/mpa/info)
+function mpaServe(req, res, q) {
+    if (!isLocal(req) || !/^https?:\/\//i.test(q.u || "")) { send(res, 400, { error: "bad request" }); return; }
+    var hd = {}, saved = pxHeaders[q.h] || {}, key = q.u;
+    Object.keys(saved).forEach(function (k) { hd[k] = saved[k]; });
+    // the name the player gives this server (js/core.js TV.uaFor), as when it asked it itself
+    if (req.headers["user-agent"] && !hd["user-agent"] && !hd["User-Agent"]) hd["User-Agent"] = String(req.headers["user-agent"]).slice(0, 500);
+    pxGet(q.u, hd, function (err, up, url) {
+        if (err) { log("44.1 kHz sound: " + redact(q.u).replace(/^(https?:\/\/[^\/]+).*$/, "$1") + ": " + err.message); send(res, 502, { error: err.message }); return; }
+        var type = String(up.headers["content-type"] || "");
+        // an HLS playlist, a page, a refusal: not for here (the app goes back to the link as it is)
+        if (up.statusCode >= 400 || /mpegurl|text\/|json/i.test(type) || /\.m3u8?(\?|$)/i.test(url.split("#")[0])) {
+            up.resume();
+            log("44.1 kHz sound: HTTP " + up.statusCode + " " + type.slice(0, 40) + ": not an MPEG-TS stream");
+            send(res, up.statusCode >= 400 ? up.statusCode : 415, { error: "not MPEG-TS" });
+            return;
+        }
+        var conv = new mpa.Conv(function (line) { log("44.1 kHz sound: " + line); }), broken = false, open = true;
+        mpaOpen++;
+        function gone() { if (open) { open = false; mpaOpen--; } }
+        cors(res);
+        res.writeHead(200, { "Content-Type": "video/mp2t", "Cache-Control": "no-store" });
+        up.on("data", function (c) {
+            var out = [c];
+            if (!broken) {
+                try { out = conv.push(c); } catch (e) { broken = true; log("44.1 kHz sound: " + e.message + ", the stream passes as it is"); }
+            }
+            if (conv.state && mpaSeen[key] !== (conv.slow ? "slow" : conv.state)) {
+                if (Object.keys(mpaSeen).length > 50) mpaSeen = {};
+                mpaSeen[key] = conv.slow ? "slow" : conv.state;
+            }
+            if (!out.length) return;
+            if (!res.write(out.length === 1 ? out[0] : Buffer.concat(out))) { up.pause(); res.once("drain", function () { up.resume(); }); }
+        });
+        up.on("end", function () { gone(); try { res.end(); } catch (e) {} });
+        up.on("error", function () { gone(); try { res.end(); } catch (e) {} });
+        res.on("close", function () { gone(); try { up.destroy(); } catch (e) {} });
     });
 }
 
@@ -772,8 +1363,10 @@ function recServe(req, res, r) {
     var m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || ""), a = m ? +m[1] : 0, b = m && m[2] ? Math.min(+m[2], size - 1) : size - 1;
     if (a >= size) { res.writeHead(416, { "Content-Range": "bytes */" + size }); res.end(); return; }
     cors(res);
-    res.writeHead(m ? 206 : 200, Object.assign({ "Content-Type": r.ext === "mp4" ? "video/mp4" : "video/mp2t", "Accept-Ranges": "bytes", "Content-Length": b - a + 1, "Cache-Control": "no-store" },
-        m ? { "Content-Range": "bytes " + a + "-" + b + "/" + size } : {}));
+    // (2.4.2) no Object.assign: webOS 4's Node 0.12 has none (a recording answered 500 there)
+    var head = { "Content-Type": r.ext === "mp4" ? "video/mp4" : "video/mp2t", "Accept-Ranges": "bytes", "Content-Length": b - a + 1, "Cache-Control": "no-store" };
+    if (m) head["Content-Range"] = "bytes " + a + "-" + b + "/" + size;
+    res.writeHead(m ? 206 : 200, head);
     var st = fs.createReadStream(f, { start: a, end: b });
     st.on("error", function () { try { res.end(); } catch (e) {} });
     req.on("close", function () { try { st.destroy(); } catch (e) {} });
@@ -1703,25 +2296,29 @@ var XFIELDS = {
 };
 // only these: a name ("1917") or a guide id stays text
 var NUMERIC = { stream_id: 1, series_id: 1, category_id: 1, rating: 1, added: 1, last_modified: 1, tmdb: 1, year: 1, tv_archive: 1, tv_archive_duration: 1 };
-function xList(target, kind, ua, res) {
+function xList(target, kind, ua, res, keep) {
     var alts = XFIELDS[kind].map(function (k) { return k.split("|"); }), keys = alts.map(function (a) { return a[0]; }), t0 = Date.now();
     get(target, 240000, function (err, r) {
         if (err) { send(res, 502, { error: err.message }); return; }
         if (r.status !== 200) { r.body.resume(); send(res, r.status >= 400 ? r.status : 502, { error: "HTTP " + r.status }); return; }
         var buf = "", pos = 0, depth = 0, objAt = -1, started = false, failed = false, n = 0, out = [], outLen = 0;
+        // (2.4.2) keep: the rows written on this device's storage too (catStore), for the app's questions after (/xq)
+        var st = keep && kind !== "live" ? catStoreOpen(target, kind, keys) : null;
         function fail(why) {
             if (failed) return; failed = true;
             try { r.body.destroy(); } catch (e) {}
+            if (st) { catStoreAbort(st); st = null; }
             if (!started) send(res, 422, { error: why }); else { try { res.destroy(); } catch (e) {} }
             log("list " + kind + ": " + why);
         }
         function flush(end) {
             if (!out.length && !end) return;
+            if (st && out.length) catStoreWrite(st, out);
             var part = out.join(","); out = []; outLen = 0;
             if (!started) {
                 started = true; cors(res);
                 res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-                res.write('{"v":1,"kind":' + JSON.stringify(kind) + ',"fields":' + JSON.stringify(keys) + ',"rows":[' + part);
+                res.write('{"v":1,"kind":' + JSON.stringify(kind) + ',"fields":' + JSON.stringify(keys) + (st ? ',"store":' + JSON.stringify(st.name) : "") + ',"rows":[' + part);
             } else if (part) res.write("," + part);
         }
         r.body.setEncoding("utf8");
@@ -1768,6 +2365,7 @@ function xList(target, kind, ua, res) {
                             }
                             row.length = last + 1;
                             var js = JSON.stringify(row);
+                            if (st) catStoreRow(st, row, o.name);
                             out.push(js); outLen += js.length; n++;
                             if (outLen > 256000) flush(false);
                         }
@@ -1785,13 +2383,271 @@ function xList(target, kind, ua, res) {
             if (failed) return;
             if (!started && n === 0 && !/^\s*\[\s*\]?\s*$/.test(buf) && buf.replace(/\s+/g, "")) { fail("not a list"); return; }
             flush(true);
-            res.end("]}");
-            log("list " + kind + ": " + n + " in " + (Date.now() - t0) + " ms");
+            // (2.4.2) whether the rows are kept here: said after them (a helper from before ends with "]}")
+            var kept = st ? catStoreEnd(st) : false;
+            res.end(st ? '],"stored":' + kept + "}" : "]}");
+            log("list " + kind + ": " + n + " in " + (Date.now() - t0) + " ms" + (st ? (kept ? ", kept on this device's storage" : ", not kept (no room)") : ""));
         });
         r.body.on("error", function (e) { fail(e.message); });
     }, 0, false, ua ? { "User-Agent": ua } : undefined);
 }
 function learnUa(b) { if (b && typeof b.ua === "string" && b.ua && b.ua.length < 200) epgUa[b.url] = b.ua; }
+/* ---------- (2.4.2) a big playlist's movies and series kept on this device's storage, not in the app's page ----------
+   Crash reports #152 to #307: Samsung and LG TVs closed with 200,000 to 1,270,000 titles in the page (some 350 MB for
+   all of it). Asked to (/xlist keep), the rows read above are written here too, in the guides' folder: c-<hash>-<kind>
+   .rows (a row a line, as sent), .off (where each row starts), .cat (each row's category, as a number), .fold (each
+   row's name as Search reads it), .ids (its number) and .json (what they are). The page keeps the newest titles of each category and asks
+   for the rest (/xq): rows by their number, a category's, the ones whose name has words. Written as -n files, put in
+   place once whole: a failed reading keeps the copy of before. */
+var CAT_FOLD = { "\u0142": "l", "\u0153": "oe", "\u00e6": "ae", "\u00f8": "o", "\u00df": "ss", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u0131": "i" }, CAT_FOLD_RE = /[\u0142\u0153\u00e6\u00f8\u00df\u0111\u00f0\u00fe\u0131]/g;
+// js/smart.js fold, the same (both sides must agree: the page asks with words folded that way)
+function catFold(s) {
+    s = String(s || "").toLowerCase();
+    s = s.replace(CAT_FOLD_RE, function (c) { return CAT_FOLD[c]; });
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+    s = s.replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627").replace(/\u0629/g, "\u0647").replace(/\u0649/g, "\u064A")
+         .replace(/[\u060C\u061B\u061F\u066A-\u066D\u06D4]/g, " ");
+    return s.replace(/[^a-z0-9+\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0750-\u077F]+/g, " ").trim();
+}
+function catName(target, kind) { return "c-" + crypto.createHash("sha1").update(String(target)).digest("hex").slice(0, 16) + "-" + kind; }
+function catStoreOpen(target, kind, keys) {
+    var fs = require("fs"), dir = guideDir();
+    if (!dir) return null;
+    var st = { name: catName(target, kind), dir: dir, kind: kind, keys: keys, n: 0, pos: 0, off: new Float64Array(65536), cat: new Int32Array(65536), cats: {}, catList: [], fold: [], ids: [], ci: keys.indexOf("category_id") };
+    try { st.fd = fs.openSync(dir + "/" + st.name + "-n.rows", "w"); st.ff = fs.openSync(dir + "/" + st.name + "-n.fold", "w"); st.fi = fs.openSync(dir + "/" + st.name + "-n.ids", "w"); }
+    catch (e) { log("catalog store: " + e.message); catStoreAbort(st); return null; }
+    return st;
+}
+function catStoreRow(st, row, name) {
+    if (st.failed) return;
+    var i = st.n++;
+    if (i >= st.off.length) {
+        var o2 = new Float64Array(st.off.length * 2); o2.set(st.off); st.off = o2;
+        var c2 = new Int32Array(st.cat.length * 2); c2.set(st.cat); st.cat = c2;
+    }
+    var c = st.ci >= 0 ? row[st.ci] : null, k = c === null || c === undefined ? "" : String(c), x = st.cats[k];
+    if (x === undefined) { x = st.cats[k] = st.catList.length; st.catList.push(k); }
+    st.cat[i] = x;
+    st.fold.push(catFold(name));
+    st.ids.push(JSON.stringify(row[0] === undefined ? null : row[0]));
+}
+function catStoreWrite(st, lines) {
+    if (st.failed) return;
+    var fs = require("fs"), at = st.n - lines.length;
+    try {
+        var b = Buffer.from(lines.join("\n") + "\n", "utf8"), p = st.pos;
+        for (var i = 0; i < lines.length; i++) { st.off[at + i] = p; p += Buffer.byteLength(lines[i], "utf8") + 1; }
+        fs.writeSync(st.fd, b, 0, b.length, st.pos); st.pos += b.length;
+        var f = Buffer.from(st.fold.join("\n") + "\n", "utf8"); st.fold = [];
+        fs.writeSync(st.ff, f, 0, f.length);
+        var d = Buffer.from(st.ids.join("\n") + "\n", "utf8"); st.ids = [];
+        fs.writeSync(st.fi, d, 0, d.length);
+    } catch (e) { log("catalog store: " + e.message); catStoreAbort(st); }
+}
+function catStoreAbort(st) {
+    var fs = require("fs");
+    st.failed = true;
+    try { if (st.fd !== undefined) fs.closeSync(st.fd); } catch (e) {}
+    try { if (st.ff !== undefined) fs.closeSync(st.ff); } catch (e) {}
+    try { if (st.fi !== undefined) fs.closeSync(st.fi); } catch (e) {}
+    ["rows", "fold", "ids"].forEach(function (x) { try { fs.unlinkSync(st.dir + "/" + st.name + "-n." + x); } catch (e) {} });
+    st.off = st.cat = null; st.fold = []; st.ids = [];
+}
+function catStoreEnd(st) {
+    if (st.failed) return false;
+    var fs = require("fs"), base = st.dir + "/" + st.name;
+    try {
+        fs.closeSync(st.fd); fs.closeSync(st.ff); fs.closeSync(st.fi); st.fd = st.ff = st.fi = undefined;
+        catClose(st.name);                          // the copy of before let go (a file still open can't be replaced on Windows)
+        var off = Buffer.from(st.off.buffer, 0, st.n * 8), cat = Buffer.from(st.cat.buffer, 0, st.n * 4);
+        fs.writeFileSync(base + ".off", off); fs.writeFileSync(base + ".cat", cat);
+        fs.renameSync(base + "-n.rows", base + ".rows"); fs.renameSync(base + "-n.fold", base + ".fold"); fs.renameSync(base + "-n.ids", base + ".ids");
+        fs.writeFileSync(base + ".json", JSON.stringify({ v: 1, kind: st.kind, fields: st.keys, n: st.n, cats: st.catList, size: st.pos, at: Date.now() }));
+    } catch (e) { log("catalog store: " + e.message); catStoreAbort(st); return false; }
+    st.off = st.cat = null;
+    return true;
+}
+/* A kept list opened for questions: its index read once, let go 2 minutes after its last use */
+var catOpen = {};
+setInterval(function () { Object.keys(catOpen).forEach(function (k) { if (Date.now() - catOpen[k].used > 120000) catClose(k); }); }, 30000);
+function catClose(name) {
+    var c = catOpen[name];
+    if (!c) return;
+    delete catOpen[name];
+    try { require("fs").closeSync(c.fd); } catch (e) {}
+}
+function catGet(name) {
+    if (!/^c-[0-9a-f]{16}-(movies|series)$/.test(String(name))) return null;
+    var c = catOpen[name], fs = require("fs"), dir = guideDir();
+    if (c) { c.used = Date.now(); return c; }
+    if (!dir) return null;
+    try {
+        var base = dir + "/" + name, m = JSON.parse(fs.readFileSync(base + ".json", "utf8")), ob = fs.readFileSync(base + ".off"), cb = fs.readFileSync(base + ".cat");
+        // the files' bytes copied into arrays of their own (a Buffer's place in memory may not suit a Float64Array)
+        var off = new Float64Array(m.n), cat = new Int32Array(m.n);
+        for (var i = 0; i < m.n; i++) { off[i] = ob.readDoubleLE(i * 8); cat[i] = cb.readInt32LE(i * 4); }
+        c = catOpen[name] = { name: name, meta: m, off: off, cat: cat, fd: fs.openSync(base + ".rows", "r"), used: Date.now() };
+        return c;
+    } catch (e) { return null; }
+}
+function catDrop(name) {
+    if (!/^c-[0-9a-f]{16}-(movies|series)$/.test(String(name))) return;
+    var fs = require("fs"), dir = guideDir();
+    catClose(name);
+    if (dir) ["rows", "off", "cat", "fold", "ids", "json"].forEach(function (x) { try { fs.unlinkSync(dir + "/" + name + "." + x); } catch (e) {} });
+}
+// the kept lists not asked for 30 days go (another playlist, one removed)
+function catSweep() {
+    var fs = require("fs"), dir = guideDir();
+    if (!dir) return;
+    try {
+        fs.readdirSync(dir).forEach(function (f) {
+            var m = /^(c-[0-9a-f]{16}-(movies|series))\.json$/.exec(f);
+            if (!m) return;
+            try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 30 * 86400000) catDrop(m[1]); } catch (e) {}
+        });
+    } catch (e) {}
+}
+setTimeout(catSweep, 60000);
+/* The rows of numbers idx (ascending) sent as /xlist sends them; read a stretch of the file at a time */
+function catSend(c, idx, res, what) {
+    var fs = require("fs"), m = c.meta, t0 = Date.now(), k = 0, sent = 0, gone = false;
+    res.on("close", function () { gone = true; });
+    cors(res);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.write('{"v":1,"kind":' + JSON.stringify(m.kind) + ',"fields":' + JSON.stringify(m.fields) + ',"n":' + m.n + ',"rows":[');
+    function endOf(i) { return i + 1 < m.n ? c.off[i + 1] : m.size; }
+    (function next() {
+        var buf = [], len = 0;
+        while (!gone && k < idx.length && len < 256000) {
+            // a stretch: the next rows asked as long as they are near (64 KB), 1 MB at most
+            var a = k, from = c.off[idx[a]], to = endOf(idx[a]);
+            while (k + 1 < idx.length && c.off[idx[k + 1]] - to < 65536 && endOf(idx[k + 1]) - from < 1048576) { k++; to = endOf(idx[k]); }
+            var b = Buffer.alloc(to - from);
+            try { fs.readSync(c.fd, b, 0, b.length, from); } catch (e) { log("catalog store: " + e.message); k = idx.length; break; }
+            for (var j = a; j <= k; j++) { var s = b.toString("utf8", c.off[idx[j]] - from, endOf(idx[j]) - 1 - from); buf.push(s); len += s.length; }
+            k++;
+        }
+        if (gone) return;
+        var part = buf.length ? (sent ? "," : "") + buf.join(",") : "";
+        sent += buf.length;
+        if (k < idx.length) { if (res.write(part)) setImmediate(next); else res.once("drain", next); return; }
+        res.end(part + "]}");
+        c.used = Date.now();
+        log("catalog store " + what + ": " + sent + " rows in " + (Date.now() - t0) + " ms");
+    })();
+}
+// one of a kept list's files (.fold, .ids) read a piece at a time: fn(text of whole lines, the first one's number);
+// fn true: stop there
+function catChunks(c, ext, fn) {
+    var fs = require("fs"), dir = guideDir(), fd, line = 0, rest = "", pos = 0, b = Buffer.alloc(1048576);
+    try { fd = fs.openSync(dir + "/" + c.name + "." + ext, "r"); } catch (e) { return; }
+    try {
+        for (;;) {
+            var got = fs.readSync(fd, b, 0, b.length, pos);
+            if (!got) return;
+            pos += got;
+            // a piece ends at its last whole line (a letter of several bytes never cut: \n is one byte)
+            var end = got;
+            while (end > 0 && b[end - 1] !== 10) end--;
+            if (!end) { rest += b.toString("utf8", 0, got); continue; }
+            var text = rest + b.toString("utf8", 0, end);
+            rest = b.toString("utf8", end, got);
+            if (fn(text, line)) return;
+            for (var k = text.indexOf("\n"); k >= 0; k = text.indexOf("\n", k + 1)) line++;
+        }
+    } finally { try { fs.closeSync(fd); } catch (e) {} }
+}
+// each line of them given to fn(line, its number); fn true: stop there
+function catLines(c, ext, fn) {
+    catChunks(c, ext, function (text, first) {
+        var lines = text.split("\n");
+        for (var i = 0; i < lines.length - 1; i++) if (fn(lines[i], first + i)) return true;
+        return false;
+    });
+}
+// the numbers of the rows whose folded name has all these words (the longest looked for first), max of them
+function catFind(c, words, max) {
+    var out = [];
+    words = words.slice().sort(function (x, y) { return y.length - x.length; });
+    catLines(c, "fold", function (l, i) {
+        for (var w = 0; w < words.length; w++) if (l.indexOf(words[w]) === -1) return false;
+        out.push(i);
+        return out.length >= max;
+    });
+    return out;
+}
+// the rows of these numbers (as the provider gives them: 123, "abc")
+function catIds(c, ids) {
+    var want = {}, n = 0, out = [];
+    ids.forEach(function (v) { if (typeof v === "number" || typeof v === "string") { var k = JSON.stringify(v); if (!want[k]) { want[k] = 1; n++; } } });
+    if (n) catLines(c, "ids", function (l, i) { if (want[l]) { out.push(i); delete want[l]; n--; } return n <= 0; });
+    return out;
+}
+/* (2.4.2) The rows that may be these titles (the app's Home rows, View Catalog, Universes: TMDB's lists against your
+   playlist, js/data.js findTitles): titles as their folded words; a row is one when its name has all of a title's
+   words, or has them written together ("spiderman", "spider man"). The app then checks each one as it does its own. A
+   title's word looked up in a table for each word of each name: one reading of the names for the whole list. */
+function catMatch(c, titles, per, max) {
+    var by = {}, ws = [], joined = [], hits = [], out = [];
+    titles.forEach(function (t, p) {
+        var w = (Array.isArray(t) ? t : []).map(function (x) { return String(x); }).filter(Boolean);
+        if (!w.length) return;
+        ws[p] = w; joined[p] = w.join(""); hits[p] = 0;
+        var longest = w.slice().sort(function (a, b) { return b.length - a.length; })[0];
+        (by[longest] = by[longest] || []).push(p);
+        if (w.length > 1) (by[joined[p]] = by[joined[p]] || []).push(p);
+    });
+    var keys = Object.keys(by);
+    if (!keys.length) return out;
+    // the words looked for at once: one pattern, the longest first (4 times quicker than each name cut into words)
+    var re = new RegExp("(?:^|[ \\n])(" + keys.sort(function (a, b) { return b.length - a.length; }).map(function (k) { return k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("|") + ")(?=[ \\n]|$)", "g");
+    catChunks(c, "fold", function (text, first) {
+        var m, line = first, at = 0;
+        re.lastIndex = 0;
+        while ((m = re.exec(text))) {
+            var from = m.index + (m[0].length - m[1].length), s0 = text.lastIndexOf("\n", from - 1) + 1, e0 = text.indexOf("\n", from);
+            if (e0 < 0) e0 = text.length;
+            for (var k = text.indexOf("\n", at); k >= 0 && k < s0; k = text.indexOf("\n", k + 1)) line++;
+            at = s0;
+            var lw = text.slice(s0, e0).split(" "), set = {}, all = lw.join(""), cs = by[m[1]], done = false;
+            for (var z = 0; z < lw.length; z++) set[lw[z]] = 1;
+            for (var q = 0; q < cs.length && !done; q++) {
+                var p = cs[q], ok = true;
+                if (hits[p] >= per) continue;
+                for (var x = 0; x < ws[p].length && ok; x++) if (!set[ws[p][x]]) ok = false;
+                if (ok || all.indexOf(joined[p]) >= 0) { hits[p]++; out.push(line); done = true; }
+            }
+            if (out.length >= max) return true;
+            re.lastIndex = e0;                                   // one row once: on to the next line
+        }
+        return false;
+    });
+    return out;
+}
+/* POST /xq { store, op, ... }: "rows" (bits: base64, a bit for each row, the first row's the lowest of the first byte),
+   "cat" (cat: the provider's category, max), "find" (words: folded, max), "ids" (ids), "match" (titles: lists of
+   folded words, per: rows for each at most), "drop". The rows go in the order they are kept. */
+function catQuery(b, res) {
+    if (b.op === "drop") { catDrop(b.store); send(res, 200, { ok: 1 }); return; }
+    var c = catGet(b.store), idx = [], i, max = Math.min(+b.max || 50000, 400000);
+    if (!c) { send(res, 404, { error: "no such list here" }); return; }
+    var n = c.meta.n;
+    if (b.op === "rows" && typeof b.bits === "string") {
+        var bits = Buffer.from(b.bits, "base64");
+        for (i = 0; i < n; i++) if (bits[i >> 3] & (1 << (i & 7))) idx.push(i);
+    } else if (b.op === "cat") {
+        var want = c.meta.cats.indexOf(String(b.cat));
+        if (want >= 0) for (i = 0; i < n && idx.length < max; i++) if (c.cat[i] === want) idx.push(i);
+    } else if (b.op === "find" && Array.isArray(b.words) && b.words.length) {
+        idx = catFind(c, b.words.map(catFold).filter(Boolean), Math.min(max, 400));
+    } else if (b.op === "ids" && Array.isArray(b.ids)) {
+        idx = catIds(c, b.ids.slice(0, 5000)).sort(function (x, y) { return x - y; });
+    } else if (b.op === "match" && Array.isArray(b.titles)) {
+        idx = catMatch(c, b.titles.slice(0, 5000), Math.min(+b.per || 6, 20), Math.min(max, 20000)).sort(function (x, y) { return x - y; });
+    } else { send(res, 400, { error: "bad request" }); return; }
+    catSend(c, idx, res, b.op);
+}
 /* ---------- (2.0.3) the provider's guide kept compact ----------
    For each channel: start and end times (seconds after GUIDE_BASE, two Int32Arrays), the titles, and where its plot
    and picture are in the guide's file ([plot, picture] as one JSON line). 150,000 programmes: a few MB here instead of
@@ -2239,7 +3095,8 @@ function phoneCss() {
         "input,select{width:100%;border:0;background:none;color:#fff;font:17px inherit;padding:6px 16px 14px;outline:none}select{-webkit-appearance:none;appearance:none}option{color:#000}.card+.card{margin-top:0}.row{border-top:1px solid rgba(255,255,255,.08)}" +
         ".hint{font-size:14px;color:rgba(255,255,255,.5);margin:2px 4px 22px;line-height:1.4}button.go{width:100%;border:0;border-radius:14px;background:#fff;color:#000;font:600 18px inherit;padding:16px;margin-top:8px}" +
         "button.go:disabled{opacity:.5}.msg{margin-top:16px;text-align:center;color:#ff6961}.auto{margin-top:8px;text-align:center;color:#8e8e93;font-size:14px}.draft{background:#2c2c2e;border-radius:14px;padding:12px 14px;margin:12px 0}.draft p{margin:0 0 10px}.draft .sm{margin-right:8px}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}" +
-        ".done p{color:rgba(255,255,255,.65)}.hide{display:none}";
+        ".done p{color:rgba(255,255,255,.65)}.hide{display:none}" +
+        "button.more{display:block;border:0;background:none;color:#0a84ff;font:17px inherit;padding:2px 4px 20px}";
 }
 /* The phone page in Polish, keyed by its English texts (the French is written next to each one below) */
 var PHONE_PL = {
@@ -2255,6 +3112,7 @@ var PHONE_PL = {
     "Portal address": "Adres portalu",
     "MAC address": "Adres MAC",
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Portal (MAG, Ministra) i adres MAC zarejestrowany przez dostawcę. Numer seryjny i identyfikatory urządzenia tylko wtedy, gdy ich wymaga.",
+    "Box model": "Model dekodera",
     "Serial number (optional)": "Numer seryjny (opcjonalnie)",
     "Device ID 1 (optional)": "ID urządzenia 1 (opcjonalnie)",
     "Device ID 2 (optional)": "ID urządzenia 2 (opcjonalnie)",
@@ -2279,7 +3137,11 @@ var PHONE_PL = {
     "Look at your screen: APL TV is checking your TMDB key.": "Spójrz na ekran: APL TV sprawdza Twój klucz TMDB.",
     "Sent locked, with a key only your screen knows.": "Wysyłane w zabezpieczonej formie, z kluczem, który zna tylko Twój ekran.",
     "Scan the code on the screen": "Zeskanuj kod z ekranu",
-    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Otwórz tę stronę aparatem telefonu skierowanym na kod na ekranie: kod zawiera klucz, który zabezpiecza to, co wysyłasz."
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Otwórz tę stronę aparatem telefonu skierowanym na kod na ekranie: kod zawiera klucz, który zabezpiecza to, co wysyłasz.",
+    // (2.5, #130)
+    "More options": "Więcej opcji",
+    "User agent (optional)": "User agent (opcjonalnie)",
+    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Nazwa, którą APL TV przedstawia się serwerowi dostawcy, dla jego list i strumieni. Puste: automatycznie (APL TV próbuje nazw używanych przez odtwarzacze, jeśli serwer ją odrzuci)."
 };
 /* The phone page in Italian, keyed by its English texts */
 var PHONE_IT = {
@@ -2315,12 +3177,17 @@ var PHONE_IT = {
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Per locandine, trame e valutazioni: la tua chiave gratuita di themoviedb.org (Settings › API). Puoi inviarla da sola.",
     "Look at your screen: APL TV is checking your TMDB key.": "Guarda lo schermo: APL TV sta controllando la tua chiave TMDB.",
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Il portale (MAG, Ministra) e l'indirizzo MAC registrato dal fornitore. Il numero di serie e i Device ID solo se li richiede.",
+    "Box model": "Modello del box",
     "Serial number (optional)": "Numero di serie (facoltativo)",
     "Device ID 1 (optional)": "Device ID 1 (facoltativo)",
     "Device ID 2 (optional)": "Device ID 2 (facoltativo)",
     "Sent locked, with a key only your screen knows.": "Inviato protetto, con una chiave che conosce solo il tuo schermo.",
     "Scan the code on the screen": "Inquadra il codice sullo schermo",
-    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Apri questa pagina con la fotocamera del telefono puntata sul codice sullo schermo: il codice contiene la chiave che protegge ciò che invii."
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Apri questa pagina con la fotocamera del telefono puntata sul codice sullo schermo: il codice contiene la chiave che protegge ciò che invii.",
+    // (2.5, #130)
+    "More options": "Altre opzioni",
+    "User agent (optional)": "User agent (facoltativo)",
+    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Il nome che APL TV dà al server del tuo fornitore, per le sue liste e i suoi flussi. Vuoto: automatico (APL TV prova i nomi usati dai lettori se il server lo rifiuta)."
 };
 /* The phone page in Portuguese (Brazil), keyed by its English texts */
 var PHONE_PT = {
@@ -2356,12 +3223,17 @@ var PHONE_PT = {
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Para pôsteres, sinopses e notas: sua chave gratuita do themoviedb.org (Configurações › API). Você pode enviá-la sozinha.",
     "Look at your screen: APL TV is checking your TMDB key.": "Olhe para a tela: o APL TV está verificando sua chave do TMDB.",
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "O portal (MAG, Ministra) e o endereço MAC que seu provedor cadastrou. O número de série e os IDs do aparelho só se ele pedir.",
+    "Box model": "Modelo do aparelho",
     "Serial number (optional)": "Número de série (opcional)",
     "Device ID 1 (optional)": "ID do aparelho 1 (opcional)",
     "Device ID 2 (optional)": "ID do aparelho 2 (opcional)",
     "Sent locked, with a key only your screen knows.": "Enviado protegido, com uma chave que só a sua tela conhece.",
     "Scan the code on the screen": "Escaneie o código na tela",
-    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Abra esta página com a câmera do celular apontada para o código na tela: o código traz a chave que protege o que você envia."
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Abra esta página com a câmera do celular apontada para o código na tela: o código traz a chave que protege o que você envia.",
+    // (2.5, #130)
+    "More options": "Mais opções",
+    "User agent (optional)": "User agent (opcional)",
+    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "O nome que o APL TV dá ao servidor do seu provedor, para as listas e os streams. Vazio: automático (o APL TV tenta os nomes usados pelos players se o servidor o recusar)."
 };
 /* The phone page in German, keyed by its English texts */
 var PHONE_DE = {
@@ -2396,10 +3268,18 @@ var PHONE_DE = {
     "TMDB key (optional)": "TMDB-Schlüssel (optional)",
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Für Poster, Zusammenfassungen und Bewertungen: dein kostenloser Schlüssel von themoviedb.org (Einstellungen › API). Du kannst ihn auch allein senden.",
     "Look at your screen: APL TV is checking your TMDB key.": "Schau auf deinen Bildschirm: APL TV prüft deinen TMDB-Schlüssel.",
+    "Sent locked, with a key only your screen knows.": "Geschützt gesendet, mit einem Schlüssel, den nur dein Bildschirm kennt.",
+    "Scan the code on the screen": "Scann den Code auf dem Bildschirm",
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Öffne diese Seite mit der Handykamera, auf den Code am Bildschirm gerichtet: Der Code enthält den Schlüssel, der schützt, was du sendest.",
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Das Portal (MAG, Ministra) und die MAC-Adresse, die dein Anbieter registriert hat. Seriennummer und Geräte-IDs nur, wenn er sie verlangt.",
+    "Box model": "Box-Modell",
     "Serial number (optional)": "Seriennummer (optional)",
     "Device ID 1 (optional)": "Geräte-ID 1 (optional)",
-    "Device ID 2 (optional)": "Geräte-ID 2 (optional)"
+    "Device ID 2 (optional)": "Geräte-ID 2 (optional)",
+    // (2.5, #130)
+    "More options": "Weitere Optionen",
+    "User agent (optional)": "User-Agent (optional)",
+    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Der Name, den APL TV dem Server deines Anbieters nennt, für seine Listen und Streams. Leer: automatisch (APL TV probiert die Namen von Playern, wenn der Server ihn ablehnt)."
 };
 /* The phone page in Turkish, keyed by its English texts */
 var PHONE_TR = {
@@ -2416,6 +3296,7 @@ var PHONE_TR = {
     "MAC address": "MAC adresi",
     "The portal (MAG, Ministra) and the MAC address your provider registered.": "Portal (MAG, Ministra) ve sa\u011flay\u0131c\u0131n\u0131z\u0131n kaydetti\u011fi MAC adresi.",
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Portal (MAG, Ministra) ve sa\u011flay\u0131c\u0131n\u0131z\u0131n kaydetti\u011fi MAC adresi. Seri numaras\u0131 ve cihaz kimlikleri yaln\u0131zca sa\u011flay\u0131c\u0131 isterse.",
+    "Box model": "Kutu modeli",
     "Serial number (optional)": "Seri numaras\u0131 (iste\u011fe ba\u011fl\u0131)",
     "Device ID 1 (optional)": "Cihaz kimli\u011fi 1 (iste\u011fe ba\u011fl\u0131)",
     "Device ID 2 (optional)": "Cihaz kimli\u011fi 2 (iste\u011fe ba\u011fl\u0131)",
@@ -2440,7 +3321,11 @@ var PHONE_TR = {
     "Look at your screen: APL TV is checking your TMDB key.": "Ekran\u0131n\u0131za bak\u0131n: APL TV, TMDB anahtar\u0131n\u0131z\u0131 kontrol ediyor.",
     "Sent locked, with a key only your screen knows.": "Yaln\u0131zca ekran\u0131n\u0131z\u0131n bildi\u011fi bir anahtarla kilitli g\u00f6nderilir.",
     "Scan the code on the screen": "Ekrandaki kodu taray\u0131n",
-    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 ekrandaki koda tutarak a\u00e7\u0131n: kod, g\u00f6nderdiklerinizi kilitleyen anahtar\u0131 ta\u015f\u0131r."
+    "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 ekrandaki koda tutarak a\u00e7\u0131n: kod, g\u00f6nderdiklerinizi kilitleyen anahtar\u0131 ta\u015f\u0131r.",
+    // (2.5, #130)
+    "More options": "Daha fazla se\u00e7enek",
+    "User agent (optional)": "User agent (iste\u011fe ba\u011fl\u0131)",
+    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "APL TV'nin sa\u011flay\u0131c\u0131n\u0131z\u0131n sunucusuna listeleri ve yay\u0131nlar\u0131 i\u00e7in verdi\u011fi ad. Bo\u015f: otomatik (sunucu reddederse APL TV oynat\u0131c\u0131lar\u0131n kulland\u0131\u011f\u0131 adlar\u0131 dener)."
 };
 function phonePage(lang, token, ok, sealed) {
     var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || ""), tr = /^tr/i.test(lang || "");
@@ -2454,13 +3339,13 @@ function phonePage(lang, token, ok, sealed) {
     return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + css + "</style></head><body>" +
         "<div id=form><h1>APL <span>TV</span></h1><p class=sub>" + t("Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.", "Envoie ta playlist à l'écran. Elle y va directement par ton Wi-Fi, sans passer par aucun site.") + "</p>" +
         "<div class=seg><button id=bx class=on type=button>Xtream</button><button id=bm type=button>M3U</button><button id=bs type=button>Stalker</button><button id=bj type=button>Jellyfin</button><button id=bp type=button>Plex</button></div>" +
-        "<div id=fx><div class=card><label>" + t("Server", "Serveur") + "</label><input id=server inputmode=url autocapitalize=off autocorrect=off placeholder='http://exemple.com:8080'>" +
+        "<div id=fx><div class=card><label>" + t("Server", "Serveur") + "</label><input id=server inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080'>" +
         "<div class=row><label>" + t("Username", "Identifiant") + "</label><input id=user autocapitalize=off autocorrect=off></div>" +
         "<div class=row><label>" + t("Password", "Mot de passe") + "</label><input id=pass type=password autocapitalize=off autocorrect=off></div></div>" +
         "<p class=hint>" + t("The three details your provider gave you. A get.php link pasted in Server works too.", "Les trois infos données par ton fournisseur. Un lien get.php collé dans Serveur marche aussi.") + "</p></div>" +
         "<div id=fm class=hide><div class=card><label>" + t("Playlist address (M3U)", "Adresse de la playlist (M3U)") + "</label><input id=url inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/playlist.m3u'></div>" +
         "<p class=hint>" + t("Paste the link of your M3U playlist.", "Colle le lien de ta playlist M3U.") + "</p></div>" +
-        "<div id=fs class=hide><div class=card><label>" + t("Portal address", "Adresse du portail") + "</label><input id=portal inputmode=url autocapitalize=off autocorrect=off placeholder='http://exemple.com:8080/c/'>" +
+        "<div id=fs class=hide><div class=card><label>" + t("Portal address", "Adresse du portail") + "</label><input id=portal inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080/c/'>" +
         "<div class=row><label>" + t("MAC address", "Adresse MAC") + "</label><input id=mac autocapitalize=characters autocorrect=off placeholder='00:1A:79:12:34:56'></div>" +
         // (2.0.2, #84) the MAG box the portal expects, as in Settings > the playlist > Box Model
         "<div class=row><label>" + t("Box model", "Modèle de boîtier") + "</label><select id=stb>" +
@@ -2476,6 +3361,10 @@ function phonePage(lang, token, ok, sealed) {
         "<div id=fp class=hide><p class=hint>" + t("Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.", "Plex se relie avec un code : touche le bouton ci-dessous, un code s'affiche sur la TV, puis tape-le sur plex.tv/link avec ce t\u00E9l\u00E9phone.") + "</p></div>" +
         "<div class=card id=fe><label>" + t("Name (optional)", "Nom (facultatif)") + "</label><input id=name placeholder='" + t("My TV", "Ma TV") + "'>" +
         "<div class=row id=fepg><label>" + t("TV guide address, XMLTV (optional)", "Adresse du guide TV, XMLTV (facultatif)") + "</label><input id=epg inputmode=url autocapitalize=off autocorrect=off></div></div>" +
+        // (2.5, #130) the User Agent a provider asks for (Xtream, M3U), as the TV's Settings › the playlist › User Agent: folded away
+        "<div id=fua><button class=more id=more type=button>" + t("More options", "Plus d'options") + "</button><div id=fuab class=hide><div class=card><label>" + t("User agent (optional)", "User agent (facultatif)") + "</label>" +
+        "<input id=ua autocapitalize=off autocorrect=off spellcheck=false placeholder='IPTV Smarters'></div><p class=hint>" +
+        t("The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).", "Le nom qu'APL TV donne au serveur de ton fournisseur, pour ses listes et ses flux. Vide : automatique (APL TV essaie les noms des lecteurs si le serveur le refuse).") + "</p></div></div>" +
         "<div class=card><label>" + t("TMDB key (optional)", "Clé TMDB (facultatif)") + "</label><input id=tmdb autocapitalize=off autocorrect=off spellcheck=false></div>" +
         "<p class=hint>" + t("For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.", "Pour les affiches, les résumés et les notes : ta clé gratuite de themoviedb.org (Paramètres › API). Tu peux l'envoyer seule.") + "</p>" +
         "<button class=go id=go type=button>" + t("Send to the screen", "Envoyer à l'écran") + "</button><div class=msg id=msg></div>" +
@@ -2487,10 +3376,11 @@ function phonePage(lang, token, ok, sealed) {
         // sealed: the app makes a key for this code (2.0); an older app, still open while this service updated itself, doesn't
         "var SEAL=" + (sealed ? 1 : 0) + ";if(SEAL&&!B.isKey(KEY)){$('form').className='hide';$('nokey').className='done'}if(!SEAL)$('lock').className='hide';" +
         "var M={xtream:['bx','fx'],m3u:['bm','fm'],stalker:['bs','fs'],jellyfin:['bj','fj'],plex:['bp','fp']};" +
-        "function sw(m){mode=m;for(var k in M){$(M[k][0]).className=k==m?'on':'';$(M[k][1]).className=k==m?'':'hide'}$('fe').className=m=='plex'?'card hide':'card';$('fepg').className=m=='jellyfin'?'row hide':'row';" +
+        "function sw(m){mode=m;for(var k in M){$(M[k][0]).className=k==m?'on':'';$(M[k][1]).className=k==m?'':'hide'}$('fe').className=m=='plex'?'card hide':'card';$('fepg').className=m=='jellyfin'?'row hide':'row';$('fua').className=m=='xtream'||m=='m3u'?'':'hide';" +
         "$('go').textContent=m=='plex'?" + JSON.stringify(t("Show the Plex code on the TV", "Afficher le code Plex sur la TV")) + ":" + JSON.stringify(t("Send to the screen", "Envoyer \u00E0 l'\u00E9cran")) + "}" +
+        "$('more').onclick=function(){$('more').className='hide';$('fuab').className=''};" +
         "$('bx').onclick=function(){sw('xtream')};$('bm').onclick=function(){sw('m3u')};$('bs').onclick=function(){sw('stalker')};$('bj').onclick=function(){sw('jellyfin')};$('bp').onclick=function(){sw('plex')};" +
-        "$('go').onclick=function(){var b={type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim()};" +
+        "$('go').onclick=function(){var b={type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim()};if((mode=='xtream'||mode=='m3u')&&$('ua').value.trim())b.ua=$('ua').value.trim().slice(0,200);" +
         "var only=function(m){if(b.tmdb){b.type='key';return true}$('msg').textContent=m;return false};" +
         "if(mode=='xtream'){b.server=$('server').value;b.user=$('user').value;b.pass=$('pass').value;if(!b.server||(!/get\\.php/i.test(b.server)&&(!b.user||!b.pass))){if(!only(" + JSON.stringify(t("Fill in the server, the username and the password.", "Remplis le serveur, l'identifiant et le mot de passe.")) + "))return}}" +
         "else if(mode=='stalker'){b.portal=$('portal').value;b.mac=$('mac').value;b.stb=$('stb').value;b.sn=$('sn').value.trim();b.id1=$('id1').value.trim();b.id2=$('id2').value.trim();if(!b.portal||b.mac.replace(/[^0-9a-f]/gi,'').length!=12){if(!only(" + JSON.stringify(t("Fill in the portal and a MAC address like 00:1A:79:12:34:56.", "Remplis le portail et une adresse MAC comme 00:1A:79:12:34:56.")) + "))return}}" +
@@ -3233,7 +4123,8 @@ function handler(req, res) {
     res._origin = req.headers.origin && req.headers.origin !== "null" ? req.headers.origin : (req.headers.origin === "null" ? "null" : "");
     if (req.method === "OPTIONS") { cors(res); res.writeHead(204); res.end(); return; }
 
-    if (path === "/ping") { send(res, 200, { ok: 1, v: VERSION, session: !!session, bt: 1, upd: 1, copy: __dirname === SVC_DIR ? 1 : 0 }); return; }
+    // (2.4.2) mem: the TV's memory in MB (LG: Light Mode's Automatic, js/core.js TV.LOW_RAM)
+    if (path === "/ping") { send(res, 200, { ok: 1, v: VERSION, session: !!session, bt: 1, upd: 1, copy: __dirname === SVC_DIR ? 1 : 0, mem: totalMB() }); return; }
     // (2.0) LG: the new package named by update.json, its signature checked with APL TV's key; the page then has the
     // Homebrew Channel download it, check its SHA-256 and install it (js/updater.js ipkUpdate)
     if (path === "/svc/ipk") {
@@ -3317,6 +4208,7 @@ function handler(req, res) {
                     if (/^MAG\d{3}$/.test(String(b.stb || "")) && b.stb !== "MAG250") item.stb = String(b.stb);
                 }
                 else { item.server = String(b.server || "").slice(0, 400); item.user = String(b.user || "").slice(0, 200); item.pass = String(b.pass || "").slice(0, 200); }
+                if (b.ua && (item.type === "xtream" || item.type === "m3u")) item.ua = String(b.ua).slice(0, 200);      // (2.5, #130)
             }
             pending.push(item);
             if (pending.length > 5) pending.shift();
@@ -3479,6 +4371,8 @@ function handler(req, res) {
     }
     if (path === "/px" || path.indexOf("/px/f/") === 0) { pxServe(req, res, q); return; }
     if (path.indexOf("/hls/best/") === 0) { hlsBestServe(req, res, q); return; }
+    if (path.indexOf("/mpa/f/") === 0) { mpaServe(req, res, q); return; }          // (2.4.2, #153)
+    if (path === "/mpa/info") { send(res, 200, { ok: 1, state: (q.u && mpaSeen[q.u]) || "" }); return; }
     if (path === "/sget" && req.method === "POST") {
         readBody(req, 20000, function (body) {
             var b = null;
@@ -3559,7 +4453,18 @@ function handler(req, res) {
             var b = null;
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(b.url || "") || !XFIELDS[b.kind]) { send(res, 400, { error: "bad request" }); return; }
-            xList(b.url, b.kind, typeof b.ua === "string" && b.ua.length < 200 ? b.ua : "", res);
+            xList(b.url, b.kind, typeof b.ua === "string" && b.ua.length < 200 ? b.ua : "", res, !!b.keep);
+        });
+        return;
+    }
+    // (2.4.2) a kept list's rows: by number, a category's, the ones a search finds (catQuery)
+    if (path === "/xq" && req.method === "POST") {
+        if (!local) { send(res, 403, { error: "local only" }); return; }
+        readBody(req, 4000000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || typeof b.store !== "string") { send(res, 400, { error: "bad request" }); return; }
+            catQuery(b, res);
         });
         return;
     }
@@ -4624,6 +5529,7 @@ function start() {
 module.exports.start = function () { start(); stopLater(); };
 module.exports.phonePage = phonePage;      // tools/make-android.py: the same phone page for the Android helper
 module.exports.editPage = editPage;
+module.exports.mpa = mpa;                // (2.4.2) the 44.1 kHz sound converter, for the tests on the PC
 module.exports.ytPage = ytPage;          // and the summaries' player        // and the phone editor
 module.exports.onStart = function () { start(); };
 module.exports.onRequest = function () { start(); };

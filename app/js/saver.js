@@ -169,26 +169,77 @@
     /* LG: Turn the Screen Off (#49), chosen in Screen Protection. After the same 5 minutes without the remote while
        nothing plays, webOS turns the screen off (the sound and APL TV go on); any key brings it back. webOS refusing
        it (an app without that right): a black screen instead. */
-    var offAt = 0, black = null;
+    /* (2.5, #84) Settings > Playback > Turn the Screen Off When Idle (Off, 5 to 60 minutes): a video paused, or nothing
+       playing, for that long without the remote: the screen off, on every screen. LG: webOS's own call, else (a rooted
+       LG, #84) the same call as root through the Homebrew Channel, else a black screen. Android: a black screen, and the
+       screen left to Android's own screen saver and sleep (APL TV keeps it on while it is open). Elsewhere a black
+       screen (true black: an OLED screen's pixels are off). The paused video stays paused where it was; the first key
+       only turns the screen back on. */
+    var offAt = 0, black = null, offHow = "", lgWay = "", offSaid = false;
     function screenOffMode() { return TV.WEBOS && TV.pref("screenSaver") === "screenoff"; }
-    function screenOff() {
-        offAt = Date.now();
-        TV.log("screen off: asked to webOS");
-        TV.luna("luna://com.webos.service.tvpower/power/turnOffScreen", {}, function (r) {
-            if (r && r.returnValue !== false) return;
-            TV.log("screen off: refused (" + ((r && r.errorText) || "no answer") + "), a black screen instead");
-            if (!black) { black = document.createElement("div"); black.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;background:#000;z-index:99999"; }
-            document.body.appendChild(black);
+    function blackOn() {
+        offHow = "black";
+        if (!black) {
+            black = document.createElement("div");
+            black.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;background:#000;z-index:99999;cursor:none";
+            // a click or a touch turns it back on (a mouse, a phone)
+            black.addEventListener("pointerdown", function (e) { e.preventDefault(); e.stopPropagation(); screenOn(); }, true);
+        }
+        if (!black.parentNode) document.body.appendChild(black);
+    }
+    var LUNA_POWER = "luna://com.webos.service.tvpower/power/", HBC_EXEC = "luna://org.webosbrew.hbchannel.service/exec";
+    // webOS's power call, by the app itself ("app") or as root by the Homebrew Channel ("root"): done(true) when it worked
+    function lgPower(way, on, done) {
+        var m = on ? "turnOnScreen" : "turnOffScreen", t = setTimeout(function () { t = null; done(false); }, 6000);
+        function end(ok) { if (t) { clearTimeout(t); t = null; done(ok); } }
+        if (way === "app") TV.luna(LUNA_POWER + m, { standbyMode: "active" }, function (r) { end(!!r && r.returnValue !== false && !r.errorText); });
+        else TV.luna(HBC_EXEC, { command: "luna-send -n 1 -f " + LUNA_POWER + m + " '{\"standbyMode\":\"active\"}'" }, function (r) {
+            var out = String((r && r.stdoutString) || "");
+            end(!!r && r.returnValue !== false && !/"returnValue"\s*:\s*false/.test(out) && /"returnValue"\s*:\s*true/.test(out));
         });
+    }
+    function screenOff(why) {
+        offAt = Date.now();
+        if (!TV.WEBOS) {
+            blackOn();
+            var A = global.APLAndroid;
+            if (TV.ANDROID && !TV.IOS && A && typeof A.keepScreenOn === "function") { try { A.keepScreenOn(false); } catch (e) {} }
+            if (!offSaid) { offSaid = true; TV.log("screen off" + (why ? " (" + why + ")" : "") + ": a black screen" + (TV.ANDROID ? ", Android's own sleep allowed" : "")); }
+            return;
+        }
+        TV.log("screen off: asked to webOS" + (why ? " (" + why + ")" : ""));
+        var ways = lgWay ? [lgWay] : ["app", "root"];
+        (function next(i, said) {
+            if (!offAt) return;                                     // a key came meanwhile
+            if (i >= ways.length) { lgWay = ""; TV.log("screen off: refused (" + said + "), a black screen instead"); blackOn(); return; }
+            lgPower(ways[i], false, function (ok) {
+                if (!offAt) { if (ok) lgPower(ways[i], true, function () {}); return; }
+                if (ok) { lgWay = offHow = ways[i]; if (ways[i] === "root") TV.log("screen off: through the Homebrew Channel (root)"); return; }
+                next(i + 1, (said ? said + ", " : "") + ways[i]);
+            });
+        })(0, "");
     }
     function screenOn() {
         if (!offAt) return false;
         offAt = 0;
         if (black && black.parentNode) black.parentNode.removeChild(black);
-        TV.luna("luna://com.webos.service.tvpower/power/turnOnScreen", {}, function () {});
+        if (TV.WEBOS) { if (offHow !== "black") lgPower(offHow || "app", true, function () {}); }
+        else {
+            var A = global.APLAndroid;
+            if (TV.ANDROID && !TV.IOS && A && typeof A.keepScreenOn === "function") { try { A.keepScreenOn(true); } catch (e) {} }
+        }
+        offHow = "";
         TV.keyAt = Date.now();
         return true;
     }
+    // (2.4.2) watched now: a video or a trailer playing with its sound (a channel muted behind a banner is no one watching)
+    function watching() {
+        var P = TV.player;
+        if (TV.ytPlaying) return true;
+        if (!P || !P.state || !(P.state() === "PLAYING" || (P.isBuffering && P.isBuffering() && P.current && P.current()))) return false;
+        return !(P.muted && P.muted() && !(TV.osd && TV.osd.isOpen && TV.osd.isOpen()));
+    }
+    function idleOffMin() { return +TV.pref("screenOffIdle") || 0; }
 
     // Any key while the saver shows (or the screen is off) only brings APL TV back
     document.addEventListener("keydown", function (e) {
@@ -198,19 +249,36 @@
         hide();
         TV.keyAt = Date.now();
     }, true);
-    document.addEventListener("mousemove", function () { if (shown) { hide(); TV.keyAt = Date.now(); } }, true);
+    /* (2.4.2) a mouse, a Magic Remote's pointer or a finger counts as someone there too; a mouse really moved (not the
+       move the browser makes up when the black screen appears under it) brings the black screen away */
+    var ptrAt = 0, ptrX = -1, ptrY = -1;
+    document.addEventListener("mousemove", function (e) {
+        var moved = Math.abs(e.screenX - ptrX) + Math.abs(e.screenY - ptrY) > 4;
+        ptrX = e.screenX; ptrY = e.screenY;
+        if (!moved) return;
+        ptrAt = Date.now();
+        if (offAt && offHow === "black") { if (Date.now() - offAt > 1000) screenOn(); return; }
+        if (shown) { hide(); TV.keyAt = Date.now(); }
+    }, true);
+    ["pointerdown", "wheel", "touchstart"].forEach(function (n) {
+        document.addEventListener(n, function () { ptrAt = Date.now(); if (offAt && offHow === "black") screenOn(); }, true);
+    });
 
     var bootAt = Date.now();
     setInterval(function () {
+        var idle = Date.now() - Math.max(TV.keyAt || 0, bootAt);
+        // (2.5, #84) paused or nothing playing for the minutes chosen: the screen off; something playing again turns it on
+        var mins = idleOffMin();
+        if (offAt && watching()) screenOn();
+        if (mins && !offAt && !document.hidden && !watching() && Math.min(idle, Date.now() - ptrAt) >= mins * 60000) { if (shown) hide(); screenOff((TV.player && TV.player.state && TV.player.state() === "PAUSED" ? "paused" : "nothing watched") + " for " + mins + " min"); return; }
         if (screenOffMode()) {
             if (shown) hide();
-            var idle0 = Date.now() - Math.max(TV.keyAt || 0, bootAt);
-            if (!offAt && !document.hidden && idle0 >= IDLE_MS && !playing()) screenOff();
+            if (!offAt && !document.hidden && idle >= IDLE_MS && !playing()) screenOff();
             if (offAt && playing()) screenOn();
             return;
         }
+        if (offAt) { if (shown) hide(); return; }
         if (!on() || document.hidden) { if (shown) hide(); return; }
-        var idle = Date.now() - Math.max(TV.keyAt || 0, bootAt);
         if (!shown && idle >= IDLE_MS && !playing()) show();
         if (shown && playing()) hide();
     }, 5000);
@@ -227,5 +295,7 @@
     TV.onPref(function (k) { if (k === "oledMode") oledMode(); });
 
     TV.saver = { oledMode: oledMode, screen: detect, on: on, show: show, hide: hide, isShown: function () { return shown; },
-                 screenOff: TV.WEBOS ? function () { if (!offAt) screenOff(); } : null };   // (2.4, #84) js/idle.js
+                 screenOff: TV.WEBOS ? function () { if (!offAt) screenOff(); } : null,     // (2.4, #84) js/idle.js
+                 // (2.5, #84) Turn the Screen Off When Idle: whether the screen itself turns off here (LG) or goes black
+                 realOff: !!TV.WEBOS, isOff: function () { return !!offAt; }, wake: screenOn };
 })(window);

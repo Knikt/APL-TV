@@ -22,6 +22,9 @@
     function learn(text) {
         // Samsung and LG only: elsewhere the helper comes with the app (Android, iPhone, computers)
         var m = /"v"\s*:\s*"([^"]*)"/.exec(text), v = m ? m[1] : "", old = !!(TV.TIZEN || TV.WEBOS) && !/"upd"\s*:\s*1/.test(text) && !(parseInt(v, 10) >= 2);
+        // (2.4.2) LG: the TV's memory, as its helper reads it (Light Mode's Automatic from the next start, js/core.js TV.LOW_RAM)
+        var mm = /"mem"\s*:\s*(\d+)/.exec(text);
+        if (TV.WEBOS && mm && +mm[1] > 0) try { global.localStorage.setItem("apltv.helperRamMB", mm[1]); } catch (e) {}
         if (helperV === v && helperOld === old) return;
         if (helperV !== null && helperV !== v) noXlist = false;         // another helper now (it updated itself): asked again
         helperV = v; helperOld = old;
@@ -200,6 +203,8 @@
             if (TV.stalker && TV.stalker.MODELS && TV.stalker.MODELS.indexOf(String(b.stb || "")) > 0) item.stb = String(b.stb);
         }
         else { item.server = s(b.server, 400); item.user = s(b.user, 200); item.pass = s(b.pass, 200); }
+        // (2.5, #130) the User Agent typed on the phone (More options), as Settings › the playlist › User Agent
+        if (b.ua && (item.type === "xtream" || item.type === "m3u")) item.ua = s(b.ua, 200).replace(/[\r\n]+/g, " ").trim();
         return item;
     }
     function withKey(s, key) {
@@ -434,6 +439,78 @@
     function json(r) { try { return JSON.parse(r.text); } catch (e) { throw new Error("helper: bad answer"); } }
     var noXlist = false;            // (2.0.3) a helper without /xlist (one from before; Android's has it since 2.1.3): not asked again
     var xlistMiss = "";             // (2.1) why the last list came back null: "old" (no /xlist), "down", "error"
+    function xlistWhole(body, kind) {
+        return call("/xlist", { method: "POST", timeout: 300000, body: body }).then(function (r) {
+            if (r.status === 404 && !/HTTP 404/.test(r.text || "")) { noXlist = true; xlistMiss = "old"; return null; }
+            if (r.status !== 200) { xlistMiss = "error"; TV.log("helper list " + kind + ": " + (r.status) + ", the page asks itself"); return null; }
+            var j = json(r), ok = j && Array.isArray(j.rows) && Array.isArray(j.fields);
+            xlistMiss = ok ? "" : "error";
+            return ok ? j : null;
+        }, function (e) { xlistMiss = "down"; TV.log("helper list " + kind + ": " + e.message + ", the page asks itself"); return null; });
+    }
+    /* (2.4.2) The helper's list read as it comes, its rows parsed by the piece (about 256 KB, as the helper sends them):
+       the whole answer's text was in memory next to the rows it gave (a million titles: 200 to 400 MB of text; crash
+       reports #152 to #307, Samsung TVs closed while a big playlist loaded). null: not this way (no answer on the port
+       the helper had, another answer than 200, a browser without streams): asked the usual way (xlistWhole) */
+    var streamOff = false;
+    function xlistStream(body, kind, each, path) {
+        if (streamOff || !global.fetch || !global.TextDecoder || baseIndex < 0 || !hosts()[baseIndex]) return Promise.resolve(null);
+        var t0 = Date.now();
+        return global.fetch(hosts()[baseIndex] + (path || "/xlist"), { method: "POST", body: body, headers: { "Content-Type": "text/plain" } }).then(function (res) {
+            if (res.status === 404 && path) { var gone = new Error("helper: not there"); gone.gone = true; throw gone; }
+            if (res.status !== 200 || !res.body || !res.body.getReader) { if (res.status === 200) streamOff = true; return null; }
+            var rd = res.body.getReader(), dec = new global.TextDecoder("utf-8"), buf = "", head = null, rows = [], idle = null, failed = null, n = 0;
+            function batch(text) {
+                var l;
+                try { l = JSON.parse("[" + text + "]"); } catch (e) { return false; }
+                n += l.length;
+                if (each) each(l, head.fields, head);
+                else for (var i = 0; i < l.length; i++) rows.push(l[i]);
+                return true;
+            }
+            // the rows read so far parsed, the one begun kept for the next piece; a "],[" inside a name is not an end
+            function take(end) {
+                if (!head) {
+                    var at = buf.indexOf('"rows":[');
+                    if (at < 0) { if (end || buf.length > 65536) throw new Error("helper: bad answer"); return; }
+                    head = JSON.parse(buf.slice(0, at) + '"rows":[]}');
+                    buf = buf.slice(at + 8);
+                }
+                if (end) {
+                    // (2.4.2) "],"stored":true}": the helper kept the rows on its storage (service.js catStore)
+                    var tail = /\]\s*(,\s*"stored"\s*:\s*(true|false)\s*)?\}\s*$/.exec(buf);
+                    if (tail && tail[2]) head.stored = tail[2] === "true";
+                    buf = tail ? buf.slice(0, tail.index) : buf;
+                    if (/\S/.test(buf) && !batch(buf)) throw new Error("helper: bad answer");
+                    buf = "";
+                    return;
+                }
+                var cut = buf.lastIndexOf("],["), tries = 0;
+                while (cut > 0 && tries++ < 4 && !batch(buf.slice(0, cut + 1))) cut = buf.lastIndexOf("],[", cut - 1);
+                if (cut > 0 && tries <= 4) buf = buf.slice(cut + 2);
+                if (buf.length > 16000000) throw new Error("helper: bad answer");
+            }
+            return new Promise(function (resolve, reject) {
+                function stop(e) { if (failed) return; failed = e; clearTimeout(idle); try { rd.cancel(); } catch (x) {} reject(e); }
+                function wait() { clearTimeout(idle); idle = setTimeout(function () { stop(new Error("helper: no answer for 5 min")); }, 300000); }
+                (function next() {
+                    wait();
+                    rd.read().then(function (r) {
+                        if (failed) return;
+                        try {
+                            if (r.done) { buf += dec.decode(); take(true); clearTimeout(idle); }
+                            else { buf += dec.decode(r.value, { stream: true }); take(false); next(); return; }
+                        } catch (e) { stop(e); return; }
+                        if (!head || !Array.isArray(head.fields)) { stop(new Error("helper: bad answer")); return; }
+                        head.rows = rows;
+                        if (each) head.streamed = n;
+                        if (!path) TV.log("helper list " + kind + ": " + n + " read as they came in " + (Date.now() - t0) + " ms" + (head.store ? (head.stored ? ", kept by the helper" : ", the helper could not keep them") : ""));
+                        resolve(head);
+                    }, function (e) { stop(e || new Error("helper: cut")); });
+                })();
+            });
+        }, function (e) { if (e && e.gone) throw e; return null; });
+    }
 
     TV.helper = {
         PORT: PORT,
@@ -497,12 +574,26 @@
            checked once it answers a playlist, a helper from before 1.4.17 does not (e.old) */
         best: function (url) {
             var name = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "x.m3u8";
+            if (!/\.m3u8$/i.test(name)) name += ".m3u8";         // (2.5, #134) a relinker's address that answered HLS: the player knows it by its name
             var path = "/hls/best/" + name + "?u=" + encodeURIComponent(url);
             return call(path, { timeout: 8000 }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200 || !/^\s*#EXTM3U/.test(r.text || "")) throw new Error("best: HTTP " + r.status);
                 return hosts()[baseIndex] + path;
             });
+        },
+        /* (2.4.2, #153) a live MPEG-TS channel through the helper, its 44.1 kHz MPEG sound made 48 kHz (service.js mpa): the
+           address to play, "" when this helper can't (from before 2.4.2, or its version not known yet) */
+        mpa: function (url) {
+            var m = /^(\d+)\.(\d+)\.(\d+)/.exec(helperV || ""), n = m ? +m[1] * 10000 + +m[2] * 100 + +m[3] : 0;
+            if (n < 20402 || helperOld) return "";
+            var name = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "live";
+            if (!/\.ts$/i.test(name)) name += ".ts";            // a TV's player knows MPEG-TS by its name
+            return hosts()[baseIndex] + "/mpa/f/" + name + "?u=" + encodeURIComponent(url);
+        },
+        // what its sound became there: "convert", "pass" (not 44.1 kHz Layer II), "slow" (too slow here), "" (not known)
+        mpaInfo: function (url) {
+            return call("/mpa/info?u=" + encodeURIComponent(url), { timeout: 4000 }).then(function (r) { try { return r.status === 200 ? String(json(r).state || "") : ""; } catch (e) { return ""; } }, function () { return ""; });
         },
         fetch: function (url, timeout) {
             return call("/fetch?u=" + encodeURIComponent(url) + "&t=" + (timeout || 120000), { timeout: (timeout || 120000) + 5000 }).then(function (r) {
@@ -524,15 +615,36 @@
         },
         /* (2.0.3) A provider's list (Xtream) read by the helper one item at a time: { fields, rows } with only the fields
            the app keeps. null: the page asks for it itself (a helper from before, a refusal, no answer) */
-        xlist: function (url, kind) {
+        /* (2.4.2) each(rows, fields): given the rows as they come (each row let go once read), the answer's rows then empty
+           and streamed their number */
+        /* (2.4.2) keep: the helper keeps the rows on its storage too, for xq (its answer says "store" and "stored") */
+        xlist: function (url, kind, each, keep) {
             if (noXlist) { xlistMiss = "old"; return Promise.resolve(null); }
-            return call("/xlist", { method: "POST", timeout: 300000, body: JSON.stringify({ url: url, kind: kind, ua: TV.uaFor(url) }) }).then(function (r) {
-                if (r.status === 404 && !/HTTP 404/.test(r.text || "")) { noXlist = true; xlistMiss = "old"; return null; }
-                if (r.status !== 200) { xlistMiss = "error"; TV.log("helper list " + kind + ": " + (r.status) + ", the page asks itself"); return null; }
-                var j = json(r), ok = j && Array.isArray(j.rows) && Array.isArray(j.fields);
-                xlistMiss = ok ? "" : "error";
-                return ok ? j : null;
-            }, function (e) { xlistMiss = "down"; TV.log("helper list " + kind + ": " + e.message + ", the page asks itself"); return null; });
+            var q = { url: url, kind: kind, ua: TV.uaFor(url) };
+            if (keep) q.keep = 1;
+            var body = JSON.stringify(q);
+            // (2.4.2) read as it comes (xlistStream), else as before: the whole answer, then its rows
+            return xlistStream(body, kind, each).then(function (j) {
+                if (j) { xlistMiss = ""; return j; }
+                return xlistWhole(body, kind);
+            }, function (e) { xlistMiss = "error"; TV.log("helper list " + kind + ": " + e.message); throw e; });       // cut on the way: as before (js/data.js lost)
+        },
+        /* (2.4.2) A list the helper keeps (xlist keep): { store, op: "rows" (bits) | "cat" (cat, max) | "find" (words, max) |
+           "drop" }, its rows given to each(rows, fields) as they come. Rejects with e.gone when the helper no longer has it */
+        xq: function (q, kind, each) {
+            var body = JSON.stringify(q);
+            if (q.op === "drop") return call("/xq", { method: "POST", timeout: 20000, body: body }).then(function () {}, function () {});
+            return xlistStream(body, kind, each, "/xq").then(function (j) {
+                if (j) return j;
+                return call("/xq", { method: "POST", timeout: 120000, body: body }).then(function (r) {
+                    if (r.status === 404) { var e = new Error("helper: not there"); e.gone = true; throw e; }
+                    if (r.status !== 200) throw new Error("helper: HTTP " + r.status);
+                    var w = json(r);
+                    if (!w || !Array.isArray(w.rows) || !Array.isArray(w.fields)) throw new Error("helper: bad answer");
+                    if (each && w.rows.length) { each(w.rows, w.fields); w.streamed = w.rows.length; w.rows = []; }
+                    return w;
+                });
+            });
         },
         // (2.1, B1) why the last xlist gave null (js/data.js loadXtream: a big playlist's movies kept when "old" or "down")
         xlistMiss: function () { return xlistMiss; },

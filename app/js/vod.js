@@ -65,10 +65,156 @@
         return when.charAt(0).toUpperCase() + when.slice(1) + " · " + ep;
     }
 
+    /* (2.1, asked on Reddit) The plot of the poster you are on, at the top, as Netflix and tvOS show it: once you
+       are down in the posters, the tabs and the categories go away and the title, its details and its plot take
+       their place (the grid does not move); Up from the first row brings them back. A TV only (a finger opens the
+       title, a phone has no poster "selected"). Settings > Display > Plot Above the Posters turns it off.
+       (2.4.2) Movies, Series and a streaming service's catalog (js/catalog.js) */
+    // (2.3) nor while the mouse leads (a computer, the web): the tabs and the categories stay where it can reach them
+    function plotOn() { return !TV.PORTRAIT && TV.pref("vodInfo") !== false && !document.documentElement.classList.contains("is-mouse"); }
+    // root shows (has-info) the plot of current() in infoEl: the function returned turns it on or off
+    function plotPanel(root, infoEl, current) {
+        var infoFor = null;
+        var soon = TV.debounce(function () {
+            var it = root.classList.contains("has-info") && current();
+            if (!it || it === infoFor) return;
+            infoFor = it;
+            infoEl.innerHTML = "<div class='vod__ititle'>" + esc(it.title || it.name || "") + "</div><div class='vod__imeta'>" +
+                (it.year ? "<span>" + esc(String(it.year)) + "</span>" : "") + "</div><div class='vod__iplot'>" + esc(it.plot || "") + "</div>";
+            var meta = infoEl.children[1], plot = infoEl.children[2];
+            TV.meta.lookup(it).then(function (m) {
+                if (!m || infoFor !== it) return;
+                var bits = [];
+                if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
+                if (m.year || it.year) bits.push("<span>" + esc(String(m.year || it.year)) + "</span>");
+                if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
+                if (m.runtime && it.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
+                if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
+                meta.innerHTML = bits.join("<span class='dot'></span>");
+                TV.trimDots(meta);
+                if (m.overview) plot.textContent = m.overview;
+            }, function () {});
+        }, 150);
+        return function (on) { root.classList.toggle("has-info", on); if (on) soon(); else infoFor = null; };
+    }
+
+    /* (2.4.2) The grid's columns and its covers' size for this screen, for Movies and Series and a streaming service's
+       catalog (js/catalog.js). true: they changed (the grid is drawn again from its start) */
+    function fitGrid(grid, gridClip) {
+        // (2.0) js/look.js: the wide pictures, 4 a row instead of 7 posters
+        // (2.0, iPhone 08/12) a phone held upright: 3 posters (2 wide pictures) a row in its 760, as tall as the screen
+        // (sideways or a wider screen in the phone layout: as many as its width holds, the grid centred between the island's sides)
+        var land = TV.card.land(), tall = TV.PORTRAIT, room = TV.PW - 60 - TV.safe.left - TV.safe.right;
+        var cw = land ? (tall ? 360 : 456) : (tall ? 240 : 256), cols = tall ? Math.max(land ? 2 : 3, Math.floor((room + 18) / cw)) : (land ? 4 : 7);
+        /* (2.1) a phone: the posters grow a little to fill the width, so the grid lines up with the page's title and
+           its categories on both sides (sideways, centred, it began 71 px further in than they did) */
+        var gw = 0, gh = 0;
+        if (tall) { cw = Math.floor((room + 18) / cols); gw = cw - 18; gh = Math.round(gw * (land ? 192 / 342 : 1.5)); }
+        grid.inner.style.left = tall ? Math.round(30 + TV.safe.left + (room - (cols * cw - 18)) / 2) + "px" : "";
+        grid.inner.style.setProperty("--gw", gw ? gw + "px" : "");
+        grid.inner.style.setProperty("--gh", gh ? gh + "px" : "");
+        /* (2.1) a phone: the posters start under the categories (the grid's own top is theirs, css/tv2.css) and the
+           last row stops above the tab bar (it ended under it) */
+        var clipH = gridClip.clientHeight || ((global.innerHeight || 1080) - TV.safe.top - (TV.headRoom ? TV.headRoom() : 0) + 96 - 140);
+        grid.viewH = tall ? Math.max((land ? 262 : 440) * 1.15, clipH - (grid.inner.offsetTop || 126) - TV.barRoom() - 10) : 820;
+        var ch = land ? (tall ? gh + 70 : 290) : (tall ? gh + 107 : 444);
+        if (grid.cols === cols && grid.cw === cw && grid.ch === ch) return false;
+        grid.cols = cols; grid.cw = cw; grid.ch = ch; grid.inner.classList.toggle("is-land", land);
+        return true;
+    }
+
+    /* ---------- (2.4.2) Sort, Filter, Hide Watched and Surprise Me ----------
+       Movies' and Series' (key: "movies" or "series", the choices kept for each), shared with a streaming service's
+       catalog (js/catalog.js), which keeps the same choices */
+    function sortsOf() { return [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]]; }
+    function sortOf(key) { var s = TV.pref(key + "Sort"); return s && s !== "default" ? s : "default"; }
+    // the Sort chip's name: Sort, or the order chosen
+    function sortLabel(key) {
+        var sort = sortOf(key), one = sortsOf().filter(function (s) { return s[0] === sort; })[0];
+        if (sort === "default" || !one) return T("Sort");
+        // (2.1.2) a phone: the sort's first words only ("Rating", not "Rating, Best First"): the whole name made the
+        // chip as wide as half the screen (an iPhone); the menu says the rest
+        return TV.PORTRAIT ? one[1].split(/[,，،]/)[0] : one[1];
+    }
+    // the titles in the order chosen; a ranking (Top 100, the trends: id) keeps its rank
+    function sortedBy(key, list, id) {
+        var how = sortOf(key);
+        if (id === "top" || id === "trend") return list;
+        if (how === "default" || list.length < 2) return list;
+        var rows = list.map(function (x, i) {
+            var v;
+            if (how === "az") v = S.fold(x.title || x.name);
+            else if (how === "year") v = x.year || (TV.meta.known(x) || {}).year || (x._ref && x._ref.y) || 0;
+            // (2.4.2) else TMDB's own score of the title, which a service's catalog has for all its titles
+            else if (how === "rating") { var m = TV.meta.known(x); v = (m && parseFloat(m.imdb)) || x.rating || (x._ref && x._ref.v) || 0; }
+            else v = x.added || 0;
+            return { x: x, v: v, i: i };
+        });
+        rows.sort(how === "az" ? function (a, b) { return a.v < b.v ? -1 : a.v > b.v ? 1 : a.i - b.i; }
+                               : function (a, b) { return (b.v - a.v) || (a.i - b.i); });
+        return rows.map(function (r) { return r.x; });
+    }
+    /* Sort By: the orders, then extra (Jump to a Letter), then Hide Watched. after("sort" or "hide") once one is chosen */
+    function sortMenu(key, after, extra) {
+        var cur = sortOf(key), hide = !!TV.pref(key + "HideWatched");
+        TV.menu(T("Sort By"), sortsOf().map(function (s) {
+            return { label: s[1], check: s[0] === cur, run: function () { TV.setPref(key + "Sort", s[0]); after("sort"); } };
+        }).concat(extra || []).concat([{ label: T("Hide Watched"), sub: hide ? T("On") : T("Off"), icon: "eyeOff", check: hide, run: function () {
+            TV.setPref(key + "HideWatched", !hide);
+            after("hide");
+            if (TV.views && TV.views.home && TV.views.home.invalidate) TV.views.home.invalidate();     // (2.4) Home's rows follow it
+        } }]));
+    }
+    /* (2.0, #71) Filter: the quality and the audio language of the versions your playlists have (data.js versionInfo).
+       A title stays when one of its versions fits both. Kept for Movies and for Series apart. */
+    function filterOf(key) { var f = TV.pref(key + "Filter"); return f && typeof f === "object" ? f : {}; }
+    function filtered(key) { var f = filterOf(key); return !!(f.res || f.lang); }
+    function langLabel(l) { return l === "vost" ? T("Original, Subtitled") : l === "multi" ? T("Several Languages") : TV.langs ? TV.langs.name(l) : l; }
+    function filterLabel(key) {
+        var f = filterOf(key), bits = [];
+        if (f.res) bits.push(f.res === 2160 ? "4K" : f.res + "p+");
+        if (f.lang) bits.push(langLabel(f.lang));
+        return bits.length ? bits.join(" · ") : T("Filter");
+    }
+    function fitsVersion(key, v) {
+        var f = filterOf(key), vi = D.versionInfo(v);
+        if (f.res && vi.res < f.res) return false;
+        if (f.lang === "vost") return vi.sub;
+        return !f.lang || vi.lang === f.lang || vi.lang === "multi";
+    }
+    function fitsFilter(key, x) { return !filtered(key) || (x.versions || [x]).some(function (v) { return fitsVersion(key, v); }); }
+    // the Filter menu: after() once a quality or a language is chosen
+    function filterMenu(key, after) {
+        var f = filterOf(key), cat = D.catalog(), langs = {}, items = [];
+        (cat ? cat[key].cats : []).forEach(function (c) { if (c.lang && !c.off && c.count) langs[c.lang] = (langs[c.lang] || 0) + c.count; });
+        var order = Object.keys(langs).filter(function (l) { return l !== "multi"; }).sort(function (a, b) { return (b === TV.lang) - (a === TV.lang) || langs[b] - langs[a]; });
+        if (langs.multi) order.push("multi");
+        function set(o) {
+            var n = { res: f.res || 0, lang: f.lang || "" }, k;
+            for (k in o) n[k] = o[k];
+            TV.setPref(key + "Filter", n.res || n.lang ? n : null);
+            after();
+        }
+        items.push({ header: T("Quality") });
+        items.push({ label: T("Any Quality"), check: !f.res, run: function () { set({ res: 0 }); } });
+        [[2160, "4K"], [1080, T("1080p and Up")], [720, T("HD and Up")]].forEach(function (r) { items.push({ label: r[1], check: f.res === r[0], run: function () { set({ res: r[0] }); } }); });
+        items.push({ header: T("Sound") });
+        items.push({ label: T("Any Language"), check: !f.lang, run: function () { set({ lang: "" }); } });
+        order.concat(["vost"]).forEach(function (l) { items.push({ label: langLabel(l), check: f.lang === l, run: function () { set({ lang: l }); } }); });
+        TV.menu(T("Filter"), items);
+    }
+    /* Surprise Me (2.0, Netflix's Play Something): one of these titles, one you haven't watched when there is one, its
+       page opened */
+    function surpriseIn(l) {
+        var fresh = l.filter(function (x) { return !D.watched(x) && !(TV.likes.of(x.id) < 0); }), pool = fresh.length ? fresh : l;
+        if (!pool.length) { TV.sound.edge(); return; }
+        TV.sound.select();
+        TV.detail.open(pool[Math.floor(Math.random() * pool.length)]);
+    }
+
     function make(kind, viewId) {
         var root, chipsEl, chipStrip, gridClip, countEl, infoEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true, lens = false, lensEl = null;
-        var genreList = null, coverStale = false;
-        var SORTS = [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]];
+        var genreList = null, coverStale = false, showInfo = null;
         var key = kind === "movies" ? "movies" : "series";
 
         function build() {
@@ -80,6 +226,7 @@
             gridClip = el("div", "vod__grid");
             countEl = el("div", "vod__count");
             infoEl = el("div", "vod__info");
+            showInfo = plotPanel(root, infoEl, function () { return visible && grid.current(); });
             root.appendChild(chipsEl); root.appendChild(infoEl); root.appendChild(gridClip); root.appendChild(countEl);
             grid = new TV.Grid({ clip: gridClip, cols: 7, cw: 256, ch: 444, viewH: 820, onFocus: function (i, it) { bgFor(it); paintInfo(); },
                 /* (2.1) a phone: the categories float over the posters (css/tv2.css), go away while you scroll down and
@@ -113,44 +260,13 @@
            the genre or category you are on. */
         // (2.1, #95) All has its own chip now (it was only in Genres > Provider's Categories): not one of the list's
         function inList(id) { return !!id && ["sort", "filter", "all", "recent", "top", "mylist", "watched", "genres", "surprise", "calendar", "universes"].indexOf(String(id)) < 0; }
-        /* (2.0, #71) Filter: the quality and the audio language of the versions your playlists have (data.js versionInfo).
-           A title stays when one of its versions fits both. Kept for Movies and for Series apart. */
-        function filterNow() { var f = TV.pref(key + "Filter"); return f && typeof f === "object" ? f : {}; }
-        function filterOn() { var f = filterNow(); return !!(f.res || f.lang); }
-        var RES = [[2160, "4K"], [1080, T("1080p and Up")], [720, T("HD and Up")]];
-        function langLabel(l) { return l === "vost" ? T("Original, Subtitled") : l === "multi" ? T("Several Languages") : TV.langs ? TV.langs.name(l) : l; }
-        function filterName() {
-            var f = filterNow(), bits = [];
-            if (f.res) bits.push(f.res === 2160 ? "4K" : f.res + "p+");
-            if (f.lang) bits.push(langLabel(f.lang));
-            return bits.length ? bits.join(" · ") : T("Filter");
-        }
-        function fitsOne(v) {
-            var f = filterNow(), vi = D.versionInfo(v);
-            if (f.res && vi.res < f.res) return false;
-            if (f.lang === "vost") return vi.sub;
-            return !f.lang || vi.lang === f.lang || vi.lang === "multi";
-        }
-        function fits(x) { return !filterOn() || (x.versions || [x]).some(fitsOne); }
+        // Filter (filterMenu, above), kept for this kind
+        function filterOn() { return filtered(key); }
+        function filterName() { return filterLabel(key); }
+        function fitsOne(v) { return fitsVersion(key, v); }
+        function fits(x) { return fitsFilter(key, x); }
         function chooseFilter() {
-            var f = filterNow(), cat = D.catalog(), langs = {}, items = [];
-            (cat ? cat[key].cats : []).forEach(function (c) { if (c.lang && !c.off && c.count) langs[c.lang] = (langs[c.lang] || 0) + c.count; });
-            var order = Object.keys(langs).filter(function (l) { return l !== "multi"; }).sort(function (a, b) { return (b === TV.lang) - (a === TV.lang) || langs[b] - langs[a]; });
-            if (langs.multi) order.push("multi");
-            function set(o) {
-                var n = { res: f.res || 0, lang: f.lang || "" }, k;
-                for (k in o) n[k] = o[k];
-                TV.setPref(key + "Filter", n.res || n.lang ? n : null);
-                buildChips(); chipIndex = 1;
-                load(catId); zone = "chips"; grid.setActive(false); paintChips();
-            }
-            items.push({ header: T("Quality") });
-            items.push({ label: T("Any Quality"), check: !f.res, run: function () { set({ res: 0 }); } });
-            RES.forEach(function (r) { items.push({ label: r[1], check: f.res === r[0], run: function () { set({ res: r[0] }); } }); });
-            items.push({ header: T("Sound") });
-            items.push({ label: T("Any Language"), check: !f.lang, run: function () { set({ lang: "" }); } });
-            order.concat(["vost"]).forEach(function (l) { items.push({ label: langLabel(l), check: f.lang === l, run: function () { set({ lang: l }); } }); });
-            TV.menu(T("Filter"), items);
+            filterMenu(key, function () { buildChips(); chipIndex = 1; load(catId); zone = "chips"; grid.setActive(false); paintChips(); });
         }
         // one of the provider's categories of THIS kind (a movie category and a series one can share their number)
         function catIn(id) {
@@ -168,10 +284,7 @@
         // a category that is still there and shown (a genre always is; one of the provider's may have gone or been hidden)
         function exists(id) { var c; return !inList(id) || String(id).indexOf("g:") === 0 || id === "all" || !!((c = catIn(id)) && c.name && !c.off); }
         function buildChips() {
-            var sort = sortNow(), sortName = sort === "default" ? T("Sort") : SORTS.filter(function (s) { return s[0] === sort; })[0][1];
-            // (2.1.2) a phone: the sort's first words only ("Rating", not "Rating, Best First"): the whole name made the
-            // chip as wide as half the screen (an iPhone); the menu says the rest
-            if (TV.PORTRAIT && sort !== "default") sortName = sortName.split(/[,，،]/)[0];
+            var sort = sortNow(), sortName = sortLabel(key);
             // (2.0) the genre or category right after Sort; Top 100: TMDB's best rated with many votes, in their rank
             var cur = TV.pref(key + "Cat"), here = inList(cur) ? nameOf(cur) : "";
             /* (2.1, #95) All right after the list's chip: one press back to every title after a genre, New, Top 100 or My
@@ -252,36 +365,15 @@
             })));
         }
 
-        /* Sort (first chip): the same titles in another order, for every category. Remembered for Movies and Series apart. */
-        function sortNow() { var s = TV.pref(key + "Sort"); return s && s !== "default" ? s : "default"; }
-        function sorted(list, id) {
-            var how = sortNow();
-            if (id === "top" || id === "trend") return list;      // a ranking keeps its rank (Top 100)
-            if (how === "default" || list.length < 2) return list;
-            var rows = list.map(function (x, i) {
-                var v;
-                if (how === "az") v = S.fold(x.title || x.name);
-                else if (how === "year") v = x.year || (TV.meta.known(x) || {}).year || 0;
-                else if (how === "rating") { var m = TV.meta.known(x); v = (m && parseFloat(m.imdb)) || x.rating || 0; }
-                else v = x.added || 0;
-                return { x: x, v: v, i: i };
-            });
-            rows.sort(how === "az" ? function (a, b) { return a.v < b.v ? -1 : a.v > b.v ? 1 : a.i - b.i; }
-                                   : function (a, b) { return (b.v - a.v) || (a.i - b.i); });
-            return rows.map(function (r) { return r.x; });
-        }
+        /* Sort (first chip): the same titles in another order, for every category. Remembered for Movies and Series apart
+           (sortMenu, above) */
+        function sortNow() { return sortOf(key); }
+        function sorted(list, id) { return sortedBy(key, list, id); }
         function chooseSort() {
-            var cur = sortNow(), hide = !!TV.pref(key + "HideWatched");
-            TV.menu(T("Sort By"), SORTS.map(function (s) {
-                return { label: s[1], check: s[0] === cur, run: function () {
-                    TV.setPref(key + "Sort", s[0]);
-                    buildChips(); chipIndex = 0;
-                    load(catId); zone = "chips"; grid.setActive(false); paintChips();
-                } };
-            }).concat(grid.items.length > 24 && catId !== "top" && catId !== "trend" ? [{ label: T("Jump to a Letter"), icon: "sort", run: jumpLetter }] : []).concat([{ label: T("Hide Watched"), sub: hide ? T("On") : T("Off"), icon: "eyeOff", check: hide, run: function () {
-                TV.setPref(key + "HideWatched", !hide); load(catId); zone = "chips"; grid.setActive(false); paintChips();
-                if (TV.views && TV.views.home && TV.views.home.invalidate) TV.views.home.invalidate();     // (2.4) Home's rows follow it
-            } }]));
+            sortMenu(key, function (what) {
+                if (what === "sort") { buildChips(); chipIndex = 0; }
+                load(catId); zone = "chips"; grid.setActive(false); paintChips();
+            }, grid.items.length > 24 && catId !== "top" && catId !== "trend" ? [{ label: T("Jump to a Letter"), icon: "sort", run: jumpLetter }] : []);
         }
         /* (2.0) Jump to a letter: the list goes A to Z, then the letters it has, OK on one goes to its first title */
         function jumpLetter() {
@@ -296,15 +388,8 @@
                 return { label: p[0] === "#" ? T("# 0–9 and others") : p[0], run: function () { zone = "grid"; grid.setActive(true); grid.focus(p[1]); paintChips(); } };
             }));
         }
-        /* Surprise Me (2.0, Netflix's Play Something): a title of the category you are on, one you haven't watched
-           when there is one, its page opened */
-        function surprise() {
-            var l = grid.items.length ? grid.items : D.itemsIn(key, "recent"), fresh = l.filter(function (x) { return !D.watched(x) && !(TV.likes.of(x.id) < 0); });
-            var pool = fresh.length ? fresh : l;
-            if (!pool.length) { TV.sound.edge(); return; }
-            TV.sound.select();
-            TV.detail.open(pool[Math.floor(Math.random() * pool.length)]);
-        }
+        // Surprise Me: a title of the category you are on (surpriseIn, above)
+        function surprise() { surpriseIn(grid.items.length ? grid.items : D.itemsIn(key, "recent")); }
         function paintChips() {
             var here = zone === "chips" && TV.shell.focusOn() === "view";
             if (lensEl) lensEl.classList.toggle("is-focused", lens && here);
@@ -343,40 +428,22 @@
             if (to !== now) { if (TV.NATIVE) chipsEl.scrollLeft = Math.round(to); else chipStrip.style.transform = "translateX(" + (-Math.round(to)) + "px)"; }
         }
 
-        /* (2.1, asked on Reddit) The plot of the poster you are on, at the top, as Netflix and tvOS show it: once you
-           are down in the posters, the tabs and the categories go away and the title, its details and its plot take
-           their place (the grid does not move); Up from the first row brings them back. A TV only (a finger opens the
-           title, a phone has no poster "selected"). Settings > Display > Plot Above the Posters turns it off. */
-        var infoFor = null;
-        // (2.3) nor while the mouse leads (a computer, the web): the tabs and the categories stay where it can reach them
-        function infoOn() { return !TV.PORTRAIT && TV.pref("vodInfo") !== false && !document.documentElement.classList.contains("is-mouse"); }
+        /* (2.1, asked on Reddit) The plot of the poster you are on, at the top (plotPanel, above): once you are down in
+           the posters, the tabs and the categories go away and the title, its details and its plot take their place */
         function paintInfo() {
             if (!root) return;
-            var on = visible && infoOn() && zone === "grid" && TV.shell.focusOn() === "view" && !!grid.current();
-            root.classList.toggle("has-info", on);
+            var on = visible && plotOn() && zone === "grid" && TV.shell.focusOn() === "view" && !!grid.current();
+            showInfo(on);
             if (TV.shell.topAway) TV.shell.topAway(on);
-            if (on) infoSoon(); else infoFor = null;
+            previewSoon();
         }
-        var infoSoon = TV.debounce(function () {
-            var it = visible && root.classList.contains("has-info") && grid.current();
-            if (!it || it === infoFor) return;
-            infoFor = it;
-            infoEl.innerHTML = "<div class='vod__ititle'>" + esc(it.title || it.name || "") + "</div><div class='vod__imeta'>" +
-                (it.year ? "<span>" + esc(String(it.year)) + "</span>" : "") + "</div><div class='vod__iplot'>" + esc(it.plot || "") + "</div>";
-            var meta = infoEl.children[1], plot = infoEl.children[2];
-            TV.meta.lookup(it).then(function (m) {
-                if (!m || infoFor !== it) return;
-                var bits = [];
-                if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
-                if (m.year || it.year) bits.push("<span>" + esc(String(m.year || it.year)) + "</span>");
-                if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
-                if (m.runtime && it.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
-                if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
-                meta.innerHTML = bits.join("<span class='dot'></span>");
-                TV.trimDots(meta);
-                if (m.overview) plot.textContent = m.overview;
-            }, function () {});
-        }, 150);
+        /* (2.4.2, #154) js/preview.js: the poster you stay on plays its trailer behind the page */
+        function previewNow() { return visible && zone === "grid" && TV.shell.focusOn() === "view" && TV.topNav() === TV.shell.screen && grid.current() || null; }
+        function previewSoon() {
+            if (!TV.preview) return;
+            var it = previewNow();
+            TV.preview.want(key, it, function () { return previewNow() === it; });
+        }
         // the provider's category you are on, when the list's chip is the one focused (OK held: hide it)
         function provCat() {
             var c = chips[chipIndex];
@@ -402,24 +469,8 @@
             // Hide Watched (2.0): the titles you watched are left out, but never from Recently Watched or My List
             if (TV.pref(key + "HideWatched") && id !== "watched" && id !== "mylist" && !isCal) items = items.filter(function (x) { return !D.watched(x); });
             if (filterOn() && !isCal) items = items.filter(fits);
-            // (2.0) js/look.js: the wide pictures, 4 a row instead of 7 posters
-            // (2.0, iPhone 08/12) a phone held upright: 3 posters (2 wide pictures) a row in its 760, as tall as the screen
-            // (sideways or a wider screen in the phone layout: as many as its width holds, the grid centred between the island's sides)
-            var land = TV.card.land(), tall = TV.PORTRAIT, room = TV.PW - 60 - TV.safe.left - TV.safe.right;
-            var cw = land ? (tall ? 360 : 456) : (tall ? 240 : 256), cols = tall ? Math.max(land ? 2 : 3, Math.floor((room + 18) / cw)) : (land ? 4 : 7);
-            /* (2.1) a phone: the posters grow a little to fill the width, so the grid lines up with the page's title and
-               its categories on both sides (sideways, centred, it began 71 px further in than they did) */
-            var gw = 0, gh = 0;
-            if (tall) { cw = Math.floor((room + 18) / cols); gw = cw - 18; gh = Math.round(gw * (land ? 192 / 342 : 1.5)); }
-            grid.inner.style.left = tall ? Math.round(30 + TV.safe.left + (room - (cols * cw - 18)) / 2) + "px" : "";
-            grid.inner.style.setProperty("--gw", gw ? gw + "px" : "");
-            grid.inner.style.setProperty("--gh", gh ? gh + "px" : "");
-            /* (2.1) a phone: the posters start under the categories (the grid's own top is theirs, css/tv2.css) and the
-               last row stops above the tab bar (it ended under it) */
-            var clipH = gridClip.clientHeight || ((global.innerHeight || 1080) - TV.safe.top - (TV.headRoom ? TV.headRoom() : 0) + 96 - 140);
-            grid.viewH = tall ? Math.max((land ? 262 : 440) * 1.15, clipH - (grid.inner.offsetTop || 126) - TV.barRoom() - 10) : 820;
-            var ch = land ? (tall ? gh + 70 : 290) : (tall ? gh + 107 : 444);
-            if (grid.cols !== cols || grid.cw !== cw || grid.ch !== ch) { grid.cols = cols; grid.cw = cw; grid.ch = ch; grid.inner.classList.toggle("is-land", land); keep = false; }
+            // (2.4.2) the columns and the covers' size (fitGrid, above)
+            if (fitGrid(grid, gridClip)) keep = false;
             if (keep) grid.update(items); else grid.set(items, 0);
             grid.setActive(zone === "grid" && TV.shell.focusOn() === "view");
             
@@ -480,7 +531,7 @@
                 coverStale = false;
                 TV.bg("", "dark");
             },
-            hide: function () { visible = false; TV.meta.clearQueue(); TV.$("bg").classList.remove("is-dark"); },
+            hide: function () { visible = false; if (TV.preview) TV.preview.leave(key); TV.meta.clearQueue(); TV.$("bg").classList.remove("is-dark"); },
             enter: function () { zone = grid.items.length ? "grid" : "chips"; lens = false; paintChips(); grid.setActive(zone === "grid"); },
             /* Back (#56): deep in the grid, to its first row; on the first row, up to the categories (My List, New…);
                there, out to the tabs as before */
@@ -574,6 +625,7 @@
             if (w === "catalog" || w === "hidden") view.invalidate();
             else if (w === "resume") { if (catId === "watched") dirty = true; else coverStale = true; }
             else if ((w === "top" && catId === "top") || (w === "genre" && String(catId).indexOf("g:") === 0)) { if (visible) refreshSoon(); else dirty = true; }
+            else if (w === "more") { if (visible) refreshSoon(); else dirty = true; }        // (2.4.2) a category's other titles, read from the saved copy
         });
         if (TV.turned) TV.turned(function () { if (root) view.invalidate(); });      // a phone turned: 4 or 7 a row
         return view;
@@ -582,4 +634,8 @@
     TV.views = TV.views || {};
     TV.views.movies = make("movies", "v-movies");
     TV.views.series = make("series", "v-series");
+    TV.vodFit = fitGrid;                            // (2.4.2) js/catalog.js
+    TV.vodPlot = { on: plotOn, panel: plotPanel };  // (2.4.2) js/catalog.js
+    TV.vodChoices = { sortLabel: sortLabel, sorted: sortedBy, sortMenu: sortMenu, isSorted: function (key) { return sortOf(key) !== "default"; },
+                      filterLabel: filterLabel, filtered: filtered, fits: fitsFilter, filterMenu: filterMenu, surprise: surpriseIn };     // (2.4.2) js/catalog.js
 })(window);

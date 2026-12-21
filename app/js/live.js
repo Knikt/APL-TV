@@ -204,6 +204,7 @@
         var p = el("div", "lcard__p", cur ? esc(cur[2]) : "&nbsp;");
         c.appendChild(p);
         c._pt = cur ? cur[2] : "";
+        c._item = ch;                                 // (2.5, #129) its channel, for "Select <name>" (js/voice.js)
         // New guide data or a minute later: only the programme line and its bar change, the card stays
         c._update = function () {
             var n2 = TV.epg.now(ch), cur2 = n2 && n2.cur, t = cur2 ? cur2[2] : "";
@@ -512,6 +513,63 @@
         cats = categories(); buildChips(); paintChips(); loadCategory(ch.id);
         if (TV.pushShelf) TV.pushShelf();
     }
+    /* (2.4.2, #151) Change Logo: found by a name (the public guides' logos, your playlists' other channels), or an
+       image's address typed */
+    function logoMenu(ch) {
+        function byAddress() {
+            TV.prompt({ title: T("Change Logo"), message: T("The address of an image (PNG or JPEG) to show for this channel."),
+                value: ch.ologo !== undefined ? ch.logo : "", placeholder: "https://…", url: true, onDone: function (v) {
+                    if (!/^https?:\/\/\S{3,500}$/i.test(v)) { TV.toast(T("This isn't an image address")); return; }
+                    logoSet(ch, v);
+                } });
+        }
+        if (!TV.epg.findLogos) { byAddress(); return; }
+        TV.menu(T("Change Logo"), [
+            { label: T("Search by Name"), icon: "search", sub: T("The logos of the public TV guides and of your playlists"), run: function () {
+                TV.prompt({ title: T("Search by Name"), value: ch.name, onDone: function (q) { q = String(q || "").trim(); if (q) logoFind(ch, q); } });
+            } },
+            { label: T("Enter an Address"), icon: "link", run: byAddress }
+        ]);
+    }
+    function hostOf(u) { var m = /^https?:\/\/([^\/?#:]+)/i.exec(u || ""); return m ? m[1].replace(/^www\./, "") : ""; }
+    function logoFind(ch, q) {
+        TV.toast(T("Searching…"));
+        var S = TV.smart, words = S.fold(q).split(/\s+/).filter(Boolean), mine = [], seen = {}, cat = D.catalog();
+        // the same channel in your playlists with a logo (another category, another playlist)
+        (cat ? cat.live.chans : []).forEach(function (c) {
+            if (mine.length >= 12 || c.id === ch.id) return;
+            var u = c.logo, f;
+            if (!u || !/^https?:\/\//i.test(u) || seen[u]) return;
+            f = S.fold(c.name);
+            for (var i = 0; i < words.length; i++) if (f.indexOf(words[i]) < 0) return;
+            var s = D.sourceOf(c);
+            seen[u] = 1;
+            mine.push({ url: u, label: c.name, sub: s && s.name ? T("From your playlist {name}", { name: s.name }) : T("From your playlist") });
+        });
+        TV.epg.findLogos(ch, q).then(function (found) {
+            var list = [];
+            found.forEach(function (x) {
+                if (seen[x.url]) return;
+                seen[x.url] = 1;
+                list.push({ url: x.url, label: x.ccs.map(TV.epg.countryName).join(", "), sub: T("From the public TV guides") + "  ·  " + hostOf(x.url) });
+            });
+            list = list.concat(mine).slice(0, 24);
+            // only the logos this screen shows (a dead address is left out), 8 s at most
+            return new Promise(function (res) {
+                var left = list.length, ok = [], t = setTimeout(function () { res(ok); }, 8000);
+                if (!left) { clearTimeout(t); res(ok); return; }
+                list.forEach(function (x, i) {
+                    TV.loadLogo(x.url, function (a) { if (a) ok[i] = x; if (--left === 0) { clearTimeout(t); res(ok); } });
+                });
+            });
+        }).then(function (ok) {
+            ok = ok.filter(Boolean);
+            if (!ok.length) { TV.toast(T("No logo found for “{name}”", { name: q })); return; }
+            TV.menu(T("Logos for “{name}”", { name: q }), ok.map(function (x) {
+                return { label: x.label, sub: x.sub, img: x.url, check: x.url === ch.logo, run: function () { logoSet(ch, x.url); } };
+            }));
+        });
+    }
     function channelMenu(ch) {
         var fav = D.isFav(ch.id), inFav = cats[catIndex] && cats[catIndex].id === "fav";
         var items = [
@@ -535,13 +593,8 @@
                                   } });
                               } });
         // (Reddit) your own logo for it: an image's address (http or https); the provider's back from the same menu
-        items.splice(4, 0, { label: T("Change Logo"), icon: "link", run: function () {
-            TV.prompt({ title: T("Change Logo"), message: T("The address of an image (PNG or JPEG) to show for this channel."),
-                value: ch.ologo !== undefined ? ch.logo : "", placeholder: "https://…", url: true, onDone: function (v) {
-                    if (!/^https?:\/\/\S{3,500}$/i.test(v)) { TV.toast(T("This isn't an image address")); return; }
-                    logoSet(ch, v);
-                } });
-        } });
+        // (2.4.2, #151) or one found by its name (logoMenu)
+        items.splice(4, 0, { label: T("Change Logo"), icon: "link", run: function () { logoMenu(ch); } });
         if (ch.ologo !== undefined) items.splice(5, 0, { label: T("Provider's Logo"), icon: "restart", run: function () { logoSet(ch, ""); } });
         if (ch.orig) items.splice(4, 0, { label: T("Provider's Name: {name}", { name: ch.orig }), icon: "restart", run: function () { renamed(ch, ""); } });
         // (2.3) js/friends.js: this channel with friends, each on the same channel of their own playlists
@@ -583,7 +636,8 @@
                 var found = TV.epg.guideSearch(q);
                 if (!found.length) { TV.toast(T("Nothing in the guide for “{q}”", { q: q })); return; }
                 TV.menu(T("TV Guide for This Channel"), found.map(function (g) {
-                    return { label: g.name + (g.name !== g.id ? "  ·  " + g.id : ""), check: !!(cur && cur.id === g.id), run: function () {
+                    // (2.4.2, #151) which guide it is in (its playlist, the guide's site): the same name in several guides
+                    return { label: g.name + (g.name !== g.id ? "  ·  " + g.id : ""), sub: TV.epg.guideFrom ? TV.epg.guideFrom(g.src) : "", check: !!(cur && cur.id === g.id && (cur.src || ch.src) === g.src), run: function () {
                         TV.epg.setChannelGuide(ch, { src: g.src, id: g.id });
                         TV.toast(T("Updating the TV guide…"));
                         TV.epg.loadAll(true).then(function () { done(T("TV guide updated")); });

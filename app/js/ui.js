@@ -680,7 +680,7 @@
         };
         function load(blob, keepIt) {
             var im = new Image(), tm = url.indexOf("image.tmdb.org") >= 0;
-            function free() { if (blob) setTimeout(function () { URL.revokeObjectURL(blob); }, 3000); }
+            function free() {}            // (2.4.2, #149) a blob: picture is js/imgcache.js's, kept for the next card that shows it
             im.onerror = function () { free(); if (blob) { load(null); return; } if (tm) tmdbPics.bad++; if (onFail) onFail(); };
             im.onload = function () {
                 // a provider's "no picture" image (a few pixels, or a tiny logo) counts as no cover
@@ -974,6 +974,7 @@
         }
     }
     TV.chanLogo = chanLogo;
+    TV.loadLogo = loadLogo;          // (2.4.2, #151) Change Logo > Search by Name: only the logos that show here
     // a channel card's logo box: the logo, else the name in letters (txt: its class then)
     function cardLogo(box, ch, txt) {
         chanLogo(ch, function (a) {
@@ -1112,7 +1113,9 @@
         var tiles = [];
         items.forEach(function (it) {
             if (it.header) { list.appendChild(el("div", "menu__head", esc(it.header))); return; }
-            var r = el("div", "menu__item" + (it.danger ? " is-danger" : ""), "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            // (2.4.2, #151) img: a picture at the left of the choice (a logo found for a channel)
+            var r = el("div", "menu__item" + (it.danger ? " is-danger" : "") + (it.img ? " menu__item--pic" : ""), (it.img ? "<span class='menu__pic'></span>" : "") + "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            if (it.img) (function (pic) { loadLogo(it.img, function (a) { if (!a) return; var im = new Image(); im.alt = ""; im.src = a; pic.appendChild(im); }); })(r.firstChild);
             list.appendChild(r);
             tiles.push(r);
         });

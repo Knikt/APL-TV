@@ -32,6 +32,7 @@ final class Crash {
     static void use(Helper h) { helper = h; }
     static void install(Context ctx) {
         final Context app = ctx.getApplicationContext();
+        leftBefore(app);
         final Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
         if (before instanceof Writer) return;
         Thread.setDefaultUncaughtExceptionHandler(new Writer(app, before));
@@ -59,6 +60,25 @@ final class Crash {
         }
     }
 
+    /* (2.4.2) The app left the screen (MainActivity.onPause) or came back to it (onResume), kept by Android at once. The
+       page's own note (its black box, js/core.js) is written to the disk by WebView a few seconds later: a phone that
+       closed the app from its recent apps right after leaving it kept the note "on screen", and the next start took
+       it for a stop on screen (likely in crash reports #308 #262: phones, no reason from Android, opened again 0 to 2
+       min later). */
+    private static long leftAt = 0;                  // the last run's, read when this one starts
+    private static void leftBefore(Context c) {
+        SharedPreferences sp = c.getSharedPreferences("crash", Context.MODE_PRIVATE);
+        leftAt = sp.getLong("leftAt", 0);
+        if (leftAt > 0) sp.edit().remove("leftAt").apply();
+    }
+    static void onScreen(Context c, boolean on) {
+        try {
+            SharedPreferences.Editor e = c.getSharedPreferences("crash", Context.MODE_PRIVATE).edit();
+            if (on) e.remove("leftAt").apply();
+            else e.putLong("leftAt", System.currentTimeMillis()).commit();       // written now: Android may end the app next
+        } catch (Exception ignored) {}
+    }
+
     /* MainActivity.pageGone, when the app was on screen */
     static void pageStopped(boolean crashed) {
         try { JSONObject o = new JSONObject(); o.put("crashed", crashed); o.put("at", System.currentTimeMillis()); page = o; } catch (Exception ignored) {}
@@ -77,6 +97,7 @@ final class Crash {
             if (page != null) o.put("page", page);
             JSONObject x = lastExit(c);
             if (x != null) o.put("exit", x);
+            if (leftAt > 0) o.put("left", leftAt);         // (2.4.2) when the last run left the screen, never to come back
             o.put("memory", memory(c));
             Helper h = helper;
             if (h != null) o.put("service", h.recent(60));
@@ -87,6 +108,7 @@ final class Crash {
     static void done(Context c) {
         new File(c.getFilesDir(), FILE).delete();
         page = null;
+        leftAt = 0;
         c.getSharedPreferences("crash", Context.MODE_PRIVATE).edit().putLong("exitSeen", System.currentTimeMillis()).apply();
     }
 

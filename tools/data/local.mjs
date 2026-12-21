@@ -15,7 +15,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const test = process.argv[2] === "--test", port = Number(process.argv[2]) || 8790;
 const copy = path.join(os.tmpdir(), "apl-tv-data-worker.mjs");
-fs.copyFileSync(path.join(here, "worker.js"), copy);
+// (2.4.2) the rights table put in place of its import (wrangler bundles it; Node would want a JSON module of its own)
+fs.writeFileSync(copy, fs.readFileSync(path.join(here, "worker.js"), "utf8").replace(/^import RIGHTS from "\.\/rights\.json";$/m, () => "const RIGHTS = " + fs.readFileSync(path.join(here, "rights.json"), "utf8") + ";"));
 const worker = (await import(pathToFileURL(copy).href + "?" + Date.now())).default;
 
 /* D1, in memory: the statements worker.js sends, and nothing else */
@@ -64,7 +65,7 @@ async function ghToken(claims) {
 const call = async (method, p, body, headers) => {
     const r = await worker.fetch(new Request("https://x" + p, { method, body, headers }), env);
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
-    return { status: r.status, j, t };
+    return { status: r.status, j, t, h: r.headers.get("Cache-Control") || "" };
 };
 // a compiled country (tools/guides/out) sent as the workflow sends it
 async function sendCountry(c, token) {
@@ -113,6 +114,25 @@ if (!test) {
     r = await get("/v1/espn?q=" + keys.join(","));
     ok(Date.now() - t0 < 50, "asked again: from memory (" + (Date.now() - t0) + " ms)");
     ok((await get("/v1/espn")).status === 400, "no board asked: 400");
+    // (2.4.2) a whole set of competitions for a day in one request, the same answer whatever the order asked; the rights
+    const set = ["soccer/tur.1", "soccer/eng.1", "soccer/uefa.champions", "basketball/nba", "soccer/xxx.bad", "tennis/atp"];
+    t0 = Date.now();
+    r = await get("/v1/boards?d=" + day + "&l=" + set.join(","));
+    ok(r.status === 200 && r.j && Array.isArray(r.j.r["soccer/tur.1"].events) && Array.isArray(r.j.r["basketball/nba"].events) && r.j.r["soccer/xxx.bad"] === null && !("tennis/atp" in r.j.r),
+        "a set of competitions in one request: " + Object.keys(r.j.r).length + " boards, " + (r.t.length / 1024).toFixed(1) + " KB, " + (Date.now() - t0) + " ms");
+    const ages = (x) => +(/max-age=(\d+)/.exec(x.h || "") || [0, 0])[1];
+    r = await call("GET", "/v1/boards?d=" + day + "&l=" + set.slice(0, 4).reverse().join(","));
+    ok(r.status === 200 && Object.keys(r.j.r).join(",") === set.slice(0, 4).sort().join(",") && ages(r) > 0 && ages(r) <= 1800, "asked in another order: the same set, kept " + ages(r) + " s");
+    const old = new Date(Date.now() - 9 * 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+    r = await call("GET", "/v1/boards?d=" + old + "&l=soccer/eng.1,soccer/esp.1");
+    ok(r.status === 200 && ages(r) === 21600, "a day gone: kept 6 hours (" + ages(r) + " s)");
+    ok((await get("/v1/boards?d=x&l=soccer/eng.1")).status === 400 && (await get("/v1/boards?d=" + day)).status === 400, "a wrong set: 400");
+    const geo = [].concat(...["soccer/eng.1"].map((k) => (r.j.r[k] || { events: [] }).events)).some((e) => (e.competitions[0].geoBroadcasts || []).some((g) => g.region === "us" && g.media.shortName));
+    ok(geo, "ESPN's broadcasters with their country (Premier League, " + old + ")");
+    r = await get("/v1/rights");
+    ok(r.status === 200 && r.j.rights && r.j.rights.TR && r.j.rights.TR.some((x) => / tur\.1 |^tur\.1 /.test(" " + x.leagues + " ") || x.leagues.split(" ").indexOf("tur.1") >= 0) && ages(r) === 86400,
+        "the rights: " + Object.keys(r.j.rights).length + " countries, " + (r.t.length / 1024).toFixed(1) + " KB, kept a day");
+    ok((await get("/v1/info")).j.boards === 1 && (await get("/v1/info")).j.rights === 1, "/v1/info says the screens can ask both");
     // (2.3) the sports of people and fields, cricket, and who can be followed
     const evk = ["racing/f1/" + ym, "tennis/atp/" + day, "golf/pga/" + day, "golf/pga/" + ym, "mma/ufc/" + ym, "cricket/all/" + day, "tennis/wta/players", "racing/f1/players", "soccer/eng.1/" + day];
     t0 = Date.now();
@@ -145,6 +165,25 @@ if (!test) {
         ok(r.status === 200, "a title already asked comes from memory");
         r = await call("GET", "/v1/title?kind=movie&id=604&locale=fr-FR&lang=fr", undefined, { "X-TMDB-Key": "wrongwrongwrongwrong" });
         ok(r.status === 401 && r.j.error === "tmdb_key", "a wrong key: 401 tmdb_key");
+        // (2.4.2) the age ratings with the page; many covers in one request; "More Like This" in one request
+        r = await call("GET", "/v1/title?kind=movie&id=603&locale=fr-FR&lang=fr", undefined, { "X-TMDB-Key": key });
+        ok(r.j.certs && r.j.certs._k === "movie" && r.j.certs.US === "R", "its age ratings: " + JSON.stringify(r.j.certs));
+        t0 = Date.now();
+        r = await call("POST", "/v1/match", JSON.stringify({ items: [{ k: "movie", t: "Inception", y: 2010 }, { k: "tv", t: "Breaking Bad" }, { k: "movie", t: "qqzzxx not a film", own: 603 },
+            { k: "movie", t: "qqzzyy nothing at all" }, { k: "movie", id: 27205 }, { k: "film", t: "x" }], locale: "fr-FR", lang: "fr", key }), { "Content-Type": "text/plain" });
+        const m = (r.j && r.j.r) || [];
+        ok(r.status === 200 && m.length === 6 && m[0].tmdbId === 27205 && m[1].tmdbId === 1396 && m[2].tmdbId === 603 && m[3].none === 1 && m[4].tmdbId === 27205 && m[5] === null,
+            "6 covers in one request: " + m.map((x) => x ? (x.none ? "none" : x.title) : "null").join(", ") + " (" + (Date.now() - t0) + " ms, " + (r.t.length / 1024).toFixed(1) + " KB)");
+        ok(m[1].certs && m[1].certs._k === "tv" && !!m[1].certs.US, "a series' ratings too: " + JSON.stringify(m[1].certs));
+        r = await call("POST", "/v1/match", JSON.stringify({ items: [{ k: "movie", t: "Inception", y: 2010 }], locale: "fr-FR", lang: "fr", key: "wrongwrongwrongwrong" }), { "Content-Type": "text/plain" });
+        ok(r.status === 200 && r.j.r[0].tmdbId === 27205, "a title found before: from memory, whatever the key");
+        r = await call("POST", "/v1/match", JSON.stringify({ items: [{ k: "movie", t: "Some Other Film Never Asked", y: 1999 }], locale: "fr-FR", lang: "fr", key: "wrongwrongwrongwrong" }), { "Content-Type": "text/plain" });
+        ok(r.status === 401 && r.j.error === "tmdb_key", "the screen's own key refused: 401 tmdb_key");
+        t0 = Date.now();
+        r = await call("GET", "/v1/more?kind=movie&id=129&studio=10342&locale=fr-FR&lang=fr", undefined, { "X-TMDB-Key": key });
+        ok(r.status === 200 && r.j.rec.length > 5 && r.j.sim.length > 5 && r.j.studio.length > 5 && Array.isArray(r.j.videos) && r.j.rec[0].id && r.j.rec[0].genre_ids,
+            "More Like This in one request: " + r.j.rec.length + "+" + r.j.rec2.length + " recommended, " + r.j.sim.length + " similar, " + r.j.studio.length + " of the studio, " + r.j.videos.length + " videos, " + (r.t.length / 1024).toFixed(1) + " KB, " + (Date.now() - t0) + " ms");
+        ok((await get("/v1/more?kind=movie&id=x")).status === 400, "a wrong request: 400");
     }
     ok((await get("/v1/title?kind=movie&id=abc&k=x")).status === 400, "a wrong request: 400");
 
@@ -169,7 +208,9 @@ if (!test) {
     /* ---------- the guides ---------- */
     console.log("compiling fr and zw (tools/guides/compile.mjs)…");
     execFileSync(process.execPath, [path.join(here, "../guides/compile.mjs"), "fr", "zw"], { stdio: "ignore" });
-    const fr = JSON.parse(fs.readFileSync(path.join(OUT, "fr.json"), "utf8")), zw = JSON.parse(fs.readFileSync(path.join(OUT, "zw.json"), "utf8"));
+    // (2.4.2) Zimbabwe's guide is empty some days (nothing in the window): Belgium's then
+    if (!fs.existsSync(path.join(OUT, "zw.json"))) { console.log("(no guide for Zimbabwe today: Belgium's)"); execFileSync(process.execPath, [path.join(here, "../guides/compile.mjs"), "be"], { stdio: "ignore" }); }
+    const fr = JSON.parse(fs.readFileSync(path.join(OUT, "fr.json"), "utf8")), zw = JSON.parse(fs.readFileSync(path.join(OUT, fs.existsSync(path.join(OUT, "zw.json")) ? "zw.json" : "be.json"), "utf8"));
     const good = await ghToken({});
     r = await call("PUT", "/v1/guides/fr/" + fr.at + "/0", fr.shards[0]);
     ok(r.status === 403, "a shard without GitHub's signature: 403");
@@ -185,7 +226,7 @@ if (!test) {
     r = await sendCountry(fr, good);
     ok(r.status === 200 && r.j.shards === fr.shards.length, "France sent: " + r.t);
     r = await sendCountry(zw, good);
-    ok(r.status === 200, "Zimbabwe sent");
+    ok(r.status === 200, zw.cc + " sent");
     const names = ["tf1", "france2", "m6", "#id:tf1.fr", "arte", "canalplus", "nothinglikethis", "#id:nothing.fr"];
     for (let i = 0; i < 3000; i++) names.push("unknownchannel" + i);              // as the S7 asks: thousands, a few found
     t0 = Date.now();
@@ -195,6 +236,14 @@ if (!test) {
     ok(JSON.stringify(r.j.chans.tf1) === JSON.stringify(r.j.chans["#id:tf1.fr"]), "the same channel for its name and its guide id");
     r = await call("POST", "/v1/guide", JSON.stringify({ cc: "de", names }), { "Content-Type": "application/json" });
     ok(r.status === 404, "a country not here: 404");
+    // (2.4.2) several countries in one request: the same answers, null for a country not here
+    const one = r;
+    r = await call("POST", "/v1/guide", JSON.stringify({ many: [{ cc: "fr", names: names.slice(0, 600) }, { cc: "de", names: ["zdf"] }, { cc: zw.cc, names: ["zbc", "#id:zbc.zw", "zbctv", "een", "vrt1", "lauxe", "rtl"] }, { cc: "x!", names: ["a"] }] }), { "Content-Type": "text/plain" });
+    const frOne = await call("POST", "/v1/guide", JSON.stringify({ cc: "fr", names: names.slice(0, 600) }), { "Content-Type": "text/plain" });
+    ok(r.status === 200 && r.j.many.length === 4 && r.j.many[1] === null && r.j.many[3] === null && r.j.many[0].found === frOne.j.found && JSON.stringify(r.j.many[0].chans) === JSON.stringify(frOne.j.chans),
+        "France, Germany, " + zw.cc + " and a wrong code in one request: " + r.j.many.map((x) => x ? x.found + " found" : "none").join(", ") + " (France the same as asked alone), " + (r.t.length / 1024).toFixed(0) + " KB");
+    ok(one.status === 404, "(and asked alone, a country not here is still a 404)");
+    ok((await get("/v1/info")).j.guides === 1, "/v1/info says the screens can ask several countries at once");
     // (2.1.3) the channels' logos of the same guides (tools/logos-check.mjs checks them closer, without the network)
     t0 = Date.now();
     r = await call("POST", "/v1/logos", JSON.stringify({ q: { fr: names.slice(0, 600), de: ["zdf"] } }), { "Content-Type": "application/json" });
@@ -206,8 +255,8 @@ if (!test) {
     r = await sendCountry(fr2, good);
     ok(r.status === 200 && [...env.GUIDES._shards.keys()].filter((k) => k.startsWith("fr|")).every((k) => k.split("|")[1] === String(fr2.at)), "a new version of France: the old shards let go");
     // stale: more than 14 hours old
-    env.GUIDES._index.get("zw").at = Date.now() - 15 * 3600000;
-    r = await call("POST", "/v1/guide", JSON.stringify({ cc: "zw", names: ["zbc"] }), { "Content-Type": "application/json" });
+    env.GUIDES._index.get(zw.cc).at = Date.now() - 15 * 3600000;
+    r = await call("POST", "/v1/guide", JSON.stringify({ cc: zw.cc, names: ["zbc"] }), { "Content-Type": "application/json" });
     ok(r.status === 404 || r.status === 200, "an old guide (memory kept 10 min, then 404): " + r.status);
     console.log(bad ? "\n" + bad + " FAILED" : "\nall good");
     // HTTPS only, and a limit per address on what costs the server's TMDB key

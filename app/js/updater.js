@@ -146,6 +146,10 @@
                 reinstallNotice(v, manual);
                 return;
             }
+            /* (2.4.2) An iPhone or an iPad: the downloaded version never fits in its page storage (WebKit keeps 5 MB, some 2.5
+               million characters of a text like this one, 3.8 million): "not enough space on the screen" at each check
+               (crash report #306). Its new .ipa instead. */
+            if (TV.IOS) { TV.log("update " + v.version + ": too big for the iPhone's page storage, its new .ipa to install"); reinstallNotice(v, manual); return; }
             var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
             var files = {};
             return Promise.all(paths.map(function (p) { return getText(raw() + p).then(function (t) { files[p] = t; }); })).then(function () {
@@ -166,6 +170,7 @@
         if (!manual && TV.pref("updateNotified") === v.version) return;
         TV.setPref("updateNotified", v.version);
         TV.toast(TV.WEBOS ? T("APL TV {v} is out: install its new .ipk once", { v: v.version })
+               : TV.IOS ? T("APL TV {v} is out: install its new .ipa once from github.com/Knikt/APL-TV/releases", { v: v.version })
                : TV.ANDROID && store() ? T("APL TV {v} is out: update it in {store}", { v: v.version, store: store() === "amazon" ? "Amazon Appstore" : "Google Play" })
                : TV.ANDROID ? T("APL TV {v} is out: install its new .apk once", { v: v.version })
                // (2.0) a computer (Windows, macOS, Linux, the Steam Deck's Flatpak): its own new file, from the Releases page

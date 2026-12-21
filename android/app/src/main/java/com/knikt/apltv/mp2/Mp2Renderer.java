@@ -25,20 +25,25 @@ import java.nio.ByteOrder;
    Player.java puts this renderer AFTER the device's own: a device that has an MP2 decoder keeps using it. */
 @UnstableApi
 public final class Mp2Renderer extends DecoderAudioRenderer<Mp2Renderer.Dec> {
-    public Mp2Renderer(Handler handler, AudioRendererEventListener listener, AudioSink sink) { super(handler, listener, sink); }
+    public Mp2Renderer(Handler handler, AudioRendererEventListener listener, AudioSink sink) { this(handler, listener, sink, null); }
+    /* (2.4.2, #152) Development builds (Mp2Guard.fake 3): a stand-in for a device's MP2 decoder that gives only silence,
+       put before the device's and ours, under that name: the MP2 guard must hear it and move the sound to ours */
+    private final String standIn;
+    public Mp2Renderer(Handler handler, AudioRendererEventListener listener, AudioSink sink, String standIn) { super(handler, listener, sink); this.standIn = standIn; }
 
-    @Override public String getName() { return "APL TV MP2"; }
+    @Override public String getName() { return standIn != null ? standIn : Mp2Guard.OURS; }
 
     @Override protected int supportsFormatInternal(Format format) {
         if (!MimeTypes.AUDIO_MPEG_L2.equals(format.sampleMimeType)) return C.FORMAT_UNSUPPORTED_TYPE;
+        if (standIn != null && Mp2Guard.leaveOut(standIn)) return C.FORMAT_UNSUPPORTED_SUBTYPE;
         int ch = format.channelCount > 0 ? format.channelCount : 2, rate = format.sampleRate > 0 ? format.sampleRate : 48000;
         if (!sinkSupportsFormat(Util.getPcmFormat(C.ENCODING_PCM_16BIT, ch, rate))) return C.FORMAT_UNSUPPORTED_SUBTYPE;
         return C.FORMAT_HANDLED;
     }
 
     @Override protected Dec createDecoder(Format format, CryptoConfig cryptoConfig) {
-        android.util.Log.i("APLTV", "MP2 sound: APL TV's own decoder (" + format.channelCount + " ch, " + format.sampleRate + " Hz)");
-        return new Dec(format);
+        android.util.Log.i("APLTV", "MP2 sound: " + (standIn != null ? "the stand-in " + standIn : "APL TV's own decoder") + " (" + format.channelCount + " ch, " + format.sampleRate + " Hz)");
+        return new Dec(format, standIn);
     }
 
     @Override protected Format getOutputFormat(Dec d) {
@@ -53,13 +58,15 @@ public final class Mp2Renderer extends DecoderAudioRenderer<Mp2Renderer.Dec> {
         final int inChannels, inRate;
         volatile int channels, rate;
         private boolean told;
+        private final String standIn;
 
-        Dec(Format f) {
+        Dec(Format f, String standIn) {
             super(new DecoderInputBuffer[16], new SimpleDecoderOutputBuffer[16]);
             inChannels = f.channelCount; inRate = f.sampleRate;
+            this.standIn = standIn;
             setInitialInputBufferSize(4096);
         }
-        @Override public String getName() { return "APL TV MP2"; }
+        @Override public String getName() { return standIn != null ? standIn : Mp2Guard.OURS; }
         @Override protected DecoderInputBuffer createInputBuffer() { return new DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL); }
         @Override protected SimpleDecoderOutputBuffer createOutputBuffer() { return new SimpleDecoderOutputBuffer(this::releaseOutputBuffer); }
         @Override protected DecoderException createUnexpectedDecodeException(Throwable e) { return new DecoderException("MP2 decoding", e); }
@@ -92,7 +99,7 @@ public final class Mp2Renderer extends DecoderAudioRenderer<Mp2Renderer.Dec> {
             }
             ByteBuffer out = output.init(input.timeUs, total * 2);
             out.order(ByteOrder.nativeOrder());
-            for (int i = 0; i < n; i++) for (int j = 0; j < counts[i]; j++) out.putShort(parts[i][j]);
+            for (int i = 0; i < n; i++) for (int j = 0; j < counts[i]; j++) out.putShort(standIn != null ? 0 : parts[i][j]);
             out.flip();
             return null;
         }

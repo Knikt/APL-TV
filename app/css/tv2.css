@@ -180,6 +180,15 @@ html.is-web.is-desktop .status__fs:hover { background: rgba(255, 255, 255, 0.16)
 
 /* Backdrops: layers ready in advance, a slow cinematic cross-fade only when the remote rests */
 .bg__img { transition: opacity 700ms ease; will-change: opacity; }
+/* (2.4.2, #154) js/preview.js: the trailer of the title you stay on, over the backdrop's pictures and under its shade;
+   a page with its own background (a service's catalog) has it just over that background, its own shade over it.
+   tpv, not pv: the player's bar is .pv (js/osd.js), these rules hid it */
+.tpv { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; opacity: 0; transition: opacity 250ms ease; pointer-events: none; }
+.tpv.is-on { opacity: 1; transition-duration: 900ms; }
+.tpv iframe { position: absolute; left: 50%; top: 50%; border: 0; background: transparent; pointer-events: none; -webkit-transform: scale(1.35); transform: scale(1.35); }
+.tpv--page { z-index: -1; height: 1080px; bottom: auto; }
+.tpv--page::after, .is-phone .tpv::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    background: linear-gradient(180deg, rgba(11,13,18,0.5) 0%, rgba(11,13,18,0.78) 45%, rgba(11,13,18,0.94) 100%); }
 
 /* Test switches (development builds) */
 .t-noslide .live__list, .t-noslide .row__strip, .t-noslide .vod__gridin, .t-noslide .guide__rows, .t-noslide .home, .t-noslide .lv__cardin, .t-noslide .lv__chipstrip { transition: none !important; }
@@ -411,6 +420,12 @@ html.is-web.is-desktop .status__fs:hover { background: rgba(255, 255, 255, 0.16)
 
 /* a menu line's second line (Search the Guide: the channel and when) */
 .menu__sub { display: block; margin-top: 4px; font-size: 21px; font-weight: 500; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (2.4.2, #151) a choice with a picture at its left (Change Logo > Search by Name: each logo found), on a grey of its
+   own that stays when focused: a white logo and a dark one both show */
+.menu__item--pic { height: 116px; justify-content: flex-start; gap: 28px; padding-left: 16px; }
+.menu__item--pic .menu__label { flex: 1; }
+.menu__pic { flex: none; width: 176px; height: 92px; border-radius: 16px; background: #555a66; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.menu__pic img { display: block; max-width: 148px; max-height: 70px; width: auto; height: auto; }
 
 /* Top 10 Today (home.js), as Apple TV's charts: the cover alone, and under it the rank, big and white, beside the
    title and the year. Nothing over the picture, nothing to cut */
@@ -725,6 +740,48 @@ html.is-oled .tabs, html.is-oled .status, html.is-oled .menu__panel, html.is-ole
 .card__uninum { position: absolute; left: 12px; top: 12px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: 22px; background: rgba(0,0,0,0.72);
     color: #fff; font-size: 24px; font-weight: 800; line-height: 44px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }
 .is-portrait .person__photo--logo { width: 300px; height: 170px; }
+/* (2.5, #147) a service's catalog (js/catalog.js): its wordmark alone at the top left, at the grid's left edge and below
+   the Back button of a mouse or a finger; a soft light of its colour behind it; under it the controls' row (Movies or
+   Series, then Movies' own choices: vod__*) and the count at its right end; the grid below. Over the tabs, under a
+   title's page (25) that opens from it */
+.catalog { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 24; display: none; overflow: hidden; background: #0b0d12; }
+.catalog.is-open { display: block; animation: viewIn 260ms var(--ease); }
+.is-phone .catalog.is-open { animation: pushIn 380ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
+.catalog__tint { position: absolute; top: 0; left: 0; right: 0; height: 1080px; pointer-events: none; }
+.catalog__brand { position: absolute; left: 96px; top: 104px; height: 88px; display: flex; align-items: center; pointer-events: none;
+    transition: opacity 220ms ease, transform 260ms var(--ease); }
+.catalog__brand .mark__img { height: calc(58px * var(--mh, 1)); margin-left: calc(-58px * var(--mh, 1) * var(--mx, 0)); max-width: 380px; }
+.catalog__brand .mark__name { font-size: 64px; font-weight: 800; letter-spacing: -1.5px; line-height: 1; white-space: nowrap; color: #fff; }
+.catalog .vod__chips { top: 194px; right: 300px; }
+.catalog .vod__chipstrip { align-items: center; }
+.catalog .vod__grid { top: 288px; }
+.catalog .vod__count { top: 229px; }
+.catalog.has-info .catalog__brand { opacity: 0; transform: translateY(-18px); }
+/* Movies and Series: one switch, as Sports' match tabs */
+.catalog__seg { flex: none; display: flex; gap: 4px; padding: 6px; border-radius: 35px; background: rgba(255,255,255,0.09); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.08); margin-right: 8px; }
+.catalog__seg .chip { background: none; box-shadow: none; }
+.catalog__seg .chip.is-current { background: rgba(255,255,255,0.24); color: #fff; }
+.catalog__seg .chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); }
+/* a phone: the wordmark under the Back button, about 34 points high; it goes once the posters scroll, the controls float
+   over them as Movies' categories do */
+.is-portrait .catalog__brand { left: var(--pad, 30px); top: calc(var(--safe-top, 0px) + 100px); height: 92px; }
+.is-portrait .catalog__brand .mark__img { height: calc(62px * var(--mh, 1)); margin-left: calc(-62px * var(--mh, 1) * var(--mx, 0)); max-width: 440px; }
+.is-portrait .catalog__brand .mark__name { font-size: 66px; }
+.is-portrait .catalog.is-scrolled .catalog__brand { opacity: 0; transform: translateY(-16px); }
+.is-portrait .catalog .vod__chips { top: calc(var(--safe-top, 0px) + 196px); right: 0; }
+.is-portrait .catalog .vod__grid { top: calc(var(--safe-top, 0px) + 100px); }
+.is-portrait .catalog .vod__gridin { top: 214px; }
+.is-portrait .catalog__seg { background: rgba(46,46,52,0.94); }
+.is-portrait .catalog__seg .chip { background: none; }
+.is-portrait .catalog__seg .chip.is-current { background: rgba(98,98,106,0.97); }
+/* a wordmark: TMDB's logo, white where it is dark, Canal+'s black box melting into the page; else the name in letters */
+.mark__img { display: block; width: auto; object-fit: contain; object-position: left center; }
+.mark__img.is-white { -webkit-filter: brightness(0) invert(1); filter: brightness(0) invert(1); }
+.mark__img.is-box { mix-blend-mode: screen; }
+/* (2.5, #147) a service's row on Home ("Netflix Movies"): its wordmark as tall as the title's capitals, then "Movies" */
+.row__brand { flex: none; display: flex; align-items: center; font-style: normal; }
+.row__brand .mark__img { height: calc(23px * var(--mh, 1)); margin-left: calc(-23px * var(--mh, 1) * var(--mx, 0)); max-width: 220px; }
+.is-portrait .row__brand .mark__img { height: calc(24px * var(--mh, 1)); margin-left: calc(-24px * var(--mh, 1) * var(--mx, 0)); }
 
 /* (2.0, #74) two subtitles at once: the video's own above, a little smaller */
 .osd__sub2 { margin-bottom: 14px; }
@@ -1819,9 +1876,24 @@ html[class] .osd--vod .osd__bar::before { display: none; }
 .kb1__act { height: 44px; margin: 0 2px; border-radius: 17px; display: flex; align-items: center; justify-content: center; padding: 0 22px; color: #fff; font-size: 22px; font-weight: 600; letter-spacing: 1px;
     text-transform: uppercase; transition: background 120ms ease, transform 160ms var(--spring); }
 .kb1__act--del { width: 72px; padding: 0; }
-.kb1__act--space { width: 130px; }
+.kb1__act--space { width: 72px; padding: 0; }
 .kb1__act.is-on { background: #fff; color: #111; transform: scale(1.12); }
 .is-sys .search__kb { opacity: 0.25; }
+/* (2.4.2, #150) Search's microphone (js/mic.js), at the right of the field, where the screen has a voice input: OK held on
+   it (or the mouse, a finger) listens, red while it does; the field and its Space and Delete capsule make room for it */
+.has-mic > .search__field:not(.search__field--real) { width: 1618px; }
+.has-mic > .kb1__acts { right: 230px; }
+.search__mic { position: absolute; left: 1734px; top: 150px; z-index: 2; width: 90px; height: 90px; border-radius: 45px; display: flex; align-items: center; justify-content: center;
+    color: #fff; background: var(--glass), rgba(40, 43, 54, 0.66); box-shadow: var(--glass-shadow); cursor: pointer; -webkit-user-select: none; user-select: none; touch-action: none;
+    transition: transform 360ms var(--glide), opacity 240ms ease, background 140ms ease, color 140ms ease, box-shadow 200ms ease; }
+.search__mic.is-focused { background: #fff; color: #111; box-shadow: 0 0 0 4px #fff, 0 20px 44px rgba(0,0,0,0.5); transform: scale(1.06); }
+.search__mic.is-on { background: #ff375f; color: #fff; box-shadow: 0 0 0 0 rgba(255,55,95,0.6); animation: micOn 1.1s ease-out infinite; }
+@keyframes micOn { 0% { box-shadow: 0 0 0 0 rgba(255,55,95,0.6); } 100% { box-shadow: 0 0 0 26px rgba(255,55,95,0); } }
+.is-results > .search__mic { opacity: 0; transform: translateY(-10px) scale(0.94); pointer-events: none; }
+.is-sys > .search__mic { opacity: 0.25; }
+/* a real field (a phone, a browser): the microphone beside it, in the field's row */
+.search__field--real .search__mic { position: relative; left: auto; top: auto; flex: none; width: 84px; height: 84px; border-radius: 42px; margin-left: 16px; }
+.search__field--real .search__mic.is-focused { transform: none; }
 
 /* The magnifier chip left of the filters (Movies, Series, Live TV): the quick search from here */
 .chip--lens { width: 58px; padding: 0; justify-content: center; }
@@ -2146,6 +2218,8 @@ html.is-portrait .match__tabs.seg { max-width: var(--cw); }
 .no-gap .osd__ripin > * + * { margin-top: 14px; }
 .no-gap .osd[data-own-touch] .osd__tc > * + * { margin-left: 150px; }
 .no-gap .osd[data-own-touch] .osd__tc > .dot { margin-left: calc(14px + 150px); }
+.no-gap .catalog__seg > * + * { margin-left: 4px; }
+.no-gap .catalog__seg > .dot { margin-left: calc(14px + 4px); }
 .no-gap .is-portrait .lv__stage > * + * { margin-top: 24px; }
 .no-gap .pip__keys > * + * { margin-left: 7px; }
 .no-gap .pip__keys > .dot { margin-left: calc(14px + 7px); }

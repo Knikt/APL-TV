@@ -603,27 +603,59 @@ final class Helper {
             java.util.Map<String, String> hd = null;
             if (!ua.isEmpty() && ua.length() < 200) { hd = new java.util.HashMap<>(); hd.put("User-Agent", ua); }      // the one this provider wants
             long t0 = System.currentTimeMillis();
+            // (2.4.2) keep: the rows written on this device's storage too (CatStore), for the app's questions after (/xq)
+            CatStore.W st0 = null;
             try (Got g = get(u, 240000, 0, false, hd)) {
                 if (g.status != 200) { log("list " + kind + ": HTTP " + g.status); json(out, r, g.status >= 400 ? g.status : 502, err("HTTP " + g.status)); return; }
+                final CatStore.W st = b.optInt("keep", 0) == 1 && !kind.equals("live") ? CatStore.open(ctx.getCacheDir(), u, kind, XList.keys(kind)) : null;
+                st0 = st;
                 final OutputStream bo = new BufferedOutputStream(out, 65536 + 16);
-                final String head = "{\"v\":1,\"kind\":" + XList.quote(kind) + ",\"fields\":" + new JSONArray(Arrays.asList(XList.keys(kind))) + ",\"rows\":[";
+                final String head = "{\"v\":1,\"kind\":" + XList.quote(kind) + ",\"fields\":" + new JSONArray(Arrays.asList(XList.keys(kind))) + (st != null ? ",\"store\":" + XList.quote(st.name) : "") + ",\"rows\":[";
                 int n = XList.read(new InputStreamReader(g.in, StandardCharsets.UTF_8), kind, part -> {
                     if (!r.sent) { r.sent = true; bo.write(chunkedHead(r, 200, "application/json; charset=utf-8")); chunk(bo, head); }
                     else chunk(bo, ",");
                     chunk(bo, part);
-                });
+                }, st == null ? null : (js, row, name) -> CatStore.row(st, js, row, name));
                 if (!r.sent) { r.sent = true; bo.write(chunkedHead(r, 200, "application/json; charset=utf-8")); chunk(bo, head); }
-                chunk(bo, "]}");
+                // whether the rows are kept here: said after them (a helper from before ends with "]}")
+                boolean kept = st != null && CatStore.end(st);
+                chunk(bo, st != null ? "],\"stored\":" + kept + "}" : "]}");
                 bo.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 bo.flush();
-                log("list " + kind + ": " + n + " in " + (System.currentTimeMillis() - t0) + " ms");
+                log("list " + kind + ": " + n + " in " + (System.currentTimeMillis() - t0) + " ms" + (st != null ? (kept ? ", kept on this device's storage" : ", not kept (no room)") : ""));
             } catch (XList.NotAList e) {
+                CatStore.abort(st0);
                 log("list " + kind + ": not a list");
                 if (!r.sent) json(out, r, 422, err("not a list"));
             } catch (Exception e) {
+                CatStore.abort(st0);
                 if (!r.sent) { log("list " + kind + " failed " + redact(u) + ": " + e.getMessage()); json(out, r, 502, err(e.getMessage())); }
                 else { log("list " + kind + " cut: " + e.getMessage()); throw e; }
             }
+            return;
+        }
+        /* (2.4.2) A kept list's rows (CatStore; the Samsung and LG helper's /xq): { store, op: "rows" (bits), "cat" (cat, max),
+           "find" (words, max), "ids" (ids), "match" (titles, per, max), "drop" }, sent as /xlist sends them */
+        if (p.equals("/xq") && post) {
+            if (!isLocal(r)) { json(out, r, 403, err("local only")); return; }
+            JSONObject b = parse(r.body);
+            if (b == null || b.optString("store").isEmpty()) { json(out, r, 400, err("bad request")); return; }
+            CatStore.dir(ctx.getCacheDir());
+            if (b.optString("op").equals("drop")) { CatStore.drop(b.optString("store")); json(out, r, 200, "{\"ok\":1}"); return; }
+            CatStore.R c = CatStore.get(b.optString("store"));
+            if (c == null) { json(out, r, 404, err("no such list here")); return; }
+            long t0 = System.currentTimeMillis();
+            int[] idx = CatStore.query(c, b);
+            if (idx == null) { json(out, r, 400, err("bad request")); return; }
+            final OutputStream bo = new BufferedOutputStream(out, 65536 + 16);
+            r.sent = true;
+            bo.write(chunkedHead(r, 200, "application/json; charset=utf-8"));
+            chunk(bo, CatStore.head(c));
+            int sent = CatStore.send(c, idx, part -> chunk(bo, part));
+            chunk(bo, "]}");
+            bo.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            bo.flush();
+            log("catalog store " + b.optString("op") + ": " + sent + " rows in " + (System.currentTimeMillis() - t0) + " ms");
             return;
         }
         if (p.equals("/epg") && post) {

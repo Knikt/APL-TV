@@ -244,6 +244,13 @@
                 .map(function (x) { return x.c; });
         },
 
+        /* (2.5, #84) The country a category's name writes out, whatever its tag says ("EN| USA" -> "US", "UK SPORTS" -> "UK"):
+           its code as above, "" when it names none. For the public guides and logos (js/epg.js), the right country's */
+        country: function (name) {
+            var w = written(readTag(name).rest);
+            return w ? w.code : "";
+        },
+
         /* Text compared for search: lower case, no accents, no punctuation */
         fold: fold
     };

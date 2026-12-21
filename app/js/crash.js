@@ -76,12 +76,27 @@
         /* (2.0) Android 11 and later say how the app's last process ended: updated while open (a new version installed
            over it), stopped by the person, or quit by itself is no crash (installing over an open app sent reports) */
         if (exit && exit.normal && !java && !page) { TV.log("last session ended normally (Android: " + exit.normal + "): not reported"); return null; }
+        /* (2.4.2) a Xiaomi (MIUI, HyperOS) says "other" when the person swipes the app away from the recent apps, its
+           words in the description: SwipeUpClean, OneKeyClean for the clear-all button (crash report #229). Stopped by
+           the person. Its memory cleaner has other words and stays reported. */
+        if (exit && exit.reason === "stopped by the system" && /^(SwipeUpClean|OneKeyClean)\b/i.test(String(exit.desc || "")) && !java && !page) {
+            TV.log("last session ended normally (Android: swiped away from the recent apps, " + exit.desc + "): not reported");
+            return null;
+        }
         /* (2.1.3) Android closed it while it was not on screen (importance 300 and more: a service, the background), and
            not for a crash nor for no answer: Android ending an app it keeps in the background is no stop of APL TV (crash
            reports #120 and #124: an app of 1.4 around the page never told it it had left the screen) */
         var bad = exit && (exit.reason === "crash" || exit.reason === "native crash" || exit.reason === "not responding");
         if (exit && exit.reason && !bad && exit.importance >= 300 && !java && !page) {
             TV.log("last session ended in the background (Android: " + exit.reason + ", importance " + exit.importance + "): not reported");
+            return null;
+        }
+        /* (2.4.2) the app had left the screen and never came back (Android keeps that moment at once: Crash.java onScreen),
+           while the black box still says "on screen": its last note was not written yet when the app ended (a phone
+           closing it from its recent apps right after; likely in crash reports #308 #262). Unless Android says it
+           crashed or froze, or the page wrote again after (it came back). */
+        if (a.left && onScreen && !java && !page && !bad && !(p.at > a.left + 5000)) {
+            TV.log("last session ended after APL TV left the screen (" + Math.round(Math.max(0, a.left - (p.at || a.left)) / 1000) + " s after its last note): not reported");
             return null;
         }
         /* The TV's standby, not a stop of APL TV (crash reports of 29/11: the screen saver on, or hours without the

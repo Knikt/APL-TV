@@ -209,7 +209,8 @@
     var gen = 0, loadingGen = 0;
     function clear() { gen++; past = {}; pastAsked = {}; progs = {}; extra = {}; mine = {}; byName = {}; guideNames = {}; shortDone = {}; queue = []; loadedAt = 0; warmed = {}; fire(); }
     function loadAll(force) {
-        if (off()) return Promise.resolve();
+        // (2.5, #84) the guide off: the logos kept for channels without one still come (they are not the guide's)
+        if (off()) { if (TV.data.catalog()) glogoLoad().then(giveKept); return Promise.resolve(); }
         // Off then On while a load was running: its answers are dropped, so a new one starts right after it
         if (loading) return loadingGen === gen ? loading : loading.then(function () { return loadAll(force); });
         var g = loadingGen = gen;
@@ -581,14 +582,48 @@
         s = s.replace(/^\s*[a-z]{2,3}\s*[-|:]\s+/, "");      // "IT - Rai 1": the country written before the name
         return s.replace(/\b(uhd|fhd|hd|sd|4k|hevc|h265|raw|backup|\d{3,4}p)\b/g, " ").replace(/\+/g, "plus").replace(/[^a-z0-9]+/g, "");
     }
-    function countriesOf(ct) {
-        var tg = ct.ctag || ct.tag;
-        if (TAG_COUNTRY[tg]) return TAG_COUNTRY[tg];
-        var n = compact(ct.name);
-        for (var k in NAME_COUNTRY) if (n.indexOf(k) !== -1) return [NAME_COUNTRY[k]];
-        if (!tg && LANG_COUNTRY[TV.lang]) return [LANG_COUNTRY[TV.lang]];      // no country: the screen's
-        return [];
+    /* (2.5, #84) The country the screen is in: the one chosen for the age ratings, else its time zone's, else its
+       language's region ("en-IN"). An English screen in India asked only the United Kingdom's guides and logos */
+    var TZ_COUNTRY = { Kolkata: "in", Calcutta: "in", Karachi: "pk", Dhaka: "bd", Colombo: "lk", Kathmandu: "np",
+        New_York: "us", Chicago: "us", Denver: "us", Los_Angeles: "us", Phoenix: "us", Anchorage: "us", Detroit: "us", Boise: "us", Honolulu: "us", Puerto_Rico: "us",
+        Toronto: "ca", Vancouver: "ca", Edmonton: "ca", Winnipeg: "ca", Halifax: "ca", St_Johns: "ca", Regina: "ca", Montreal: "ca", Moncton: "ca",
+        Mexico_City: "mx", Monterrey: "mx", Cancun: "mx", Tijuana: "mx", Merida: "mx", Sao_Paulo: "br", Bahia: "br", Fortaleza: "br", Recife: "br", Manaus: "br", Belem: "br",
+        London: "gb", Dublin: "ie", Paris: "fr", Berlin: "de", Madrid: "es", Rome: "it", Lisbon: "pt", Amsterdam: "nl", Brussels: "be", Zurich: "ch", Vienna: "at",
+        Warsaw: "pl", Istanbul: "tr", Moscow: "ru", Bucharest: "ro", Athens: "gr", Stockholm: "se", Oslo: "no", Copenhagen: "dk", Helsinki: "fi", Belgrade: "rs",
+        Zagreb: "hr", Sarajevo: "ba", Tirane: "al", Auckland: "nz", Dubai: "ae", Riyadh: "sa", Cairo: "eg", Tokyo: "jp", Seoul: "kr", Shanghai: "cn",
+        Johannesburg: "za", Lagos: "ng", Accra: "gh", Kampala: "ug", Harare: "zw", Casablanca: "ma", Algiers: "dz", Tunis: "tn", Nairobi: "ke", Dakar: "sn", Abidjan: "ci", Douala: "cm" };
+    var home = null;
+    function homeCountry() {
+        if (home !== null) return home;
+        var p = TV.pref("ageRegion"), tz = "", m;
+        try { tz = global.Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+        if (p && p !== "auto") home = String(p).toLowerCase();
+        else if (/^America\/(Indiana|Kentucky|North_Dakota)\//.test(tz)) home = "us";
+        else if (/^Australia\//.test(tz)) home = "au";
+        else if (TZ_COUNTRY[tz.split("/").pop()]) home = TZ_COUNTRY[tz.split("/").pop()];
+        else if ((m = String((global.navigator && global.navigator.language) || "").match(/[-_]([A-Za-z]{2})$/))) home = m[1].toLowerCase();
+        else home = "";
+        return home;
     }
+    var ccMemo = {};
+    function countriesOf(ct) {
+        var tg = ct.ctag || ct.tag, key = (ct.id || "") + "|" + tg + "|" + (ct.raw || ct.name || "");
+        if (ccMemo[key]) return ccMemo[key];
+        var out = [];
+        function add(l) { (l || []).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); }); }
+        // (2.5, #84) the country its name writes out first: "EN| USA" was a British category (its language's tag)
+        var w = S.country ? S.country(ct.raw || ct.name || "") : "";
+        if (w && TAG_COUNTRY[w]) add(TAG_COUNTRY[w]);
+        if (TAG_COUNTRY[tg]) add(TAG_COUNTRY[tg]);
+        else {
+            var n = compact(ct.name), k;
+            for (k in NAME_COUNTRY) if (n.indexOf(k) !== -1) { add([NAME_COUNTRY[k]]); break; }
+            // no country: the screen's language's, then (2.4.2) the country the screen is in
+            if (!out.length && !tg) add([LANG_COUNTRY[TV.lang], homeCountry()]);
+        }
+        return (ccMemo[key] = out);
+    }
+    if (TV.onPref) TV.onPref(function (k) { if (k === "ageRegion") { home = null; ccMemo = {}; } });
     /* What the helper looks for in a guide, for a channel: its name made compact, and its guide id (its tvg-id, as
        "#id:" + the id in small letters). A guide whose names differ from the playlist's ("U and GOLD HD" for
        "UK: U&GOLD HD") still has the channel under the same id (#32). Helpers from before only know the names. */
@@ -721,13 +756,42 @@
            iptv-epg.org's and epg.pw's files (the United States': 60 MB compressed) and gives back only the channels
            asked for, as the helper gave them. The S7 read 12 countries' files in 96 s for 1,421 channels. Not there
            (or the server down): the files, here, as before. */
-        function viaServer(code) {
-            if (g !== gen || !TV.cloud || !TV.cloud.ok()) return Promise.resolve(false);
+        /* (2.4.2) A country and the next ones in one request (/v1/guide's many, a server of 2.4.2 or later), up to 800
+           channels: one request a country at each start, up to 30. A big country stays alone (its answer is read and
+           made small before the next one comes, as before) */
+        var pre = {}, k0 = TV.cloud && TV.cloud.known ? TV.cloud.known() : null, together = !!(k0 && k0.guides);
+        function namesOf(code) {
             var still = by[code].filter(needsExtra);
-            if (!still.length) return Promise.resolve(true);
+            if (!still.length) return null;
             var names = {}, byName = {};
             still.forEach(function (c) { asked(c, names, byName); });
-            return TV.cloud.post("/v1/guide", { cc: code, names: Object.keys(names) }).then(function (j) {
+            return { code: code, names: Object.keys(names), byName: byName, n: still.length };
+        }
+        function group(rank, first) {
+            var list = [first], n = first.names.length;
+            for (var i = rank + 1; i < codes.length && list.length < 12 && n < 800; i++) {
+                if (pre[codes[i]]) continue;
+                var x = namesOf(codes[i]);
+                if (!x) continue;
+                if (n + x.names.length > 800) break;
+                list.push(x); n += x.names.length;
+            }
+            if (list.length < 2) return null;
+            var all = TV.cloud.post("/v1/guide", { many: list.map(function (x) { return { cc: x.code, names: x.names }; }) }).then(function (j) {
+                if (!j || !Array.isArray(j.many)) { var e = new Error("no many"); e.status = 404; throw e; }
+                return j.many;
+            });
+            list.forEach(function (x, k) { pre[x.code] = all.then(function (m) { return m[k] || null; }); });
+            TV.log("extra guides: " + list.map(function (x) { return x.code.toUpperCase(); }).join(" ") + " in one request");
+            return pre[first.code];
+        }
+        function viaServer(code, rank) {
+            if (g !== gen || !TV.cloud || !TV.cloud.ok()) return Promise.resolve(false);
+            var a = namesOf(code);
+            if (!a) return Promise.resolve(true);
+            var byName = a.byName;
+            var p = pre[code] || (together && group(rank, a)) || TV.cloud.post("/v1/guide", { cc: code, names: a.names });
+            return p.then(function (j) {
                 if (!j) return false;
                 if (g !== gen) return true;
                 var n = 0;
@@ -738,13 +802,13 @@
                     var l = slim(got); (byName[k] || []).forEach(function (c) { extra[c.id] = l; n++; });
                 });
                 found += n;
-                TV.log("extra guide " + code.toUpperCase() + " (APL TV's server): " + n + " of " + still.length + " channels");
+                TV.log("extra guide " + code.toUpperCase() + " (APL TV's server): " + n + " of " + a.n + " channels");
                 if (n) fire();
                 return true;
             }, function (e) { TV.cloud.down(e); return false; });
         }
         return codes.reduce(function (p, code, rank) {
-            return p.then(function () { return viaServer(code); }).then(function (done) {
+            return p.then(function () { return viaServer(code, rank); }).then(function (done) {
                 if (done || rank >= heavy) return;
                 return files(code);
             });
@@ -809,12 +873,17 @@
        channel in the public guides (their <icon>), found by its name and its guide id as its programmes are, by APL TV's
        server (tools/guides keeps them next to the programmes). Asked for the channels the screen draws (js/ui.js), those
        of a moment together, 300 at most a request; the answer kept for each channel here and in the screen's storage for
-       a week, the channels without one too, so a channel is asked once, never at each drawing. Not with the guide off. */
+       a week, the channels without one too, so a channel is asked once, never at each drawing. */
+    /* (2.5, #84) With the guide off too (Logos for Channels Without One is its own setting: an LG with the guide off had no
+       logo at all), and in the countries of 2.5 (the one a category writes out, the channel's own tag, the screen's): a
+       channel the server had none for is asked again when its countries change, or after 2 days, never kept a week as
+       before (an Indian portal's channels asked in the United Kingdom stayed without one for a week). */
     var glogo = {};               // channel id -> the guide's logo ("" none)
     var gDay = {};                // channel id -> the day its logo was found (those kept in the screen's storage)
+    var gNeg = {};                // (2.4.2) channel id -> the countries the server had no logo for it in ("gb,us")
     var gMiss = {};               // channel id -> when it could not be asked (no server, no country): not again for 10 minutes
     var gWait = {}, gQueue = [], gTimer = null, gBusy = false, gLoad = null, gSave = null, gNoServer = false, gFound = 0, gAsked = 0, gSaid = 0;
-    var GLOGO_DAYS = 7, GLOGO_BATCH = 300, GLOGO_KEEP = 20000;
+    var GLOGO_DAYS = 7, GLOGO_MISS_DAYS = 2, GLOGO_BATCH = 300, GLOGO_KEEP = 20000;
     function today() { return Math.floor(Date.now() / 86400000); }
     // (2.4, #84) Settings > TV Guide > Logos for Channels Without One
     function libOff() { return TV.pref("logoLibrary") === false; }
@@ -828,16 +897,17 @@
         gQueue.push(ch);
         if (!gTimer && !gBusy) gTimer = setTimeout(askLogos, 250);
     }
-    // what the screen's storage has (once); the channels without a logo of their own get theirs at once
+    /* what the screen's storage has (once); the channels without a logo of their own get theirs at once. (2.4.2) Its
+       version 2 keeps the countries of the channels without one; those of version 1 (2.4) are asked again */
     function glogoLoad() {
         if (!gLoad) gLoad = (TV.idb ? TV.idb.get("glogos") : Promise.resolve(null)).then(function (s) {
             var day = today();
-            if (!s || s.v !== 1 || !s.m || !s.d) return;
+            if (!s || (s.v !== 1 && s.v !== 2) || !s.m || !s.d) return;
             Object.keys(s.m).forEach(function (id) {
                 var e = s.m[id];
-                if (!e || !(day - e[0] < GLOGO_DAYS) || glogo[id] !== undefined || (e.length > 1 && s.d[e[1]] === undefined)) return;
-                glogo[id] = e.length > 1 ? s.d[e[1]] + e[2] : "";
-                gDay[id] = e[0];
+                if (!e || glogo[id] !== undefined) return;
+                if (e.length === 3 && s.d[e[1]] !== undefined && day - e[0] < GLOGO_DAYS) { glogo[id] = s.d[e[1]] + e[2]; gDay[id] = e[0]; }
+                else if (s.v === 2 && e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
             });
         }, function () {});
         return gLoad;
@@ -847,9 +917,13 @@
         if (!TV.data || !TV.data.channel || libOff()) return;
         Object.keys(glogo).forEach(function (id) { var c = glogo[id] && TV.data.channel(id); if (c && !c.logo) { c.logo = glogo[id]; c.glogo = 1; } });
     }
-    function settle(c, url, keep) {
+    // keep: the server had logos for its countries (codes), so the answer counts (none too)
+    function settle(c, url, keep, codes) {
         if (url || keep) glogo[c.id] = url; else gMiss[c.id] = Date.now();
-        if (keep) { gDay[c.id] = today(); if (!gSave) gSave = setTimeout(glogoSave, 5000); }
+        if (keep) {
+            if (url) delete gNeg[c.id]; else gNeg[c.id] = codes || "";
+            gDay[c.id] = today(); if (!gSave) gSave = setTimeout(glogoSave, 5000);
+        }
         if (url && !c.logo) { c.logo = url; c.glogo = 1; }
         var w = gWait[c.id];
         delete gWait[c.id];
@@ -862,11 +936,11 @@
         if (ids.length > GLOGO_KEEP) ids = ids.sort(function (a, b) { return gDay[b] - gDay[a]; }).slice(0, GLOGO_KEEP);
         ids.forEach(function (id) {
             var u = glogo[id] || "", k = u.lastIndexOf("/") + 1, d = u.slice(0, k);
-            if (!u) { m[id] = [gDay[id]]; return; }
+            if (!u) { if (gNeg[id] !== undefined) m[id] = [gDay[id], gNeg[id]]; return; }
             if (at[d] === undefined) { at[d] = dirs.length; dirs.push(d); }
             m[id] = [gDay[id], at[d], u.slice(k)];
         });
-        if (TV.idb) TV.idb.set("glogos", { v: 1, d: dirs, m: m });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, d: dirs, m: m });
     }
     function logoKeys(c) {
         var out = [];
@@ -874,6 +948,71 @@
         var k = compact(c.cname || c.name);
         if (k) out.push(k);
         return out;
+    }
+    /* (2.4.2, #151) Change Logo > Search by Name: the logos the public guides give (APL TV's server: their <icon>s and
+       iptv-org's) for a name typed, in the channel's countries, the screen's, then the countries with the most channels
+       (12 at most, the server's limit). The server knows a name only by its whole print: the name as the guides write
+       it ("BBC One", "TF1", with or without "TV"), and their guide ids ("TF1.fr", "BBCOne.uk"). Promise of
+       [{ url, ccs: [countries] }], each picture once, the channel's countries first */
+    var FIND_CC = ["us", "gb", "fr", "de", "es", "it", "ca", "br", "pt", "nl", "pl", "tr", "in", "mx", "au", "be", "ch"];
+    function findLogos(ch, text) {
+        if (!TV.cloud || !TV.cloud.ok()) return Promise.resolve([]);
+        var ct = ch && TV.data && TV.data.catOf ? TV.data.catOf(ch) : {}, ccs = [], base = [], q = {};
+        function cc(c) { if (c && ccs.indexOf(c) < 0 && ccs.length < 12) ccs.push(c); }
+        function key(l, k) { if (k && k.length >= 2 && l.indexOf(k) < 0) l.push(k); }
+        (ch ? logoCountries(ch, ct) : []).forEach(cc);
+        cc(homeCountry()); cc(LANG_COUNTRY[TV.lang]);
+        FIND_CC.forEach(cc);
+        var c0 = compact(text), slug = String(text || "").toLowerCase();
+        try { slug = slug.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+        slug = slug.replace(/\+/g, "plus").replace(/[^a-z0-9.]+/g, "");
+        key(base, c0);
+        key(base, /tv$/.test(c0) ? c0.slice(0, -2) : c0 + "tv");
+        key(base, /channel$/.test(c0) ? c0.slice(0, -7) : c0 + "channel");
+        if (/^[a-z0-9]+\.[a-z]{2,3}$/.test(slug)) key(base, "#id:" + slug);           // a guide id typed as it is
+        if (ch && c0 === compact(ch.cname || ch.name)) logoKeys(ch).forEach(function (k) { key(base, k); });
+        if (!base.length) return Promise.resolve([]);
+        var bare = slug.replace(/\./g, "");
+        ccs.forEach(function (c) { var l = base.slice(); if (bare) key(l, "#id:" + bare + "." + (c === "gb" ? "uk" : c)); q[c] = l; });
+        return TV.cloud.post("/v1/logos", { q: q }, 20000).then(function (j) {
+            var logos = (j && j.logos) || {}, out = [], at = {};
+            ccs.forEach(function (c) {
+                var l = logos[c] || {};
+                q[c].forEach(function (k) {
+                    var u = l[k];
+                    if (!u || !/^https?:\/\//i.test(u)) return;
+                    if (at[u] !== undefined) { if (out[at[u]].ccs.indexOf(c) < 0) out[at[u]].ccs.push(c); return; }
+                    at[u] = out.length;
+                    out.push({ url: u, ccs: [c] });
+                });
+            });
+            return out;
+        }, function (e) { TV.log("logo search: " + (e && e.message)); return []; });
+    }
+    // (2.4.2, #151) a country's name in the screen's language ("gb": United Kingdom), else its code
+    var ccNames = null, ccLang = "";
+    function countryName(c) {
+        var up = String(c || "").toUpperCase();
+        try {
+            if (ccLang !== TV.lang && global.Intl && global.Intl.DisplayNames) { ccNames = new global.Intl.DisplayNames([TV.lang || "en"], { type: "region" }); ccLang = TV.lang; }
+            var n = ccNames && ccNames.of(up);
+            if (n && n !== up) return n;
+        } catch (e) {}
+        var g = S.groupName ? S.groupName(up === "GB" ? "UK" : up) : up;
+        return g || up;
+    }
+    /* (2.4.2, #151) Where a provider's guide comes from (Find It in the Guide): its playlist's name and the guide's site */
+    function guideFrom(srcId) {
+        var s = TV.data.sourceOf ? TV.data.sourceOf({ src: srcId }) : null, cat = TV.data.catalog(), url = "", m;
+        (cat && cat.epg || []).forEach(function (e) { if (!url && e.src === srcId) url = e.url || ""; });
+        var host = (m = /^https?:\/\/([^\/?#:]+)/i.exec(url)) ? m[1].replace(/^www\./, "") : "";
+        return [s && s.name || "", host].filter(Boolean).join("  ·  ");
+    }
+    /* (2.5, #84) where to look for a channel's logo: the country of its own tag ("IN: Star Plus"), then its category's */
+    function logoCountries(c, ct) {
+        var t = S.channel ? S.channel(c.raw || c.name || "").tag : "", out = (TAG_COUNTRY[t] || []).slice();
+        countriesOf(ct).forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); });
+        return out.slice(0, 3);
     }
     function askLogos() {
         gTimer = null;
@@ -886,9 +1025,11 @@
                 var c = gQueue.shift();
                 if (!gWait[c.id]) continue;
                 if (glogo[c.id] !== undefined) { settle(c, glogo[c.id], false); continue; }
-                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : countriesOf(ct).slice(0, 3);
-                // nothing to ask (no country, the server not there, the guide off): its name, this time only
-                if (!codes.length || gNoServer || off() || !TV.cloud || !TV.cloud.ok()) { settle(c, "", false); continue; }
+                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct);
+                // nothing to ask (no country, the server not there): its name, this time only
+                if (!codes.length || gNoServer || !TV.cloud || !TV.cloud.ok()) { settle(c, "", false); continue; }
+                // (2.4.2) the server had none in these same countries lately: its name, without asking
+                if (gNeg[c.id] === codes.join(",")) { glogo[c.id] = ""; settle(c, "", false); continue; }
                 codesOf[c.id] = codes;
                 logoKeys(c).forEach(function (k) { codes.forEach(function (code) { var l = q[code] = q[code] || {}; if (!l[k]) { l[k] = 1; n++; } }); });
                 batch.push(c);
@@ -908,10 +1049,10 @@
                     }
                     if (url) got++;
                     // kept only when the server has logos for its country (a country it has none for yet: asked another day)
-                    settle(c, url, known);
+                    settle(c, url, known, codes.join(","));
                 });
                 gAsked += batch.length; gFound += got;
-                if (gSaid++ < 3) TV.log("guide logos (APL TV's server): " + got + " of " + batch.length + " channels, " + n + " names asked" + (gAsked > batch.length ? " (" + gFound + " of " + gAsked + " in all)" : ""));
+                if (gSaid++ < 3) TV.log("guide logos (APL TV's server): " + got + " of " + batch.length + " channels, " + n + " names asked in " + Object.keys(body).join(" ") + (gAsked > batch.length ? " (" + gFound + " of " + gAsked + " in all)" : ""));
             }, function (e) {
                 // a server from before 2.1.3 (no /v1/logos): not asked again this session; its name meanwhile
                 if (e && (e.status === 404 || e.status === 405)) gNoServer = true;
@@ -1075,5 +1216,8 @@
     }
 
     TV.epg = { warm: warm, guideLogo: guideLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
-               chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; } };
+               chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; },
+               findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
+    // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels
+    TV.epg.chanCountries = logoCountries;
 })(window);

@@ -808,6 +808,13 @@
     function streams(src, type, id, onPart) {
         // the addon of Stremio's own server ("Local Files", 127.0.0.1:11470) only when that server runs here
         var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id) && (engineUp || !isLocalLink(String(a.url) + "/")); });
+        // (2.5, #84) your Nuvio account's addons in a list of their own (next to a Stremio account): asked too, once each
+        if (TV.nuvio && TV.nuvio.listAddons) {
+            var urls = list.map(function (a) { return String(a.url); });
+            TV.nuvio.listAddons(src).forEach(function (a) {
+                if (urls.indexOf(String(a.url)) < 0 && gives(a, "stream", type, id) && (engineUp || !isLocalLink(String(a.url) + "/"))) { urls.push(String(a.url)); list.push(a); }
+            });
+        }
         // (2.4) your Nuvio providers switched on, asked like the addons (js/nuvio.js)
         if (TV.nuvio && TV.nuvio.addonsFor) list = list.concat(TV.nuvio.addonsFor(type, id));
         var got = list.map(function () { return []; }), failed = 0;

@@ -99,9 +99,11 @@
             clearInterval(heroTimer);
             heroTimer = setInterval(function () {
                 if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
+                if (TV.preview && TV.preview.busy()) return;           // (2.4.2, #154) not over a trailer preview
                 heroIndex = (heroIndex + 1) % featured.length;
                 drawHero(featured[heroIndex]);
                 heroNav.refocus();
+                previewSoon();
             }, 10000);
         }
 
@@ -111,13 +113,24 @@
             if (it.backdrop) TV.bg(it.backdrop);
             else TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
         }, 800);
+        /* (2.4.2, #154) js/preview.js: the title you stay on (the banner's, a row's) plays its trailer in the backdrop */
+        function previewNow() {
+            if (!visible || TV.shell.focusOn() !== "view" || TV.topNav() !== TV.shell.screen) return null;
+            var it = zone === -1 ? featured[heroIndex] : strips[zone] && strips[zone].current();
+            return it ? it.item || it : null;
+        }
+        function previewSoon() {
+            if (!TV.preview) return;
+            var it = previewNow();
+            TV.preview.want("library:" + srcId, it, function () { return previewNow() === it; });
+        }
         function addRow(title, items, kind, opts) {
             if (!items.length) return;
             opts = opts || {};
             var s = new TV.Strip({
                 title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
                 make: opts.make || function (it) { return TV.card.poster(it); },
-                onFocus: function (i, it) { bgSoon(it.item || it); }
+                onFocus: function (i, it) { bgSoon(it.item || it); previewSoon(); }
             });
             s.kindOf = kind;
             strips.push(s);
@@ -173,6 +186,7 @@
             strips.forEach(function (s, i) { s.setActive(active && i === zone); });
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             scrollTo();
+            previewSoon();
             if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
         }
         function activate(it) {
@@ -186,7 +200,7 @@
                 // this server's Continue Watching, as other devices left it (Jellyfin and Emby)
                 if (TV.media && TV.media.fresh) TV.media.fresh(srcId);
             },
-            hide: function () { visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
+            hide: function () { visible = false; clearInterval(heroTimer); if (TV.preview) TV.preview.leave("library:" + srcId); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
             pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
             blur: function () { if (featured.length) zone = -1; paint(false); },

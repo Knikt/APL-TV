@@ -62,6 +62,7 @@
             case "decoder": if (global.TV && TV.log && a) TV.log("video decoder: " + a.name + (a.kind ? " (" + a.kind + ")" : "") + ", tunneling " + a.tunnel + (a.ms ? ", ready in " + a.ms + " ms" : "")); break;
             // (2.4) what Player.java says for the log: a start (its first picture), a frozen picture, the frame rate
             case "log": if (global.TV && TV.log && a) TV.log("player: " + a); break;
+            case "voice": if (global.TV && TV.mic) TV.mic.fromAndroid(a); break;       // (2.4.2, #150) MainActivity.voiceSearch's words
             case "seeked": var cb = seekCbs[a]; delete seekCbs[a]; if (cb) { clearTimeout(cb.t); if (cb.ok) cb.ok(); } break;
         }
     };

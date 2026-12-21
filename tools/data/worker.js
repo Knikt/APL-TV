@@ -16,14 +16,31 @@
                                  tournament's singles, a golf leaderboard's first ten, a fight card), "cricket/all/day"
                                  (every match of a day, in /v1/espn's shape), "sport/league/players" (who can be
                                  followed). -> { r: { key: { events } | { players } | null } }
-   GET /v1/info                  -> { tmdb: true, events: 1 } (tmdb: this server has its own TMDB key, the secret TMDB_KEY,
-                                 set in Cloudflare: the Worker › Settings › Variables and Secrets: then no screen needs
-                                 one; events: it has /v1/events, the screens show those sports then)
+   GET /v1/boards?d=<day|month>&l=sport/league,...
+                                 (2.4.2) The scoreboards of a whole set of competitions for one day (or month), up to
+                                 120 in one request (the screens send 60 at most), in /v1/espn's shape -> { r: { "sport/league": board|null } }. The
+                                 screens sort their set, so screens following the same competitions ask the same
+                                 address: one answer kept at Cloudflare's edge (a custom domain only) and in each
+                                 browser, as long as the day allows (a day gone 6 h, a match about to start 15 s).
+   GET /v1/rights                (2.4.2) Who shows each competition on TV, country by country (rights.json): Sports
+                                 looks for those channels in the screen's own lists, on the screen.
+   GET /v1/info                  -> { tmdb: true, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1 } (tmdb: this server has its own
+                                 TMDB key, the secret TMDB_KEY, set in Cloudflare: the Worker › Settings › Variables and
+                                 Secrets: then no screen needs one; events: it has /v1/events, the screens show those
+                                 sports then; (2.4.2) match, more: those requests; guides: /v1/guide's many)
    GET /v1/title?kind=movie|tv&id=<tmdb id>&locale=fr-FR&lang=fr  (header X-TMDB-Key: the screen's own key, if it has one)
                                  A title's page: TMDB's details with cast, crew, logos, videos, keywords, and its IMDb
                                  rating (Cinemeta), made into the small object js/meta.js keeps (2 to 4 KB, where the
                                  screen downloaded 100 to 400 KB). With the server's key, or the screen's (used for that
                                  request and kept nowhere).
+   POST /v1/match {items: [{k, t, y, id, own}], locale, lang, key}
+                                 (2.4.2) Up to 24 covers in one request: each title found by its name and year (TMDB's
+                                 search, the choice js/meta.js made) and its /v1/title object, with its age ratings
+                                 (certs) -> { r: [object | { none: 1 } | null] } (null: asked by the screen itself).
+   GET /v1/more?kind=&id=&studio=&locale=&lang=  (header X-TMDB-Key, as above)
+                                 (2.4.2) A title page's "More Like This" and extras in one request: TMDB's
+                                 recommendations (2 pages), similar titles, the studio's best known, the videos ->
+                                 { rec, rec2, sim, studio: [TMDB's results, trimmed], videos }
    GET /v1/season?id=&n=&locale=  (header X-TMDB-Key, as above)
                                  A season's episodes: names, plots, pictures, ratings (TMDB's answer without its crews
                                  and guest stars).
@@ -38,6 +55,7 @@
                                  screen lacks: -> { at, chans: { name: programmes } }, exactly what the screens' helper
                                  gave after reading the whole file itself (tens of MB). 404 when the country is not here
                                  or its guide is more than 14 hours old: the screen reads the file itself, as before.
+                                 (2.4.2) {many: [{cc, names}]}: up to 12 countries at once -> {many: [answer | null]}
    POST /v1/logos {q: {cc: [names]}}
                                  (2.1.3, #66 #84) The channels' logos in the same public guides (each channel's <icon>,
                                  https only), for the channels a screen shows without one (none in its playlist, or one
@@ -65,6 +83,8 @@ const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
 const TMDB = "https://api.themoviedb.org/3", IMG = "https://image.tmdb.org/t/p/";
 const CINEMETA = "https://v3-cinemeta.strem.io/meta/";
 const MAX_KEYS = 16;
+// (2.4.2) who shows each competition where (tools/data/rights.json, bundled by wrangler; local.mjs puts it in place)
+import RIGHTS from "./rights.json";
 // (2.0.1) /v1/espn-get: the addresses js/sports.js asks ESPN itself, and nothing else
 const ESPN_GET_RE = /^https:\/\/site\.api\.espn\.com\/apis\/site\/v2\/sports\/[a-z-]{2,24}\/[a-z0-9._-]{1,40}\/(scoreboard|teams|teams\/[0-9]{1,10}\/schedule|summary)(\?(dates=\d{6,8}(&limit=\d{1,3})?|event=\d{1,12}|fixture=true))?$/;
 const ESPN_FIND_RE = /^https:\/\/site\.web\.api\.espn\.com\/apis\/common\/v3\/search\?limit=\d{1,2}&type=team&query=[^&#\s]{1,80}$/;
@@ -125,6 +145,9 @@ function slimBoard(j) {
             competitors: (c.competitors || []).map((x) => ({ homeAway: x.homeAway, score: x.score, winner: x.winner, team: slimTeam(x.team) })),
             broadcasts: (c.broadcasts || []).map((b) => ({ names: b.names }))
         };
+        // (2.4.2) ESPN's broadcasters with their country (the United States' for now): matched to the screen's own channels there
+        const geo = (c.geoBroadcasts || []).map((g) => ({ media: { shortName: (g.media && g.media.shortName) || "" }, region: g.region || "", lang: g.lang || "" })).filter((g) => g.media.shortName);
+        if (geo.length) comp.geoBroadcasts = geo.slice(0, 8);
         if (c.venue) comp.venue = { fullName: c.venue.fullName, address: c.venue.address && { city: c.venue.address.city } };
         if (c.notes && c.notes[0]) comp.notes = [{ headline: c.notes[0].headline }];
         if (!e.status && c.status) comp.status = slimStatus(c.status);
@@ -159,6 +182,49 @@ function board(key) {
     });
 }
 
+/* ---------- (2.4.2) Sports: a whole set of competitions for one day, one answer for every screen that follows them ----------
+   /v1/espn took 16 boards a request: a screen following 70 competitions asked 9 requests for a day, again at every
+   start. Here up to BOARDS_MAX at once, the list sorted (the same set, the same address: one answer kept at the edge,
+   caches.default, on a custom domain; workers.dev keeps none) and kept in the browser as long as the day allows. */
+const BOARDS_MAX = 120, BOARD_L_RE = /^(soccer|rugby|basketball|football|hockey|baseball|volleyball|lacrosse|australian-football)\/[a-z0-9._-]{1,40}$/;
+function espnDayNow() { const d = new Date(Date.now() - 5 * 3600000); return d.toISOString().slice(0, 10).replace(/-/g, ""); }
+// how long a set's answer can be kept: a match in play or about to start 15 s, never past the next kickoff's last 20 min
+function boardsAge(list, d) {
+    const now = Date.now(), today = espnDayNow(), month = d.length === 6;
+    const days = month ? 0 : (Date.UTC(+today.slice(0, 4), +today.slice(4, 6) - 1, +today.slice(6)) - Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6))) / 86400000;
+    let age = month ? (d < today.slice(0, 6) ? 6 * 3600 : 600) : days > 1 ? 6 * 3600 : days === 1 ? 900 : days < 0 ? 1800 : 300;
+    for (const b of list) {
+        if (!b) continue;
+        for (const e of b.events) {
+            const st = (e.status && e.status.type && e.status.type.state) || "", t = Date.parse(e.date) || 0;
+            if (st === "in" || (st === "pre" && t - now < 20 * 60000 && now - t < 3 * 3600000)) return 15;
+            if (st === "pre" && t > now) age = Math.min(age, Math.max(15, Math.floor((t - now - 20 * 60000) / 1000)));
+        }
+    }
+    return age;
+}
+async function getBoards(url, ctx) {
+    const q = url.searchParams, d = String(q.get("d") || "");
+    const ls = [...new Set(String(q.get("l") || "").split(",").filter((x) => BOARD_L_RE.test(x)))].sort().slice(0, BOARDS_MAX);
+    if (!/^\d{8}$|^\d{6}$/.test(d) || !ls.length) return err("fields");
+    const edge = typeof caches !== "undefined" && caches.default ? caches.default : null, key = "https://apl-tv-data.cache/v1/boards?d=" + d + "&l=" + ls.join(",");
+    if (edge) { try { const hit = await edge.match(key); if (hit) return hit; } catch (e) {} }
+    /* 8 boards asked of ESPN at a time: 120 at once made it answer late (aborted after 6 s), and a Worker opens 6
+       connections at a time anyway (the others wait, their 6 s already running) */
+    const r = {}, fail = {}, got = [], todo = ls.slice();
+    async function lane() {
+        for (let l = todo.shift(); l; l = todo.shift()) {
+            try { const b = await board(l + "/" + d); r[l] = b; got.push(b); }
+            catch (e) { r[l] = null; fail[l] = String(e && (e.message || e.name) || e).slice(0, 60); }
+        }
+    }
+    await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(lane));
+    // a board ESPN did not give in time: not kept anywhere (the screen asks that one by itself)
+    const age = Object.keys(fail).length ? 0 : boardsAge(got, d), res = json({ r, fail, at: Date.now() }, 200, age);
+    if (edge && age >= 30) { try { const put = edge.put(key, res.clone()); if (ctx && ctx.waitUntil) ctx.waitUntil(put.catch(() => {})); } catch (e) {} }
+    return res;
+}
+
 /* ---------- (2.3) Sports: the sports of a person or of a field (motor racing, tennis, golf, MMA), and cricket ----------
    ESPN's boards of these have people where football has teams, a tournament's every match (tennis), a race weekend's
    sessions, a golf leaderboard (up to 2.8 MB a month): each event made into the small shape js/sports.js reads. Cricket:
@@ -167,6 +233,12 @@ function board(key) {
 const EV_RE = /^(racing|tennis|golf|mma)\/([a-z0-9-]{2,30})\/(\d{8}|\d{6}|players)$/, CRICKET_RE = /^cricket\/all\/(\d{8})$/;
 const EV_KIND = { racing: "race", tennis: "tour", golf: "golf", mma: "card" };
 const ESPN_WEB = "https://site.web.api.espn.com/apis/";
+/* (2.5, #84) site.web.api.espn.com answers this server 403 (no cricket, no motor racing standings since 2.3), while
+   site.api.espn.com gives the same pages: that one first, the other when it fails */
+const ESPN_API = "https://site.api.espn.com/apis/";
+async function espnWeb(path, ms) {
+    try { return await getJSON(ESPN_API + path, ms); } catch (e) { return getJSON(ESPN_WEB + path, ms); }
+}
 function flagOf(a) { const f = a && a.flag; return (typeof f === "string" ? f : f && f.href) || ""; }
 // a person: [id, name, short name, flag]
 function person(x) { const a = x.athlete || {}; return [String(a.id || x.id || ""), a.displayName || a.fullName || "", a.shortName || a.shortname || "", flagOf(a)]; }
@@ -251,7 +323,7 @@ async function players(sport, lg) {
         return r.slice(0, 100).map((x) => { const a = x.athlete || {}; return [String(a.id || ""), a.displayName || "", a.shortName || a.shortname || "", flagOf(a), x.current || 0]; });
     }
     if (sport === "racing") {
-        const j = await getJSON(ESPN_WEB + "v2/sports/racing/" + lg + "/standings", 9000), ch = (j.children || [])[0];
+        const j = await espnWeb("v2/sports/racing/" + lg + "/standings", 9000), ch = (j.children || [])[0];
         return ((ch && ch.standings && ch.standings.entries) || []).slice(0, 60).map((x, i) => { const a = x.athlete || {}; return [String(a.id || ""), a.displayName || a.name || "", a.shortName || "", flagOf(a), i + 1]; });
     }
     if (sport === "golf") {
@@ -273,7 +345,7 @@ function events(key) {
         const hit = recall("ev:" + key);
         if (hit !== undefined) return Promise.resolve(hit);
         return once("ev:" + key, async () => {
-            const b = slimCricket(await getJSON(ESPN_WEB + "site/v2/sports/cricket/scorepanel?dates=" + c[1], 9000));
+            const b = slimCricket(await espnWeb("site/v2/sports/cricket/scorepanel?dates=" + c[1], 9000));
             remember("ev:" + key, b, boardMs(b, false));
             return b;
         });
@@ -318,11 +390,30 @@ async function imdbRating(kind, imdbId) {
         return v;
     } catch (e) { return 0; }
 }
+/* (2.4.2) the title's age ratings, read with its page (js/meta.js certs asked them in one more request a cover, for
+   Home's banner, and one a title's page): the countries js/meta.js reads, a movie's cinema release first */
+const CERT_CC = ["FR", "BE", "CH", "CA", "US", "GB", "DE", "ES", "IT", "NL", "PT", "BR", "IE"], RELEASE_ORDER = [3, 2, 4, 5, 1, 6];
+function certsOf(kind, d) {
+    const out = { _k: kind }, list = kind === "tv" ? d.content_ratings && d.content_ratings.results : d.release_dates && d.release_dates.results;
+    (list || []).forEach((r) => {
+        const cc = r.iso_3166_1;
+        if (CERT_CC.indexOf(cc) < 0) return;
+        if (kind === "tv") { if (r.rating) out[cc] = r.rating; return; }
+        let best = "", rank = 99;
+        (r.release_dates || []).forEach((x) => {
+            if (!x.certification) return;
+            let k = RELEASE_ORDER.indexOf(x.type); if (k < 0) k = 9;
+            if (k < rank) { rank = k; best = x.certification; }
+        });
+        if (best) out[cc] = best;
+    });
+    return out;
+}
 async function title(kind, id, locale, lang, key) {
     const mk = "title:" + kind + ":" + id + ":" + locale + ":" + lang, hit = recall(mk);
     if (hit !== undefined) return hit;
     return once(mk, async () => {
-        const q = "api_key=" + encodeURIComponent(key) + "&language=" + locale + "&append_to_response=credits,external_ids,images,videos,keywords&include_image_language=" + lang + ",en,null&include_video_language=" + lang + ",en,null";
+        const q = "api_key=" + encodeURIComponent(key) + "&language=" + locale + "&append_to_response=credits,external_ids,images,videos,keywords," + (kind === "tv" ? "content_ratings" : "release_dates") + "&include_image_language=" + lang + ",en,null&include_video_language=" + lang + ",en,null";
         const d = await getJSON(TMDB + "/" + kind + "/" + id + "?" + q, 12000);
         if (!d.overview && lang !== "en") {
             try { const en = await getJSON(TMDB + "/" + kind + "/" + id + "?api_key=" + encodeURIComponent(key) + "&language=en-US", 10000); d.overview = en.overview; d.tagline = d.tagline || en.tagline; } catch (e) {}
@@ -349,11 +440,137 @@ async function title(kind, id, locale, lang, key) {
             kw: ((d.keywords && (d.keywords.keywords || d.keywords.results)) || []).map((k) => k.id),
             companies: (d.production_companies || []).slice(0, 3).map((c) => c.id),
             directors: directors.map((c) => ({ id: c.id, name: c.name })),
-            cert: ""
+            cert: "", certs: certsOf(kind, d)
         };
         remember(mk, out, 24 * 3600000);
         return out;
     });
+}
+
+/* ---------- (2.4.2) a title page's "More Like This" and extras ----------
+   js/meta.js similar() asked TMDB four pages one by one (recommendations twice, similar, the studio's best known) and
+   extrasOf() a fifth (the videos), each a request to this server: now one, each list trimmed to what brief() reads.
+   A list TMDB fails is empty (the page shows the others). Kept a day here, a day in the screen's browser. */
+function slimResult(r) {
+    return { id: r.id, title: r.title, name: r.name, original_title: r.original_title, original_name: r.original_name, release_date: r.release_date,
+             first_air_date: r.first_air_date, vote_average: r.vote_average, vote_count: r.vote_count, genre_ids: r.genre_ids, original_language: r.original_language };
+}
+async function more(kind, id, studio, locale, lang, key) {
+    const mk = "more:" + kind + ":" + id + ":" + studio + ":" + locale + ":" + lang, hit = recall(mk);
+    if (hit !== undefined) return hit;
+    return once(mk, async () => {
+        const k = "api_key=" + encodeURIComponent(key), l = "&language=" + locale;
+        const page = (path) => getJSON(TMDB + path, 10000).then((j) => ((j && j.results) || []).map(slimResult), (e) => { if (e.status === 401) throw e; return []; });
+        const r = await Promise.all([
+            page("/" + kind + "/" + id + "/recommendations?" + k + l + "&page=1"),
+            page("/" + kind + "/" + id + "/recommendations?" + k + l + "&page=2"),
+            page("/" + kind + "/" + id + "/similar?" + k + l + "&page=1"),
+            studio ? page("/discover/" + kind + "?" + k + l + "&with_companies=" + studio + "&sort_by=vote_count.desc&page=1") : [],
+            getJSON(TMDB + "/" + kind + "/" + id + "/videos?" + k + "&include_video_language=" + lang + ",en,null", 10000).then((j) => (j && j.results) || [], (e) => { if (e.status === 401) throw e; return []; })
+        ]);
+        const out = { rec: r[0], rec2: r[1], sim: r[2], studio: r[3],
+                      videos: r[4].filter((v) => v.site === "YouTube" && v.key).slice(0, 40).map((v) => ({ site: v.site, key: v.key, name: v.name, type: v.type, official: !!v.official })) };
+        remember(mk, out, 24 * 3600000);
+        return out;
+    });
+}
+
+/* ---------- (2.4.2) many titles at once ----------
+   POST /v1/match { items: [{ k: "movie"|"tv", t: title, y: year, id: TMDB id when known, own: the playlist's TMDB id,
+   tried when the name finds nothing }], locale, lang, key: the screen's own TMDB key (optional, in the body: no address
+   and no extra header) } -> { r: [ /v1/title's object | { none: 1 } | null ] }, in the order asked; null: not done
+   here (this request's share of TMDB used up, TMDB failing), the screen asks that one by itself as before.
+   A screen's covers each asked TMDB's search, then /v1/title, one after the other: two or three requests a cover, a
+   hundred and more when Home or Movies opened the first time. Each title is found as js/meta.js finds it (search, pick
+   below: the same title or most of its words, the year), its page made by title() above and kept as it keeps it. */
+const MATCH_MAX = 24, MATCH_SUB = 150;
+// js/smart.js fold: the same letters for the same title
+const FOLD = { "ł": "l", "œ": "oe", "æ": "ae", "ø": "o", "ß": "ss", "đ": "d", "ð": "d", "þ": "th", "ı": "i" };
+function fold(s) {
+    s = String(s || "").toLowerCase().replace(/[łœæøßđðþı]/g, (c) => FOLD[c]);
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+    s = s.replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627").replace(/\u0629/g, "\u0647").replace(/\u0649/g, "\u064A")
+         .replace(/[\u060C\u061B\u061F\u066A-\u066D\u06D4]/g, " ");
+    return s.replace(/[^a-z0-9+\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0750-\u077F]+/g, " ").trim();
+}
+// js/meta.js words, closeness, pick: a doubtful match is refused (no information is better than the wrong poster)
+function words(s) { return fold(s).split(" ").filter((w) => w.length > 1 || /\d/.test(w)); }
+function closeness(t, r) {
+    const ft = fold(t), q = words(t);
+    let best = 0;
+    [r.title || r.name || "", r.original_title || r.original_name || ""].forEach((c) => {
+        if (!c) return;
+        if (fold(c) === ft) { best = 1; return; }
+        const cw = words(c);
+        if (!cw.length || !q.length) return;
+        let a = 0, b = 0;
+        q.forEach((w) => { if (cw.indexOf(w) >= 0) a++; });
+        cw.forEach((w) => { if (q.indexOf(w) >= 0) b++; });
+        best = Math.max(best, Math.min(a / q.length, b / cw.length) * 0.95);
+    });
+    return best;
+}
+function pick(results, t, year) {
+    let best = null, bestScore = -1;
+    results.slice(0, 8).forEach((r, i) => {
+        const c = closeness(t, r), y = parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0;
+        const ok = c >= 0.6 || (year && y === year && ((i <= 1 && c >= 0.3) || (i === 0 && c > 0)));
+        if (!ok) return;
+        let s = c * 100 + Math.max(0, 8 - i * 2) + Math.min(6, Math.log(1 + (r.vote_count || 0)));
+        if (year && y) s += y === year ? 25 : (Math.abs(y - year) === 1 ? 8 : -40);
+        if (s > bestScore) { bestScore = s; best = r; }
+    });
+    return best;
+}
+// a title's TMDB id from its name and year (0: none), kept a day, in a list of its own (20,000 small lines: they would
+// push the titles' pages out of memo's 3,000)
+const finds = new Map(), FINDS_MAX = 20000;
+function findId(kind, t, year, locale, key, budget) {
+    const mk = "find:" + kind + ":" + fold(t) + ":" + (year || "") + ":" + locale, e = finds.get(mk);
+    if (e && Date.now() < e.until) return Promise.resolve(e.v);
+    return once(mk, async () => {
+        const q = "query=" + encodeURIComponent(t) + "&language=" + locale + "&include_adult=false";
+        const y = year ? (kind === "tv" ? "&first_air_date_year=" : "&year=") + year : "";
+        const ask = async (qs) => { budget.n--; const j = await getJSON(TMDB + "/search/" + kind + "?api_key=" + encodeURIComponent(key) + "&" + qs, 10000); return (j && j.results) || []; };
+        let found = pick(await ask(q + y), t, year);
+        if (!found && y) found = pick(await ask(q), t, year);
+        const id = found ? found.id : 0;
+        if (finds.size >= FINDS_MAX) finds.delete(finds.keys().next().value);
+        finds.delete(mk); finds.set(mk, { v: id, until: Date.now() + 24 * 3600000 });
+        return id;
+    });
+}
+async function getMatch(req, env) {
+    const t = await req.text();
+    if (t.length > 20000) return err("too_big", 413);
+    let b;
+    try { b = JSON.parse(t); } catch (e) { return err("bad_json"); }
+    const key = String((b && b.key) || env.TMDB_KEY || ""), locale = String((b && b.locale) || "en-US"), lang = String((b && b.lang) || "en");
+    if (!key) return err("no_tmdb_key", 503);
+    const items = Array.isArray(b && b.items) ? b.items.slice(0, MATCH_MAX) : [];
+    if (!items.length || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
+    const budget = { n: MATCH_SUB }, r = items.map(() => null), num = (v) => (/^\d{1,9}$/.test(String(v || "")) ? +v : 0);
+    let next = 0, refused = false;
+    async function one(i) {
+        const x = items[i] || {}, kind = x.k === "tv" || x.k === "movie" ? x.k : "", id = num(x.id), own = num(x.own);
+        const name = String(x.t || "").slice(0, 200), year = parseInt(x.y, 10) || 0;
+        if (!kind || (!id && !name.trim()) || budget.n < 6) return;
+        try {
+            let tid = id || await findId(kind, name, year, locale, key, budget);
+            if (!tid && own) tid = own;
+            if (!tid) { r[i] = { none: 1 }; return; }
+            if (!memo.has("title:" + kind + ":" + tid + ":" + locale + ":" + lang)) budget.n -= 3;
+            r[i] = await title(kind, tid, locale, lang, key);
+        } catch (e) {
+            if (e.status === 401) refused = true;
+            else if (e.status === 404) r[i] = { none: 1 };           // TMDB knows no such title: nothing, as the screen keeps it
+        }
+    }
+    // six at a time: TMDB answers each in a fraction of a second, and asks an address to stay under about 50 a second
+    await Promise.all([0, 1, 2, 3, 4, 5].map(async () => { while (next < items.length && !refused) await one(next++); }));
+    // the screen's own key refused: said to it (it asks with the server's key then); the server's: the server's problem
+    if (refused) return b.key ? err("tmdb_key", 401) : err("tmdb", 502);
+    return json({ r });
 }
 async function season(id, n, locale, key) {
     const mk = "season:" + id + ":" + n + ":" + locale, hit = recall(mk);
@@ -451,17 +668,37 @@ async function guideIndex(db, cc) {
     remember("gidx:" + cc, g, 10 * 60000);
     return g;
 }
+const GUIDE_HEAD = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 async function getGuide(req, env) {
     if (!env.GUIDES) return err("no_database", 503);
     const t = await req.text();
     if (t.length > 1500000) return err("too_big", 413);
     let b;
     try { b = JSON.parse(t); } catch (e) { return err("bad_json"); }
+    /* (2.4.2) {many: [{cc, names}]}: up to 12 countries in one request (20,000 names in all) -> {many: [answer | null]}
+       (null: none here, or too old). A screen asked one request a country at each start, up to 30 */
+    if (b && Array.isArray(b.many)) {
+        let left = 20000;
+        const asks = b.many.slice(0, 12).map((x) => {
+            const names = Array.isArray(x && x.names) ? x.names.slice(0, left) : [];
+            left -= names.length;
+            return { cc: String(x && x.cc || "").toLowerCase(), names };
+        });
+        await guidesTables(env.GUIDES);
+        const out = await Promise.all(asks.map((x) => (CC_RE.test(x.cc) && x.names.length ? guideOne(env, x.cc, x.names) : Promise.resolve(null)).catch(() => null)));
+        return new Response('{"many":[' + out.map((x) => x || "null").join(",") + "]}", { headers: Object.assign({}, GUIDE_HEAD, CORS) });
+    }
     const cc = String(b.cc || "").toLowerCase(), names = Array.isArray(b.names) ? b.names.slice(0, 20000) : [];
     if (!CC_RE.test(cc) || !names.length) return err("fields");
     await guidesTables(env.GUIDES);
+    const one = await guideOne(env, cc, names);
+    if (!one) return err("no_guide", 404);
+    return new Response(one, { headers: Object.assign({}, GUIDE_HEAD, CORS) });
+}
+// a country's answer to the names asked, as text (its programmes are kept as text in the database); null: no guide
+async function guideOne(env, cc, names) {
     const g = await guideIndex(env.GUIDES, cc);
-    if (!g || Date.now() - g.at > STALE_MS) return err("no_guide", 404);
+    if (!g || Date.now() - g.at > STALE_MS) return null;
     // each name found by halves in the index; the same programmes asked once for all their names
     const idx = g.idx, n = idx.length / 21, want = new Map();
     for (const name of names) {
@@ -483,8 +720,7 @@ async function getGuide(req, env) {
             "FROM json_each(?1) AS j JOIN guide_shard AS s ON s.cc = ?2 AND s.v = ?3 AND s.n = json_extract(j.value, '$[0]')").bind(JSON.stringify(places), cc, g.v).all();
         for (const row of rows.results || []) for (const name of want.get(row.r) || []) parts.push(JSON.stringify(name) + ":" + row.d);
     }
-    return new Response('{"at":' + g.at + ',"asked":' + names.length + ',"found":' + parts.length + ',"chans":{' + parts.join(",") + "}}",
-        { headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, CORS) });
+    return '{"at":' + g.at + ',"asked":' + names.length + ',"found":' + parts.length + ',"chans":{' + parts.join(",") + "}}";
 }
 /* ---------- (2.1.3, #66 #84) the channels' logos of the same guides ----------
    guide_logos: a country's line of facts (its folders: dirs), its records of 14 signs sorted by the hash of a name (the
@@ -694,12 +930,13 @@ function tooFast(req) {
 
 /* ---------- the requests ---------- */
 const LOCALE_RE = /^[a-z]{2}(-[A-Z]{2})?$/, KEY_TMDB_RE = /^[A-Za-z0-9._-]{16,400}$/;
-async function route(req, env) {
+async function route(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname.replace(/\/+$/, "") || "/", q = url.searchParams;
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (p === "/v1/guide" && req.method === "POST") return getGuide(req, env);
     if (p === "/v1/logos" && req.method === "POST") return getLogos(req, env);
     if (p === "/v1/lists" && req.method === "POST") { if (tooFast(req)) return err("too_many", 429); return getLists(req, env); }
+    if (p === "/v1/match" && req.method === "POST") { if (tooFast(req)) return err("too_many", 429); return getMatch(req, env); }
     const gm = /^\/v1\/guides\/([a-z]{2})\/(\d{13})\/(index|logos|\d{1,4})$/.exec(p);
     if (gm && req.method === "PUT") return putGuide(req, env, gm[1], gm[2], gm[3], url);
     if (req.method !== "GET") return err("method", 405);
@@ -713,8 +950,13 @@ async function route(req, env) {
         await Promise.all(keys.map((k) => board(k).then((b) => { r[k] = b; }, (e) => { r[k] = null; fail[k] = String(e && (e.message || e.name) || e).slice(0, 60); })));
         let hot = false;
         keys.forEach((k) => { const e = memo.get("espn:" + k); if (e && e.until - Date.now() <= 20000) hot = true; });
-        return json({ r, fail, at: Date.now() }, 200, hot ? 10 : 60);
+        // (2.4.2) a board ESPN did not give in time is not kept by the screen's browser either (its 60 s made it ask
+        // ESPN itself for each one, again and again: 150 requests through the web version's relay)
+        return json({ r, fail, at: Date.now() }, 200, Object.keys(fail).length ? 0 : hot ? 10 : 60);
     }
+    if (p === "/v1/boards") return getBoards(url, ctx);
+    // (2.4.2) the rights table, the same for everyone: a day in the browser and at the edge
+    if (p === "/v1/rights") return json({ v: 1, season: RIGHTS.season, updated: RIGHTS.updated, rights: RIGHTS.rights }, 200, 86400);
     if (p === "/v1/events") {
         const keys = String(q.get("q") || "").split(",").filter(Boolean).slice(0, MAX_KEYS);
         if (!keys.length) return err("q");
@@ -722,22 +964,33 @@ async function route(req, env) {
         await Promise.all(keys.map((k) => events(k).then((b) => { r[k] = b; }, (e) => { r[k] = null; fail[k] = String(e && (e.message || e.name) || e).slice(0, 60); })));
         let hot = false;
         keys.forEach((k) => { const e = memo.get("ev:" + k); if (e && e.until - Date.now() <= 20000) hot = true; });
-        return json({ r, fail, at: Date.now() }, 200, hot ? 10 : 60);
+        return json({ r, fail, at: Date.now() }, 200, Object.keys(fail).length ? 0 : hot ? 10 : 60);
     }
     if (p === "/v1/espn-get") {
         const u = String(q.get("u") || "");
         if (!ESPN_GET_RE.test(u) && !ESPN_FIND_RE.test(u)) return err("u");
         const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
         try {
-            const r = await fetch(u, { signal: ctl.signal, headers: { "Accept": "application/json", "User-Agent": "APL-TV-data/1.0" }, cf: { cacheTtl: 300, cacheEverything: true } });
+            // (2.4.2) team search: site.web.api.espn.com answers this server 403 (see ESPN_API), the same search on site.api
+            const at = ESPN_FIND_RE.test(u) ? ESPN_API + u.slice(ESPN_WEB.length) : u;
+            const r = await fetch(at, { signal: ctl.signal, headers: { "Accept": "application/json", "User-Agent": "APL-TV-data/1.0" }, cf: { cacheTtl: 300, cacheEverything: true } });
             if (!r.ok) return err("espn", r.status === 404 ? 404 : 502);
             return new Response(r.body, { status: 200, headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60" }, CORS) });
         } catch (e) { return err("espn", 504); }
         finally { clearTimeout(t); }
     }
-    // (2.3) events: this server has /v1/events (the screens show its sports only then)
-    if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY, events: 1 }, 200, 300);
-    if ((p === "/v1/title" || p === "/v1/season" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);
+    // (2.3) events: this server has /v1/events (the screens show its sports only then); (2.4.2) match, more: /v1/match,
+    // /v1/more; guides: /v1/guide takes several countries at once (many)
+    // (2.4.2) boards, rights: /v1/boards and /v1/rights
+    if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1 }, 200, 300);
+    if ((p === "/v1/title" || p === "/v1/season" || p === "/v1/more" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);
+    if (p === "/v1/more") {
+        const kind = q.get("kind"), id = q.get("id") || "", studio = q.get("studio") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
+        if (!key) return err("no_tmdb_key", 503);
+        if ((kind !== "movie" && kind !== "tv") || !/^\d{1,9}$/.test(id) || !/^\d{0,9}$/.test(studio) || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
+        try { return json(await more(kind, id, studio, locale, lang, key), 200, 86400); }
+        catch (e) { return err(e.status === 401 ? "tmdb_key" : "tmdb", e.status === 401 ? 401 : 502); }
+    }
     if (p === "/v1/title") {
         const kind = q.get("kind"), id = q.get("id") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
@@ -757,14 +1010,14 @@ async function route(req, env) {
 }
 
 export default {
-    async fetch(req, env) {
+    async fetch(req, env, ctx) {
         // HTTPS only: in clear, nothing is read
         const u0 = new URL(req.url);
         if (u0.protocol === "http:" && !/^(localhost|127\.0\.0\.1|\d+\.\d+\.\d+\.\d+)(:\d+)?$/.test(u0.host)) {
             if (req.method === "GET" && u0.pathname === "/") return Response.redirect("https://" + u0.host + "/", 301);
             return err("https_only", 400);
         }
-        try { return await route(req, env || {}); }
+        try { return await route(req, env || {}, ctx); }
         catch (e) { return err("server", 500); }
     }
 };

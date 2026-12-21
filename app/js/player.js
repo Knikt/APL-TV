@@ -11,6 +11,7 @@
     "use strict";
 
     var TV = global.TV;
+    var T = TV.t;                // (2.4.2) as in core.js: its texts are found for the translations (tools/check.py)
     var av = global.webapis && global.webapis.avplay;
     var useAv = !!av && !TV.PREVIEW;
     var AV0 = useAv;           // the screen's own player, when there is one (useAv can leave it for one video: engineFor)
@@ -468,10 +469,19 @@
            not five more tries of the same copy under a spinner (Reddit: a Samsung "waiting for the picture" on HLS) */
         if (c.opts && c.opts._orig && c.url !== c.opts._orig && !started) {
             var orig = c.opts._orig;
-            c.opts._orig = null;
+            c.opts._orig = null; c.opts._best = false;      // (2.4.2) its log said "best picture through the helper" still
             delete bestOf[orig]; bestTried[orig] = 1;
+            rememberBest(orig, c.opts, false);                // (2.4.2) not straight there next time
             TV.log("the best picture through the helper did not play (" + why + "): back to the stream as it is");
             open(orig, c.opts, true);
+            return;
+        }
+        // (2.4.2, #153) the 48 kHz sound through the helper that never showed a picture here: the stream as it is, at once
+        if (c.opts && c.opts._mpa && c.url !== c.opts._mpa && !started) {
+            var o44 = c.opts._mpa;
+            c.opts._mpa = null; mpaNo[o44] = 1; mpaRemember(o44, false);
+            TV.log("the 48 kHz sound through the helper did not play (" + why + "): back to the stream as it is");
+            open(o44, c.opts, true);
             return;
         }
         // another address is waiting for this video (a replay's other format): given up at once, the other one is tried
@@ -497,7 +507,7 @@
                timeout" five times (#36: a channel or an episode stopped, and only changing channel and back played it) */
             if (/^stalker:/.test(o._via || "")) { TV.log("asking the portal for a new link"); play(o._via, o); return; }
             // (2.4, #134) a link that sends the player on (RAI's relinker): asked again, the stream's token runs out
-            if (o._hop) { var h = o._hop; hop(h).then(function (r) { if (cur === c) { o._adaptive = r.hls; open(r.to || h, o, true); } }); return; }
+            if (o._hop) { rehop(c); return; }
             open(c.url, o, true);
         }, wait);
     }
@@ -674,6 +684,10 @@
             hop(url).then(function (r) { if (cur && cur.token === hm) { opts._adaptive = r.hls; play(r.to || url, opts); } });
             return;
         }
+        // (2.4.2) the address itself now: what was noted about another one's helper copy (a portal's link asked again, a
+        // relinker's new address) no longer holds (its log said "best picture through the helper", bestPicture never ran)
+        opts._best = false; opts._orig = null;
+        opts._mpa = null;                                      // (2.4.2, #153)
         attempts = 0;
         opts._ways = null;                                     // (a computer: the ways a link was tried, deskRescue)
         if (!opts.uhd && knownUhd(url)) opts.uhd = true;
@@ -690,12 +704,32 @@
             closeAv();
             cur = { url: url, opts: opts, token: mine };
             buffering = true; emit("onBuffering", true);
-            TV.mkv.read(url).then(function () { if (cur && cur.token === mine) open(url, opts, false); });
+            TV.mkv.read(url).then(function () { if (cur && cur.token === mine && !cantHere(url, opts)) open(url, opts, false); });
             return;
         }
+        if (cantHere(url, opts)) return;                       // (2.5, #148) its file read before
         // a link already seen keeping its smallest picture (#54): straight to the helper's copy with the best one
         if (useAv && bestOf[url]) { opts._best = true; opts._orig = url; open(bestOf[url], opts, false); return; }
+        if (bestFirst(url, opts, false)) return;               // (2.5, #134) or seen so on this screen before
+        if (mpaFirst(url, opts)) return;                       // (2.4.2, #153) its 44.1 kHz sound converted here before
         open(url, opts, false);
+    }
+    /* (2.5, #148) A movie's file this screen can't play, known from the file itself (js/mkv.js cantOf): its sound only in
+       DTS or TrueHD (Samsung's player has no decoder for them since 2018: a 4K copy waited 40 s and never started), or
+       Dolby Vision with no HDR10 picture under it (green and purple). Another version waiting: given up at once, and said
+       (js/osd.js, js/detail.js). None: a sound it can't play is said at once; a picture it shows wrong plays all the same. */
+    function cantHere(url, opts) {
+        var no = useAv && TV.TIZEN && !opts.live && TV.mkv && TV.mkv.cantOf ? TV.mkv.cantOf(url) : null;
+        if (!no) return false;
+        if (no.what === "picture" && !opts.quickFail) {
+            TV.log("this screen can't show this file's picture as it is (" + no.codec + "): played all the same");
+            if (!opts._cantSaid) { opts._cantSaid = true; TV.toast(T("This version is in Dolby Vision only: its colors may look wrong on this TV."), true); }
+            return false;
+        }
+        TV.log("this screen can't play this file's " + no.what + " (" + no.codec + ")" + (opts.quickFail ? ": the next version" : ""));
+        if (!cur || cur.url !== url || cur.opts !== opts) { closeAv(); cur = { url: url, opts: opts, token: ++token }; }
+        fail("NOT_SUPPORTED_HERE " + no.what + " " + no.codec);
+        return true;
     }
     /* (2.4, #134) A link whose address names a page, not a video (RAI's ".../relinkerServlet.htm?cont=..." in Italian
        playlists): it only sends the player on to the real stream, most often an HLS playlist. Samsung's player took it
@@ -779,7 +813,8 @@
         if (!again) wide169 = false;                       // (2.4) samsungPicture
         setVideoState();
         emit("onBuffering", true);
-        TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
+        // (2.4.2) the helper's copy without its query: it held the stream's whole address, token and all (#134's report)
+        TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2").replace(/^(http:\/\/127\.0\.0\.1:\d+\/…\/[^?]*)\?.*$/, "$1"));
         watchStall();
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started) {
@@ -819,7 +854,8 @@
         try {
             av.open(url);
             // A server that only lets some players in (core.js remembered which): the same name for its streams
-            var ua = TV.uaFor ? TV.uaFor(url) : "";
+            // (2.5, #134) the helper's copy of a master: the name its server wants, for the helper's request and the player's
+            var ua = TV.uaFor ? TV.uaFor(opts._best && opts._orig ? opts._orig : url) : "";
             if (ua || TV.ANDROID) { try { av.setStreamingProperty("USER_AGENT", ua); } catch (e) { TV.log("user agent: " + e.message); } }
             if (muted && canMute()) setMuted(true);
             av.setListener({
@@ -839,6 +875,8 @@
                         if (si) TV.log("picture " + si.w + "x" + si.h + " " + si.codec + " " + si.fps + "fps");
                         samsungPicture(si);                        // (2.4)
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
+                        if (opts._best && opts._orig && si && si.h) rememberBest(opts._orig, opts, true);      // (2.5, #134)
+                        mpaCheck(url, opts, my);                   // (2.4.2, #153)
                         if (opts._try2k) { opts._try2k = false; rememberNoUhd(url); TV.log("plays without the 4K mode: remembered"); }
                         if (si && si.w >= 3000 && !opts.uhd && !opts._was4k && canUhd() && TV.TIZEN) {
                             // a 4K picture without Samsung's 4K mode: opened again in 4K mode, where it was
@@ -1187,7 +1225,8 @@
        M8, 1920x1080 with the sound); remembered for that link. A helper from before 1.4.17 can't: left as it is. */
     var bestOf = {}, bestTried = {};
     function bestPicture(url, opts, h, my, ms) {
-        if (!useAv || opts._best || adaptiveKind(url) !== "m3u8" || bestTried[url] || !TV.helper || !TV.helper.best) return;
+        // (2.4.2) on Samsung, a relinker's address that says nothing but answered HLS (opts._adaptive) too
+        if (!useAv || opts._best || (adaptiveKind(url) !== "m3u8" && !(opts._adaptive && TV.TIZEN)) || bestTried[url] || !TV.helper || !TV.helper.best) return;
         bestTried[url] = 1;
         TV.http(url, { timeout: 6000 }).then(function (r) {
             var t = r && r.status >= 200 && r.status < 300 ? String(r.text || "") : "";
@@ -1204,6 +1243,107 @@
                 open(b, opts, true);
             });
         }).catch(function (e) { TV.log("best picture: " + ((e && e.message) || e)); });
+    }
+    /* (2.5, #134) The links whose best picture came through the helper here: straight to its copy next time, and at a
+       reconnection, without their smallest picture first and a second start ("a few frames, then it loads, then the
+       picture"). Kept on this screen by a short fingerprint of the link itself, or of the relinker's link that led to it
+       (where that one leads changes each time, with its token). A copy that does not play is forgotten (reconnect). */
+    function bestKey(url, opts) { return fp((opts && opts._hop) || url); }
+    function knownBest(url, opts) { return !!(TV.load("bestHls", {}) || {})[bestKey(url, opts)]; }
+    function rememberBest(url, opts, on) {
+        var m = TV.load("bestHls", {}) || {}, k = bestKey(url, opts), ks = Object.keys(m);
+        if (!!m[k] === !!on) return;
+        if (on) { if (ks.length > 200) delete m[ks[0]]; m[k] = 1; } else delete m[k];
+        TV.save("bestHls", m);
+    }
+    function bestFirst(url, opts, again) {
+        if (!useAv || !TV.TIZEN || opts._best || bestTried[url] || !TV.helper || !TV.helper.best || (adaptiveKind(url) !== "m3u8" && !opts._adaptive) || !knownBest(url, opts)) return false;
+        var my = ++token, done = false, t = null;
+        clearTimeout(watchdog); clearTimeout(retryTimer);
+        closeAv();
+        cur = { url: url, opts: opts, token: my };
+        buffering = true; emit("onBuffering", true);
+        function go(b, why) {
+            if (done || !cur || cur.token !== my) return;
+            done = true; clearTimeout(t);
+            if (!b) { TV.log("best picture: " + why + ", the stream as it is"); open(url, opts, again); return; }
+            TV.log("the best picture through the helper at once (seen so on this screen before)");
+            bestOf[url] = b; opts._best = true; opts._orig = url;
+            open(b, opts, again);
+        }
+        // a helper slow to answer (still starting with APL TV) does not hold the channel up: the stream as it is, and the
+        // helper's copy after its first picture, as before (bestPicture)
+        t = setTimeout(function () { go(null, "no answer from the helper in 4 s"); }, 4000);
+        TV.helper.best(url).then(function (b) { go(b); }, function (e) { go(null, (e && e.message) || String(e)); });
+        return true;
+    }
+    /* (2.4.2, #153) Some Samsung TVs (an S85H of 2020) stutter on a live channel whose sound is MPEG at 44.1 kHz, in every
+       app; the same sound at 48 kHz plays well, and Samsung's player has no setting for it. Seen at its first picture (an
+       MPEG-TS channel only), the channel is opened again through the helper, which makes that sound 48 kHz (service.js
+       mpa). Remembered for that link: straight there next time. A copy that does not play goes back to the stream as it
+       is (reconnect). Settings > Playback > Convert 44.1 kHz MPEG Sound: Off leaves the sound as it comes. */
+    var mpaNo = {};
+    function mpaWanted(url, opts) {
+        return useAv && TV.TIZEN && !!opts.live && !opts._mpa && !mpaNo[url] && TV.pref("mpa48") === "auto" && !!TV.helper && !!TV.helper.mpa &&
+            /^https?:\/\//i.test(String(url)) && !opts._adaptive && !adaptiveKind(url);
+    }
+    function mpaKnown(url) { return !!(TV.load("mpa44", {}) || {})[fp(url)]; }
+    function mpaRemember(url, on) {
+        var m = TV.load("mpa44", {}) || {}, k = fp(url), ks = Object.keys(m);
+        if (!!m[k] === !!on) return;
+        if (on) { if (ks.length > 200) delete m[ks[0]]; m[k] = 1; } else delete m[k];
+        TV.save("mpa44", m);
+    }
+    function soundInfo() {
+        try {
+            var info = av.getCurrentStreamInfo() || [];
+            for (var i = 0; i < info.length; i++) if (info[i].type === "AUDIO") {
+                var x = JSON.parse(info[i].extra_info || "{}");
+                return { codec: String(x.fourCC || ""), rate: +x.sample_rate || 0 };
+            }
+        } catch (e) {}
+        return null;
+    }
+    function mpaCheck(url, opts, my) {
+        if (opts._mpa && url !== opts._mpa) { mpaSure(opts._mpa); return; }
+        if (!mpaWanted(url, opts)) return;
+        var a = soundInfo();
+        // another sound (AAC, Dolby): never; an MPEG sound that is not Layer II passes the helper as it is (mpaSure)
+        if (!a || a.rate !== 44100 || /aac|mp4a|ac-?3|eac|ec-?3|dts|opus|vorbis|flac|pcm|wma|truehd|alac/i.test(a.codec)) return;
+        var to = TV.helper.mpa(url);
+        if (!to) return;                                       // a helper from before 2.4.2, or not known yet
+        TV.log("MPEG sound at 44.1 kHz (" + (a.codec || "?") + "): 48 kHz through the helper");
+        opts._mpa = url; mpaRemember(url, true);
+        setTimeout(function () { if (cur && cur.token === my) open(to, opts, true); }, 0);
+    }
+    // what the helper did, a few seconds in: not MPEG Layer II at 44.1 kHz after all, or too slow here: not next time
+    function mpaSure(orig) {
+        setTimeout(function () {
+            TV.helper.mpaInfo(orig).then(function (st) {
+                if (st && st !== "convert") { TV.log("the helper passed this sound as it is (" + st + "): not through it next time"); mpaRemember(orig, false); }
+            });
+        }, 8000);
+    }
+    function mpaFirst(url, opts) {
+        if (!mpaWanted(url, opts) || !mpaKnown(url)) return false;
+        var to = TV.helper.mpa(url);
+        if (!to) return false;
+        TV.log("MPEG sound at 44.1 kHz on this channel before: 48 kHz through the helper at once");
+        opts._mpa = url;
+        open(to, opts, false);
+        return true;
+    }
+    // (2.5, #134) a relinker's link asked again (a reconnection, back in front): its new address, through the helper's
+    // copy when its best picture came that way before
+    function rehop(c) {
+        var o = c.opts, h = o._hop;
+        o._best = false; o._orig = null;
+        hop(h).then(function (r) {
+            if (cur !== c) return;
+            o._adaptive = r.hls;
+            var to = r.to || h;
+            if (!bestFirst(to, o, true)) open(to, o, true);
+        });
     }
     function readMaster(url) {
         return TV.http(url, { timeout: 8000 }).then(function (r) {
@@ -1285,6 +1425,10 @@
         if (cur.failed) { closeAv(); return; }            // given up: nothing to open again
         if (!cur.opts.live && lastTime > 0) cur.opts.start = lastTime / 1000;
         shelved = { paused: st === "PAUSED" || userPaused };
+        /* (2.5, #148) what the closed player still says (its prepare failing once closed) is not this video's failure:
+           on a Tizen 10 S95F the helper's start hid APL TV for a second, the 4K copy being prepared was taken for one
+           that does not play, and its HD version opened instead */
+        cur.token = ++token;
         closeAv();
         TV.log("in the background: player closed");
     }
@@ -1300,7 +1444,8 @@
            again; a portal's link, which lasts a short time only, too */
         var again = /^(stalker|media|stremio|free):/.test(c.url) ? c.url : /^stalker:/.test(c.opts._via || "") ? c.opts._via : "";
         if (again) play(again, c.opts);
-        else open(c.url, c.opts, true);
+        else if (c.opts._hop) rehop(c);                       // (2.5, #134) its token may have run out meanwhile
+        else if (!cantHere(c.url, c.opts) && !bestFirst(c.url, c.opts, true)) open(c.url, c.opts, true);
     }
 
     var stillHidden = false;
@@ -1332,7 +1477,8 @@
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, canZoom: canZoom,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, codecInfo: codecInfo, FULL: FULL, native: useAv,
         // (2.4, #139) the same stream opened again (a live channel's new cushion, js/live.js), on the screen's own player
-        reopen: function () { if (cur && useAv && !cur.failed) open(cur.url, cur.opts, true); },
+        // (2.5, #134) a relinker's link asked again first: the address it led to carries a token that runs out in minutes
+        reopen: function () { if (cur && useAv && !cur.failed) { if (cur.opts._hop) rehop(cur); else open(cur.url, cur.opts, true); } },
         backAt: function () { return backAt; },
         canSpeed: canSpeed, setSpeed: setSpeed, speed: function () { return speed; },
         snapshot: snapshot, onSnap: gotSnap,

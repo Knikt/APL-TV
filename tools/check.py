@@ -39,14 +39,18 @@ TOO_NEW_APP = {".padStart(": "Chromium 57", ".padEnd(": "Chromium 57", ".finally
                "Object.fromEntries(": "Chromium 73", ".matchAll(": "Chromium 73", "Promise.allSettled(": "Chromium 76",
                ".replaceAll(": "Chromium 85", "structuredClone(": "Chromium 98"}
 TOO_NEW_SVC = dict(TOO_NEW_APP, **{"Object.values(": "Node 7", "Object.entries(": "Node 7", ".includes(": "Node 6 for arrays (indexOf)",
-                                   "util.promisify": "Node 8", "fs.promises": "Node 10"})
+                                   "util.promisify": "Node 8", "fs.promises": "Node 10",
+                                   # (2.4.2) LG webOS 4 runs the helper on Node 0.12 (a recording answered 500 there)
+                                   "Object.assign(": "Node 4, LG webOS 4 has Node 0.12", ".startsWith(": "Node 4, LG webOS 4 has Node 0.12",
+                                   ".endsWith(": "Node 4, LG webOS 4 has Node 0.12", ".find(": "Node 4, LG webOS 4 has Node 0.12",
+                                   ".findIndex(": "Node 4, LG webOS 4 has Node 0.12"})
 for s in scripts:
     if "alexa-skill" in s or s.endswith("build.js"):
         continue
     _txt = read(s)
     for _call, _since in (TOO_NEW_SVC if "service" in s else TOO_NEW_APP).items():
         if _call in _txt:
-            errors.append("%s uses %s (%s): too new for Samsung TVs of 2018 (Tizen 4.0), keep to ES5" % (os.path.relpath(s, ROOT), _call.strip(".("), _since))
+            errors.append("%s uses %s (%s): too new for the oldest TVs (Samsung Tizen 4.0, LG webOS 4), keep to ES5" % (os.path.relpath(s, ROOT), _call.strip(".("), _since))
 
 # ---- translations ----
 keys = []

@@ -36,7 +36,12 @@
     function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
     function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1 };
+    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1,
+        /* (2.4.2) the live stream format (Settings > Playback): an iPhone plays HLS itself, a Samsung TV may want MPEG-TS.
+           Each screen keeps the one it had (the last one synced); a new screen starts with its own default. A playlist's
+           own choice (Settings > the playlist > Live Stream Format) still goes with the playlist. */
+        liveFormat: 1, liveFormatMine: 1,
+        trailerPreviews: 1 };       // (2.4.2, #154) trailers behind the pages: what this screen can carry (its delay and sound follow you)
     var PFX = "apltv.";
 
     /* ---------- this screen's sign in (never synced) ---------- */

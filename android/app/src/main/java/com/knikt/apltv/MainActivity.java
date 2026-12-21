@@ -528,6 +528,18 @@ public class MainActivity extends Activity {
             } catch (Exception e) {}
             return out.toString();
         }
+        /* (2.4.2, #150) Search's microphone (js/mic.js): Android's own speech recognition (Google's, on Android TV, Google
+           TV and phones), which listens until you stop speaking; its words come back in onActivityResult. canVoice false:
+           nothing on this device recognizes speech (most Fire TVs), and Search shows no microphone. */
+        @JavascriptInterface public boolean canVoice() {
+            try { return voiceIntent("", "").resolveActivity(getPackageManager()) != null; } catch (Exception e) { return false; }
+        }
+        @JavascriptInterface public boolean voiceSearch(String lang, String prompt) {
+            final Intent i = voiceIntent(lang, prompt);
+            try { if (i.resolveActivity(getPackageManager()) == null) return false; } catch (Exception e) { return false; }
+            runOnUiThread(() -> { try { startActivityForResult(i, REQ_VOICE); } catch (Exception e) { pageEvent("voice", "{\"error\":\"start\"}"); } });
+            return true;
+        }
         /* (2.4, #96) A video handed to one of them: { pkg, url, title, start (s), ua, list: [{ url, title }] }. The title
            and the start as MX Player, VLC and Just Player read them; the next episodes as MX Player's and Just
            Player's playlist. Where it stopped comes back in onActivityResult. */
@@ -691,6 +703,14 @@ public class MainActivity extends Activity {
             Player.ac3First = on;
             runOnUiThread(() -> player.release());
         }
+        /* (2.4.2, #152) Development builds: a device MP2 decoder that gives no sound, on an emulator (mp2/Mp2Guard.java fake):
+           1 one that fails, 2 one known as bad from the start, 3 one that gives only silence; 0 none, and all learned forgotten */
+        @JavascriptInterface public void mp2Fake(int how) {
+            if (!BuildConfigDebug.on(MainActivity.this)) return;
+            com.knikt.apltv.mp2.Mp2Guard.fake = how;
+            if (how == 0) com.knikt.apltv.mp2.Mp2Guard.forget();
+            runOnUiThread(() -> player.release());
+        }
     }
 
     // (2.3) APL TV left the screen: the Home gets its lists in a moment (HomeScreen.push)
@@ -698,6 +718,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         away = true;
+        Crash.onScreen(this, false);    // (2.4.2) kept at once, the page's own note a few seconds later (Crash.java)
         if (web == null) return;
         wake();                     // (2.0.1) a still page is shown again: it then hears that APL TV leaves the screen
         // the page told it leaves the screen before its timers stop: a stop in the background is then no "Oops" (js/core.js)
@@ -708,9 +729,24 @@ public class MainActivity extends Activity {
     }
     /* (2.4, #96) back from another player (Bridge.openExternal): where it stopped, in ms. MX Player and Just Player say
        "position" and "end_by", VLC "extra_position" and "extra_duration" */
-    static final int REQ_EXTERNAL = 4096;
+    static final int REQ_EXTERNAL = 4096, REQ_VOICE = 4097;
+    // (2.4.2, #150) what Search's microphone asks Android: free speech, in the app's language, one answer
+    Intent voiceIntent(String lang, String prompt) {
+        Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        if (lang != null && !lang.isEmpty()) i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang);
+        if (prompt != null && !prompt.isEmpty()) i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, prompt);
+        return i;
+    }
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_VOICE) {
+            java.util.ArrayList<String> said = data != null ? data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null;
+            String t = said != null && !said.isEmpty() && said.get(0) != null ? said.get(0) : "";
+            pageEvent("voice", "{\"text\":" + JSONObject.quote(t) + ",\"ok\":" + (res == RESULT_OK) + "}");
+            return;
+        }
         if (req != REQ_EXTERNAL) return;
         long pos = -1, dur = -1;
         boolean ended = false;
@@ -726,7 +762,7 @@ public class MainActivity extends Activity {
         }
         pageEvent("external", "{\"pos\":" + pos + ",\"dur\":" + dur + ",\"ended\":" + ended + "}");
     }
-    @Override protected void onResume() { super.onResume(); away = false; if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
+    @Override protected void onResume() { super.onResume(); away = false; Crash.onScreen(this, true); if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
     @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }
     @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); if (tiles != null) tiles.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */

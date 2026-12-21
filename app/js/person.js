@@ -84,8 +84,9 @@
     /* (2.0, #76) A streaming service's page: its series and movies that your catalog has (home.js), the most popular
        first, then the newest of both.
        (2.4, #137) Its own logo, Open the App where this screen can open it, and all of it: what TMDB says it offers in
-       your country (not only Home's row, js/meta.js platformAll), then your playlists' own categories named after it */
-    function openPlatform(p) {
+       your country (not only Home's row, js/meta.js platformAll), then your playlists' own categories named after it
+       (2.5, #147) toCatalog: back from its catalog (js/catalog.js), the focus on View Catalog */
+    function openPlatform(p, toCatalog) {
         root = root || TV.$("person");
         cur = p; from = null; strips = []; zone = 0; btns = []; btnIndex = 0; again = function () { openPlatform(p); };
         var my = ++token;
@@ -133,9 +134,23 @@
             add(T("Newest"), newest);
             playlistCats(p).forEach(function (c) { add(c.cat.name, D.itemsIn(c.kind, c.cat.id).filter(function (x) { return !D.isHidden(x); })); });
             if (!strips.length) rows.appendChild(el("div", "person__empty", esc(T("None of {name}'s movies or series are in your catalog.", { name: p.name }))));
+            // (2.5, #147) all of it in a grid, as Movies shows it: first of the buttons at the top right
+            var cb = strips.length && TV.catalog ? catalogBtn(bar, p) : null;
             zone = strips.length ? 0 : btns.length ? -1 : 0;
+            if (toCatalog && cb) { zone = -1; btnIndex = 0; }
             paint();
         });
+    }
+    function catalogBtn(bar, p) {
+        var o = addBtn(bar, T("View Catalog"), "grid", function () {
+            close();
+            TV.catalog.open(p, { onBack: function () { openPlatform(p, true); } });
+        });
+        bar.insertBefore(o.el, bar.firstChild);
+        btns.splice(btns.indexOf(o), 1);
+        btns.unshift(o);
+        if (zone === -1 && btns.length > 1) btnIndex++;            // Open the App keeps the focus if it had it
+        return o;
     }
     /* (2.4, #137) your playlists' categories named after the service ("|FR| NETFLIX", "DISNEY+ SERIES"): yours first (your
        language, then the ones in several), the biggest next; 8 at most */
@@ -154,15 +169,18 @@
         return out.sort(function (a, b) { return rank(a) - rank(b) || (b.cat.count || 0) - (a.cat.count || 0); }).slice(0, 8);
     }
     /* (2.4, #137) the service's own app, where this screen can open it: an Android TV or phone (a new package, js asks
-       APLAndroid.hasApp), a Samsung TV (the app installed, found by its name), an LG TV (its id). Elsewhere: no button */
+       APLAndroid.hasApp), a Samsung TV (the app installed, found by its name), an LG TV (its id). Elsewhere: no button.
+       (2.4.2) LG: HBO Max (its app of now and the one before), Paramount+ (international, then the United States' ones); a
+       list of ids, the one installed opened. Canal+'s LG id is not known: found by its name on a TV that lists its apps.
+       Android: Paramount+ outside the United States (com.cbs.ca), the new Canal+ app (com.canalplus.canalplus). */
     var APPS = {
         netflix: { re: /^netflix/i, lg: "netflix", android: "com.netflix.ninja,com.netflix.mediaclient" },
         prime: { re: /prime video|amazon prime/i, lg: "amazon", android: "com.amazon.amazonvideo.livingroom,com.amazon.avod.thirdpartyclient" },
         disneyplus: { re: /^disney\+?(?!.*hotstar)/i, lg: "com.disney.disneyplus-prod", android: "com.disney.disneyplus" },
-        hbo: { re: /^(hbo ?)?max\b|^hbo/i, android: "com.wbd.stream,com.hbo.hbonow" },
+        hbo: { re: /^(hbo ?)?max\b|^hbo/i, lg: "com.wbd.stream,com.hbo.hbomax", android: "com.wbd.stream,com.hbo.hbonow" },
         appletv: { re: /^apple tv/i, lg: "com.apple.appletv", android: "com.apple.atve.androidtv.appletv,com.apple.atve.amazon.appletv,com.apple.atve.sony.appletv" },
-        paramount: { re: /^paramount/i, android: "com.cbs.ott,com.cbs.app" },
-        canal: { re: /canal/i, android: "com.canal.android.canal" }
+        paramount: { re: /^paramount/i, lg: "com.pplus.webapp.prod-intl,com.cbs-ott.2,cbs", android: "com.cbs.ott,com.cbs.app,com.cbs.ca" },
+        canal: { re: /canal/i, android: "com.canal.android.canal,com.canalplus.canalplus" }
     };
     function appFor(p, done) {
         var a = APPS[p.id], A = global.APLAndroid, Z = global.tizen;
@@ -174,8 +192,16 @@
             done(has ? function () { var ok = false; try { ok = A.openApp(a.android); } catch (e) {} if (!ok) cant(); } : null);
             return;
         }
-        if (TV.WEBOS && TV.luna && a.lg) {
-            done(function () { TV.luna("luna://com.webos.applicationManager/launch", { id: a.lg }, function (m) { if (m && m.returnValue === false) cant(); }); });
+        if (TV.WEBOS && TV.luna) {
+            lgFind(a, function (ids) {
+                // each id in turn until one opens (the TV could not say which is installed)
+                done(ids.length ? function () {
+                    (function launch(i) {
+                        if (i >= ids.length) { cant(); return; }
+                        TV.luna("luna://com.webos.applicationManager/launch", { id: ids[i] }, function (m) { if (m && m.returnValue === false) launch(i + 1); });
+                    })(0);
+                } : null);
+            });
             return;
         }
         if (TV.TIZEN && Z && Z.application) {
@@ -189,6 +215,35 @@
             return;
         }
         done(null);
+    }
+    /* (2.4.2) LG: which of the service's ids is installed. A TV that lists its apps (a rooted one) says it, by the id or by
+       the name; others are asked id by id (applicationManager getAppLoadStatus, webOS 4.0 and newer: the button only when
+       the app is there). A TV that answers neither: all the ids, tried in turn (as before 2.5). */
+    var lgHeld = [];             // the calls waiting for their answer (a bridge no longer held may never answer)
+    function lgFind(a, cb) {
+        var ids = String(a.lg || "").split(",").filter(Boolean), told = false;
+        function end(l) { if (!told) { told = true; lgHeld = []; cb(l); } }
+        setTimeout(function () { end(ids); }, 4000);
+        lgHeld.push(TV.luna("luna://com.webos.applicationManager/listApps", {}, function (m) {
+            if (told) return;
+            if (m && m.returnValue !== false && Array.isArray(m.apps)) {
+                var have = {}, byName = null;
+                m.apps.forEach(function (x) { have[x.id] = 1; if (!byName && a.re.test(String(x.title || "")) && !/dummy/i.test(String(x.id))) byName = x.id; });
+                var hit = ids.filter(function (id) { return have[id]; })[0] || byName;
+                end(hit ? [hit] : []);
+                return;
+            }
+            if (!ids.length) { end([]); return; }
+            var got = [], left = ids.length, unsure = false;
+            ids.forEach(function (id, i) {
+                lgHeld.push(TV.luna("luna://com.webos.applicationManager/getAppLoadStatus", { appId: id }, function (r) {
+                    if (r && r.returnValue !== false && typeof r.exist === "boolean") got[i] = r.exist; else unsure = true;
+                    if (--left) return;
+                    var first = ids.filter(function (x, j) { return got[j]; })[0];
+                    end(first ? [first] : unsure ? ids : []);
+                }));
+            });
+        }));
     }
     function addBtn(box, label, icon, run) {
         var b = el("div", "btn btn--primary person__btn", (icon ? TV.icon(icon, 30) : "") + "<span>" + esc(label) + "</span>");
@@ -326,5 +381,6 @@
     };
 
     TV.person = { open: open, openPlatform: openPlatform, openCollection: openCollection, close: close, isOpen: function () { return isOpen; },
-                  page: function (o) { pageOk = o.onOk || null; openPage(o); } };      // (2.4) js/universes.js
+                  page: function (o) { pageOk = o.onOk || null; openPage(o); },       // (2.4) js/universes.js
+                  playlistCats: playlistCats };                                     // (2.5, #147) js/catalog.js
 })(window);

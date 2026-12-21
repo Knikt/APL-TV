@@ -27,9 +27,11 @@
        server without a key (503): off for this run. */
     var viaServer = !KEY;
     function on() { return !!KEY || viaServer; }
-    if (!KEY && TV.cloud) setTimeout(function () {
-        TV.cloud.get("/v1/info").then(function (j) { if (!KEY && j && j.tmdb === false) { viaServer = false; TV.log("TMDB: no key here nor on APL TV's server"); } }, function () {});
+    // (2.4.2) asked with a key of its own too (what the server has: /v1/match, /v1/more), kept 6 hours (core.js)
+    if (TV.cloud) setTimeout(function () {
+        TV.cloud.info().then(function (j) { if (!KEY && j && j.tmdb === false) { viaServer = false; TV.log("TMDB: no key here nor on APL TV's server"); } }, function () {});
     }, 1500);
+    function serverHas(what) { var k = TV.cloud && TV.cloud.known ? TV.cloud.known() : null; return k ? !!k[what] : null; }
     var keyRefused = false;
     function slowDown(e, who) {
         if (!e || (e.status !== 429 && !/HTTP 429/.test(e.message || ""))) return;
@@ -237,7 +239,56 @@
         }).catch(function () { return null; });
     }
     function details(kind, id) {
-        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang, function () { return detailsHere(kind, id); }).then(function (d) { d.at = Date.now(); return d; });
+        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang, function () { return detailsHere(kind, id); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return d; });
+    }
+    /* (2.4.2) the age ratings the server read with the title's page (tools/data/worker.js certsOf): kept as certs() keeps
+       its own, so Home's banner and the title's page don't ask them again (a server from before 2.4.2 sends none) */
+    function keepCerts(kind, m) {
+        var c = m && m.certs;
+        if (!c || typeof c !== "object") return;
+        delete m.certs;
+        if (!m.tmdbId) return;
+        var k = "cert:" + kind + ":" + m.tmdbId;
+        certMemo[k] = c;
+        TV.idb.set(k, { at: Date.now(), c: c });
+    }
+    /* (2.4.2) The covers' titles in one request: APL TV's server finds each one (TMDB's search, the same choice as pick()
+       above) and makes its page (the same as details()), up to 20 titles a request (/v1/match, tools/data/worker.js).
+       Each cover asked two or three requests one after the other (the search, then the page, then its ratings): a hundred
+       and more when Home or Movies opened the first time, the covers filling in four at a time. A server from before
+       2.4.2 (no /v1/match): one title at a time, as before, and not asked again for 12 hours. A title the server could
+       not do (null): asked by itself, as before. */
+    var MATCH_N = 20, matchQ = [], matchT = null, matchFly = 0, matchOff = (TV.load("matchOff", 0) || 0) > Date.now();
+    // a server known to be from before 2.4.2 (/v1/info without match): not asked; not known yet: asked (405: off)
+    function matchOk() { return !matchOff && !!TV.cloud && TV.cloud.ok() && on() && Date.now() >= tmdbDownUntil && serverHas("match") !== false; }
+    function matchOne(kind, t, y, id, own) {
+        return new Promise(function (done) {
+            matchQ.push({ x: { k: kind, t: t, y: y || 0, id: id || 0, own: own || 0 }, done: done });
+            if (matchQ.length >= MATCH_N) sendMatch();
+            else if (!matchT) matchT = setTimeout(sendMatch, 30);
+        });
+    }
+    function sendMatch() {
+        clearTimeout(matchT); matchT = null;
+        if (!matchQ.length || matchFly >= 2) return;              // two at a time: the next one when one comes back
+        var q = matchQ.splice(0, MATCH_N), body = { items: q.map(function (j) { return j.x; }), locale: TV.locale, lang: TV.lang };
+        if (KEY) body.key = KEY;                                   // this screen's own key: in the body, never in an address
+        matchFly++;
+        TV.cloud.post("/v1/match", body, 30000).then(function (j) {
+            if (!j || !Array.isArray(j.r)) throw { status: 404 };
+            q.forEach(function (job, i) { var m = j.r[i]; job.done(m && (m.none || m.tmdbId) ? m : undefined); });
+        }).then(null, function (e) {
+            if (e && (e.status === 404 || e.status === 405)) {
+                if (!matchOff) TV.log("TMDB: APL TV's server has no /v1/match yet: the covers one at a time");
+                matchOff = true; TV.save("matchOff", Date.now() + 12 * 3600000);
+            } else if (e && e.status === 401 && KEY) {
+                if (!keyRefused) TV.log("TMDB refused this screen's key (401): APL TV's server instead until the next start");
+                keyRefused = true; KEY = ""; viaServer = true;
+            } else if (e && e.status === 429) slowDown(e, "APL TV's server");
+            else if (e && e.status >= 500) { if (!matchOff) TV.log("TMDB: /v1/match failed (" + e.status + "): the covers one at a time for this run"); matchOff = true; }
+            else if (TV.cloud.down) TV.cloud.down(e);               // no answer: as fromServer does
+            q.forEach(function (job) { job.done(undefined); });
+        }).then(function () { matchFly--; if (matchQ.length && !matchT) matchT = setTimeout(sendMatch, 0); });
     }
     function detailsHere(kind, id) {
         var lang = TV.locale;
@@ -319,8 +370,9 @@
         });
     }
 
-    /* Everything about a movie or a series (item from data.js; tmdbId when the provider gives it) */
-    function lookup(item, tmdbId) {
+    /* Everything about a movie or a series (item from data.js; tmdbId when the provider gives it; (2.4.2) own: the
+       playlist's TMDB id, used when the name finds nothing, by APL TV's server in the same request) */
+    function lookup(item, tmdbId, own) {
         if (!on() || !item) return Promise.resolve(null);
         tmdbId = parseInt(tmdbId, 10) || 0;          // a playlist's id written as text ("603") is the same title
         var key = cacheKey(item), fly = key + (tmdbId ? "#" + tmdbId : "");
@@ -332,10 +384,23 @@
                (Reddit); one in another language is asked again */
             if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.lang === TV.lang)) return saved;
             var t = S.title(item.name || item.title);
-            var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);
-            return id.then(function (r) {
-                if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
-                return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });
+            function byHand() {
+                var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);
+                return id.then(function (r) {
+                    if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
+                    return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });
+                });
+            }
+            if (!matchOk()) return byHand();
+            // (2.4.2) with the other covers asked at the same time, in one request to APL TV's server (matchOne)
+            return matchOne(kind, t.title || item.title, t.year || item.year, tmdbId, own).then(function (m) {
+                if (m === undefined) return byHand();
+                if (own) ownTried[key + "#" + own] = 1;
+                if (m.none) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
+                keepCerts(kind, m);
+                m.at = Date.now(); m.lang = TV.lang;
+                TV.idb.set("meta:" + key, m);
+                return m;
             });
         }).then(function (m) {
             delete inflight[fly];
@@ -398,7 +463,8 @@
         // (2.0.2) TMDB paused (429, or not answering): the line waits instead of failing through every cover
         var wait = tmdbDownUntil - Date.now();
         if (wait > 0) { if (!pumpLater) pumpLater = setTimeout(function () { pumpLater = null; pump(); }, wait + 200); return; }
-        while (running < 4 && queue.length) {
+        // (2.4.2) many at a time when APL TV's server takes them together (matchOne): one request for the covers on screen
+        while (running < (matchOk() ? 40 : 4) && queue.length) {
             var job = queue.pop();                    // the most recent first: what was just put on screen
             running++;
             find(job).then(function (j) { return function (m) {
@@ -413,7 +479,7 @@
     }
     function find(job) {
         var item = job.item, own = ownId(item), key = cacheKey(item);
-        return lookup(item, item._ref && item._ref.id).then(function (m) {
+        return lookup(item, item._ref && item._ref.id, own).then(function (m) {
             if (m || !own || ownTried[key + "#" + own] || Date.now() < tmdbDownUntil) return m;
             ownTried[key + "#" + own] = 1;
             return lookup(item, own);
@@ -537,12 +603,15 @@
 
     /* (2.0) A title's extras from TMDB (making-of, behind the scenes, bloopers, clips, teasers), on YouTube: in your
        language and in English, the official ones first; kept a week */
-    function extrasOf(kind, id) {
+    function extrasOf(kind, id, m) {
         if (!on() || !id) return Promise.resolve([]);
         var key = "extras:" + kind + ":" + id + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
-            return tmdb("/" + kind + "/" + id + "/videos", "include_video_language=" + TV.lang + ",en,null").then(function (j) {
+            // (2.4.2) with "More Like This" in one request to APL TV's server (moreOf); a server from before: TMDB's videos
+            return moreOf(kind, id, m).then(function (b) {
+                return b ? { results: b.videos || [] } : tmdb("/" + kind + "/" + id + "/videos", "include_video_language=" + TV.lang + ",en,null");
+            }).then(function (j) {
                 var order = { "Behind the Scenes": 0, "Featurette": 1, "Bloopers": 2, "Clip": 3, "Teaser": 4, "Trailer": 5 };
                 var list = ((j && j.results) || []).filter(function (v) { return v.site === "YouTube" && v.key && order[v.type] !== undefined; })
                     .sort(function (a, b) { return (order[a.type] - order[b.type]) || ((b.official ? 1 : 0) - (a.official ? 1 : 0)); })
@@ -848,6 +917,21 @@
     }
 
     /* ---------- "More Like This": TMDB's recommendations, then similar titles; and a movie's saga ---------- */
+    /* (2.4.2) A title page's four lists and its extras in one request to APL TV's server (/v1/more, tools/data/worker.js):
+       a title page made five requests for them. Asked once for both (similar, extrasOf); null when
+       the server is from before 2.4.2 (/v1/info without more), down or failing: the lists are asked one by one there. */
+    var moreP = {};
+    function moreOf(kind, id, m) {
+        if (!TV.cloud || !TV.cloud.ok() || serverHas("more") !== true || Date.now() < tmdbDownUntil) return Promise.resolve(null);
+        var k = kind + ":" + id + ":" + TV.lang;
+        if (moreP[k]) return moreP[k];
+        var studio = m && m.companies && m.companies[0] || "";
+        moreP[k] = TV.cloud.get("/v1/more?kind=" + kind + "&id=" + id + "&studio=" + studio + "&lang=" + TV.lang + "&locale=" + TV.locale,
+            { timeout: 20000, noProxy: true, headers: KEY ? { "X-TMDB-Key": KEY } : undefined }).then(function (j) {
+            return j && typeof j === "object" && Array.isArray(j.rec) ? j : null;
+        }, function (e) { slowDown(e, "APL TV's server"); delete moreP[k]; return null; });
+        return moreP[k];
+    }
     function brief(r) {
         return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0,
                  v: r.vote_average || 0, n: r.vote_count || 0, g: r.genre_ids || [], l: r.original_language || "" };
@@ -863,9 +947,13 @@
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             var p = "language=" + TV.locale, studio = (m.companies || [])[0];
-            var asks = [tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=1"), tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=2"), tmdb("/" + kind + "/" + id + "/similar", p + "&page=1"),
-                        studio ? tmdb("/discover/" + kind, p + "&with_companies=" + studio + "&sort_by=vote_count.desc&page=1") : Promise.resolve(null)];
-            return Promise.all(asks.map(function (q) { return q.then(function (j) { return j && j.results || []; }, function () { return []; }); })).then(function (all) {
+            return moreOf(kind, id, m).then(function (b) {
+                // (2.4.2) the four lists in the server's one answer (moreOf); a server from before: asked one by one
+                if (b) return [b.rec || [], b.rec2 || [], b.sim || [], b.studio || []];
+                var asks = [tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=1"), tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=2"), tmdb("/" + kind + "/" + id + "/similar", p + "&page=1"),
+                            studio ? tmdb("/discover/" + kind, p + "&with_companies=" + studio + "&sort_by=vote_count.desc&page=1") : Promise.resolve(null)];
+                return Promise.all(asks.map(function (q) { return q.then(function (j) { return j && j.results || []; }, function () { return []; }); }));
+            }).then(function (all) {
                 var genres = m.genreIds || [], score = {}, byId = {};
                 function add(r, s) {
                     if (r.id === id) return;

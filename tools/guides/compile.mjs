@@ -146,7 +146,8 @@ export function iptvOrgIndex(chans, logos) {
     for (const c of chans || []) {
         const b = best.get(c && c.id);
         if (!b || c.is_nsfw || c.closed || !c.country) continue;
-        const cc = String(c.country).toLowerCase(), m = out.get(cc) || new Map();
+        // (2.4.2) iptv-org writes the United Kingdom "UK", the guides "gb" (ISO 3166): its 700 channels found no logo
+        const cc = { uk: "gb" }[String(c.country).toLowerCase()] || String(c.country).toLowerCase(), m = out.get(cc) || new Map();
         out.set(cc, m);
         for (const n of [c.name].concat(c.alt_names || [])) { const k = compact(n); if (k && !m.has(k)) m.set(k, b.u); }
     }

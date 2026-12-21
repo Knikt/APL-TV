@@ -10,7 +10,7 @@
 var vm = require("vm"), fs = require("fs"), path = require("path");
 var args = process.argv.slice(2), oldAt = args.indexOf("--old"), OLD = oldAt >= 0 ? path.resolve(args.splice(oldAt, 2)[1]) : "";
 var APP = path.resolve(args[0] || path.join(__dirname, "..", "app"));
-var FILES = ["js/i18n.js", "js/core.js", "js/smart.js", "js/data.js", "js/account.js"];
+var FILES = ["js/i18n.js", "js/core.js", "js/smart.js", "js/titles.js", "js/data.js", "js/account.js"];
 
 function permissive(name) {
     var f = function () {};
@@ -434,6 +434,43 @@ var scenarios = [
         a.TV.data.applyPhoneEdit({ kinds: { live: [{ key: "live:Sports", off: false }, { key: "live:News", off: false }] } });
         check("phone editor without the Kids playlist", { catOrder: JSON.stringify((a.get("prefs").catOrder || {}).live) }, { catOrder: '["live:Sports","live:News","live:Kids"]' });
         return Promise.resolve();
+    }],
+    /* (2.4.2) the live stream format is each screen's own (an iPhone plays HLS itself, a Samsung TV may want MPEG-TS): never
+       taken from another screen, the rest of the settings still synced, and no screen sending it again and again */
+    ["the live stream format stays each screen's own (2.4.2)", function () {
+        function lf(scr) { var p = scr.get("prefs") || {}; return { f: p.liveFormat, mine: p.liveFormatMine }; }
+        return two().then(function (w) {
+            w.a.TV.setPref("liveFormat", "ts"); w.a.TV.setPref("liveFormatMine", 1);
+            w.b.TV.setPref("liveFormat", "m3u8"); w.b.TV.setPref("liveFormatMine", 1);
+            var hc = Object.assign({}, w.b.TV.pref("hiddenCats")); hc["live:Music"] = 1; w.b.TV.setPref("hiddenCats", hc);
+            return sync(w.a).then(function () { return sync(w.b); }).then(function () { return sync(w.a); }).then(function () {
+                var v0 = w.srv.version;
+                return sync(w.b).then(function () { return sync(w.a); }).then(function () { return sync(w.b); }).then(function () {
+                    check("live format: screen A keeps its own", lf(w.a), { f: "ts", mine: 1 });
+                    check("live format: screen B keeps its own", lf(w.b), { f: "m3u8", mine: 1 });
+                    check("live format: B's other setting reached A", { hiddenCats: JSON.stringify(w.a.TV.pref("hiddenCats")) }, { hiddenCats: '{"live:Adults":1,"live:Radio":1,"live:Music":1}' });
+                    check("live format: not sent again at each sync", { sent: w.srv.version - v0 }, { sent: 0 });
+                    var c = signIn(Screen("C", w.srv));
+                    return sync(c).then(function () { check("live format: a new screen starts with its own default", lf(c), { f: undefined, mine: undefined }); });
+                });
+            });
+        });
+    }],
+    /* (2.4.2, #154) Trailer Previews is each screen's own (what it can carry: on for the computer, off for a 2 GB TV); its
+       delay and its sound follow you, as the other Playback settings */
+    ["trailer previews stay each screen's own, their delay and sound follow you (2.4.2)", function () {
+        function pv(scr) { var p = scr.get("prefs") || {}; return { on: p.trailerPreviews, delay: p.previewDelay, sound: p.previewSound }; }
+        return two().then(function (w) {
+            w.a.TV.setPref("trailerPreviews", true); w.a.TV.setPref("previewDelay", 5); w.a.TV.setPref("previewSound", "on");
+            return sync(w.a).then(function () { return sync(w.b); }).then(function () { return sync(w.a); }).then(function () {
+                var v0 = w.srv.version;
+                return sync(w.b).then(function () { return sync(w.a); }).then(function () {
+                    check("trailer previews: screen A keeps its own", pv(w.a), { on: true, delay: 5, sound: "on" });
+                    check("trailer previews: screen B gets the delay and sound, not On", pv(w.b), { on: undefined, delay: 5, sound: "on" });
+                    check("trailer previews: not sent again at each sync", { sent: w.srv.version - v0 }, { sent: 0 });
+                });
+            });
+        });
     }]
 ];
 
@@ -462,6 +499,26 @@ if (OLD) scenarios.push(
             a.TV.save("favs", ["s1:11", "s1:10", "s1:12"]);
             return sync(a).then(function () { return sync(b); });
         }).then(function () { check("the newer screen's changes: the older screen", { favs: JSON.stringify(b.get("favs")) }, { favs: '["s1:11","s1:10","s1:12"]' }); });
+    }],
+    // (2.4.2) the live format made each screen's own: a screen updated keeps the one it had, an older one keeps its own too
+    ["mixed versions: the live stream format when one screen updates to 2.5", function () {
+        function lf(scr) { var p = scr.get("prefs") || {}; return { f: p.liveFormat, mine: p.liveFormatMine }; }
+        var srv = Server(), a = Screen("A", srv, signedIn("A"), null, OLD), b = Screen("B", srv, signedIn("B"), null, OLD), b2;
+        arrange(a); a.TV.setPref("liveFormat", "m3u8"); a.TV.setPref("liveFormatMine", 1);
+        return sync(a).then(function () { return sync(b); }).then(function () {
+            b2 = Screen("B", srv, b.store);                               // B updated, its storage as it was
+            var hc = Object.assign({}, b2.TV.pref("hiddenCats")); hc["live:Music"] = 1; b2.TV.setPref("hiddenCats", hc);
+            return sync(b2).then(function () { return sync(a); }).then(function () { return sync(b2); });
+        }).then(function () {
+            check("updated screen B keeps the format it had", lf(b2), { f: "m3u8", mine: 1 });
+            check("older screen A keeps its own format", lf(a), { f: "m3u8", mine: 1 });
+            check("older screen A gets B's other setting", { hiddenCats: JSON.stringify(a.TV.pref("hiddenCats")) }, { hiddenCats: '{"live:Adults":1,"live:Radio":1,"live:Music":1}' });
+            a.TV.setPref("liveFormat", "ts");                              // changed on the older screen: B keeps its own
+            return sync(a).then(function () { return sync(b2); }).then(function () { return sync(a); });
+        }).then(function () {
+            check("a change on the older screen: B keeps its own", lf(b2), { f: "m3u8", mine: 1 });
+            check("a change on the older screen: A keeps it", lf(a), { f: "ts", mine: 1 });
+        });
     }]
 );
 

@@ -476,7 +476,8 @@
         var i = featured.indexOf(item);
         if (i < 0) return;
         featured.splice(i, 1);
-        if (!featured.length) { dirty = true; if (visible) render(); return; }
+        // (2.4.2, #126) made again where you are (render() alone made the first 3 rows: from a row further down, the top)
+        if (!featured.length) { dirty = true; if (visible) redraw(); return; }
         if (heroIndex >= featured.length) heroIndex = 0;
         if (i === heroIndex || heroIndex >= featured.length) drawHero(featured[heroIndex]);
     }
@@ -513,6 +514,7 @@
         if (zone !== -1) heroNav.blur();
         heroBg(item, item.backdrop);
         trailerSoon(item);
+        if (zone === -1) previewSoon();
         TV.meta.lookup(item).then(function (m) {
             if (!m || featured[heroIndex] !== item) return;
             if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
@@ -544,7 +546,7 @@
         heroTimer = setInterval(function () {
             // (iPhone 08/12) a phone held upright: by itself while the top is in sight (a finger has no focus), never over a trailer;
             // (2.1.4) never over a trailer held sideways either (it went to the next title every 10 s, the trailer cut)
-            if (tr) return;
+            if (tr || (TV.preview && TV.preview.busy())) return;     // (2.4.2, #154) nor over a trailer preview (js/preview.js)
             if (upright() ? (!visible || !featured.length || TV.topNav() !== TV.shell.screen || !heroInSight())
                           : (!visible || zone !== -1 || !featured.length || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view")) return;
             heroIndex = (heroIndex + 1) % featured.length;
@@ -603,8 +605,15 @@
        take your name, and buildRows() makes them in your order (the rows that come later, genres and collections
        found in the background, go after the others) */
     function homePrefs() { var p = TV.pref("homeRows"); return p && typeof p === "object" ? p : {}; }
-    function rowHidden(rid) { var h = homePrefs().hidden || {}; return !!rid && (!!h[rid] || (/^(movies|series)/.test(rid) && !!h.genres) || (/^live:/.test(rid) && !!h.live)); }
+    // (2.5, #147) a streaming service's row ("svc:netflix:movies") only once you turned it on (homeRows.shown)
+    function rowHidden(rid) { var h = homePrefs().hidden || {}; return !!rid && (!!h[rid] || (/^(movies|series)/.test(rid) && !!h.genres) || (/^live:/.test(rid) && !!h.live) || (/^svc:/.test(rid) && !(homePrefs().shown || {})[rid])); }
     function rowName(rid, title) { var n = homePrefs().names || {}; return rid && n[rid] ? n[rid] : title; }
+    /* (2.5, #147) a genre row that is a service's ("x:netflix" series): left out while that service's own row of the same
+       kind is on (Netflix Series), the same titles twice otherwise; kept for the other services */
+    function svcTwin(g) {
+        var m = /^x:([a-z0-9]+)$/.exec(String(g.id));
+        return !!m && !!TV.catalog && !rowHidden("svc:" + m[1] + ":" + g.kind) && platformsAll().some(function (p) { return p.id === m[1]; });
+    }
     function collections() { var l = TV.pref("collections"); return Array.isArray(l) ? l.filter(function (c) { return c && c.id && c.kind; }) : []; }
     /* (Reddit, kyle1up) Your Plex servers' collections (js/media.js plexCollections), after yours: open only, the server
        keeps them (no cover to choose, no move, no delete, nothing added from APL TV) */
@@ -742,7 +751,8 @@
         if (!items.length) return;
         /* (2.4, #126) the rows up to the one you are on are made at once when Home is drawn again (keepKey); the rows
            after a waiting one wait too, so that they keep their order */
-        if (keepKey && !rowQueue.length) { makeRow(title, items, kind, opts); if (rowKey(title, kind, opts) === keepKey) keepKey = null; return; }
+        // (2.4.2) keepKey: the keys of those rows (yours, and on a phone the last one in sight), all made before any waits
+        if (keepKey && !rowQueue.length) { makeRow(title, items, kind, opts); var kk = rowKey(title, kind, opts); if (keepKey[kk]) { delete keepKey[kk]; if (!Object.keys(keepKey).length) keepKey = null; } return; }
         if ((strips.length >= 3 || rowQueue.length) && !(opts && opts.now)) {             // below the fold: a moment later
             rowQueue.push([title, items, kind, opts]);
             if (!rowTimer) rowTimer = setTimeout(nextRow, 30);
@@ -789,13 +799,23 @@
         }
         // (2.0) js/look.js: the rows of movies and series in wide pictures (the rows that draw their own covers keep them)
         var land = kind === "poster" && !opts.make && TV.card.land();
+        var rowH = kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : 300;
         var s = new TV.Strip({
             // (08/12) the streaming services' tiles have no caption under them: no room kept for one
-            title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : 300,
+            title: title, sub: opts.sub, items: items, kind: kind, height: rowH,
             make: opts.make || function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.title(it); },
             onFocus: function (i, it) { focusItem(it, kind); }
         });
         s.kindOf = kind; s.opts = opts; s.rowKey = key; s.sig = sig;
+        /* (2.4.2, #126) its size until it is first drawn (out of sight, css/tv.css content-visibility): its own, not the
+           506 px of a poster row. A new Continue Watching row above yours counted 140 px too tall, and once drawn your
+           row was 140 px higher than its place */
+        if (titleH) s.root.style.setProperty("contain-intrinsic-size", "auto " + (titleH + rowH) + "px");
+        // (2.5, #147) a service's row: its wordmark, as tall as the title's capitals, then "Movies" (unless you renamed it)
+        if (opts.logo && TV.catalog) {
+            var tt = s.root.querySelector(".row__title"), sp = tt && tt.firstChild, lg = el("i", "row__brand");
+            if (sp) { TV.catalog.markInto(lg, opts.logo); tt.insertBefore(lg, sp); if (opts.short && title === opts.full) sp.textContent = opts.short; }
+        }
         strips.push(s);
         rowsEl.appendChild(s.root);
     }
@@ -811,9 +831,27 @@
         if (kind === "universe") { var u0 = it.list && it.list[0]; if (u0) bgSoon(u0.item); return; }      // (2.4) js/universes.js
         if (kind === "collection") { var c0 = it.cover && D.fromRef(it.cover) || collectionItems(it)[0]; if (c0) bgSoon(c0); return; }
         bgSoon(it.item || it);
+        previewSoon();
+    }
+    /* (2.4.2, #154) js/preview.js: the title you stay on plays its trailer in the backdrop (a movie or a series: the banner's,
+       a row's, Continue Watching's); any move stops it */
+    function previewNow() {
+        if (!visible || upright() || TV.shell.focusOn() !== "view" || TV.topNav() !== TV.shell.screen) return null;
+        if (zone === -1) return featured[heroIndex] || null;
+        var s = strips[zone], it = s && s.current();
+        return it && s.kindOf !== "channel" && s.kindOf !== "platform" ? it.item || it : null;
+    }
+    function previewSoon() {
+        if (!TV.preview) return;
+        var it = previewNow();
+        TV.preview.want("home", it, function () { return previewNow() === it; });
     }
 
+    var titleH = 0;
     function buildRows() {
+        // (2.4.2, #126) a row's title and the room under it, read on a row already drawn (makeRow)
+        titleH = 0;
+        for (var t = 0; t < strips.length && !titleH; t++) if (strips[t].clipEl && strips[t].root.parentNode === rowsEl) titleH = strips[t].clipEl.offsetTop;
         // (2.4, #126) the rows on screen, to be kept if they did not change (made again after a catalog change)
         oldRows = {};
         strips.forEach(function (s) { if (s.rowKey && s.sig) oldRows[s.rowKey] = s; });
@@ -915,6 +953,16 @@
         if (!small) addRow(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 30), "poster", { sub: T("This week"), rid: "trendseries" });
         // (2.4, Reddit) in Light Mode too: logos only, nothing to load (js/platforms.js)
         if (TV.meta.enabled() && TV.pref("platformRow") !== false) addRow(T("Streaming Services"), platformsShown(), "platform", { make: platformCard, rid: "platforms" });
+        /* (2.5, #147) a row of a service's movies or of its series ("Netflix Movies"), each one you turned on (Settings >
+           Streaming Services; none at first): the first titles of its catalog (js/catalog.js), drawn once they are found */
+        if (TV.catalog && TV.meta.enabled()) platformsAll().forEach(function (p) {
+            ["movies", "series"].forEach(function (k) {
+                var rid = "svc:" + p.id + ":" + k, full = TV.catalog.rowName(p, k), l;
+                if (rowHidden(rid)) return;
+                if (!(l = TV.catalog.titles(p, k))) { TV.catalog.load(p, k).then(function (r) { if (r.length) view.invalidate(); }); return; }
+                addRow(full, l.slice(0, N), "poster", { rid: rid, logo: p, full: full, short: k === "movies" ? T("Movies") : T("Series") });
+            });
+        });
         // (2.4) the universes your playlists have (2 titles or more), their titles in the story's order (js/universes.js)
         if (TV.universes) {
             var unis = TV.universes.available();
@@ -936,6 +984,7 @@
             liveCats.forEach(function (c) { addRow(c.name, D.channelsIn(c.id).slice(0, 24), "channel", { sub: T("Live now"), rid: "live:" + c.id }); });
             // Genre rows (TMDB genres found in your catalog): loaded once, then Home is drawn again
             if (!small) genresOfToday().forEach(function (g) {
+                if (svcTwin(g)) return;
                 var items = D.itemsIn(g.kind, "g:" + g.id).slice(0, 30);
                 if (items.length && genreNames[g.kind + g.id]) addRow(genreNames[g.kind + g.id], items, "poster", { sub: g.kind === "series" ? T("Series") : "", genreKey: g.kind + g.id });
             });
@@ -963,7 +1012,7 @@
         });
         HOME_GENRES.forEach(function (g) {
             var k = g.kind + g.id;
-            if (have[k] || !genreNames[k]) return;
+            if (have[k] || !genreNames[k] || svcTwin(g)) return;
             var items = D.itemsIn(g.kind, "g:" + g.id).slice(0, 30);
             if (items.length) addRow(genreNames[k], items, "poster", { sub: g.kind === "series" ? T("Series") : "", genreKey: k });
         });
@@ -1013,6 +1062,7 @@
         strips.forEach(function (s, i) { s.setActive(active && i === zone); });
         if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
         scrollTo();
+        previewSoon();
         if (active && zone === -1 && featured[heroIndex]) { var fi = featured[heroIndex]; TV.meta.lookup(fi).then(function (m) { if (m && m.backdrop) heroBg(fi, m.backdrop); }); }
     }
 
@@ -1047,7 +1097,7 @@
             // (2.4) and in your Nuvio account (js/nuvio.js)
             if (TV.nuvio && TV.nuvio.fresh) TV.nuvio.fresh();
         },
-        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
+        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); if (TV.preview) TV.preview.leave("home"); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
         pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
         /* (iPhone 08/12) back on the featured title: its picture too (Home left from a row by a tab, then come back to by
@@ -1131,11 +1181,26 @@
         var s = zone >= 0 ? strips[zone] : null, cur = s && s.current();
         var keep = s ? { key: s.rowKey, id: cur && (cur.id !== undefined ? cur.id : cur.item && cur.item.id), index: s.index, zone: zone } : null;
         var y = TV.NATIVE && page ? page.scrollTop : 0;             // a phone: the page scrolls itself
-        keepKey = keep && keep.key;
+        /* (2.4.2, #126) a phone: the first row in sight stays where it is on the screen, whatever came or went above it
+           (the rows are made again from nothing: the browser's own scroll anchoring has nothing to hold, and Safari has
+           none); every row down to the last one in sight is made at once for that */
+        var anchor = y ? natAnchor() : null;
+        keepKey = null;
+        if (keep || anchor) { keepKey = {}; if (keep) keepKey[keep.key] = 1; if (anchor) keepKey[anchor.last] = 1; }
+        /* (2.4.2, #126) and the page goes to its new place at once (still). A row that came or went above yours moved the
+           page by its height; the page's slide (220 ms, css/tv2.css .home) played that move under your eyes: the rows
+           above yours slid by, as if the page went up by itself, then came back (a TV of 2021, the remote still for a
+           second between presses). Without the slide your row never leaves its place on the screen. */
+        still(function () { remake(keep, anchor, y, s); });
+    }
+    function remake(keep, anchor, y, s) {
         render();
         keepKey = null;
         if (y && page.scrollTop !== y) page.scrollTop = y;
-        if (keep && zone >= 0) {
+        if (anchor) natHold(anchor);
+        /* (2.4.2, #126) back on your row even when render() put the focus on the banner (a banner that came while you
+           were in the rows: the page went back to its top) */
+        if (keep && (zone >= 0 || (visible && TV.shell && TV.shell.focusOn() === "view"))) {
             var at = -1;
             for (var i = 0; i < strips.length; i++) if (strips[i].rowKey === keep.key) { at = i; break; }
             zone = at >= 0 ? at : Math.min(keep.zone, strips.length - 1);
@@ -1147,6 +1212,30 @@
             }
         }
         paint();
+    }
+    function still(fn) {
+        if (!page) { fn(); return; }
+        page.style.transition = "none";
+        try { fn(); } finally { void page.offsetHeight; page.style.transition = ""; }
+    }
+    // (2.4.2, #126) a phone: the first row in sight (its key, its place on the screen) and the last one in sight
+    function natAnchor() {
+        var top = page.getBoundingClientRect().top, h = global.innerHeight || 800, first = null, last = null;
+        for (var i = 0; i < strips.length; i++) {
+            var r = strips[i].root.getBoundingClientRect();
+            if (r.bottom <= top + 1) continue;
+            if (r.top >= h) break;
+            if (!first) first = { key: strips[i].rowKey, y: r.top };
+            last = strips[i].rowKey;
+        }
+        return first ? { key: first.key, y: first.y, last: last } : null;
+    }
+    function natHold(a) {
+        for (var i = 0; i < strips.length; i++) if (strips[i].rowKey === a.key) {
+            var d = strips[i].root.getBoundingClientRect().top - a.y;
+            if (Math.abs(d) > 1) page.scrollTop += d;
+            return;
+        }
     }
 
     D.onChange(function (w) {
@@ -1169,8 +1258,14 @@
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
             if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
             collections().forEach(function (c) { base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
+            // (2.5, #147) the services' rows you turned on, after the Streaming Services row
+            var shown = homePrefs().shown || {}, at = base.length;
+            base.forEach(function (r, i) { if (r[0] === "platforms") at = i + 1; });
+            if (TV.catalog) platformsAll().forEach(function (p) {
+                ["movies", "series"].forEach(function (k) { var id = "svc:" + p.id + ":" + k; if (shown[id]) base.splice(at++, 0, [id, TV.catalog.rowName(p, k)]); });
+            });
             // each genre row on its own too (Anime, Action…), after the switch for all of them
-            HOME_GENRES.forEach(function (g) { var k = g.kind + g.id; if (genreNames[k]) base.push([k, genreNames[k] + (g.kind === "series" ? " · " + T("Series") : "")]); });
+            HOME_GENRES.forEach(function (g) { var k = g.kind + g.id; if (genreNames[k] && !svcTwin(g)) base.push([k, genreNames[k] + (g.kind === "series" ? " · " + T("Series") : "")]); });
             var order = homePrefs().order || [];
             return base.map(function (r, i) { return { id: r[0], name: r[1], i: i }; })
                 .sort(function (a, b) { var ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 1000 + a.i : ia) - (ib < 0 ? 1000 + b.i : ib); });

@@ -102,6 +102,18 @@
     /* Scripts in order: the update's (kept text) or the screen's files. */
     var list = useBundle ? bundle.scripts : BUILD.scripts;
     var i = 0;
+    /* (2.4.2) The screen's own files all asked at once, run in their order all the same (async false): one after the
+       other, each file waited for the one before it to be read and run (70 files, 70 waits; the web version's, over the
+       network). The update's kept text: one by one as before (a kept text runs as soon as it is put in the page). */
+    if (!useBundle) {
+        list.forEach(function (path) {
+            var s = document.createElement("script");
+            s.async = false;
+            s.src = path;
+            document.body.appendChild(s);
+        });
+        return;
+    }
     (function next() {
         if (i >= list.length) return;
         var path = list[i++], s = document.createElement("script");

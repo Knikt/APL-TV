@@ -23,7 +23,11 @@
                DEFAULT: 0x88, FORCED: 0x55AA, ENABLED: 0xB9,
                // (2.3) the chapters: their editions, each chapter's start (ns), whether hidden, its name
                CHAPTERS: 0x1043A770, EDITION: 0x45B9, ED_DEFAULT: 0x45DB, ATOM: 0xB6, CH_START: 0x91, CH_HIDDEN: 0x98, CH_ENABLED: 0x4598,
-               CH_DISPLAY: 0x80, CH_STRING: 0x85 };
+               CH_DISPLAY: 0x80, CH_STRING: 0x85,
+               // (2.5, #148) the picture and the sound: size, HDR, HEVC's profile and level, Dolby Vision's profile, channels;
+               // the file's length (Info) for its bitrate
+               INFO: 0x1549A966, SCALE: 0x2AD7B1, DURATION: 0x4489, VIDEO: 0xE0, AUDIO: 0xE1, PIX_W: 0xB0, PIX_H: 0xBA,
+               COLOUR: 0x55B0, TRANSFER: 0x55BA, PRIVATE: 0x63A2, ADD_MAP: 0x41E4, ADD_TYPE: 0x41E7, ADD_EXTRA: 0x41ED, CHANNELS: 0x9F };
 
     /* One number at b[p]: { v, next }. A size of all ones is unknown (Infinity). null: the bytes stop first. */
     function vint(b, p, n, isId) {
@@ -60,7 +64,7 @@
     }
 
     function tracks(b, s, e) {
-        var out = { audio: [], subs: [] };
+        var out = { audio: [], subs: [], video: [] };
         walk(b, s, e, function (id, cs, ce) {
             if (id !== ID.ENTRY) return;
             // No Language element means English (Matroska's default); LanguageBCP47, when there, is the one to read
@@ -75,12 +79,44 @@
                 else if (k === ID.FORCED) t.forced = uint(b, ks, ke) === 1;
                 else if (k === ID.DEFAULT) t.def = uint(b, ks, ke) === 1;
                 else if (k === ID.ENABLED) t.on = uint(b, ks, ke) !== 0;
+                else picture(b, k, ks, ke, t);                                  // (2.5, #148)
             });
             if (bcp) t.lang = bcp;
             if (t.type === 2) out.audio.push(t);
             else if (t.type === 17) out.subs.push(t);
+            else if (t.type === 1) out.video.push(t);
         });
         return out;
+    }
+    /* (2.5, #148) What a track says of its picture and sound: its size, its transfer (16: PQ, HDR10; 18: HLG), HEVC's
+       profile, tier and level (its CodecPrivate, an hvcC), Dolby Vision's profile and base layer (a BlockAdditionMapping
+       of type dvcC or dvvC: Matroska's own record of it), the sound's channels */
+    function picture(b, k, ks, ke, t) {
+        if (k === ID.VIDEO) walk(b, ks, ke, function (v, vs, ve) {
+            if (v === ID.PIX_W) t.w = uint(b, vs, ve);
+            else if (v === ID.PIX_H) t.h = uint(b, vs, ve);
+            else if (v === ID.COLOUR) walk(b, vs, ve, function (c, x, y) { if (c === ID.TRANSFER) t.tc = uint(b, x, y); });
+        });
+        else if (k === ID.AUDIO) walk(b, ks, ke, function (a, as, ae) { if (a === ID.CHANNELS) t.ch = uint(b, as, ae); });
+        else if (k === ID.PRIVATE && ke - ks >= 13 && b[ks] === 1) t.hvcc = { prof: b[ks + 1] & 31, tier: (b[ks + 1] >> 5) & 1, level: b[ks + 12] };
+        else if (k === ID.ADD_MAP) {
+            var type = 0, at = -1, end = -1;
+            walk(b, ks, ke, function (a, as, ae) { if (a === ID.ADD_TYPE) type = uint(b, as, ae); else if (a === ID.ADD_EXTRA) { at = as; end = ae; } });
+            // dv_profile (7 bits), dv_level (6), rpu, el, bl present (1 each), then dv_bl_signal_compatibility_id (4)
+            if ((type === 0x64766343 || type === 0x64767643) && at >= 0 && end - at >= 5)
+                t.dv = { p: b[at + 2] >> 1, el: (b[at + 3] >> 1) & 1, bl: b[at + 3] & 1, compat: b[at + 4] >> 4 };
+        }
+    }
+    // the file's length in seconds (its Info: Duration, a float, in TimestampScale nanoseconds), 0 when not said
+    function lengthOf(b, s, e) {
+        var scale = 1000000, d = 0;
+        walk(b, s, e, function (k, ks, ke) {
+            if (k === ID.SCALE) scale = uint(b, ks, ke) || scale;
+            else if (k === ID.DURATION && (ke - ks === 4 || ke - ks === 8)) {
+                try { var dv = new DataView(b.buffer, b.byteOffset + ks, ke - ks); d = ke - ks === 4 ? dv.getFloat32(0) : dv.getFloat64(0); } catch (x) { d = 0; }
+            }
+        });
+        return d > 0 ? d * scale / 1e9 : 0;
     }
 
     /* (2.3) The chapters of the default edition (else the first one): [{ name, at (s) }], hidden ones left out */
@@ -118,12 +154,13 @@
         var seg = head(b, h.at + h.size, n);
         if (!seg) return null;
         if (seg.id !== ID.SEGMENT) return false;
-        var p = seg.at, chs = null;
+        var p = seg.at, chs = null, secs = 0;
         while (p < n) {
             var el = head(b, p, n);
             if (!el) return null;
             if (el.id < 0 || el.size < 0) return false;
             if (el.id === ID.CHAPTERS && el.size !== Infinity && el.at + el.size <= n) chs = chapters(b, el.at, el.at + el.size);
+            if (el.id === ID.INFO && el.size !== Infinity && el.at + el.size <= n) secs = lengthOf(b, el.at, el.at + el.size);     // (2.4.2)
             if (el.id === ID.TRACKS) {
                 if (el.size === Infinity) return false;
                 if (el.at + el.size > n) return null;
@@ -137,6 +174,7 @@
                     q = nx.at + nx.size;
                 }
                 out.chapters = chs || [];
+                out.secs = secs;
                 return out;
             }
             if (el.id === ID.CLUSTER || el.size === Infinity) return false;
@@ -161,11 +199,14 @@
             function end(info, why) {
                 if (over) return;
                 over = true; clearTimeout(timer);
+                if (info) info.bytes = sizeOf(x);                                  // (2.4.2) before the answer is cut
                 try { x.abort(); } catch (e) {}
                 remember(url, info || null);
                 if (info) TV.log("mkv: " + info.audio.length + " audio and " + info.subs.length + " subtitle tracks read from the file in " + (Date.now() - t0) + " ms: " +
                                  info.subs.map(function (s) { return s.lang + (s.name ? " " + s.name : "") + " (" + String(s.codec || "?").replace(/^S_/, "") + (s.on ? "" : ", off") + ")"; }).join(", ").slice(0, 400));
                 else TV.log("mkv: track names not read (" + why + ")");
+                // (2.5, #148) its picture and sound in the log (a 4K copy that never started said nothing of what it was)
+                if (info) { var d = describe(info); if (d) TV.log("mkv: " + d.slice(0, 400)); judge(url, info); }
                 resolve(info || null);
             }
             // The bytes as they come (a text answer read byte by byte), parsed again each time more arrive
@@ -249,6 +290,7 @@
             if (!t.lang && file[i].lang) t.lang = file[i].lang;
             if (!t.name && file[i].name) t.name = file[i].name;
             if (file[i].forced) t.forced = true;           // "Forced" in the file (#45)
+            if (file[i].codec && !t.fcodec) t.fcodec = file[i].codec;        // (2.5, #148) its format, as the file says it
         });
     }
     /* The player's tracks ({ type: "AUDIO"|"TEXT", lang, name }) completed from the file: what the TV leaves empty,
@@ -275,5 +317,70 @@
         return list;
     }
 
-    TV.mkv = { wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; } };
+    /* ---------- (2.5, #148) the picture and the sound, and what this screen can't play of them ---------- */
+    // the whole file's size: the range's answer says it ("bytes 0-1048575/61234567890"), a whole answer its length
+    function sizeOf(x) {
+        try {
+            var m = /\/(\d+)\s*$/.exec(String(x.getResponseHeader("Content-Range") || ""));
+            if (m) return +m[1];
+            return x.status === 200 ? +x.getResponseHeader("Content-Length") || 0 : 0;
+        } catch (e) { return 0; }
+    }
+    var NAMES = [[/^A_DTS\/LOSSLESS/, "DTS-HD MA"], [/^A_DTS\/EXPRESS/, "DTS Express"], [/^A_DTS/, "DTS"], [/^A_TRUEHD/, "TrueHD"], [/^A_MLP/, "MLP"],
+        [/^A_EAC3/, "Dolby Digital Plus"], [/^A_AC3/, "Dolby Digital"], [/^A_AAC/, "AAC"], [/^A_OPUS/, "Opus"], [/^A_FLAC/, "FLAC"], [/^A_VORBIS/, "Vorbis"],
+        [/^A_MPEG\/L3/, "MP3"], [/^A_PCM/, "PCM"], [/^V_MPEGH\/ISO\/HEVC/, "HEVC"], [/^V_MPEG4\/ISO\/AVC/, "H.264"], [/^V_AV1/, "AV1"], [/^V_VP9/, "VP9"],
+        [/^V_MPEG2/, "MPEG-2"]];
+    function nameOf(c) { for (var i = 0; i < NAMES.length; i++) if (NAMES[i][0].test(c || "")) return NAMES[i][1]; return String(c || "?").replace(/^[AVS]_/, ""); }
+    function describe(info) {
+        var v = (info.video || [])[0], bits = [];
+        if (v) {
+            var hv = /HEVC/.test(v.codec) && v.hvcc ? " " + (v.hvcc.prof === 2 ? "Main 10" : v.hvcc.prof === 1 ? "Main" : "profile " + v.hvcc.prof) + (v.hvcc.tier ? " High tier" : "") + " level " + (v.hvcc.level / 30).toFixed(1) : "";
+            bits.push("picture " + nameOf(v.codec) + hv + (v.w ? " " + v.w + "x" + v.h : "") + (v.tc === 16 ? ", HDR10 (PQ)" : v.tc === 18 ? ", HLG" : "") +
+                (v.dv ? ", Dolby Vision " + v.dv.p + (v.dv.compat ? "." + v.dv.compat : "") + (v.dv.el ? " with its enhancement layer" : "") : "") +
+                (info.video.length > 1 ? " (" + info.video.length + " video tracks)" : ""));
+        }
+        if (info.audio.length) bits.push("sound " + info.audio.map(function (a) { return nameOf(a.codec) + (a.ch ? " " + a.ch + "ch" : "") + " (" + (a.lang || "?") + ")"; }).join(", "));
+        if (info.secs > 0 && info.bytes > 0) bits.push(Math.round(info.bytes * 8 / info.secs / 1e6) + " Mb/s on average");
+        return bits.join("; ");
+    }
+    /* What Samsung's player can't play in a file: its sound only in DTS or TrueHD (no decoder for them on Samsung's
+       screens since 2018, "The DTS Audio codec is not supported" in Samsung's own lists, TrueHD in none), or a Dolby
+       Vision picture with no HDR10 or SDR picture under it (profile 5: Samsung shows no Dolby Vision, it comes out green
+       and purple). null: nothing known against it. Kept on this screen by a short fingerprint of the link, never the
+       address: Play and Versions know it before trying (js/player.js cantHere, js/data.js, js/detail.js). */
+    var NO_SOUND = /^A_(DTS|TRUEHD|MLP)/;
+    function verdict(info) {
+        if (!info || !TV.TIZEN) return null;
+        var bad = info.audio.filter(function (a) { return NO_SOUND.test(a.codec); }), names = [];
+        bad.forEach(function (a) { var n = nameOf(a.codec); if (names.indexOf(n) < 0) names.push(n); });
+        if (info.audio.length && bad.length === info.audio.length) return { what: "sound", codec: names.join(", ") };
+        var v = (info.video || [])[0];
+        if (v && v.dv && (v.dv.p === 5 || !v.dv.compat)) return { what: "picture", codec: "Dolby Vision " + v.dv.p };
+        return null;
+    }
+    function fpOf(u) { var h = 0, s = String(u); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); }
+    var noMap = null, noCount = 0;
+    function noLoad() { if (!noMap) { noMap = TV.load("mkvNo", {}) || {}; noCount = Object.keys(noMap).length; } return noMap; }
+    function judge(url, info) {
+        if (!TV.TIZEN) return;
+        var no = verdict(info), m = noLoad(), k = fpOf(url), ks = Object.keys(m);
+        if (no) {
+            if (m[k] && m[k].w === no.what && m[k].c === no.codec) return;
+            if (ks.length > 300) delete m[ks[0]];
+            delete m[k]; m[k] = { w: no.what, c: no.codec, at: Date.now() };
+            TV.log("mkv: this screen can't play its " + no.what + " (" + no.codec + "), noted for this version");
+        } else if (m[k]) delete m[k];                      // the provider's file changed
+        else return;
+        TV.save("mkvNo", m);
+        noCount = Object.keys(m).length;
+    }
+    function cantOf(url) {
+        if (!TV.TIZEN || !url) return null;
+        if (known[url]) return verdict(known[url]);
+        var r = noLoad()[fpOf(url)];
+        return r ? { what: r.w, codec: r.c } : null;
+    }
+
+    TV.mkv = { wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; },
+               cantOf: cantOf, anyCant: function () { return !!TV.TIZEN && (noLoad(), noCount > 0); }, describe: describe };
 })(window);

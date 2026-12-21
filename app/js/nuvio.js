@@ -313,16 +313,29 @@
     }
     /* The account's addons, in your list of addons without a Stremio account (one is made when there is none). A Stremio
        account's own addons are not changed. The ones that came from Nuvio go when they leave it, or when you sign out */
+    /* (2.5, #84) With a Stremio account signed in and no list without one, the account's addons went nowhere ("the addons
+       stay those of your Stremio account": signed in to Nuvio, none of its addons showed). A list of their own then,
+       named Nuvio, without Stremio's two first addons (the account has them): only what the Stremio account has not */
     function addonTarget(needed) {
         var all = TV.data.sources(), s = state(), g = s ? got(s) : {};
         var l = all.filter(function (x) { return x.type === "stremio" && TV.stremio.isLocal(x); });
         var mine = g.src && l.filter(function (x) { return x.id === g.src; })[0];
         if (mine || l[0]) return Promise.resolve(mine || l[0]);
-        if (!needed || all.some(function (x) { return x.type === "stremio" && x.authKey; })) return Promise.resolve(null);
-        var src = TV.data.addSource({ type: "stremio", local: true, name: "Stremio" });
+        if (!needed) return Promise.resolve(null);
+        var acc = all.some(function (x) { return x.type === "stremio" && x.authKey; });
+        var src = TV.data.addSource(acc ? { type: "stremio", local: true, name: PAGE, localAddons: [] } : { type: "stremio", local: true, name: "Stremio" });
         if (s) { g.src = src.id; g.made = true; setState(s); }
-        TV.log("nuvio: a list of addons made for the account's addons");
+        TV.log("nuvio: a list of addons made for the account's addons" + (acc ? " (next to the Stremio account's)" : ""));
         return TV.data.loadSource(src, noop).then(function () { return src; }, function () { return src; });
+    }
+    // (2.4.2) the addons a Stremio account already has (their manifest's address): not twice
+    function accountAddons() {
+        var out = [];
+        TV.data.sources().forEach(function (x) {
+            if (x.type !== "stremio" || TV.stremio.isLocal(x)) return;
+            (x.addons || []).forEach(function (a) { var u = TV.stremio.addonUrl(String(a.url || "")); if (u) out.push(u); });
+        });
+        return out;
     }
     function reload(src) { return TV.data.loadSource(src, noop).then(function () { TV.data.rebuild(); }, noop); }
     function applyAddons(rows) {
@@ -333,12 +346,16 @@
             var u = TV.stremio.addonUrl(String(r.url));
             if (u && want.indexOf(u) < 0) want.push(u);
         });
-        var mine = got(state()).addons || [];
+        // (2.4.2) said in the log: an account without addons for this profile showed nothing, and said nothing
+        TV.log("nuvio: " + want.length + " addons in the account (profile " + ((state() || {}).prof || 1) + ")");
+        patch({ nAddons: want.length });
+        var mine = got(state()).addons || [], acc = accountAddons(), twice = want.filter(function (u) { return acc.indexOf(u) >= 0; });
+        if (twice.length) TV.log("nuvio: " + twice.length + " of them already in the Stremio account");
         if (!want.length && !mine.length) return;
-        return addonTarget(want.length > 0).then(function (src) {
+        return addonTarget(want.length > twice.length).then(function (src) {
             if (!src) { TV.log("nuvio: the addons stay those of your Stremio account"); return; }
             var have = (src.localAddons || []).map(function (a) { return a.transportUrl; });
-            var add = want.filter(function (u) { return have.indexOf(u) < 0; }), gone = mine.filter(function (u) { return want.indexOf(u) < 0; }), added = [];
+            var add = want.filter(function (u) { return have.indexOf(u) < 0 && twice.indexOf(u) < 0; }), gone = mine.filter(function (u) { return want.indexOf(u) < 0; }), added = [];
             return seq(add, function (u) {
                 return TV.stremio.install(src, u).then(function (r) { if (r && !r.replaced && !r.repo) added.push(u); }, function (e) { TV.log("nuvio: an addon not added (" + e.message + ")"); });
             }).then(function () {
@@ -780,6 +797,14 @@
             });
         });
     }
+    /* (2.5, #84) js/stremio.js streams(): the addons of the list your Nuvio account's addons are in, for the titles of
+       another list too (a Stremio account's: its own addons, then these) */
+    function listAddons(src) {
+        var s = state(), id = s && !s.lost && s.got && s.got.src;
+        if (!id || (src && src.id === id)) return [];
+        var l = TV.data.sources().filter(function (x) { return x.id === id && x.type === "stremio" && !x.off; })[0];
+        return (l && (!TV.data.forProfile || TV.data.forProfile(l)) && l.addons) || [];
+    }
     /* js/stremio.js streams(): your providers switched on, asked like addons */
     function addonsFor(type, id) {
         if (!canRun()) return [];
@@ -1171,6 +1196,11 @@
                     run: function () { TV.toast(T("Syncing with Nuvio…")); sync(true).then(function (ok) { TV.toast(ok ? T("Nuvio is in sync") : T("Nuvio does not answer right now. Check the connection and try again."), !ok); }); } });
                 rows.push({ label: T("Nuvio Profile"), value: s.pname || T("Profile {n}", { n: s.prof || 1 }), acc: "chevron", icon: "person", desc: T("Which of your Nuvio profiles this profile of APL TV follows."),
                     run: function () { profiles().then(function (l) { if (!l.length) { TV.toast(T("Your Nuvio account has no other profile.")); return; } pickProfile(l, function () { sync(true); repaint(); }); }, function (e) { TV.toast(why(e), true); }); } });
+                // (2.5, #84) where its addons are: the list they were put in (a Stremio account's own list stays as it is)
+                var as = TV.data.sources().filter(function (x) { return x.type === "stremio" && TV.stremio.isLocal(x) && (!(s.got && s.got.src) || x.id === s.got.src); })[0];
+                if (as && K && K.addons) rows.push({ label: T("Addons"), value: String(s.nAddons !== undefined ? s.nAddons : ((s.got && s.got.addons) || []).length), acc: "chevron", icon: "grid",
+                    desc: T("Your Nuvio account's addons, with your other addons. Those your Stremio account already has are not added twice."),
+                    run: function () { K.addons(as.id); } });
             } else rows.push({ label: T("Sign In Again"), acc: "chevron", icon: "person", run: function () { signInMenu(); } });
             rows.push({ label: T("Sign Out"), icon: "signOut", danger: true, desc: T("The addons, providers, titles and resume points that came from Nuvio are taken off this screen. Your Nuvio account keeps them."),
                 run: function () {
@@ -1305,6 +1335,6 @@
         watch: watch,
         sync: sync, signOut: signOut,
         isRepo: isRepo, addRepo: addRepo, repoUrl: repoUrl, repos: repos, canRun: canRun,
-        addonsFor: addonsFor
+        addonsFor: addonsFor, listAddons: listAddons
     };
 })(window);
