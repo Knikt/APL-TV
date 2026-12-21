@@ -859,7 +859,7 @@
                 // (2.5, #148) a version whose file this TV can't play, known since it was tried (js/mkv.js): said under it
                 var no = TV.mkv && TV.mkv.cantOf ? TV.mkv.cantOf(D.vodUrl(v)) : null;
                 items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref,
-                             sub: no ? (no.what === "sound" ? T("Its sound ({format}) doesn't play on this TV", { format: no.codec }) : T("Dolby Vision only: the colors may look wrong on this TV")) : "", run: function () {
+                             sub: no ? (no.what === "start" ? T("It doesn't start on this TV") : no.what === "sound" ? T("Its sound ({format}) doesn't play on this TV", { format: no.codec }) : T("Dolby Vision only: the colors may look wrong on this TV")) : "", run: function () {
                     if (url) TV.stremio.forget(url);
                     if (v === item) { if (pref) { TV.toast(T("Version changed: {name}", { name: n })); draw(); } return; }
                     // the page opens again on this version: its own links, remembered for next time
@@ -954,8 +954,8 @@
                      onAlt: function (a, why) {
                          tried.push(a.id);
                          // (2.5, #148) a version whose file this TV can't play (js/player.js cantHere): said why
-                         var nh = /^NOT_SUPPORTED_HERE (sound|picture) (.+)$/.exec(String(why || ""));
-                         TV.toast(nh ? (nh[1] === "sound" ? T("This version's sound ({format}) doesn't play on this TV: trying another one ({name})", { format: nh[2], name: a.label })
+                         var nh = /^NOT_SUPPORTED_HERE (sound|picture|start) (.+)$/.exec(String(why || ""));
+                         TV.toast(nh ? (nh[1] === "start" ? T("This version doesn't start on this TV: trying another one ({name})", { name: a.label }) : nh[1] === "sound" ? T("This version's sound ({format}) doesn't play on this TV: trying another one ({name})", { format: nh[2], name: a.label })
                                                           : T("This version is in Dolby Vision only, which this TV doesn't show: trying another one ({name})", { name: a.label }))
                                      : T("This version doesn't play: trying another one ({name})", { name: a.label }));
                          TV.log("version fallback: " + a.label);

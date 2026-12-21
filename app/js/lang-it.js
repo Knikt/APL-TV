@@ -2380,5 +2380,10 @@ window.TV_LANG_IT = {
     "Your playlist is already being updated.": "La tua playlist si sta già aggiornando.",
     "Updating your playlist… You can keep using APL TV.": "Aggiornamento della playlist… Puoi continuare a usare APL TV.",
     "“{name}” is up to date.": "“{name}” è aggiornata.",
-    "Your playlists are up to date.": "Le tue playlist sono aggiornate."
+    "Your playlists are up to date.": "Le tue playlist sono aggiornate.",
+    "It doesn't start on this TV": "Non si avvia su questo TV",
+    "This version doesn't start on this TV: trying another one ({name})": "Questa versione non si avvia su questo TV: ne provo un'altra ({name})",
+    "This TV can't start this video.": "Questo TV non riesce ad avviare questo video.",
+    "The TV received the file, but its player never showed a picture. Choose another version of it, if there is one.": "Il TV ha ricevuto il file, ma il suo lettore non ha mai mostrato un'immagine. Scegli un'altra versione, se c'è.",
+    "A part of APL TV can't start on this TV with the version that was installed, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup or Apps2Samsung). After that, it updates itself.": "Una parte di APL TV non si avvia su questo TV con la versione installata: le playlist grandi e le guide sono più lente e APL TV può chiudersi. Installa APL TV un'altra volta come la prima volta (APL Launcher Setup o Apps2Samsung). Poi si aggiorna da solo."
 };

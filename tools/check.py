@@ -138,6 +138,12 @@ if leaks:
 if not re.search(r'^\s*tmdb: "",$', read(os.path.join(APP, "js", "keys.example.js")), re.M):
     errors.append('app/js/keys.example.js must keep its line \'    tmdb: "",\' (APL Launcher Setup and Apps2Samsung fill it in)')
 
+# (2.4.5) the MKV reader in the helper is the copy of tools/mkv/mkv.js
+import subprocess
+_mk = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkv", "embed.py"), "--check"], capture_output=True, text=True)
+if _mk.returncode:
+    errors.append((_mk.stderr or _mk.stdout).strip())
+
 if errors:
     print("\n\n".join(errors))
     sys.exit(1)

@@ -374,19 +374,36 @@
             if (ks.length > 300) delete m[ks[0]];
             delete m[k]; m[k] = { w: no.what, c: no.codec, at: Date.now() };
             TV.log("mkv: this screen can't play its " + no.what + " (" + no.codec + "), noted for this version");
-        } else if (m[k]) delete m[k];                      // the provider's file changed
+        } else if (m[k] && m[k].w !== "start") delete m[k];                      // the provider's file changed
         else return;
         TV.save("mkvNo", m);
         noCount = Object.keys(m).length;
     }
     function cantOf(url) {
         if (!TV.TIZEN || !url) return null;
-        if (known[url]) return verdict(known[url]);
         var r = noLoad()[fpOf(url)];
+        if (known[url]) { var vd = verdict(known[url]); if (vd || !r || r.w !== "start") return vd; }
+        // (2.4.5, #148) a file that never started here: two weeks, or until APL TV's next version
+        if (r && r.w === "start" && (r.v !== TV.VERSION || Date.now() - r.at > 14 * 86400000)) return null;
         if (r && r.w === "sound" && noSound() === NO_SOUND_OLD && /DTS/.test(r.c)) return null;   // (2.4.3) noted by 2.4.2: a DTS track plays here
         return r ? { what: r.w, codec: r.c } : null;
     }
 
-    TV.mkv = { wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; },
+    /* (2.4.5, #148) A file whose picture never came on this screen, as it is nor through the helper (js/player.js noStart):
+       Play takes another version at once, and Versions says it */
+    function neverStarts(url) {
+        var m = noLoad(), ks = Object.keys(m), v = (known[url] && known[url].video || [])[0];
+        if (ks.length > 300) delete m[ks[0]];
+        m[fpOf(url)] = { w: "start", c: v ? nameOf(v.codec) + (v.w ? " " + v.w + "x" + v.h : "") : "MKV", at: Date.now(), v: TV.VERSION };
+        TV.save("mkvNo", m); noCount = Object.keys(m).length;
+        TV.log("mkv: never started on this screen, noted for this version (" + m[fpOf(url)].c + ")");
+    }
+    /* what the helper can give Samsung's player in another box: an H.264 or HEVC picture, with a sound it plays */
+    function canBox(url) {
+        var i = known[url], v = i && (i.video || [])[0];
+        if (!i) return /\.mkv([?#]|$)/i.test(String(url));
+        return !!v && /AVC|HEVC/.test(v.codec) && (!i.audio.length || i.audio.some(function (a) { return /^A_(AAC|AC3|EAC3)/.test(a.codec); }));
+    }
+    TV.mkv = { neverStarts: neverStarts, canBox: canBox, wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; },
                cantOf: cantOf, dtsOk: !!(TV.TIZEN && tizenVer && tizenVer < 4), anyCant: function () { return !!TV.TIZEN && (noLoad(), noCount > 0); }, describe: describe };
 })(window);

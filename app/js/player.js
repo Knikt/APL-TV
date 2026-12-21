@@ -447,7 +447,7 @@
     var LEFT_DELAYS = [3000, 7000, 15000, 25000, 30000, 40000];
     var left = null;                                           // { host, at }: the last video that played, when it was closed
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(u || "")); return m ? m[1].toLowerCase() : ""; }
-    function noteLeft() { if (cur && started && !cur.failed && hostOf(cur.url)) left = { host: hostOf(cur.url), at: Date.now(), live: !!(cur.opts && cur.opts.live) }; }
+    function noteLeft() { var lu = cur && (cur.opts && cur.opts._mk ? cur.opts._mk.url : cur.url); if (cur && started && !cur.failed && hostOf(lu)) left = { host: hostOf(lu), at: Date.now(), live: !!(cur.opts && cur.opts.live) }; }
     function justLeft(u) { return !!left && Date.now() - left.at < 6 * 60000 && left.host === hostOf(u); }
     var retrying = null;          // the stream a retry is already planned for: its other errors of the moment count once
     /* A stream given up: Samsung's player is closed at once, never left open behind the message. A player left in
@@ -464,7 +464,65 @@
        HTTP 401, and four versions were tried for nothing. The name that works is kept for that server, and the video opens
        again with it. None: said as it is ("REFUSED"), the other versions of the same server not tried one by one. Once
        per video, and not again for a server that refused them all in the last 10 minutes. */
-    var bufPct = -1;           // what Samsung's player said it had received (open)
+    var bufPct = -1, stuckTimer = null;           // what Samsung's player said it had received (open)
+    /* (2.4.5, #148) A movie in MKV that Samsung's player never starts though it has received it: the helper on the TV gives
+       it the same pictures and sound in another box (HLS, service.js mkReady; nothing encoded again, one connection to
+       the provider). The one that works is remembered for that file; when that one doesn't start either, the file is
+       noted (js/mkv.js neverStarts) and the next version opens. true: being tried. */
+    function knownBox(url) { return !!(TV.load("mkBox", {}) || {})[fp(url)]; }
+    function rememberBox(url) { var m = TV.load("mkBox", {}) || {}, k = Object.keys(m); if (m[fp(url)]) return; if (k.length > 200) delete m[k[0]]; m[fp(url)] = 1; TV.save("mkBox", m); }
+    function forgetBox(url) { var m = TV.load("mkBox", {}) || {}; if (m[fp(url)]) { delete m[fp(url)]; TV.save("mkBox", m); } }
+    function viaHelper(url, opts) {
+        if (!useAv || !TV.TIZEN || opts.live || opts._mkTried || !TV.helper || !TV.helper.mkOpen || !TV.mkv || !TV.mkv.canBox(url) || /^http:\/\/127\.0\.0\.1/.test(url)) return false;
+        opts._mkTried = true;
+        opts._stuck = bufPct >= 90 && !!cur && cur.url === url;            // received, and not started: the file itself (boxFailed)
+        clearTimeout(watchdog); clearInterval(stuckTimer);
+        closeAv();
+        var mine = ++token, keep = lastTime;
+        cur = { url: url, opts: opts, token: mine };
+        buffering = true; emit("onBuffering", true);
+        TV.log("the same file through the helper (its MKV given as HLS)");
+        TV.helper.mkOpen(url, TV.vidUaFor(url)).then(function (o) {
+            if (!cur || cur.token !== mine) return;
+            if (!o.hls) throw new Error((o.kind || "") + " " + (o.error || o.what || ""));
+            opts._mk = { url: url, hls: o.hls, subs: o.subs || [] };
+            boxOn = -1; boxText = "";
+            open(o.hls, opts, true);
+            lastTime = keep;
+        }).catch(function (e) {
+            if (!cur || cur.token !== mine) return;
+            TV.log("through the helper: " + (e && e.message));
+            // the helper can't: as before, once without the 4K mode, else the next version
+            if (opts.uhd && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("same file again without the 4K mode"); open(url, opts, true); }
+            else fail("timeout");
+        });
+        return true;
+    }
+    function boxClose(mk) { boxOn = -1; boxText = ""; boxCues = null; if (mk && TV.helper && TV.helper.mkClose) TV.helper.mkClose(mk.hls); }
+    function boxFailed(opts) {
+        var mk = opts._mk, url = mk.url, stuck = opts._stuck;
+        opts._mk = null; boxClose(mk);
+        // it played that way a moment ago (the helper was closed while APL TV was away): made again, once
+        if (mk.ok && !opts._mkAgain) { opts._mkAgain = true; opts._mkTried = false; if (viaHelper(url, opts)) return; }
+        TV.log("not through the helper either");
+        // the provider, or the helper: nothing to say about the file
+        if (mk.ok || !stuck) { forgetBox(url); fail("timeout"); return; }
+        TV.mkv.neverStarts(url);
+        fail("NOT_SUPPORTED_HERE start " + ((TV.mkv.cantOf(url) || {}).codec || "MKV"));
+    }
+    /* that movie's subtitles written as text (SRT, ASS): read by the helper as the film goes, asked a minute at a time */
+    var BOX_SUB = 500, boxOn = -1, boxCues = null, boxText = "", boxHidden = false, boxDelay = 0;
+    function boxSub(ms) {
+        var c = cur, mk = c && c.opts._mk, t = (ms - boxDelay) / 1000;
+        if (!mk || boxOn < 0) return;
+        if (!boxCues || boxCues.track !== boxOn || t < boxCues.from || t > boxCues.ask) {
+            var from = Math.max(0, t - 5), track = boxOn, ask = { track: track, from: from, ask: t + 4, list: boxCues && boxCues.track === track ? boxCues.list : [] };
+            boxCues = ask;
+            TV.helper.mkCues(mk.hls, track, from, t + 60).then(function (o) { if (boxCues === ask && o && o.cues) ask.list = o.cues; }, function () {});
+        }
+        var now = boxCues.list.filter(function (q) { return q[0] <= t && t < q[1]; }), text = boxHidden ? "" : now.map(function (q) { return q[2]; }).join("\n");
+        if (text !== boxText) { boxText = text; emit("onSubtitle", { text: text, dur: text ? Math.max(200, (now[now.length - 1][1] - t) * 1000) : 0 }); }
+    }
     var refusedAll = {};
     function tryNames(why, url, opts, my) {
         var h = hostOf(url), R = TV.helper && TV.helper.who;
@@ -540,6 +598,7 @@
             /* A portal's stream is asked for again: its link's token was spent or ran out, and reopening it gave "start
                timeout" five times (#36: a channel or an episode stopped, and only changing channel and back played it) */
             if (/^stalker:/.test(o._via || "")) { TV.log("asking the portal for a new link"); play(o._via, o); return; }
+            if (o._mk) { var mkUrl = o._mk.url; o._mkTried = false; if (viaHelper(mkUrl, o)) return; }      // (2.4.5) its reader made again, where it was
             // (2.4, #134) a link that sends the player on (RAI's relinker): asked again, the stream's token runs out
             if (o._hop) { rehop(c); return; }
             open(c.url, o, true);
@@ -722,6 +781,8 @@
         // relinker's new address) no longer holds (its log said "best picture through the helper", bestPicture never ran)
         opts._best = false; opts._orig = null;
         opts._mpa = null;                                      // (2.4.2, #153)
+        if (cur && cur.opts && cur.opts._mk) boxClose(cur.opts._mk);      // the film before: its connection to the provider let go
+        opts._mk = null; opts._mkTried = opts._mkAgain = false;           // (2.4.5, #148)
         attempts = 0;
         opts._ways = null;                                     // (a computer: the ways a link was tried, deskRescue)
         if (!opts.uhd && knownUhd(url)) opts.uhd = true;
@@ -746,6 +807,7 @@
         if (useAv && bestOf[url]) { opts._best = true; opts._orig = url; open(bestOf[url], opts, false); return; }
         if (bestFirst(url, opts, false)) return;               // (2.5, #134) or seen so on this screen before
         if (mpaFirst(url, opts)) return;                       // (2.4.2, #153) its 44.1 kHz sound converted here before
+        if (!opts.live && useAv && TV.TIZEN && knownBox(url) && viaHelper(url, opts)) return;      // (2.4.5, #148) this file only starts that way
         open(url, opts, false);
     }
     /* (2.5, #148) A movie's file this screen can't play, known from the file itself (js/mkv.js cantOf): its sound only in
@@ -755,6 +817,7 @@
     function cantHere(url, opts) {
         var no = useAv && TV.TIZEN && !opts.live && TV.mkv && TV.mkv.cantOf ? TV.mkv.cantOf(url) : null;
         if (!no) return false;
+        if (no.what === "start" && !opts.quickFail) return false;      // (2.4.5) the only version there is: tried all the same
         if (no.what === "picture" && !opts.quickFail) {
             TV.log("this screen can't show this file's picture as it is (" + no.codec + "): played all the same");
             if (!opts._cantSaid) { opts._cantSaid = true; TV.toast(T("This version is in Dolby Vision only: its colors may look wrong on this TV."), true); }
@@ -854,11 +917,28 @@
            an S95F: 40 s, then the HD version). The same file is opened once more without that mode, as when it is refused
            (#27), and remembered if it plays then; only after that another version. What the player had received by then
            is in the log: a server that sends nothing, or a picture that never starts. */
-        var in4k = !!(useAv && TV.TIZEN && !opts.live && opts.uhd && !opts._was4k && !opts._orig);
+        var in4k = !!(useAv && TV.TIZEN && !opts.live && opts.uhd && !opts._was4k && !opts._orig && !opts._mk);
         bufPct = -1;
+        /* (2.4.5, #148) Samsung, a movie: nearly everything asked for has come (90 % or more), nothing more for 10 s, and the
+           player is still not ready: it will not be (Green Book in 4K stayed at 99 %, 25 s in its 4K mode and 25 s without) */
+        clearInterval(stuckTimer);
+        if (useAv && TV.TIZEN && !opts.live) {
+            var pct0 = -1, moved = Date.now();
+            stuckTimer = setInterval(function () {
+                if (!cur || cur.token !== my || started) { clearInterval(stuckTimer); return; }
+                if (bufPct !== pct0) { pct0 = bufPct; moved = Date.now(); }
+                if (bufPct >= 90 && Date.now() - moved >= 10000 && state() === "IDLE" && !TV.pageHidden()) {
+                    clearInterval(stuckTimer);
+                    TV.log("the player has " + bufPct + " % of what it asked for and doesn't start");
+                    if (opts._mk || viaHelper(url, opts)) { clearTimeout(watchdog); if (opts._mk && cur && cur.token === my) boxFailed(opts); }
+                }
+            }, 1000);
+        }
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started) {
                 TV.log("start timeout" + (useAv && TV.TIZEN ? ", player " + state() + ", " + (bufPct < 0 ? "nothing received" : "buffer at " + bufPct + " %") : ""));
+                if (opts._mk) { boxFailed(opts); return; }                 // (2.4.5)
+                if (bufPct >= 0 && viaHelper(url, opts)) return;
                 if (in4k) {
                     opts.uhd = false; opts._was4k = true; opts._try2k = true;
                     TV.log("same file again without the 4K mode");
@@ -924,6 +1004,7 @@
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
                         if (opts._best && opts._orig && si && si.h) rememberBest(opts._orig, opts, true);      // (2.5, #134)
                         mpaCheck(url, opts, my);                   // (2.4.2, #153)
+                        if (opts._mk && !opts._mk.ok) { opts._mk.ok = true; rememberBox(opts._mk.url); TV.log("plays through the helper (its MKV given as HLS): remembered"); }      // (2.4.5, #148)
                         if (opts._try2k) { opts._try2k = false; rememberNoUhd(url); TV.log("plays without the 4K mode: remembered"); }
                         if (si && si.w >= 3000 && !opts.uhd && !opts._was4k && canUhd() && TV.TIZEN) {
                             // a 4K picture without Samsung's 4K mode: opened again in 4K mode, where it was
@@ -933,13 +1014,14 @@
                             setTimeout(function () { if (cur && cur.token === my) open(url, opts, true); }, 0);
                             return;
                         }
-                        if (si && si.w >= 3000) rememberUhd(url);
+                        if (si && si.w >= 3000) rememberUhd(opts._mk ? opts._mk.url : url);
                         // opened again after the background while it was paused: paused again on its first picture
                         if (opts._paused) { opts._paused = false; userPaused = true; try { av.pause(); } catch (e) {} }
                     }
                     if (ms !== lastTime) tickAt = Date.now();
                     if (opts.live && TV.TIZEN && started) evenTick(ms, my);
                     lastTime = ms; emit("onTime", ms);
+                    if (opts._mk) boxSub(ms);
                 },
                 onstreamcompleted: function () { if (cur && cur.token === my) { if (opts.live) reconnect("stream ended"); else emit("onEnded"); } },
                 onerror: function (type) {
@@ -950,6 +1032,7 @@
                     if (retrying === cur) return;
                     // (2.4) a 4K picture this screen doesn't play any more (TV.noUhd hard): no tries, js/live.js takes an HD copy
                     if (/^UHD_BLOCKED/.test(String(type))) { fail(String(type)); return; }
+                    if (opts._mk && !started) { boxFailed(opts); return; }           // (2.4.5)
                     if (tryNames(String(type), url, opts, my)) return;               // (2.4.4)
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
                     if (started || opts.live || refusedConn(type) || opts._orig) reconnect(String(type)); else fail(String(type));
@@ -992,6 +1075,7 @@
                 var why = String(err && (err.name || err.message) || err);
                 TV.log("prepare failed " + why);
                 if (/^UHD_BLOCKED/.test(why)) { fail(why); return; }          // (2.4) above
+                if (opts._mk) { boxFailed(opts); return; }                    // (2.4.5)
                 // refused in 4K mode: the next try without it, once; remembered if it plays then (#27)
                 if (opts.uhd && TV.TIZEN && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("next try without the 4K mode"); }
                 if (tryNames(why, url, opts, my)) return;                              // (2.4.4) under another player's name
@@ -1007,8 +1091,9 @@
     function stop() {
         noteLeft();
         token++;
-        clearTimeout(watchdog); clearTimeout(retryTimer); clearInterval(stallTimer);
+        clearTimeout(watchdog); clearTimeout(retryTimer); clearInterval(stallTimer); clearInterval(stuckTimer);
         closeAv();
+        if (cur && cur.opts && cur.opts._mk) boxClose(cur.opts._mk);
         shelved = null;
         if (video) {
             video._token = 0; textOff(); lgShow(false);
@@ -1167,20 +1252,29 @@
                 return { index: t.index, type: t.type, lang: x.language || x.track_lang || x.lang || x.Language || "", name: x.label || x.track_name || x.name || x.title || "",
                          codec: x.fourCC || "", channels: x.channels || "" };
             });
+            // (2.4.5, #148) through the helper: the file's text subtitles, which are not in what the player reads
+            var mk = cur.opts._mk;
+            if (mk) {
+                out = out.filter(function (t) { return t.type === "AUDIO"; });
+                mk.subs.forEach(function (s, i) { out.push({ index: BOX_SUB + i, type: "TEXT", lang: s.lang || "", name: s.name || "", codec: "", channels: "" }); });
+            }
             // What the TV leaves empty, from the .mkv file itself (#34: no subtitle languages on a QE65S90C)
-            return TV.mkv ? TV.mkv.fill(out, cur.url) : out;
+            return TV.mkv ? TV.mkv.fill(out, mk ? mk.url : cur.url) : out;
         } catch (e) { return []; }
     }
     function currentTrack(type) {
         if (!useAv) { try { return htmlCurrent(type); } catch (e) { return -1; } }
+        if (type === "TEXT" && cur && cur.opts._mk) return boxOn >= 0 ? BOX_SUB + boxOn : -1;
         try { var c = av.getCurrentStreamInfo() || []; for (var i = 0; i < c.length; i++) if (c[i].type === type) return c[i].index; } catch (e) {}
         return -1;
     }
     function selectTrack(type, index) {
+        if (type === "TEXT" && cur && cur.opts._mk) { boxOn = index - BOX_SUB; boxHidden = false; boxCues = null; boxSub(lastTime); return true; }
         try { return useAv ? (av.setSelectTrack(type, index), true) : htmlSelect(type, index); } catch (e) { TV.log("track: " + e.message); return false; }
     }
     function subtitlesOff(off) {
         if (!useAv) { if (off) { textOff(); lgShow(false); emit("onSubtitle", { text: "", dur: 0 }); } return; }
+        if (cur && cur.opts._mk) { boxHidden = !!off; if (off) boxText = ""; }
         try { av.setSilentSubtitle(!!off); } catch (e) {}
     }
     /* The video's own subtitles earlier or later (ms; positive = later) */
@@ -1188,6 +1282,7 @@
     function subtitleDelay(ms) {
         if (!cur) return;
         if (!useAv) { if (lgOn >= 0) { lgCall("setSubtitleSync", { sync: Math.round(ms / LG_SYNC_UNIT) }); TV.log("LG subtitles delay " + ms + " ms"); } return; }
+        boxDelay = Math.round(ms) || 0;
         try { av.setSubtitlePosition(Math.round(ms)); } catch (e) { TV.log("subtitle delay: " + e.message); }
     }
     /* Subtitle Style for the subtitles LG draws itself (Settings > Subtitle Style). Seen on the G5: font

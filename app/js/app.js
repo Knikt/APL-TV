@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.4.4";
+    TV.VERSION = "2.4.5";
     TV.DONATE = "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
@@ -804,13 +804,16 @@
     /* (2.1) The helper of a TV updated from 1.4 stays 1.4's: a helper from before 2.0 never updates itself, and big
        playlists and guides then fall back on the page (the crashes of #93, #98, #101). Installing APL TV once again
        brings the new one. Asked once for that helper, never over a picture or another question */
+    /* (2.4.5, crash report #329) the same for a Samsung of 2018 to 2020 installed with 2.0 to 2.1.2: that version's helper
+       doesn't start there at all (an old Node), so it never replaced itself either */
+    setTimeout(function () { if (TV.TIZEN && TV.helperBroken) tellOldHelper("broken"); }, 60000);
     function tellOldHelper(v, android) {
         if (TV.pref("oldHelperTold") === String(v)) return;
         if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { setTimeout(function () { tellOldHelper(v, android); }, 60000); return; }
         TV.setPref("oldHelperTold", String(v));
         TV.log("told: install APL TV once again (helper " + v + ")");
         dropIfBusy(TV.alert({ title: T("Install APL TV Once Again"),
-            message: android ? T("This APL TV app is from before 2.0 and can't update itself, so big playlists are slower and APL TV can stop answering. Install the latest APL TV once, from aplsuite.com or its GitHub page.") : T("A part of APL TV on this TV is still from before 2.0 and can't update itself, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). After that, it updates itself.") }));
+            message: android ? T("This APL TV app is from before 2.0 and can't update itself, so big playlists are slower and APL TV can stop answering. Install the latest APL TV once, from aplsuite.com or its GitHub page.") : v === "broken" ? T("A part of APL TV can't start on this TV with the version that was installed, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup or Apps2Samsung). After that, it updates itself.") : T("A part of APL TV on this TV is still from before 2.0 and can't update itself, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). After that, it updates itself.") }));
     }
     /* (2.2.1) Now and then (one start after about 7 days of use), a word on what keeps APL TV going and the Supporter
        page as a code to scan. Only Close: on purpose, nothing switches it off. Never for a Supporter or Lifetime account,

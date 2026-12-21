@@ -1425,6 +1425,7 @@
                 var ck = TV.player.codecInfo && TV.player.codecInfo(e);
                 if (ck) { error(T("This video can't play on a computer."), String(e), codecHint(ck)); return; }
                 // (2.5, #148) Samsung: a file whose sound is only in a format its player has no decoder for (js/mkv.js)
+                if (/^NOT_SUPPORTED_HERE start /.test(String(e))) { error(T("This TV can't start this video."), String(e), T("The TV received the file, but its player never showed a picture. Choose another version of it, if there is one.")); return; }
                 var nh = /^NOT_SUPPORTED_HERE sound (.+)$/.exec(String(e));
                 if (nh) { error(T("This TV can't play this video's sound."), String(e), T("Its sound is in {format}, which Samsung TVs don't decode. Choose another version of it, if there is one.", { format: nh[1] })); return; }
                 // (2.4) a 4K video on a screen where 4K is off (APL TV closed during a 4K picture there: js/player.js TV.noUhd)

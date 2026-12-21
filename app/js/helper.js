@@ -223,7 +223,7 @@
             if (!global.tizen || !global.tizen.messageport || TV.WEBOS || TV.ANDROID) return;
             var lp = global.tizen.messageport.requestLocalMessagePort("apltv-helper");
             lp.addMessagePortListener(function (data) {
-                (data || []).forEach(function (d) { if (d && d.key === "line") { heard = true; TV.log("helper says: " + d.value); } });
+                (data || []).forEach(function (d) { if (d && d.key === "line") { heard = true; TV.log("helper says: " + d.value); if (/service error:.*typed array/.test(String(d.value))) TV.helperBroken = true; } });
             });
         } catch (e) { TV.log("helper messages: " + why(e)); }
     })();
@@ -571,6 +571,17 @@
         },
         svcRestart: function () {
             return call("/svc/restart", { timeout: 8000 }).then(function (r) { try { return JSON.parse(r.text || "{}"); } catch (e) { return { ok: 0 }; } }, function (e) { return { ok: 0, why: e.message }; });
+        },
+        /* (2.4.5, #148) an MKV given as HLS by the helper on this screen: { hls, subs, audio }; no hls: why (kind, error) */
+        mkOpen: function (url, ua) {
+            return call("/mk/open", { method: "POST", timeout: 25000, body: JSON.stringify({ url: url, ua: ua || "" }) }).then(function (r) {
+                if (r.status !== 200) throw new Error("helper too old");
+                return json(r);
+            });
+        },
+        mkClose: function (hls) { call("/mk/close?id=" + encodeURIComponent((/\/mk\/(\w+)\//.exec(String(hls)) || [])[1] || ""), { timeout: 5000 }).then(null, function () {}); },
+        mkCues: function (hls, track, from, to) {
+            return TV.fetchJSON(String(hls).replace(/main\.m3u8.*$/, "cues?t=" + track + "&from=" + from.toFixed(1) + "&to=" + to.toFixed(1)), { timeout: 5000, noProxy: true });
         },
         /* (2.4.4) under which player's name a server gives this video: { ua (null: none), status, tried }; a helper from
            before (no /who): rejected */

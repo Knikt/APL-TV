@@ -2851,7 +2851,7 @@
         var score = hear * 100 + q * 10 + (c.lang === TV.lang && !sub ? 2 : 0) + TV.formatBonus(text) + TV.codecBonus(text);     // (2.0) Premium Formats First, (2.1.3) Video Format
         // (2.5, #148) Samsung: a movie's copy whose file it can't play (js/mkv.js: its sound only in DTS or TrueHD) after all
         // the others; in Dolby Vision only, after the other qualities
-        if (TV.TIZEN && x.kind !== "series" && TV.mkv && TV.mkv.anyCant && TV.mkv.anyCant()) { var no = TV.mkv.cantOf(vodUrl(x)); if (no) score -= no.what === "sound" ? 600 : 35; }
+        if (TV.TIZEN && x.kind !== "series" && TV.mkv && TV.mkv.anyCant && TV.mkv.anyCant()) { var no = TV.mkv.cantOf(vodUrl(x)); if (no) score -= no.what === "sound" || no.what === "start" ? 600 : 35; }
         // (2.4) the one that played last time when the one before it did not: first among equals; the one that failed, last (3 days)
         var w = memo && memo[prefKey(x)];
         if (w) { if (w.ok === x.id) score += 5; if (w.bad && w.bad.indexOf(x.id) >= 0 && Date.now() - (w.at || 0) < 3 * 86400000) score -= 1000; }

@@ -2340,5 +2340,10 @@ window.TV_LANG_TR = {
     "Your playlist is already being updated.": "Oynatma listen zaten güncelleniyor.",
     "Updating your playlist… You can keep using APL TV.": "Oynatma listen güncelleniyor… APL TV'yi kullanmaya devam edebilirsin.",
     "“{name}” is up to date.": "“{name}” güncel.",
-    "Your playlists are up to date.": "Oynatma listelerin güncel."
+    "Your playlists are up to date.": "Oynatma listelerin güncel.",
+    "It doesn't start on this TV": "Bu TV'de başlamıyor",
+    "This version doesn't start on this TV: trying another one ({name})": "Bu sürüm bu TV'de başlamıyor: başka biri deneniyor ({name})",
+    "This TV can't start this video.": "Bu TV bu videoyu başlatamıyor.",
+    "The TV received the file, but its player never showed a picture. Choose another version of it, if there is one.": "TV dosyayı aldı ama oynatıcısı hiç görüntü göstermedi. Varsa başka bir sürüm seç.",
+    "A part of APL TV can't start on this TV with the version that was installed, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup or Apps2Samsung). After that, it updates itself.": "APL TV'nin bir parçası kurulu sürümle bu TV'de başlamıyor: büyük listeler ve rehberler daha yavaş, APL TV kapanabilir. APL TV'yi ilk kurduğun gibi bir kez daha kur (APL Launcher Setup veya Apps2Samsung). Sonra kendini günceller."
 };
