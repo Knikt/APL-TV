@@ -57,12 +57,24 @@
             return getText(raw() + name);
         });
     }
+    // Caches TV.save() wrote that only hold what the screen re-fetches or re-learns on its own (an addon's catalog,
+    // a channel's logo, a program's artwork…), the same idea as core.js's freeSpace() for the big IndexedDB ones:
+    // dropped one at a time, were the update's few hundred KB ever still short of room after the usual retry below.
+    var PRUNABLE = ["progArt", "stremioHas", "stremioImdb", "stremioPicks", "stremioLib", "sportsLogos", "sportsLogoTint", "sportsLogoLook2"];
     function save(bundle) {
         var text = JSON.stringify(bundle);
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
         // Not enough room: the old downloaded version goes first, then once more
-        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); }
-        catch (e2) { throw new Error(T("not enough space on the screen")); }
+        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); return; } catch (e2) {}
+        for (var i = 0; i < PRUNABLE.length; i++) {
+            try {
+                TV.drop(PRUNABLE[i]);
+                global.localStorage.setItem(U.KEY, text);
+                TV.log("update: " + PRUNABLE[i] + " dropped to make room for the download (made again when needed)");
+                return;
+            } catch (e3) {}
+        }
+        throw new Error(T("not enough space on the screen"));
     }
 
     /* manual: asked from Settings (messages shown) */
