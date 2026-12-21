@@ -1147,7 +1147,7 @@ window.TV_LANG_FR = {
     /* Screen off on LG (#49), a playlist's user agent */
     "Turn the Screen Off": "Éteindre l'écran",
     "User Agent": "User agent",
-    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Le nom qu'APL TV donne au serveur de ton fournisseur, pour ses listes et ses flux. Vide : automatique (APL TV essaie les noms des lecteurs si le serveur le refuse).",
+    "The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it.": "Le nom qu'APL TV donne au serveur de ton fournisseur, pour ses listes et ses flux. Automatique : APL TV essaie les noms des lecteurs si le serveur le refuse.",
     "Debrid Service": "Service debrid",
     "TorBox, Real-Debrid, AllDebrid or Premiumize: the torrents of all your addons play as direct links, without Stremio's app.": "TorBox, Real-Debrid, AllDebrid ou Premiumize : les torrents de tous tes addons se lisent en liens directs, sans l'app Stremio.",
     "Debrid Key": "Clé debrid",
@@ -2388,5 +2388,11 @@ window.TV_LANG_FR = {
     "Search for a Channel": "Chercher une chaîne",
     "The channels you add are also a row on Home.": "Les chaînes que tu ajoutes sont aussi une rangée de l'Accueil.",
     "None yet: search for a channel by its name, then Add to Home.": "Aucune pour l'instant : cherche une chaîne par son nom, puis Ajouter à l'Accueil.",
-    "Nothing to play for this title.": "Rien à lire pour ce titre."
+    "Nothing to play for this title.": "Rien à lire pour ce titre.",
+    "Your subscription is active and no other screen uses it, but your provider's movie server refuses APL TV. Ask your provider, and try without a VPN if you use one.": "Ton abonnement est actif et aucun autre écran ne l'utilise, mais le serveur de films de ton fournisseur refuse APL TV. Demande à ton fournisseur, et essaie sans VPN si tu en utilises un.",
+    "Another Name…": "Un autre nom…",
+    "Your playlist is already being updated.": "Ta playlist est déjà en cours de mise à jour.",
+    "Updating your playlist… You can keep using APL TV.": "Mise à jour de ta playlist… Tu peux continuer à utiliser APL TV.",
+    "“{name}” is up to date.": "« {name} » est à jour.",
+    "Your playlists are up to date.": "Tes playlists sont à jour."
 };

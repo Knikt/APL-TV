@@ -977,6 +977,25 @@
         TV.save("hostUA", m);
         TV.log("a server refused the screen's own request; it lets APL TV in as " + ua);
     }
+    /* (2.4.4) A server's videos can want another name than its lists: the one that opened a video there (js/player.js
+       tryNames), kept apart, else the lists' one. Forgotten when a User Agent is chosen in the settings. */
+    TV.playerNames = function () { return PLAYER_UAS.slice(); };
+    TV.vidUaFor = function (url) { var m = TV.load("vidUA", {}) || {}, h = hostKey(url); return h && typeof m[h] === "string" ? m[h] : TV.uaFor(url); };
+    TV.keepVidUa = function (url, ua) { var m = TV.load("vidUA", {}) || {}, h = hostKey(url); if (h && m[h] !== ua) { m[h] = ua; TV.save("vidUA", m); } };
+    // (2.4.4) the players' names to choose from (js/settings.js uaMenu); one typed by its short name ("VLC") is sent whole
+    TV.UA_NAMES = [["VLC", PLAYER_UAS[0]], ["IPTV Smarters Pro", PLAYER_UAS[1]], ["Android (okhttp)", PLAYER_UAS[2]],
+        ["Kodi", "Kodi/21.1 (Linux; Android 11) Android/11.0.0 Sys_CPU/armv8l App_Bitness/64 Version/21.1"],
+        ["Chrome", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"]];
+    TV.uaFull = function (ua) {
+        ua = String(ua || "").trim();
+        for (var i = 0; i < TV.UA_NAMES.length; i++) if (TV.UA_NAMES[i][0].toLowerCase() === ua.toLowerCase()) return TV.UA_NAMES[i][1];
+        return /^okhttp$/i.test(ua) ? PLAYER_UAS[2] : /^iptv ?smarters( ?pro)?$/i.test(ua) ? PLAYER_UAS[1] : ua;
+    };
+    TV.uaLabel = function (ua) {
+        ua = TV.uaFull(ua);
+        for (var i = 0; i < TV.UA_NAMES.length; i++) if (TV.UA_NAMES[i][1] === ua) return TV.UA_NAMES[i][0];
+        return ua || T("Automatic");
+    };
     // What the server wrote with its refusal, when it is a short sentence ("Account expired", "Access denied")
     function serverSays(body) {
         var t = String(body || ""), m = t.match(/<title[^>]*>([^<]{2,140})<\/title>/i);

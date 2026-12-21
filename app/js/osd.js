@@ -474,7 +474,7 @@
        (the provider could stop the movie for it), nor with a server that asks for a player's name */
     function canReadFile() {
         var it = vod && vod.item, url = vod && vod.url;
-        if (!it || !url || !/^https?:/i.test(url) || /\.m3u8|\/hls\//i.test(url) || TV.uaFor(url)) return false;
+        if (!it || !url || !/^https?:/i.test(url) || /\.m3u8|\/hls\//i.test(url) || TV.vidUaFor(url)) return false;
         var s = D.sources().filter(function (x) { return x.id === it.src; })[0];
         if (!s) return false;
         if (s.type === "jellyfin" || s.type === "plex") return true;
@@ -1380,6 +1380,11 @@
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
                 // another address for the same video (a replay's other format): tried now
+                // (2.4.4) refused under every name (js/player.js tryNames): only the versions of another server are tried
+                if (/^REFUSED /.test(String(e)) && o.alts && vod === o) {
+                    var hs = function (u) { return (/^https?:\/\/([^\/?#]+)/i.exec(String(u || "")) || [])[1] || ""; }, h0 = hs((TV.player.current() || {}).url || o.url);
+                    o.alts = o.alts.filter(function (a) { return !h0 || hs(a.url) !== h0; });
+                }
                 if (o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
                     usingAlt = a;
@@ -1408,6 +1413,13 @@
                 // refused right after a video of the same provider was left (#27: Next pressed before the end)
                 // (2.1.2) said as a maybe: it was said as sure, and it was often only this video that did not play
                 if (/^held /.test(String(e))) { error(T("This video cannot be played."), String(e), T("With an account for one screen, wait a few minutes, then try again.")); return; }
+                // (2.4.4) refused under every name: why, as the account says it right now (js/data.js whyRefused)
+                var rf = /^REFUSED (\d+)/.exec(String(e));
+                if (rf && /^(xtream|m3u)$/.test((TV.data.sourceOf(o.item || {}) || {}).type || "")) {
+                    error(T("Your provider refuses this video."), "HTTP " + rf[1], T("Your subscription may have ended: check it with your provider."));
+                    D.whyRefused(o.item).then(function (t) { if (t && vod === o && errBox.classList.contains("is-on")) error(T("Your provider refuses this video."), "HTTP " + rf[1], t); });
+                    return;
+                }
                 // (2.0) refused by the provider (an account that ended: js/player.js refusedFor)
                 if (/^HTTP 401/.test(String(e))) { error(T("Your provider refuses this video."), String(e), T("Your subscription may have ended: check it with your provider.")); return; }
                 var ck = TV.player.codecInfo && TV.player.codecInfo(e);

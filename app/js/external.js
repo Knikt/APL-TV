@@ -46,7 +46,7 @@
         });
     }
     function launch(p, o) {
-        o.ua = TV.uaFor ? TV.uaFor(o.url) : "";
+        o.ua = TV.vidUaFor(o.url);
         // what plays here stops first (a provider's account often allows one connection)
         if (TV.osd && TV.osd.playing()) TV.osd.close();
         TV.log("external player " + p.name + ": " + o.title + (o.start ? " from " + Math.round(o.start) + " s" : "") + (o.list && o.list.length ? ", " + o.list.length + " more after it" : ""));

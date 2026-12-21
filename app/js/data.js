@@ -224,6 +224,18 @@
             return j;
         });
     }
+    /* (2.4.4) A movie its provider refuses under every player's name: what the account itself says now, in a sentence with
+       what to do. "": nothing to say (not an Xtream account) */
+    function whyRefused(item) {
+        var src = sourceOf(item);
+        if (!src || src.type !== "xtream") return Promise.resolve("");
+        return xAuth1(src).then(function (j) {
+            var u = j.user_info || {}, max = +u.max_connections || 0, on = parseInt(u.active_cons, 10) || 0;
+            TV.log("the account now: active, " + on + " of " + (max || "?") + " connections in use");
+            return max && on >= max ? T("Too many screens are using this account right now. Close it on another screen, wait a minute, then try again.")
+                : T("Your subscription is active and no other screen uses it, but your provider's movie server refuses APL TV. Ask your provider, and try without a VPN if you use one.");
+        }, function (e) { TV.log("the account now: " + (e && e.message)); return e && e.account ? e.message + " " + T("Ask your provider about it.") : ""; });
+    }
     function xUrl(src, kind, id, ext) {
         var p = baseOf(src) + "/" + kind + "/" + encodeURIComponent(src.user) + "/" + encodeURIComponent(src.pass) + "/" + id;
         return p + "." + (ext || "ts");
@@ -3598,6 +3610,7 @@
         loadKidTitles: loadKidTitles, kidCat: kidCat,
         history: history, forgetHistory: forgetHistory, clearHistory: clearHistory,
         // the User Agent you gave a playlist (Settings), for the requests and streams of its server
+        whyRefused: whyRefused,                                       // (2.4.4) js/osd.js
         uaOfHost: function (h) {
             var l = sources();
             for (var i = 0; i < l.length; i++) {
@@ -3605,7 +3618,7 @@
                 if (s.off || !s.ua) continue;
                 // (2.1.3) its backup servers too
                 var all = [s.server || s.url || ""].concat(s.backups || []);
-                for (var j = 0; j < all.length; j++) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(all[j] || "")); if (m && m[1].toLowerCase() === h) return s.ua; }
+                for (var j = 0; j < all.length; j++) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(all[j] || "")); if (m && m[1].toLowerCase() === h) return TV.uaFull(s.ua); }
             }
             return "";
         },

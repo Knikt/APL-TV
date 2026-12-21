@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.4.3") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.4.4") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.4.3";
+var PORT = 8765, VERSION = "2.4.4";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -317,6 +317,48 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
             finish(e);
         });
     } catch (e) { finish(e); }
+}
+
+/* ---------- (2.4.4) which player's name a server lets in, for a video (js/player.js tryNames) ----------
+   Many panels give their lists to anyone and refuse their movies to a player they don't know (an iPhone, report PYK2U8:
+   the guide came, every movie answered HTTP 401). The video's first two bytes are asked under each name, one at a time,
+   the connection closed as soon as the answer's status is there: { ua, status, tried: [[name, status]] }, ua null when
+   all are refused. "" is APL TV's own name. */
+function whoAsk(target, ua, hops, insecure, cb) {
+    var done = false, rq = null, timer = setTimeout(function () { end(0, "timeout"); }, 9000);
+    function end(status, why) { if (done) return; done = true; clearTimeout(timer); try { if (rq) rq.abort(); } catch (e) {} cb(status, why || ""); }
+    try {
+        rq = (/^https:/i.test(target) ? https : http).get(reqOpts(target, { headers: { "User-Agent": ua || UA, "Accept": "*/*", "Range": "bytes=0-1", "Connection": "close" }, rejectUnauthorized: !insecure }), function (res) {
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
+                var next = res.headers.location;
+                if (!/^https?:/i.test(next)) next = new URL(next, target).toString();
+                done = true; clearTimeout(timer); res.resume();
+                whoAsk(next, ua, hops + 1, insecure, cb);
+                return;
+            }
+            // a page instead of the video: a refusal said politely
+            end(res.statusCode < 300 && /text\/html/i.test(res.headers["content-type"] || "") ? 403 : res.statusCode);
+        });
+        rq.on("error", function (e) {
+            if (done) return;
+            if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { done = true; clearTimeout(timer); whoAsk(target, ua, hops, true, cb); return; }
+            end(0, e.code || e.message);
+        });
+    } catch (e) { end(0, e.message); }
+}
+function who(target, names, cb) {
+    var tried = [], i = 0;
+    (function next() {
+        if (i >= names.length) { cb({ ua: null, status: tried.length ? tried[tried.length - 1][1] : 0, tried: tried }); return; }
+        var ua = names[i++];
+        whoAsk(target, ua, 0, false, function (status, why) {
+            tried.push([ua, status || why]);
+            if (status >= 200 && status < 300) { cb({ ua: ua, status: status, tried: tried }); return; }
+            // gone, busy or in trouble: another name changes nothing
+            if (status && [401, 403, 406, 451].indexOf(status) < 0) { cb({ ua: null, status: status, tried: tried }); return; }
+            setTimeout(next, 500);                // an account for one screen: the connection just closed is let go first
+        });
+    })();
 }
 
 /* ---------- (2.4) a Nuvio provider's request (js/nuvio.js) ----------
@@ -4387,6 +4429,16 @@ function handler(req, res) {
                 r.body.pipe(res);
                 r.body.on("error", function () { try { res.end(); } catch (e) {} });
             }, 0, false, hd);
+        });
+        return;
+    }
+    // (2.4.4) js/player.js tryNames: under which player's name this video is given
+    if (path === "/who" && req.method === "POST") {
+        readBody(req, 20000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || !/^https?:\/\//i.test(b.url || "") || !Array.isArray(b.names)) { send(res, 400, { error: "bad request" }); return; }
+            who(String(b.url), b.names.slice(0, 6).map(function (n) { return String(n || "").replace(/[\r\n]/g, " ").slice(0, 200); }), function (r) { send(res, 200, r); });
         });
         return;
     }

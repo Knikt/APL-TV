@@ -121,7 +121,9 @@ def main():
             if p.returncode != 0:
                 sys.exit("%s failed:\n%s" % (cmd[0], p.stderr.strip()))
         git("add", "-u", cwd=tree)
-        git("commit", "--quiet", "-m", "APL TV %s" % o.version, cwd=tree)
+        # (2.4.4) the version already raised and built on this branch: nothing more to commit
+        if git("status", "--porcelain", "-uno", cwd=tree).strip():
+            git("commit", "--quiet", "-m", "APL TV %s" % o.version, cwd=tree)
         release = git("rev-parse", "HEAD", cwd=tree).strip()
     finally:
         git("worktree", "remove", "--force", tree, check=False)

@@ -1242,7 +1242,7 @@ window.TV_LANG_PT = {
     /* Screen off on LG (#49), a playlist's user agent */
     "Turn the Screen Off": "Desligar a tela",
     "User Agent": "User agent",
-    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "O nome que o APL TV dá ao servidor do seu provedor, para as listas e as transmissões dele. Vazio: automático (o APL TV testa os nomes que os players usam se o servidor o recusar).",
+    "The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it.": "O nome que o APL TV dá ao servidor do seu provedor, para as listas e as transmissões dele. Automático: o APL TV testa os nomes que os players usam se o servidor o recusar.",
     "Above": "Acima",
     "Two Subtitles at Once": "Duas legendas ao mesmo tempo",
     "The video's own above, OpenSubtitles' below": "As do vídeo em cima, as do OpenSubtitles embaixo",
@@ -2466,5 +2466,11 @@ window.TV_LANG_PT = {
     "Search for a Channel": "Procurar um canal",
     "The channels you add are also a row on Home.": "Os canais que você adiciona também são uma fileira do Início.",
     "None yet: search for a channel by its name, then Add to Home.": "Nenhum ainda: procure um canal pelo nome e depois Adicionar ao Início.",
-    "Nothing to play for this title.": "Nada para reproduzir neste título."
+    "Nothing to play for this title.": "Nada para reproduzir neste título.",
+    "Your subscription is active and no other screen uses it, but your provider's movie server refuses APL TV. Ask your provider, and try without a VPN if you use one.": "Sua assinatura está ativa e nenhuma outra tela a usa, mas o servidor de filmes do seu provedor recusa o APL TV. Pergunte ao seu provedor e tente sem VPN, se você usa uma.",
+    "Another Name…": "Outro nome…",
+    "Your playlist is already being updated.": "Sua playlist já está sendo atualizada.",
+    "Updating your playlist… You can keep using APL TV.": "Atualizando sua playlist… Você pode continuar usando o APL TV.",
+    "“{name}” is up to date.": "“{name}” está atualizada.",
+    "Your playlists are up to date.": "Suas playlists estão atualizadas."
 };

@@ -559,6 +559,27 @@ final class Helper {
             } catch (Exception e) { if (!r.sent) { log("stalker request failed " + redact(u) + ": " + e.getMessage()); json(out, r, 502, err(e.getMessage())); } else throw e; }
             return;
         }
+        // (2.4.4) js/player.js tryNames: under which player's name this video is given (service.js who does the same)
+        if (p.equals("/who") && post) {
+            JSONObject b = parse(r.body);
+            JSONArray names = b == null ? null : b.optJSONArray("names");
+            if (names == null || !b.optString("url").matches("(?i)^https?://.*")) { json(out, r, 400, err("bad request")); return; }
+            JSONArray tried = new JSONArray();
+            JSONObject o = new JSONObject();
+            int status = 0; String found = null;
+            for (int i = 0; i < Math.min(6, names.length()) && found == null; i++) {
+                String ua = names.optString(i).replaceAll("[\\r\\n]", " "), why = "";
+                if (i > 0) Thread.sleep(500);        // an account for one screen: the connection just closed is let go first
+                try { status = whoAsk(b.getString("url"), ua, 0, false); } catch (Exception e) { status = 0; why = String.valueOf(e.getMessage()); }
+                tried.put(new JSONArray().put(ua).put(status > 0 ? (Object) status : why));
+                if (status >= 200 && status < 300) found = ua;
+                // gone, busy or in trouble: another name changes nothing
+                else if (status > 0 && status != 401 && status != 403 && status != 406 && status != 451) break;
+            }
+            o.put("ua", found == null ? JSONObject.NULL : found).put("status", status).put("tried", tried);
+            json(out, r, 200, o.toString());
+            return;
+        }
         // (2.4) js/nuvio.js: a Nuvio provider's request, as the provider wrote it (nvFetch; service.js does the same)
         if (p.equals("/nv/fetch") && post) {
             if (!isLocal(r)) { json(out, r, 403, err("local only")); return; }
@@ -2031,6 +2052,28 @@ final class Helper {
         } finally { c.disconnect(); }
     }
 
+    /* (2.4.4) a video's first two bytes under a player's name: the answer's status only */
+    private int whoAsk(String target, String ua, int hops, boolean insecure) throws IOException {
+        URL url = new URL(target);
+        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        if (insecure && c instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) c).setSSLSocketFactory(trustAll().getSocketFactory());
+            ((HttpsURLConnection) c).setHostnameVerifier((h, s) -> true);
+        }
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(9000); c.setReadTimeout(9000);
+        c.setRequestProperty("User-Agent", ua.isEmpty() ? UA : ua);
+        c.setRequestProperty("Accept", "*/*"); c.setRequestProperty("Accept-Encoding", "identity"); c.setRequestProperty("Range", "bytes=0-1"); c.setRequestProperty("Connection", "close");
+        try {
+            int status = c.getResponseCode();
+            String next = c.getHeaderField("Location"), type = c.getContentType();
+            if (status >= 300 && status < 400 && next != null && hops < 6) return whoAsk(new URL(url, next).toString(), ua, hops + 1, insecure);
+            return status < 300 && type != null && type.toLowerCase(Locale.US).contains("text/html") ? 403 : status;
+        } catch (javax.net.ssl.SSLException e) {
+            if (!insecure && tlsMayRelax(url.getHost())) return whoAsk(target, ua, hops, true);
+            throw e;
+        } finally { c.disconnect(); }
+    }
     private static final class Got implements AutoCloseable {
         int status; String type = ""; InputStream in; HttpURLConnection conn;
         @Override public void close() { try { if (in != null) in.close(); } catch (IOException ignored) {} if (conn != null) conn.disconnect(); }

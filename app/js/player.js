@@ -305,7 +305,7 @@
     function deskUa(url) {
         var A = global.APLDesktop, o = /^https?:\/\/[^\/?#]+/i.exec(String(url || "")), h = o && o[0].toLowerCase();
         if (!TV.MSE_PLAYER || !A || typeof A.userAgent !== "function" || !h) return;
-        var ua = (TV.uaFor && TV.uaFor(url)) || "";
+        var ua = TV.vidUaFor(url);
         if ((uaSent[h] || "") === ua) return;
         uaSent[h] = ua;
         try { A.userAgent(h, ua); TV.log(ua ? "this server's streams asked as " + ua : "this server's streams asked as APL TV again"); } catch (e) {}
@@ -447,7 +447,7 @@
     var LEFT_DELAYS = [3000, 7000, 15000, 25000, 30000, 40000];
     var left = null;                                           // { host, at }: the last video that played, when it was closed
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(u || "")); return m ? m[1].toLowerCase() : ""; }
-    function noteLeft() { if (cur && started && !cur.failed && hostOf(cur.url)) left = { host: hostOf(cur.url), at: Date.now() }; }
+    function noteLeft() { if (cur && started && !cur.failed && hostOf(cur.url)) left = { host: hostOf(cur.url), at: Date.now(), live: !!(cur.opts && cur.opts.live) }; }
     function justLeft(u) { return !!left && Date.now() - left.at < 6 * 60000 && left.host === hostOf(u); }
     var retrying = null;          // the stream a retry is already planned for: its other errors of the moment count once
     /* A stream given up: Samsung's player is closed at once, never left open behind the message. A player left in
@@ -458,6 +458,40 @@
         clearTimeout(watchdog); clearTimeout(retryTimer);
         closeAv();
         emit("onError", why);
+    }
+    /* (2.4.4) A video the server refuses to the screen's player: asked for under the names of players panels let in, as its
+       lists already are (core.js askAgain). An iPhone (report PYK2U8): the lists and the guide came, every movie answered
+       HTTP 401, and four versions were tried for nothing. The name that works is kept for that server, and the video opens
+       again with it. None: said as it is ("REFUSED"), the other versions of the same server not tried one by one. Once
+       per video, and not again for a server that refused them all in the last 10 minutes. */
+    var bufPct = -1;           // what Samsung's player said it had received (open)
+    var refusedAll = {};
+    function tryNames(why, url, opts, my) {
+        var h = hostOf(url), R = TV.helper && TV.helper.who;
+        if (!R || !useAv || started || opts._named || !h || /^(127\.0\.0\.1|localhost)(:|$)/.test(h) || /^stalker:/.test(opts._via || "")) return false;
+        // (Android's player says a refusal without its number: the helper's own request reads it)
+        if (!/HTTP (401|403|406|451)\b|IO_BAD_HTTP_STATUS|NSURLErrorDomain -(1005|1011|1013)\b/.test(why)) return false;
+        // a movie or an episode of this server has just played: the name is right, the provider still counts that one (#27)
+        var held = !opts.live && justLeft(url);
+        if (held && !left.live) return false;
+        opts._named = true;
+        if (refusedAll[h] && Date.now() - refusedAll[h].at < 600000) { if (!opts.live) { fail("REFUSED " + refusedAll[h].status); return true; } return false; }
+        var known = TV.vidUaFor(url), names = [known, ""].concat(TV.playerNames()).filter(function (n, i, l) { return l.indexOf(n) === i; });
+        TV.log("refused (" + why.slice(0, 60) + "): asked for under other players' names");
+        retrying = cur;
+        clearTimeout(watchdog);
+        emit("onBuffering", true);
+        TV.helper.who(url, names).then(function (r) {
+            if (!cur || cur.token !== my) return;
+            retrying = null;
+            TV.log("names tried: " + (r.tried || []).map(function (x) { return (x[0] || "APL TV").split("/")[0] + " " + x[1]; }).join(", "));
+            if (r.ua !== null && r.ua !== undefined) { TV.keepVidUa(url, r.ua); open(url, opts, true); return; }
+            if (!held && /^(401|403|406|451)$/.test(String(r.status))) { refusedAll[h] = { at: Date.now(), status: r.status }; if (!opts.live) { fail("REFUSED " + r.status); return; } }
+            next();
+        }, function (e) { if (!cur || cur.token !== my) return; retrying = null; TV.log("other names: " + (e && e.message)); next(); });
+        // as before: another version, a wait, or the error
+        function next() { if (opts.live || refusedConn(why) || opts._orig || opts.quickFail) reconnect(why); else fail(why); }
+        return true;
     }
     function reconnect(why) {
         if (!cur) return;
@@ -816,9 +850,21 @@
         // (2.4.2) the helper's copy without its query: it held the stream's whole address, token and all (#134's report)
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2").replace(/^(http:\/\/127\.0\.0\.1:\d+\/…\/[^?]*)\?.*$/, "$1"));
         watchStall();
+        /* (2.4.4, #148) Samsung, a 4K movie: its player can wait with no picture and no error in its 4K mode (Green Book on
+           an S95F: 40 s, then the HD version). The same file is opened once more without that mode, as when it is refused
+           (#27), and remembered if it plays then; only after that another version. What the player had received by then
+           is in the log: a server that sends nothing, or a picture that never starts. */
+        var in4k = !!(useAv && TV.TIZEN && !opts.live && opts.uhd && !opts._was4k && !opts._orig);
+        bufPct = -1;
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started) {
-                TV.log("start timeout");
+                TV.log("start timeout" + (useAv && TV.TIZEN ? ", player " + state() + ", " + (bufPct < 0 ? "nothing received" : "buffer at " + bufPct + " %") : ""));
+                if (in4k) {
+                    opts.uhd = false; opts._was4k = true; opts._try2k = true;
+                    TV.log("same file again without the 4K mode");
+                    open(url, opts, true);
+                    return;
+                }
                 if (!opts.live) probeLink(url, opts);
                 // (2.0) LG, a live HLS stream: refused for good (above), said now rather than after five more tries
                 if (TV.WEBOS && opts.live && !useAv && /\.m3u8([?#]|$)/i.test(url)) {
@@ -830,9 +876,10 @@
                     });
                     return;
                 }
-                if (again || opts.live || opts._orig) reconnect("start timeout"); else emit("onError", "timeout");
+                // (2.4.4) this second opening (above): the next version now, not five more tries of this one
+                if ((again && !opts._try2k) || opts.live || opts._orig) reconnect("start timeout"); else emit("onError", "timeout");
             }
-        }, opts.live ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
+        }, opts.live || in4k || (opts._try2k && !opts.live) ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
         if (!useAv) {
             var v = ensureVideo();
             v._token = my;
@@ -855,7 +902,7 @@
             av.open(url);
             // A server that only lets some players in (core.js remembered which): the same name for its streams
             // (2.5, #134) the helper's copy of a master: the name its server wants, for the helper's request and the player's
-            var ua = TV.uaFor ? TV.uaFor(opts._best && opts._orig ? opts._orig : url) : "";
+            var ua = TV.vidUaFor(opts._best && opts._orig ? opts._orig : url);
             if (ua || TV.ANDROID) { try { av.setStreamingProperty("USER_AGENT", ua); } catch (e) { TV.log("user agent: " + e.message); } }
             if (muted && canMute()) setMuted(true);
             av.setListener({
@@ -864,7 +911,7 @@
                     buffering = true; emit("onBuffering", true);
                     if (started && opts.live && TV.TIZEN) emit("onHiccup", "buffering");          // (2.4, #139)
                 },
-                onbufferingprogress: function () {},
+                onbufferingprogress: function (p) { if (cur && cur.token === my) bufPct = +p || 0; },
                 onbufferingcomplete: function () { if (cur && cur.token === my) { buffering = false; emit("onBuffering", false); } },
                 oncurrentplaytime: function (ms) {
                     if (!cur || cur.token !== my) return;
@@ -903,6 +950,7 @@
                     if (retrying === cur) return;
                     // (2.4) a 4K picture this screen doesn't play any more (TV.noUhd hard): no tries, js/live.js takes an HD copy
                     if (/^UHD_BLOCKED/.test(String(type))) { fail(String(type)); return; }
+                    if (tryNames(String(type), url, opts, my)) return;               // (2.4.4)
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
                     if (started || opts.live || refusedConn(type) || opts._orig) reconnect(String(type)); else fail(String(type));
                 },
@@ -946,6 +994,7 @@
                 if (/^UHD_BLOCKED/.test(why)) { fail(why); return; }          // (2.4) above
                 // refused in 4K mode: the next try without it, once; remembered if it plays then (#27)
                 if (opts.uhd && TV.TIZEN && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("next try without the 4K mode"); }
+                if (tryNames(why, url, opts, my)) return;                              // (2.4.4) under another player's name
                 // a movie that cannot open: its error stays, the start timer does not add a "timeout" later
                 if (again || opts.live || refusedConn(why) || opts._orig) reconnect("prepare " + why); else fail(why);
             });

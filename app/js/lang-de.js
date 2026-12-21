@@ -1124,7 +1124,7 @@ window.TV_LANG_DE = {
     "The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on.": "Der Tab „Programm“ in der oberen Leiste. Aus: Er verschwindet; Live-TV und der Player zeigen weiterhin, was läuft.",
     "Turn the Screen Off": "Bildschirm ausschalten",
     "User Agent": "User-Agent",
-    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Der Name, mit dem sich APL TV beim Server deines Anbieters meldet, für Listen und Streams. Leer: automatisch (APL TV probiert gängige Player-Namen, wenn der Server den Namen ablehnt).",
+    "The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it.": "Der Name, mit dem sich APL TV beim Server deines Anbieters meldet, für Listen und Streams. Automatisch: APL TV probiert gängige Player-Namen, wenn der Server den Namen ablehnt.",
     "Hockey": "Eishockey",
     "FA Cup": "FA Cup",
     "Carabao Cup": "Carabao Cup",
@@ -2353,5 +2353,11 @@ window.TV_LANG_DE = {
     "Search for a Channel": "Kanal suchen",
     "The channels you add are also a row on Home.": "Die Kanäle, die du hinzufügst, sind auch eine Reihe auf der Startseite.",
     "None yet: search for a channel by its name, then Add to Home.": "Noch keine: Such einen Kanal nach Namen, dann Zur Startseite hinzufügen.",
-    "Nothing to play for this title.": "Für diesen Titel gibt es nichts abzuspielen."
+    "Nothing to play for this title.": "Für diesen Titel gibt es nichts abzuspielen.",
+    "Your subscription is active and no other screen uses it, but your provider's movie server refuses APL TV. Ask your provider, and try without a VPN if you use one.": "Dein Abo ist aktiv und kein anderer Bildschirm nutzt es, aber der Filmserver deines Anbieters lehnt APL TV ab. Frag deinen Anbieter und versuch es ohne VPN, falls du eines nutzt.",
+    "Another Name…": "Ein anderer Name…",
+    "Your playlist is already being updated.": "Deine Playlist wird schon aktualisiert.",
+    "Updating your playlist… You can keep using APL TV.": "Deine Playlist wird aktualisiert… Du kannst APL TV weiter benutzen.",
+    "“{name}” is up to date.": "„{name}“ ist aktuell.",
+    "Your playlists are up to date.": "Deine Playlists sind aktuell."
 };

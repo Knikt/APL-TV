@@ -572,6 +572,14 @@
         svcRestart: function () {
             return call("/svc/restart", { timeout: 8000 }).then(function (r) { try { return JSON.parse(r.text || "{}"); } catch (e) { return { ok: 0 }; } }, function (e) { return { ok: 0, why: e.message }; });
         },
+        /* (2.4.4) under which player's name a server gives this video: { ua (null: none), status, tried }; a helper from
+           before (no /who): rejected */
+        who: function (url, names) {
+            return call("/who", { method: "POST", timeout: 60000, body: JSON.stringify({ url: url, names: names }) }).then(function (r) {
+                if (r.status !== 200) throw new Error("helper too old");
+                return json(r);
+            });
+        },
         /* A Stalker portal's request with its own headers (Cookie with the MAC, MAG User-Agent, token).
            An installed helper from before 1.0.7 does not know it: "needs the new install". */
         sget: function (url, headers, timeout) {

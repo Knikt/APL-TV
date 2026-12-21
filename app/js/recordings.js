@@ -96,7 +96,7 @@
     function add(ch, title, start, end, quiet) {
         var u = urlOf(ch);
         // (2.4) the HLS address behind an Xtream .ts, the User-Agent the player sends that server, the channel's mark
-        return TV.helper.recAdd({ url: u, alt: altOf(ch, u), ua: (TV.uaFor && TV.uaFor(u)) || "", tag: tagOf(u), ch: ch.name, title: title || ch.name, logo: ch.logo || "", start: start, end: end }).then(function (r) {
+        return TV.helper.recAdd({ url: u, alt: altOf(ch, u), ua: TV.vidUaFor(u), tag: tagOf(u), ch: ch.name, title: title || ch.name, logo: ch.logo || "", start: start, end: end }).then(function (r) {
             // (2.4) a channel found protected or unreadable a few seconds after its start: said, rather than an empty recording
             if (r && r.state === "recording" && r.id) setTimeout(function () { refresh().then(function () { var x = byId(r.id); if (x && CODES[x.err]) TV.toast(errText(x), true); }); }, 15000);
             if (quiet) { TV.log("rec: \"" + (title || ch.name) + "\" on " + ch.name + " scheduled by a series rule"); refresh(); return r; }

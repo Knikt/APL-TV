@@ -702,15 +702,35 @@
     /* (2.1.3, #111) A cover's TMDB poster: the title's own, then its others (TV.meta.posters: your language, English,
        without words), until one loads. Those others are not asked when no TMDB picture has loaded on this screen and
        several did not (a network that blocks TMDB's pictures: asking more would change nothing) */
-    function tmdbPoster(node, item, m, keep) {
+    /* (2.4.4, #149) The covers' addresses that gave no picture (the provider's own, gone or never answering): kept three
+       days, so that a page opened again goes straight to TMDB's cover. Each visit waited 5 to 10 s for the same dead
+       address before, and only those covers stayed empty meanwhile. */
+    var deadArt = {}, deadDirty = null, DEAD_FOR = 3 * 86400000;
+    function artKey(u) { var h = 0, s = String(u); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); }
+    function isDead(u) { var at = u && deadArt[artKey(u)]; return !!at && Date.now() - at < DEAD_FOR; }
+    function markDead(u, off) {
+        var k = artKey(u);
+        if (off ? !deadArt[k] : deadArt[k]) return;
+        if (off) delete deadArt[k]; else deadArt[k] = Date.now();
+        clearTimeout(deadDirty);
+        deadDirty = setTimeout(function () {
+            var l = Object.keys(deadArt);
+            if (l.length > 3000) l.sort(function (a, b) { return deadArt[a] - deadArt[b]; }).slice(0, l.length - 2500).forEach(function (x) { delete deadArt[x]; });
+            if (TV.idb) TV.idb.set("deadArt", deadArt);
+        }, 3000);
+    }
+    if (TV.idb) TV.idb.get("deadArt").then(function (m) { if (m) Object.keys(m).forEach(function (k) { if (!deadArt[k] && Date.now() - m[k] < DEAD_FOR) deadArt[k] = m[k]; }); }, function () {});
+    function tmdbPoster(node, item, m, keep, none) {
         var tried = {};
         function more() {
-            if (!m.tmdbId || !keep(true) || (!tmdbPics.ok && tmdbPics.bad >= 6)) return;
+            if (!keep(true)) return;
+            if (!m.tmdbId || (!tmdbPics.ok && tmdbPics.bad >= 6)) { if (none) none(); return; }
             TV.meta.posters(item, m).then(function (list) {
                 var i = 0;
                 (function next() {
                     while (i < list.length && tried[list[i]]) i++;
-                    if (i >= list.length || !keep(true)) return;
+                    if (!keep(true)) return;
+                    if (i >= list.length) { if (none) none(); return; }
                     tried[list[i]] = 1;
                     artLoader(node, list[i++], null, next, keep)();
                 })();
@@ -742,18 +762,22 @@
             var ownRate = item.rating > 0 && TV.data.ownInfo && TV.data.ownInfo(item);
             if (ownRate) rate.innerHTML = "<span class='imdb'><b>★</b><span>" + TV.meta.fmt(item.rating) + "</span></span>";
             c._art = function () {
-                /* The provider's cover first; if it is missing, broken or still not there after 10 s (a server that does
-                   not answer), TMDB's, then TMDB's others (#111: covers stayed empty with their title, TMDB's poster
+                /* The provider's cover first; if it is missing, broken or still not there after 5 s (a server that does
+                   not answer; (2.4.4, #149) and known so from another time: markDead), TMDB's, then TMDB's others (#111: covers stayed empty with their title, TMDB's poster
                    missing or not loading). The first picture that comes stays. */
-                var found = null, failed = !item.poster, swapped = false, shown = false;
+                var dead = isDead(item.poster), found = null, failed = !item.poster || dead, swapped = false, shown = false;
                 function keep(peek) { if (shown) return false; if (!peek) shown = true; return true; }
-                function fromTmdb() { if (failed && found && !swapped && !shown) { swapped = true; tmdbPoster(art, item, found, keep); } }
-                if (item.poster) {
-                    artLoader(art, item.poster, null, function () { failed = true; fromTmdb(); }, keep)();
-                    setTimeout(function () { if (!shown && !failed && c.parentNode) { failed = true; fromTmdb(); } }, 10000);
+                function own() { artLoader(art, item.poster, null, function () { failed = true; markDead(item.poster); fromTmdb(); }, function (p) { var k = keep(p); if (k && !p) markDead(item.poster, true); return k; })(); }
+                // nothing at TMDB either: the provider's address once more, it may be back
+                function again() { if (dead && !shown) { dead = false; own(); } }
+                function fromTmdb() { if (failed && found && !swapped && !shown) { swapped = true; tmdbPoster(art, item, found, keep, again); } }
+                if (item.poster && !(dead && TV.meta.enabled())) {
+                    dead = false;
+                    own();
+                    setTimeout(function () { if (!shown && !failed && c.parentNode) { failed = true; markDead(item.poster); fromTmdb(); } }, 5000);
                 }
                 if (TV.meta.enabled()) TV.meta.want(item, function (m) {
-                    if (!m) return;
+                    if (!m) { again(); return; }
                     found = m; fromTmdb();
                     if ((m.imdb && !ownRate) || (!item.year && m.year)) TV.later(function () {
                         if (m.imdb && !ownRate) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
@@ -775,6 +799,7 @@
             c.appendChild(art);
             c._art = function () {
                 var url = opts.image || item.backdrop, failed = !url, found = null, swapped = false;
+                if (url && isDead(url) && TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) { url = ""; failed = true; }      // (2.4.4, #149)
                 function next() {
                     if (!failed || swapped) return;
                     if (found === null && TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) return;     // TMDB not answered yet
@@ -784,7 +809,7 @@
                     (function go(i) { if (i < list.length) artLoader(art, list[i][0], list[i][1], function () { go(i + 1); })(); })(0);
                 }
                 function plain() {
-                    if (url) artLoader(art, url, "w780", function () { failed = true; next(); })();
+                    if (url) artLoader(art, url, "w780", function () { failed = true; markDead(url); next(); })();
                     if (TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) TV.meta.lookup(item).then(function (m) { found = m || false; next(); });
                     else next();
                 }

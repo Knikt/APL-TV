@@ -1579,9 +1579,9 @@
         if (s.account && +s.account.max) rows.push({ label: T("Connections"), value: (s.account.active !== undefined ? s.account.active + " / " : "") + s.account.max, desc: T("In use / allowed by your subscription, when the playlist was last loaded.") });
         /* The name APL TV gives the provider's server (Reddit: a portal wanted a player's name). Empty: automatic, the
            TV's own, then the players' names if the server refuses it. Not for Stalker (a MAG box's name, always). */
-        if (s.type === "xtream" || s.type === "m3u") rows.push({ label: T("User Agent"), value: s.ua || T("Automatic"), acc: "chevron",
-            desc: T("The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it)."),
-            run: function (row) { edit(row, { value: s.ua || "", onDone: function (v) { v = String(v || "").trim().slice(0, 200); s.ua = v; D.updateSource(id, { ua: v }); redraw(); } }); } });
+        if (s.type === "xtream" || s.type === "m3u") rows.push({ label: T("User Agent"), value: TV.uaLabel(s.ua), acc: "chevron",
+            desc: T("The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it."),
+            run: function (row) { uaMenu(row, s.ua, function (v) { D.updateSource(id, { ua: v }); redraw(); }); } });
         // (2.1.3, Reddit) the provider's other addresses for the same account (js/data.js nextServer)
         if (s.type === "xtream" || s.type === "m3u") rows.push({ label: T("Backup Servers"), value: (s.backups || []).length ? String(s.backups.length) : T("None"), acc: "chevron",
             desc: T("Other addresses your provider gives for the same account. When the server doesn't answer, APL TV tries them one after the other."),
@@ -1601,23 +1601,38 @@
             // asked for here: a Jellyfin or Emby server that refused the password gets one more try (even when the
             // refusal came in the background after this page was drawn)
             if (s.type === "jellyfin" || s.type === "stremio") { s.refused = false; D.updateSource(id, { refused: false }); }
-            loadWithProgress(s, function () { redraw(); });
+            refreshQuiet([s]);
         } });
         /* (2.1, #84) a big account's channels again in a minute, without its movies and series (a Stalker portal's take
            thousands of pages) */
         if ((s.type === "xtream" || s.type === "stalker") && s.counts && (s.counts.movies || s.counts.series)) rows.push({ label: T("Refresh Channels Only"), icon: "refresh",
             desc: T("Faster: the channels and their categories again, the movies and series stay as they are."),
-            run: function () { loadWithProgress(s, function () { redraw(); }, true); } });
+            run: function () { refreshQuiet([s], true); } });
         rows.push({ label: T("Delete This Playlist"), danger: true, run: function () {
             TV.alert({ title: T("Delete “{name}”?", { name: s.name }), message: T("Its channels, favorites and guide will be removed from APL TV."), buttons: [
                 { label: T("Cancel") }, { label: T("Delete"), danger: true, run: function () { D.removeSource(id); pop(); } }] });
         } });
-        var page = { title: s.name, icon: typeIcon(s), desc: typeLabel(s), rows: rows };
+        /* (2.4.4) made again by each redraw: without it a value just changed was saved, and the row still showed the old one
+           ("VLC" typed as the User Agent, and "Automatic" came back) */
+        var page = { title: s.name, icon: typeIcon(s), desc: typeLabel(s), rows: rows, rebuild: function () { return sourcePage(id); } };
         if (ld) {
             var again = setTimeout(function () { if (pages[pages.length - 1] === page) replaceTop(sourcePage(id)); }, 2000);
             page.onLeave = function () { clearTimeout(again); };
         }
         return page;
+    }
+
+    /* (2.4.4) The User Agent, chosen in a list (it had to be typed): automatic, the players' names, or another one typed.
+       done(ua): "" is automatic. The name a server's videos had asked for is forgotten, your choice comes first. */
+    function uaMenu(row, cur, done) {
+        cur = TV.uaFull(cur);
+        function keep(v) { v = TV.uaFull(String(v || "").slice(0, 200)); TV.save("vidUA", {}); done(v); }
+        var own = !!cur && !TV.UA_NAMES.some(function (n) { return n[1] === cur; });
+        TV.menu(T("User Agent"), [{ label: T("Automatic"), check: !cur, run: function () { keep(""); } }].concat(TV.UA_NAMES.map(function (n) {
+            return { label: n[0], check: cur === n[1], run: function () { keep(n[1]); } };
+        })).concat([{ label: own ? T("Another Name…") + " (" + cur.slice(0, 24) + ")" : T("Another Name…"), check: own, run: function () {
+            edit(row, { value: own ? cur : "", onDone: keep });
+        } }]));
     }
 
     /* (2.1.3, Reddit) A playlist's backup servers: the one in use checked, each one can be used now or deleted, eight at most */
@@ -2309,8 +2324,9 @@
         // (2.3) not in a browser: an XMLTV file is read by the helper (none there)
         if (f.type !== "jellyfin" && !TV.WEB) field(T("TV Guide Address (optional)"), "epg", { url: true, desc: T("An XMLTV address (.xml or .xml.gz), if your provider gives you one.") });
         // (2.5, #130) a provider that wants a player's name from the first loading (later: the playlist's User Agent)
-        if (f.type === "xtream" || f.type === "m3u") field(T("User Agent (optional)"), "ua", { ph: T("Automatic"),
-            desc: T("The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).") });
+        if (f.type === "xtream" || f.type === "m3u") rows.push({ label: T("User Agent (optional)"), value: TV.uaLabel(f.ua), acc: "chevron",
+            desc: T("The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it."),
+            run: function (row) { uaMenu(row, f.ua, function (v) { f.ua = v; replaceTop(formPage(f)); }); } });
         if (PH) rows.push({ section: "" });
         rows.push({ label: T("Add"), action: true, need: PH ? function () { return formReady(f); } : null, run: function () { submit(f); } });
         return PH ? { title: f.type === "jellyfin" ? "Jellyfin / Emby" : T("Add a Playlist"), icon: "plus", rows: rows, keep: true }
@@ -2523,15 +2539,30 @@
             done(false);
         });
     }
-    function refreshAll() {
-        var list = D.sources();
+    /* (2.4.4, #165) A playlist read again in the background: a small message at its start and at its end, the rest of
+       APL TV goes on (a big message covered the screen, and nothing else could be done, for minutes with a big
+       playlist). The old lists stay until the new ones are there (js/data.js refresh). */
+    var quiet = false;
+    function refreshQuiet(list, liveOnly, then) {
+        list = list.filter(function (s) { return !s.off; });
         if (!list.length) return;
-        var i = 0;
-        (function next() {
-            if (i >= list.length) { TV.epg.loadAll(true); redraw(); return; }
-            loadWithProgress(list[i++], next);
-        })();
+        if (quiet || (D.busy && D.busy())) { TV.toast(T("Your playlist is already being updated.")); return; }
+        quiet = true;
+        var one = list.length === 1, page = pages[pages.length - 1], title = page && page.title;
+        TV.toast(T("Updating your playlist… You can keep using APL TV."), true);
+        function end(e) {
+            quiet = false;
+            var now = D.sources(), bad = list.map(function (s) { return now.filter(function (x) { return x.id === s.id; })[0]; }).filter(function (s) { return s && s.error; });
+            if (e || bad.length) TV.toast(bad.length ? T("Could not load “{name}”", { name: bad[0].name }) + ". " + bad[0].error : e.message, true);
+            else TV.toast(one ? T("“{name}” is up to date.", { name: list[0].name }) : T("Your playlists are up to date."));
+            if (then) then();
+            // the page it was asked from, still in front: its new counts
+            var top = pages[pages.length - 1];
+            if (visible && top && !top.custom && top.title === title && TV.topNav() && !TV.$("menu").classList.contains("is-open")) redraw();
+        }
+        D.refresh(list, null, !!liveOnly).then(function () { end(); }, end);
     }
+    function refreshAll() { refreshQuiet(D.sources(), false, function () { TV.epg.loadAll(true); }); }
 
     /* ---------- drawing ---------- */
     function edit(row, o) {

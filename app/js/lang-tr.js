@@ -1109,7 +1109,7 @@ window.TV_LANG_TR = {
     "The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on.": "Üst çubuktaki TV Rehberi sekmesi. Kapalı: kaybolur; Canlı TV ve oynatıcı yine de ne yayında olduğunu gösterir.",
     "Turn the Screen Off": "Ekranı Kapat",
     "User Agent": "User Agent",
-    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "APL TV'nin, listeleri ve yayınları için sağlayıcınızın sunucusuna verdiği ad. Boş: otomatik (sunucu reddederse APL TV oynatıcıların kullandığı adları dener).",
+    "The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it.": "APL TV'nin, listeleri ve yayınları için sağlayıcının sunucusuna verdiği ad. Otomatik: sunucu reddederse APL TV oynatıcıların kullandığı adları dener.",
     "Debrid Service": "Debrid Hizmeti",
     "TorBox, Real-Debrid, AllDebrid or Premiumize: the torrents of all your addons play as direct links, without Stremio's app.": "TorBox, Real-Debrid, AllDebrid veya Premiumize: tüm eklentilerinizin torrentleri, Stremio uygulaması olmadan doğrudan bağlantı olarak oynar.",
     "Debrid Key": "Debrid Anahtarı",
@@ -2334,5 +2334,11 @@ window.TV_LANG_TR = {
     "Search for a Channel": "Kanal Ara",
     "The channels you add are also a row on Home.": "Eklediğin kanallar Ana Sayfa'da da bir sıra olur.",
     "None yet: search for a channel by its name, then Add to Home.": "Henüz yok: bir kanalı adıyla ara, sonra Ana Sayfa'ya Ekle.",
-    "Nothing to play for this title.": "Bu yapım için oynatılacak bir şey yok."
+    "Nothing to play for this title.": "Bu yapım için oynatılacak bir şey yok.",
+    "Your subscription is active and no other screen uses it, but your provider's movie server refuses APL TV. Ask your provider, and try without a VPN if you use one.": "Aboneliğin etkin ve başka bir ekran kullanmıyor, ama sağlayıcının film sunucusu APL TV'yi reddediyor. Sağlayıcına sor ve VPN kullanıyorsan onsuz dene.",
+    "Another Name…": "Başka bir ad…",
+    "Your playlist is already being updated.": "Oynatma listen zaten güncelleniyor.",
+    "Updating your playlist… You can keep using APL TV.": "Oynatma listen güncelleniyor… APL TV'yi kullanmaya devam edebilirsin.",
+    "“{name}” is up to date.": "“{name}” güncel.",
+    "Your playlists are up to date.": "Oynatma listelerin güncel."
 };
