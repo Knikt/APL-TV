@@ -24,7 +24,8 @@ def read(path):
 
 # ---- scripts ----
 scripts = sorted(glob.glob(os.path.join(APP, "js", "*.js"))) + [os.path.join(APP, "service", "service.js"), os.path.join(ROOT, "alexa-skill", "lambda", "index.js")]
-scripts = [s for s in scripts if not s.endswith(".local.js")]
+# (2.4.3) *.min.js: the light copies TVs download by themselves (tools/make-update-pack.js), made from the others
+scripts = [s for s in scripts if not s.endswith((".local.js", ".min.js"))]
 for s in scripts:
     r = subprocess.run(["node", "--check", s], capture_output=True, text=True)
     if r.returncode != 0:
@@ -85,6 +86,13 @@ _mb = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_mb)
 try:
     _cur = _json.load(open(os.path.join(APP, "version.json"), encoding="utf-8"))
     _v, _manifest, _build_js = _mb.build(_cur.get("notes", ""))
+    if any(x.endswith(".min.js") for x in _cur.get("scripts", [])):       # the public branch after a release: the light list
+        _langs = [x for x in _mb.SCRIPTS if x.startswith("js/lang-")]
+        _want = ["js/langs.min.js"] + [x if ".local." in x else x[:-3] + ".min.js" for x in _mb.SCRIPTS if x not in _langs]
+        _gone = [x for x in _want if ".local." not in x and not os.path.exists(os.path.join(APP, x))]
+        if _cur["scripts"] != _want or _gone:
+            errors.append("app/version.json's light files are not this version's: run python tools/make-build.py, then node tools/make-update-pack.js")
+        _cur["scripts"] = _mb.SCRIPTS
     _css = read(os.path.join(APP, _mb.STYLES[-1]))
     if _mb.COMPAT_BEGIN not in _css or _css[_css.index(_mb.COMPAT_BEGIN):] != _mb.compat_css():
         errors.append("the generated spacing at the end of " + _mb.STYLES[-1] + " is out of date: run python tools/make-build.py")
