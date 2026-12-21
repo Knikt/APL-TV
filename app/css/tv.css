@@ -664,8 +664,13 @@ body.is-preview { cursor: default; }
 .match__logo { width: 170px; height: 170px; margin-bottom: 18px; background: center / contain no-repeat; }
 .match__team { font-size: 40px; font-weight: 700; letter-spacing: -0.5px; line-height: 1.1; }
 .match__mid { width: 420px; height: 216px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.match__score { display: flex; align-items: center; gap: 28px; font-size: 128px; font-weight: 700; letter-spacing: -3px; line-height: 1; font-variant-numeric: tabular-nums; }
+.match__score { display: flex; align-items: center; gap: 28px; font-size: 128px; font-weight: 700; letter-spacing: -3px; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .match__score span { font-size: 80px; font-weight: 500; color: rgba(255,255,255,0.45); }
+/* (2.4.1) three digits and more in the same 420 px (sports.js scoreCls): "98 - 100" was 492 px wide, over the teams' names */
+.match__score.is-d3 { gap: 18px; font-size: 88px; letter-spacing: -2px; }
+.match__score.is-d3 span { font-size: 56px; }
+.match__score.is-long { gap: 16px; font-size: 52px; letter-spacing: -1px; }
+.match__score.is-long span { font-size: 40px; }
 .match__time { font-size: 104px; font-weight: 700; letter-spacing: -2px; line-height: 1; font-variant-numeric: tabular-nums; }
 .match__st { display: flex; align-items: center; gap: 12px; margin-top: 20px; font-size: 28px; font-weight: 600; color: rgba(255,255,255,0.75); }
 .match__st.is-live { color: #fff; }
@@ -820,17 +825,32 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 .mc__crest { position: absolute; top: 50%; width: 80px; height: 80px; margin: -40px 0 0 -40px; background: center / contain no-repeat; }
 .mc__crest--a { left: 25%; }
 .mc__crest--b { left: 75%; }
-.mc__board { position: absolute; left: 0; right: 0; top: 50%; height: 90px; margin-top: -45px; display: flex; align-items: center; }
-.mc__board .mc__crest { position: static; flex: none; width: 70px; height: 70px; margin: 0 0 0 13px; }
-.mc__board .mc__crest:last-child { margin: 0 13px 0 0; }
-.mc__board b { flex: 1; text-align: center; font-size: 50px; font-weight: 700; letter-spacing: -1px; color: rgba(255,255,255,0.96); font-variant-numeric: tabular-nums; text-shadow: 0 2px 10px rgba(0,0,0,0.3); }
+/* (2.4.1) Everything in its own room, whatever the scores: 16 px from the tile's edges, the crests 60 px, each score
+   at least as wide as its digits, 14 px from its crest and 8 px from the capsule, the capsule in what is left
+   (smaller, on two lines when it must, never over a number). The longer score says how big the numbers are
+   (sports.js scoreCls): one digit, two (here), is-d3 three (basketball's 100), is-long more (cricket's 307/6d).
+   Before, 50 px numbers 10 px from 70 px crests looked stuck on them, and three digits pushed the second crest
+   out of the tile. */
+.mc__board { position: absolute; left: 0; right: 0; top: 50%; height: 90px; margin-top: -45px; padding: 0 16px; box-sizing: border-box; display: flex; align-items: center; }
+.mc__board .mc__crest { position: static; flex: none; width: 60px; height: 60px; margin: 0; }
+.mc__board b { flex: 1 1 0px; min-width: 54px; margin: 0 8px 0 14px; text-align: center; white-space: nowrap; font-size: 44px; font-weight: 700; letter-spacing: -0.8px; color: rgba(255,255,255,0.96);
+    font-variant-numeric: tabular-nums; text-shadow: 0 2px 10px rgba(0,0,0,0.3); }
+.mc__board span + b { margin: 0 14px 0 8px; }
+.mc__board.is-d1 b { min-width: 28px; }
+.mc__board.is-d3 .mc__crest { width: 56px; height: 56px; }
+.mc__board.is-d3 b { min-width: 66px; font-size: 36px; letter-spacing: -0.6px; }
+.mc__board.is-long .mc__crest { width: 46px; height: 46px; }
+.mc__board.is-long b { min-width: 84px; margin: 0 6px 0 8px; font-size: 24px; letter-spacing: -0.4px; }
+.mc__board.is-long span + b { margin: 0 8px 0 6px; }
 .mc__board b.is-lose { color: rgba(255,255,255,0.6); }
-.mc__board span { flex: none; width: 100px; height: 34px; border-radius: 17px; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; color: rgba(255,255,255,0.92);
-    background: rgba(0,0,0,0.55); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
-/* a period and its clock ("QT2" over "06:52"), or a long word ("Rzuty karne", "Terminé (t.a.b.)"): smaller, on two lines */
-.mc__board span.is-two, .mc__board span.is-long { width: auto; min-width: 100px; max-width: 132px; height: auto; min-height: 34px; padding: 5px 12px; box-sizing: border-box;
-    border-radius: 16px; font-size: 16px; line-height: 1.12; text-align: center; white-space: normal; }
-.mc__board span.is-two { flex-direction: column; }
+.mc__board span { flex: 0 1 auto; min-width: 76px; max-width: 132px; height: 34px; padding: 0 8px; box-sizing: border-box; border-radius: 17px; display: flex; align-items: center; justify-content: center;
+    font-size: 17px; font-weight: 700; color: rgba(255,255,255,0.92); background: rgba(0,0,0,0.55); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+/* a period and its clock ("QT2" over "06:52"), or a long word ("Rzuty karne", "Terminé (t.a.b.)"): smaller, on two lines;
+   (2.4.1) a block, so a word longer than the room left goes on the next line rather than out of the capsule */
+.mc__board span.is-two, .mc__board span.is-long { display: block; height: auto; min-height: 34px; padding: 5px 8px;
+    border-radius: 16px; font-size: 16px; line-height: 1.12; text-align: center; white-space: normal; word-wrap: break-word; overflow-wrap: break-word; }
+.mc__board span.is-two { font-size: 17px; line-height: 1.1; }
+.mc__board span.is-long { padding: 8px; }
 .mc__board span em { display: block; font-style: normal; }
 .mc__badge { position: absolute; top: 14px; left: 14px; height: 34px; padding: 0 14px; border-radius: 17px; display: flex; align-items: center; gap: 8px;
     font-size: 20px; font-weight: 600; color: rgba(255,255,255,0.92); background: rgba(0,0,0,0.8); font-variant-numeric: tabular-nums; }
@@ -911,7 +931,15 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 .sh__dots i.is-on { width: 28px; background: #fff; }
 .sh__board { position: absolute; left: 1120px; right: 80px; top: 250px; height: 300px; display: flex; align-items: center; justify-content: space-between; }
 .sh__crest { flex: none; width: 230px; height: 230px; background: center / contain no-repeat; }
-.sh__score { flex: 1; display: flex; align-items: center; justify-content: center; gap: 16px; font-size: 96px; font-weight: 700; letter-spacing: -2px; font-variant-numeric: tabular-nums; text-shadow: 0 4px 24px rgba(0,0,0,0.35); }
+.sh__score { flex: 1; display: flex; align-items: center; justify-content: center; gap: 16px; font-size: 96px; font-weight: 700; letter-spacing: -2px; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: 0 4px 24px rgba(0,0,0,0.35); }
+/* (2.4.1) the score between the crests whatever its length (sports.js scoreCls): "53 - 95" needs 320 px and two 230 px
+   crests left 260, so the second crest went out of the screen and the numbers touched both */
+.sh__board.is-d2 .sh__crest { width: 180px; height: 180px; }
+.sh__board.is-d2 .sh__score { font-size: 88px; }
+.sh__board.is-d3 .sh__crest { width: 160px; height: 160px; }
+.sh__board.is-d3 .sh__score { font-size: 72px; letter-spacing: -1.5px; gap: 12px; }
+.sh__board.is-long .sh__crest { width: 140px; height: 140px; }
+.sh__board.is-long .sh__score { font-size: 46px; letter-spacing: -1px; gap: 10px; }
 .sh__score i { font-style: normal; font-weight: 500; color: rgba(255,255,255,0.55); }
 .sh__vs { margin: 0 auto; padding: 10px 26px; border-radius: 30px; font-size: 46px; font-weight: 700; background: rgba(0,0,0,0.6); font-variant-numeric: tabular-nums; }
 .match__kicker { display: flex; align-items: center; justify-content: center; gap: 14px; }

@@ -1007,7 +1007,7 @@
         sampleSub();
         TV.menu(T("Subtitle Style"), [
             { label: T("Size") + "  ·  " + nameOf("subSize"), run: function () { pickFrom("subSize", T("Size")); } },
-            { label: T("Colour") + "  ·  " + nameOf("subColor"), run: function () { pickFrom("subColor", T("Colour")); } },
+            { label: T("Color") + "  ·  " + nameOf("subColor"), run: function () { pickFrom("subColor", T("Color")); } },
             { label: T("Background") + "  ·  " + nameOf("subBg"), run: function () { pickFrom("subBg", T("Background")); } },
             { label: T("Position") + "  ·  " + nameOf("subPos"), run: function () { pickFrom("subPos", T("Position")); } }
         ]);
@@ -1043,7 +1043,7 @@
         var txt = el("div", "osd__txt");
         txt.innerHTML = "<div class='osd__ch'><span class='badge'>" + ch.num + "</span><b>" + esc(ch.name) + "</b>" + (ch.q ? "<span class='badge'>" + esc(ch.q) + "</span>" : "") +
             (D.isFav(ch.id) ? "<span style='color:#ffd60a;display:flex'>" + TV.icon("star", 24) + "</span>" : "") + "</div>" +
-            "<div class='osd__title'>" + esc(cur ? cur[2] : T("No programme information")) + "</div>" +
+            "<div class='osd__title'>" + esc(cur ? cur[2] : T("No program information")) + "</div>" +
             (cur ? "<div class='osd__time'><span>" + TV.hhmm(cur[0]) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div><span>" + TV.hhmm(cur[1]) + "</span><span>" +
                 esc(T("{n} min left", { n: Math.max(1, Math.round((cur[1] - Date.now()) / 60000)) })) + "</span></div>" : "") +
             (next ? "<div class='osd__next'>" + esc(T("Next")) + " · <b>" + TV.hhmm(next[0]) + "</b>  " + esc(next[2]) + "</div>" : "") + tsLine();
@@ -1215,7 +1215,7 @@
                back in it; say so instead of a bare "not available" (issue #10) */
             var pn = TV.epg.now(ch), arch = pn && pn.cur && TV.catchup && TV.catchup.can(ch, pn.cur[0]);
             TV.log("timeshift: not for " + ch.name + " (" + (D.sourceOf(ch) || {}).type + ", " + (/\.m3u8/i.test(String((TV.player.current() || {}).url || D.streamUrl(ch))) ? "HLS" : "no address") + ")" + (arch ? ", replay offered" : ""));
-            TV.toast(arch ? T("Pause isn't possible on this channel. Its replay is: Start Over in the menu, or a past programme in the TV guide.") : T("Pause is not available for this channel."), !!arch);
+            TV.toast(arch ? T("Pause isn't possible on this channel. Its replay is: Start Over in the menu, or a past program in the TV guide.") : T("Pause is not available for this channel."), !!arch);
             return true;
         }
         var c = ch, t0 = Date.now(), my;
@@ -2048,7 +2048,7 @@
         if (tsArmed(code)) { tsWarn.at = 0; return false; }
         tsWarn = { code: code, at: Date.now() };
         drawLive(); show();
-        TV.toast(T("The paused programme will be lost. Press again to continue."));
+        TV.toast(T("The paused program will be lost. Press again to continue."));
         return true;
     }
     function vodKey(code) {

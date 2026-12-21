@@ -186,8 +186,8 @@
     function items(ch, p) {
         if (!can(ch)) return ch && recorder() ? [cannotItem(ch)] : [];
         var now = Date.now(), out = [];
-        if (p && p[1] > now && p[0] > now) out.push({ label: T("Record This Programme"), icon: "rec", run: function () { add(ch, p[2], p[0] - BEFORE, p[1] + AFTER); } });
-        else if (p && p[1] > now) out.push({ label: T("Record This Programme"), icon: "rec", run: function () { add(ch, p[2], now, p[1] + AFTER); } });
+        if (p && p[1] > now && p[0] > now) out.push({ label: T("Record This Program"), icon: "rec", run: function () { add(ch, p[2], p[0] - BEFORE, p[1] + AFTER); } });
+        else if (p && p[1] > now) out.push({ label: T("Record This Program"), icon: "rec", run: function () { add(ch, p[2], now, p[1] + AFTER); } });
         if (!p || p[0] <= now) out.push({ label: T("Record Now…"), icon: "rec", run: function () { recordNow(ch); } });
         if (p && p[2]) {
             var rule = ruleOf(ch, p[2]);

@@ -394,7 +394,7 @@
             if (!p || (p[0] <= Date.now() && p[1] > Date.now()) || p[4]) { playingId = ch.id; TV.live.play(ch, chans); return; }
             // over, and the provider keeps it: its replay (issue #10); not one it marks as not kept (#75)
             if (p[1] <= Date.now() && !p[6] && TV.catchup && TV.catchup.can(ch, p[0])) { TV.catchup.play(ch, p); return; }
-            if (p[1] <= Date.now()) { TV.toast(T("This programme is over")); return; }
+            if (p[1] <= Date.now()) { TV.toast(T("This program is over")); return; }
             TV.menu(p[2], [{ label: T("Watch {ch} Now", { ch: ch.name }), icon: "play", run: function () { playingId = ch.id; TV.live.play(ch, chans); } }].concat(remindItems(ch, p)));
         },
         /* From the full-screen player: the guide opens on that channel, which goes on playing behind it */

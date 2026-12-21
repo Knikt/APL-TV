@@ -331,7 +331,8 @@
         if (!start) return null;
         return { id: sp.id + ":" + e.id, sport: sp.id, lkey: sp.id + "/" + lg[0], league: lg, start: start, state: ty.state || "pre", status: ty.name || "",
                  clock: st.displayClock || "", period: st.period || 0, home: team(home), away: team(away), venue: (c.venue && c.venue.fullName) || "", city: (c.venue && c.venue.address && c.venue.address.city) || "",
-                 bc: bc.slice(0, 4), note: (c.notes && c.notes[0] && c.notes[0].headline) || e.note || "", detail: e.sd || "" };
+                 bc: bc.slice(0, 4), note: (c.notes && c.notes[0] && c.notes[0].headline) || e.note || "", detail: e.sd || "",
+                 post: /^post/.test((e.season && e.season.slug) || "") || (e.seasonType && +e.seasonType.type === 3) || false };    // (2.4.1) the playoffs (period()); a team's schedule: seasonType
     }
     // (2.3) a board's matches: an event of a person's or a field's sport can be several (a session each, your players' matches)
     function readAll(j, sp, lg) {
@@ -527,8 +528,11 @@
     /* The same match keeps the same object: cards and the match page hold it */
     function keep(m) {
         var o = store[m.id];
-        if (!o) { store[m.id] = m; return m; }
+        if (!o) { store[m.id] = m; if (m.state === "in") m.liveAt = Date.now(); return m; }
+        // (2.4.1) when it ended, if it was seen in play minutes before (carried())
+        if (o.state === "in" && m.state === "post" && !o.endAt && Date.now() - (o.liveAt || 0) < 10 * 60000) o.endAt = Date.now();
         for (var k in m) if (Object.prototype.hasOwnProperty.call(m, k)) o[k] = m[k];
+        if (o.state === "in") o.liveAt = Date.now();
         return o;
     }
     // A team's schedule says where a match is played: the same object stays, a fresher scoreboard is not overwritten
@@ -651,12 +655,32 @@
     }
     // (2.3) a tournament is there on every day it is played
     function outOf(m, from, to) { return m.ev && m.ev.span ? (m.ev.from >= to || m.ev.end <= from) : (m.start < from || m.start >= to); }
+    /* (2.4.1) Today after midnight: last night's matches still in play, or over less than 2 hours ago, stay in it (and in
+       Live Now) instead of vanishing at midnight. Those of the 6 hours before midnight are read, until 9 in the
+       morning (nothing of the night is still going then); how long a match lasts is guessed by its sport, or known
+       when it was seen ending (keep) */
+    var NIGHT = 6 * 3600000, LASTS = { soccer: 2, rugby: 2, handball: 1.5, volleyball: 2, basketball: 2.5, hockey: 2.75, baseball: 3, football: 3.5, mma: 5, boxing: 5 };
+    function nightFrom() { var d0 = dayStart(0); return Date.now() < d0 + 9 * 3600000 ? d0 - NIGHT : d0; }
+    function endOf(m) { return m.endAt || m.start + (LASTS[m.sport] || 3) * 3600000; }
+    function carried(m, from) {
+        if (dayOff !== 0 || (m.ev && m.ev.span) || m.start >= from || m.start < nightFrom()) return false;
+        if (m.state === "in") return true;
+        return m.state === "post" && !/POSTPONED|CANCEL|ABANDON/.test(m.status || "") && endOf(m) > Date.now() - 2 * 3600000;
+    }
+    function outOfDay(m, from, to) { return outOf(m, from, to) && !carried(m, from); }
 
     /* ---------- how a match is going ---------- */
+    /* (2.4.1) ESPN counts every period, overtimes included: hockey 3, NCAA men's basketball 2 halves (its 3rd is the
+       first overtime; the women's play quarters), the rest 4 quarters; the 2nd overtime on is "2OT", but the NHL's
+       season (not its playoffs) has one overtime, then a shootout (its period 5) */
+    function regular(m) { return m.sport === "hockey" ? 3 : m.lkey === "basketball/mens-college-basketball" ? 2 : 4; }
     function period(m) {
-        var p = m.period || 1;
-        if (m.sport === "hockey") return p > 3 ? T("OT") : T("P{n}", { n: p });
-        if (m.sport === "basketball" || m.sport === "football") return p > 4 ? T("OT") : T("Q{n}", { n: p });
+        var p = m.period || 1, n = regular(m);
+        if (m.sport === "hockey" && p === 5 && !m.post) return T("Shootout");
+        if ((m.sport === "hockey" || m.sport === "basketball" || m.sport === "football") && p > n) return p - n > 1 ? T("{n}OT", { n: p - n }) : T("OT");
+        if (m.sport === "hockey") return T("P{n}", { n: p });
+        if (m.sport === "basketball" && n === 2) return T("H{n}", { n: p });
+        if (m.sport === "basketball" || m.sport === "football") return T("Q{n}", { n: p });
         if (m.sport === "baseball") return T("Inning {n}", { n: p });          // (2.3)
         if (m.sport === "tennis") return T("Set {n}", { n: p });
         if (m.sport === "mma") return T("Round {n}", { n: p });
@@ -666,12 +690,12 @@
        the minute for football and handball */
     function live365(m) {
         var s = String(m.live || ""), c = String(m.clock || ""), p;
-        if (/^(HT|Halftime)$/i.test(s)) return T("Half-time");
-        if (/^(SO|Shootout|Pens?|Penalties)$/i.test(s)) return T("Penalties");
+        if (/^(HT|Halftime)$/i.test(s)) return T("Halftime");
+        if (/^(SO|Shootout|Pens?|Penalties)$/i.test(s)) return m.sport === "hockey" ? T("Shootout") : T("Penalties");
         if (m.sport === "soccer" || m.sport === "handball") return /^\d+(\.\d+)?$/.test(c) ? Math.ceil(parseFloat(c)) + "'" : c || T("Live");
         if ((p = /^P(\d)$/.exec(s))) s = T("P{n}", { n: p[1] });
         else if ((p = /^Q(\d)$/.exec(s))) s = T("Q{n}", { n: p[1] });
-        else if (/^OT\d*$/i.test(s)) s = T("OT");
+        else if ((p = /^OT(\d*)$/i.exec(s))) s = +p[1] > 1 ? T("{n}OT", { n: +p[1] }) : T("OT");          // (2.4.1)
         else if (m.sport === "volleyball" && (p = /^S(\d)$/.exec(s))) s = T("Set {n}", { n: p[1] });
         return c ? s + " · " + c : s || T("Live");
     }
@@ -683,12 +707,12 @@
             if (m.state === "post" && ev.span && ev.st === "in") return { text: ev.kind === "golf" ? T("Round {n}", { n: ev.rd || 1 }) : evTitle(m) };
         }
         if (/POSTPONED/.test(n)) return { text: T("Postponed"), done: m.state === "post" };
-        if (/CANCEL|ABANDON/.test(n)) return { text: T("Cancelled"), done: true };
+        if (/CANCEL|ABANDON/.test(n)) return { text: T("Canceled"), done: true };
         if (m.state === "pre") return { text: TV.hhmm(m.start) };
         if (m.src === "365") return m.state === "in" ? { text: live365(m), live: true } : { text: T("Final"), done: true };
         if (m.state === "in") {
-            if (/HALFTIME/.test(n)) return { text: T("Half-time"), live: true };
-            if (/SHOOTOUT/.test(n)) return { text: T("Penalties"), live: true };
+            if (/HALFTIME/.test(n)) return { text: T("Halftime"), live: true };
+            if (/SHOOTOUT/.test(n)) return { text: m.sport === "hockey" ? T("Shootout") : T("Penalties"), live: true };      // (2.4.1) hockey's own word
             if (m.sport === "cricket") return { text: T("Live"), live: true };       // (2.3) its clock says nothing
             if (m.sport === "soccer" || m.sport === "rugby") return { text: m.clock || T("Live"), live: true };
             if (/END_PERIOD/.test(n)) return { text: T("End of {p}", { p: period(m) }), live: true };
@@ -1588,6 +1612,11 @@
     }
     function awayFirst(m) { return !!AWAY_FIRST[m.sport] && m.src !== "365"; }
     function sides(m) { return awayFirst(m) ? [m.away, m.home] : [m.home, m.away]; }
+    /* (2.4.1) The size of the scores' numbers: the longer of the two scores in characters, 1 (a goal), 2, 3 (basketball's
+       100) or more (cricket's 307/6d). The tiles, the banner and the match's page draw 3 and more smaller, so a score
+       never runs into a crest or the clock (98 over the Rockets' crest, 100 pushing the Raptors' out of the tile). */
+    function scoreLen(two) { return Math.max(String(two[0].score || "0").length, String(two[1].score || "0").length); }
+    function scoreCls(two) { var n = scoreLen(two); return n <= 1 ? " is-d1" : n === 2 ? " is-d2" : n === 3 ? " is-d3" : " is-long"; }
 
     /* ---------- the match cards ---------- */
     // A team that lost (a draw dims nobody)
@@ -1717,15 +1746,21 @@
             var st = statusOf(m), two = sides(m), w = where[m.id], bits = [], board = m.state !== "pre" && !/CANCEL|POSTPONED/.test(m.status);
             var cr = function (t, cls) { return "<i class='mc__crest" + cls + "' style='background-image:" + esc(crestBg(crest(t, m.sport), 160)) + "'></i>"; };
             /* the capsule between the scores: a short word as it is; the period and the clock on two lines ("QT2", "06:52");
-               a long word smaller, on two lines if it must ("Terminé (t.a.b.)") */
-            var stx = String(st.text || ""), dot = stx.indexOf(" · "), pill = stx.length <= 10 ? "<span>" + esc(stx) + "</span>"
-                : dot > 0 ? "<span class='is-two'><em>" + esc(stx.slice(0, dot)) + "</em><em>" + esc(stx.slice(dot + 3)) + "</em></span>"
+               a long word smaller, on two lines if it must ("Terminé (t.a.b.)"). (2.4.1) The period and the clock always
+               on two lines (the same in every tile of a row), and the room left depends on the scores (scoreCls,
+               css/tv.css): a word on one line up to 12 letters next to goals, 9 next to two digits, 6 next to three.
+               A match over says just "Final" when the rest has no room ("Endstand nach Verlängerung" next to
+               basketball's three digits, "Elfmeterschießen" anywhere); its page says it all */
+            var len = scoreLen(two), stx = String(st.text || "");
+            if (st.done && (len >= 3 ? stx.length > 6 : /\S{11,}/.test(stx))) stx = T("Final");
+            var dot = stx.indexOf(" · "), pill = dot > 0 ? "<span class='is-two'><em>" + esc(stx.slice(0, dot)) + "</em><em>" + esc(stx.slice(dot + 3)) + "</em></span>"
+                : stx.length <= (len <= 1 ? 12 : len === 2 ? 9 : 6) ? "<span>" + esc(stx) + "</span>"
                 : "<span class='is-long'>" + esc(stx) + "</span>";
             if (evBig(m)) board = false;                                    // (2.3) an event: its words, not a score
             var paintBg = "var(--mc-tex), " + (evBig(m) ? "linear-gradient(112deg, #232a3d 0%, #121620 100%)" : split(two[0], two[1], 110)), html = (evBig(m)
                     ? "<div class='mc__ev'><i style='background-image:" + esc(crestBg(logos[m.lkey] || "", 160)) + "'></i><b>" + esc(evTitle(m)) + "</b>" + (evLine(m) ? "<span class='spoil'>" + esc(evLine(m)) + "</span>" : "<span>" + esc(m.ev.city || "") + "</span>") + "</div>"
                     : board
-                    ? "<div class='mc__board'>" + cr(two[0], "") + "<b class='" + result(two[0], m, st) + "'>" + esc(two[0].score || "0") + "</b>" + pill +
+                    ? "<div class='mc__board" + scoreCls(two) + "'>" + cr(two[0], "") + "<b class='" + result(two[0], m, st) + "'>" + esc(two[0].score || "0") + "</b>" + pill +
                       "<b class='" + result(two[1], m, st) + "'>" + esc(two[1].score || "0") + "</b>" + cr(two[1], "") + "</div>"
                     : cr(two[0], " mc__crest--a") + cr(two[1], " mc__crest--b")) +
                 (board ? (st.live ? "<span class='mc__badge is-live'>" + esc(T("Live")) + "</span>" : "") : badge(m, dated)) +
@@ -1741,7 +1776,6 @@
             c._sig = sig;
             art.style.background = paintBg;
             art.innerHTML = html;
-            c.classList.toggle("mc--long", (String(two[0].score) + String(two[1].score)).length > 8);     // (2.3) cricket's 307/6d
             cap.textContent = names2(m);
             sub.innerHTML = subHtml;
         };
@@ -1883,7 +1917,7 @@
                     : "<div class='sh__bg'><i style='background:" + esc(shade(cs[0], 0.82)) + "'></i><i class='sh__c2' style='background:" + esc(shade(cs[1], 0.82)) + "'></i></div><div class='sh__tex'></div>") +
                 "<div class='sh__scrim'></div>" +
                 (ph ? "" : evBig(m) ? "<div class='sh__board'><i class='sh__crest' style='background-image:" + esc(crestBg(logos[m.lkey] || "", 300)) + "'></i><div class='sh__vs'>" + esc(score ? statusOf(m).text : TV.hhmm(m.start)) + "</div></div>" :
-                      "<div class='sh__board'><i class='sh__crest' style='background-image:" + esc(crestBg(crest(two[0], m.sport), 300)) + "'></i>" +
+                      "<div class='sh__board" + (score ? scoreCls(two) : "") + "'><i class='sh__crest' style='background-image:" + esc(crestBg(crest(two[0], m.sport), 300)) + "'></i>" +
                       (score ? "<div class='sh__score'>" + esc(two[0].score || "0") + "<i>–</i>" + esc(two[1].score || "0") + "</div>" : "<div class='sh__vs'>" + esc(TV.hhmm(m.start)) + "</div>") +
                       "<i class='sh__crest' style='background-image:" + esc(crestBg(crest(two[1], m.sport), 300)) + "'></i></div>"));
             fresh._k = sk;
@@ -2169,7 +2203,8 @@
            The row's place and height read once (reading them at every press laid the page out again first). */
         var s0 = zone > 0 && strips[zone], top = zone > 0 ? pageTop : 0;
         if (s0) {
-            if (s0._top === undefined) { s0._top = s0.root.offsetTop; s0._h = s0.root.offsetHeight; }
+            // (2.4.1) without the room a computer keeps below each row for the focused tile (css/tv2.css)
+            if (s0._top === undefined) { s0._top = s0.root.offsetTop; s0._h = s0.root.offsetHeight - (parseFloat(getComputedStyle(s0.root).paddingBottom) || 0); }
             if (s0._top - top < 110) top = s0._top - 110;
             if (s0._top + s0._h - top > 1060) top = s0._top + s0._h - 1060;
         }
@@ -2203,7 +2238,8 @@
             if (fresh) msg("", true);
             return Promise.race([evCheck(), new Promise(function (r) { setTimeout(r, 3000); })]).then(function () { if (evOk === null) evWait = 2; if (tk0 === loadTok) return load(fresh); });
         }
-        var tok = ++loadTok, sp0 = span(), from = sp0[0], to = sp0[1], days = espnDaysIn(from, to), jobs = [], ahead = dayOff === "next" || dayOff === "past" || isCalDay(), t0 = Date.now();
+        var tok = ++loadTok, sp0 = span(), from = sp0[0], to = sp0[1], jobs = [], ahead = dayOff === "next" || dayOff === "past" || isCalDay(), t0 = Date.now();
+        var back = dayOff === 0 ? nightFrom() : from, days = espnDaysIn(back, to);        // (2.4.1) Today: last night's boards too (carried)
         loading = true;
         if (fresh) { failed = false; mine = []; drawRows(); }
         /* Drawn as the competitions answer: the first matches in a second or two, not after the last of 170 requests
@@ -2218,7 +2254,7 @@
                 if (tok !== loadTok || !loading || (!visible && !sheet.open)) return;
                 var seen = {}, out = [];
                 doneLists.forEach(function (x) { x.forEach(function (m) {
-                    if (seen[m.id] || outOf(m, from, to) || !(activeKey(m) || isFavMatch(m)) || stale(m)) return;
+                    if (seen[m.id] || outOfDay(m, from, to) || !(activeKey(m) || isFavMatch(m)) || stale(m)) return;
                     seen[m.id] = 1; out.push(keep(m));
                 }); });
                 if (out.length <= partialShown) return;
@@ -2229,7 +2265,7 @@
         }
         function track(p) { jobs.push(p); p.then(partial); }
         function ask(sp, lg) {
-            if (is365(lg)) { track(range365(sp, lg, from, to).then(null, function () { return null; })); return; }
+            if (is365(lg)) { track(range365(sp, lg, back, to).then(null, function () { return null; })); return; }
             if (!ahead || !lg || sp.tsdb) { days.forEach(function (d) { track(league(sp, lg, d).then(null, function () { return null; })); }); return; }     // (2.4) TheSportsDB: a day a request
             // what comes next, the results, a calendar's day: the month (or the two months) at once
             monthsIn(days).forEach(function (ym) { track(month(sp, lg, ym).then(null, function () { return null; })); });
@@ -2244,14 +2280,14 @@
         evLeagues().forEach(function (x) { if (!asked0[x.sp.id + "/" + x.lg[0]]) { asked0[x.sp.id + "/" + x.lg[0]] = 1; ask(x.sp, x.lg); } });
         return warmSchedules().then(function () {
             teamLeagues().forEach(function (x) { if (!asked0[x.sp.id + "/" + x.lg[0]]) { asked0[x.sp.id + "/" + x.lg[0]] = 1; ask(x.sp, x.lg); } });
-            return Promise.all([Promise.all(jobs), myTeams(from, to, to <= Date.now())]);
+            return Promise.all([Promise.all(jobs), myTeams(back, to, to <= Date.now())]);
         }).then(function (r) {
             // your teams' matches of that day in a competition you don't follow: its scoreboard too, for the score in play
             var more = [], asked = {};
             r[1].forEach(function (m) {
                 var sp = sportOf(m.sport), mdays = ahead ? [espnDay(m.start)] : days;
-                if (!sp || sp.all || m.start < from || m.start >= to || activeKey(m)) return;
-                if (is365(m.league)) { if (!asked[m.lkey]) { asked[m.lkey] = 1; more.push(range365(sp, m.league, from, to).then(null, function () { return null; })); } return; }
+                if (!sp || sp.all || m.start < back || m.start >= to || activeKey(m)) return;
+                if (is365(m.league)) { if (!asked[m.lkey]) { asked[m.lkey] = 1; more.push(range365(sp, m.league, back, to).then(null, function () { return null; })); } return; }
                 if (ahead) {
                     var ym = espnDay(m.start).slice(0, 6);
                     if (!asked[m.lkey + ym]) { asked[m.lkey + ym] = 1; more.push(month(sp, m.league, ym).then(null, function () { return null; })); }
@@ -2271,7 +2307,7 @@
                 if (!l) return;
                 ok++;
                 l.forEach(function (m) {
-                    if (seen[m.id] || outOf(m, from, to) || !(activeKey(m) || isFavMatch(m)) || stale(m)) return;
+                    if (seen[m.id] || outOfDay(m, from, to) || !(activeKey(m) || isFavMatch(m)) || stale(m)) return;
                     seen[m.id] = 1; out.push(keep(m));
                 });
             });
@@ -2284,7 +2320,7 @@
             twins.forEach(function (tw) { if (tw) twinFav[tw.id] = 1; });         // its tile and banner say it is yours (★)
             mine = out.filter(isFavMatch);
             mine.forEach(function (m) { mid[m.id] = 1; });
-            r.mine.forEach(function (m, i) { var tw = twins[i]; if (tw) m = tw; if (!mid[m.id]) { mid[m.id] = 1; mine.push(tw ? keep(m) : keepSoft(m)); } });
+            r.mine.forEach(function (m, i) { var tw = twins[i]; if (tw) m = tw; if (!mid[m.id] && !outOfDay(m, from, to)) { mid[m.id] = 1; mine.push(tw ? keep(m) : keepSoft(m)); } });
             officialTv(matches.concat(mine));
             if (!visible && !sheet.open) return;
             var show = function () {
@@ -2318,7 +2354,7 @@
             if (!sp || ask[k]) return;
             ask[k] = 1;
             // (2.3) cricket: one scoreboard for all its competitions (the data server has no other)
-            jobs.push((is365(m.league) ? range365(sp, m.league, dayStart(0), dayStart(1)) : league(sp, sp.ev && sp.all ? null : m.league, espnDay(m.start))).then(null, function () { return null; }));
+            jobs.push((is365(m.league) ? range365(sp, m.league, nightFrom(), dayStart(1)) : league(sp, sp.ev && sp.all ? null : m.league, espnDay(m.start))).then(null, function () { return null; }));
         });
         if (!jobs.length) return;
         Promise.all(jobs).then(function (lists) {
@@ -2952,7 +2988,7 @@
                 esc(m.ev.name) + "</div><div class='match__evsub'>" + esc(evTitle(m)) + "</div></div><div class='match__mid'>" + (m.state === "pre" ? "<div class='match__time'>" + esc(TV.hhmm(m.start)) + "</div>" : "") +
                 "<div class='match__st" + (st.live ? " is-live" : "") + "'>" + esc(st.live || st.done || m.state !== "pre" ? st.text : when) + "</div></div>"
             : side(two[0]) +
-            "<div class='match__mid'>" + (score ? "<div class='match__score'>" + esc(two[0].score || "0") + "<span>–</span>" + esc(two[1].score || "0") + "</div>"
+            "<div class='match__mid'>" + (score ? "<div class='match__score" + scoreCls(two) + "'>" + esc(two[0].score || "0") + "<span>–</span>" + esc(two[1].score || "0") + "</div>"
                                                 : "<div class='match__time'>" + esc(TV.hhmm(m.start)) + "</div>") +
             "<div class='match__st" + (st.live ? " is-live" : "") + "'>" + esc(st.live || st.done ? st.text : when) + "</div></div>" + side(two[1]);
         inn.appendChild(board);
@@ -3093,7 +3129,7 @@
             var ball = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (SPORT_ICONS[m.sport] || SPORT_ICONS.soccer) + "</svg>";
             // one line a moment: the home team's on the left, the visitors' on the right, the minute between
             h = "<div class='mev'>" + d.events.map(function (e) {
-                if (e.k === "ht") return "<div class='mev__sep'>" + esc(T("Half-time")) + "</div>";
+                if (e.k === "ht") return "<div class='mev__sep'>" + esc(T("Halftime")) + "</div>";
                 var icon = e.k === "yellow" ? "<i class='mev__card'></i>" : e.k === "red" ? "<i class='mev__card is-red'></i>" : e.k === "sub" ? "<i class='mev__sub'>⇅</i>" : "<i class='mev__goal'>" + ball + "</i>";
                 var txt = e.k === "sub" ? "<b>" + esc(lastName(e.who[0] || "")) + "</b>" + (e.who[1] ? " <small>" + esc(T("for {name}", { name: lastName(e.who[1]) })) + "</small>" : "")
                         : "<b>" + esc(lastName(e.who[0] || "")) + "</b>" + (e.k === "pen" ? " <small>" + esc(T("(pen.)")) + "</small>" : e.k === "og" ? " <small>" + esc(T("(o.g.)")) + "</small>" : "");
@@ -3991,7 +4027,7 @@
             var k = sp.id + "/" + (lg ? lg[0] : "all");
             if (!sp || seen[k] || !shownSport(sp)) return;
             seen[k] = 1;
-            if (is365(lg)) { var a = dayStart(0), b = dayStart(1); sort(cache[k + "/" + a + "/" + b], { t: "365", run: function () { return range365(sp, lg, a, b); } }); return; }
+            if (is365(lg)) { var a = nightFrom(), b = dayStart(1); sort(cache[k + "/" + a + "/" + b], { t: "365", run: function () { return range365(sp, lg, a, b); } }); return; }
             days.forEach(function (d) { sort(cache[k + "/" + d], { t: sp.ev ? "ev" : "espn", run: function () { return league(sp, lg, d); } }); });
         }
         SPORTS.forEach(function (sp) {
@@ -4010,7 +4046,7 @@
         return Promise.all((step || []).map(function (j) { return j.run().then(null, function () { return null; }); })).then(pulseRead);
     }
     function pulseRead() {
-        var now = Date.now(), days = espnDaysIn(now - 3 * 3600000, now + 30 * 60000), today = dayStart(0) + "/" + dayStart(1), seen = {}, live = [], soon = [];
+        var now = Date.now(), days = espnDaysIn(now - 3 * 3600000, now + 30 * 60000), today = nightFrom() + "/" + dayStart(1), seen = {}, live = [], soon = [];
         function look(m) {
             if (seen[m.id] || /CANCEL|POSTPONED/.test(m.status) || !followed(m)) return;
             seen[m.id] = 1;

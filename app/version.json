@@ -1,8 +1,8 @@
 {
- "version": "2.4.0",
+ "version": "2.4.1",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Nuvio, Universes, a playlist per profile, Dolby Digital on Android, recording HLS channels, favorites kept safe, Turkish and many fixes.",
+ "notes": "Sports scores that fit, American English, NCAA basketball in halves, and last night's matches kept after midnight.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

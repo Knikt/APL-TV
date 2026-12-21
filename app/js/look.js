@@ -119,10 +119,10 @@
                 run: function () { choose(label, key, list.map(function (o) { return [o[0], o[1]]; })); } };
         }
         var rows = [
-            row(T("Theme"), "theme", THEMES, T("The colour of the background behind the pages. Each profile can have its own."), "night"),
+            row(T("Theme"), "theme", THEMES, T("The color of the background behind the pages. Each profile can have its own."), "night"),
             row(T("Accent Color"), "accent", ACCENTS, T("Ticks, progress bars, the keyboard's cursor and, if you like, the selection."), "blue"),
             { label: T("Selection in the Accent Color"), value: TV.pref("focusAccent") ? T("On") : T("Off"),
-              desc: T("The row, button or tab you are on in your accent colour instead of white."),
+              desc: T("The row, button or tab you are on in your accent color instead of white."),
               run: function () { TV.setPref("focusAccent", !TV.pref("focusAccent")); redraw(); } },
             row(T("Glass"), "glass", GLASS, T("How much of what is behind shows through the panels. Solid: no glass at all, the easiest to read."), "normal"),
             row(T("Movie and Series Cards"), "cardShape", CARDS, T("In the rows of Home, Movies and Series: the poster, or a wide picture of the movie with its title. Light Mode keeps the posters."), "poster"),
@@ -131,7 +131,7 @@
                 ? T("A slow movement behind the pages, never under a video. Off for now: Reduce Motion or Light Mode is on.")
                 : T("A slow movement behind the pages, never under a video. Only on this screen."), "off")
         ];
-        return { title: T("Appearance"), icon: "star", desc: T("The colours of APL TV, its glass, its cards and its top bar."), preview: preview, rebuild: function () { return page(push, choose, redraw); }, rows: rows };
+        return { title: T("Appearance"), icon: "star", desc: T("The colors of APL TV, its glass, its cards and its top bar."), preview: preview, rebuild: function () { return page(push, choose, redraw); }, rows: rows };
     }
 
     TV.look = { apply: apply, page: page, accent: function () { return accent()[2]; } };

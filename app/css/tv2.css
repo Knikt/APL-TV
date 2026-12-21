@@ -127,8 +127,11 @@
 .is-mouse .card, .is-mouse .lcard, .is-mouse .ep, .is-mouse .pcard, .is-mouse .btn, .is-mouse .chip, .is-mouse .tab, .is-mouse .menu__item,
 .is-mouse .alert__btn, .is-mouse .lrow, .is-mouse .crow, .is-mouse .srow { transition-duration: 140ms; transition-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); }
 /* (2.3) a computer: Sports' rows out of sight are not laid out (36 rows, 1,850 elements: 10 ms each time the page was laid
-   out again, twice when the wheel stopped; 0.5 ms so). Each row keeps its size once drawn (auto), as Home's rows do */
-html.is-desktop .view--sports .sports__rows > .row { content-visibility: auto; contain-intrinsic-size: auto 390px; }
+   out again, twice when the wheel stopped; 0.5 ms so). Each row keeps its size once drawn (auto), as Home's rows do.
+   (2.4.1) And the 40 px below it, as Home's: a row not laid out is also cut at its edge, and the focused tile's
+   growth and its second line ("NFL · Arena Sports 1") were cut there; the rows stay where they were (js/sports.js
+   paint leaves the padding out) */
+html.is-desktop .view--sports .sports__rows > .row { content-visibility: auto; contain-intrinsic-size: auto 390px; padding-bottom: 40px; margin-bottom: -6px; }
 /* (2.3) the web on a computer: Full Screen by the clock (js/web.js fsButton) */
 .status__fs { display: none; }
 html.is-web.is-desktop .status__fs { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: 0 -10px 0 12px;
@@ -436,7 +439,6 @@ body.no-spoil .match.is-revealed .spoil { filter: none; }
 .mc__ev i { width: 84px; height: 84px; margin-bottom: 6px; background: center / contain no-repeat; }
 .mc__ev b { max-width: 100%; font-size: 30px; font-weight: 700; letter-spacing: -0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mc__ev span { max-width: 100%; font-size: 22px; font-weight: 600; color: rgba(255,255,255,0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mc--long .mc__board b { font-size: 32px; letter-spacing: -0.5px; }       /* cricket's 307/6 */
 .sh__team--ev { font-size: 44px; letter-spacing: -0.6px; color: rgba(255,255,255,0.86); }
 .sh__team--ev b { margin-left: 22px; font-weight: 600; color: rgba(255,255,255,0.72); }
 .match__side--ev { width: 760px; }
@@ -951,6 +953,11 @@ html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
 .is-portrait .match__team { font-size: 28px; }
 .is-portrait .match__mid { width: 260px; }
 .is-portrait .match__score { font-size: 78px; gap: 12px; }
+/* (2.4.1) three digits and more in a phone's 260 px (sports.js scoreCls) */
+.is-portrait .match__score.is-d3 { font-size: 56px; gap: 10px; }
+.is-portrait .match__score.is-d3 span { font-size: 40px; }
+.is-portrait .match__score.is-long { font-size: 32px; gap: 8px; }
+.is-portrait .match__score.is-long span { font-size: 26px; }
 .is-portrait .match__time { font-size: 64px; }
 .is-portrait .match__btns { flex-wrap: wrap; padding: 0 24px; gap: 14px; }
 .is-portrait .match__note { max-width: var(--cw); padding: 0 24px; }
@@ -1184,6 +1191,12 @@ html.is-wide { --lvw: calc((var(--pw) - var(--safe-left, 0px) - var(--safe-right
 .is-wide .sh__board { display: flex; left: auto; right: var(--pad-r); width: 500px; top: 220px; height: 220px; }
 .is-wide .sh__crest { width: 140px; height: 140px; }
 .is-wide .sh__score { font-size: 72px; }
+/* (2.4.1) the score between the crests there too, whatever its length (sports.js scoreCls) */
+.is-wide .sh__board.is-d2 .sh__crest, .is-wide .sh__board.is-d3 .sh__crest { width: 100px; height: 100px; }
+.is-wide .sh__board.is-d2 .sh__score { font-size: 72px; }
+.is-wide .sh__board.is-d3 .sh__score { font-size: 54px; }
+.is-wide .sh__board.is-long .sh__crest { width: 90px; height: 90px; }
+.is-wide .sh__board.is-long .sh__score { font-size: 34px; }
 .is-wide .match__in { padding-top: calc(60px + var(--safe-top, 0px)); }
 .is-wide .tback { left: calc(var(--safe-left, 0px) + 4px); top: 14px; }
 /* the in-app YouTube player (js/sports.js): the frame fills a phone's page while it turns sideways (it was the TV's 1920) */

@@ -48,7 +48,7 @@
         });
         return { title: T("Remote Buttons"), icon: "remote", rebuild: function () { return page(redraw); },
                  // (2.4) an LG remote: only its colour keys are free (keys() above)
-                 desc: TV.WEBOS ? T("Give the colour keys of your remote a function. Over a channel, the previous channel, the Guide and the categories work too.") : T("Give the colour keys and the other free keys of your remote a function. Over a channel, the previous channel, the Guide and the categories work too."),
+                 desc: TV.WEBOS ? T("Give the color keys of your remote a function. Over a channel, the previous channel, the Guide and the categories work too.") : T("Give the color keys and the other free keys of your remote a function. Over a channel, the previous channel, the Guide and the categories work too."),
                  rows: rows };
     }
 
