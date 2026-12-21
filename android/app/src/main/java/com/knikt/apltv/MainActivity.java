@@ -619,6 +619,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void select(String type, int index) { player.select(type, index); }
         @JavascriptInterface public void subtitles(boolean on) { player.subtitles(on); }
         @JavascriptInterface public void property(String key, String value) { player.property(key, value); }
+        @JavascriptInterface public boolean canBuffer() { return true; }     // (2.4.3) Player.property: BUFFER_MS
         @JavascriptInterface public void snapshot(int id) { player.snapshot(id); }
         /* (2.0) "play" or "amazon" when this package came from that store (make-android.py --store), else "": the store
            updates the package, so the calls below do nothing there (stores forbid an app installing its own .apk) */

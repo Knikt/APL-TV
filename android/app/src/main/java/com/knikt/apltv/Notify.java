@@ -47,7 +47,7 @@ final class Notify {
             }
             Intent open = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-            b.setSmallIcon(R.drawable.ic_notify).setColor(0xFF0A84FF)
+            b.setSmallIcon(R.drawable.ic_notify).setColor(0xFFEE2119)
              .setContentTitle(clip(title, 140, "APL TV")).setContentText(clip(text, 140, ""))
              .setContentIntent(PendingIntent.getActivity(c, 0, open, flags)).setAutoCancel(true)
              .setCategory(Notification.CATEGORY_SOCIAL);

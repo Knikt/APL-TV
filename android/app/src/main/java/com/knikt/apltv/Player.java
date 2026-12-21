@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.exoplayer.upstream.DefaultAllocator;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
@@ -51,6 +52,25 @@ final class Player {
     private ExoPlayer exo;
     private Selector selector;
     /* (2.4.2, #152) the track selector, asked again when the sound must move to another decoder (the MP2 guard) */
+    /* (2.4.3, #156) Settings > Playback > Live Buffer and Movie Buffer: Long asks for more video ahead before the picture
+       starts, and again after a pause in the stream (the page says how much for each video: property BUFFER_MS, 0 the
+       usual 2.5 s, 5 s after a pause). Never more than the device's room for it, nor than half of what a live stream
+       leaves behind it (a short HLS list would never have it) */
+    static volatile int cushionMs = 0;
+    private static final class Cushion extends DefaultLoadControl {
+        private final int room;
+        Cushion(int bytes) {
+            super(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), 15000, 50000, 2500, 5000, bytes, DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS, DEFAULT_BACK_BUFFER_DURATION_MS, DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME);
+            room = bytes;
+        }
+        @Override public boolean shouldStartPlayback(Parameters p) {
+            if (!super.shouldStartPlayback(p)) return false;
+            long need = cushionMs * 1000L;
+            if (need <= 0 || getAllocator().getTotalBytesAllocated() >= room) return true;
+            if (p.targetLiveOffsetUs != C.TIME_UNSET) need = Math.min(need, p.targetLiveOffsetUs / 2);
+            return p.bufferedDurationUs >= need;
+        }
+    }
     private static final class Selector extends DefaultTrackSelector {
         Selector(android.content.Context c) { super(c); }
         void again() { invalidate(); }
@@ -190,7 +210,7 @@ final class Player {
         long heapMb = am != null ? am.getLargeMemoryClass() : 256;
         // little memory: 32 MB (about 50 s of a 1080p channel); (2.1.3) under 2.5 GB (Light Mode turned off): 64 MB
         int bufferBytes = (int) Math.max(16L << 20, Math.min(Crash.small(act) ? 32L << 20 : Crash.under2g5(act) ? 64L << 20 : 128L << 20, (heapMb << 20) / 4));
-        DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(15000, 50000, 2500, 5000).setTargetBufferBytes(bufferBytes).build();
+        Cushion load = new Cushion(bufferBytes);
         meter = new DefaultBandwidthMeter.Builder(act).build();
         SyncedRenderers renderers = new SyncedRenderers(act);
         guard = renderers.guard;
@@ -521,6 +541,7 @@ final class Player {
             ui.post(() -> { if (exo != null) exo.setPlaybackParameters(new PlaybackParameters(sp)); });
             return;
         }
+        if ("BUFFER_MS".equals(key)) { try { cushionMs = Math.max(0, Math.min(20000, Integer.parseInt(value))); } catch (Exception e) { cushionMs = 0; } return; }
         if ("USER_AGENT".equals(key)) { String ua = value == null || value.isEmpty() ? UA : value; ui.post(() -> { if (http != null) http.setUserAgent(ua); }); return; }
         /* "the best quality from the start" (Samsung's ADAPTIVE_INFO STARTBITRATE=HIGHEST). (2.4) Until the stream makes
            it wait after its first picture: it held the highest quality for the whole video, never lower, and a weak

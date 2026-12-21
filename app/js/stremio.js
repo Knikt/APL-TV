@@ -231,6 +231,10 @@
         TV.save("stremioHasDay", { d: day, n: (d.d === day ? d.n || 0 : 0) + 1 });
     }
     /* an addon of the account gives streams of this kind for IMDb titles: a title of a list may play from it */
+    // (2.4.3) why nothing plays, in a sentence of its own: the player shows it as it is, not as an error's detail (js/osd.js)
+    var said = "";
+    function reason(s) { said = s; return new Error(s); }
+    function noPlayText() { return T("Your addons only list movies and series: none of them plays them. Add an addon that gives streams, or a playlist, in Settings."); }
     function mayPlay(type) { var a = account(); return !!a && (a.addons || []).some(function (x) { return gives(x, "stream", type === "series" ? "series" : "movie", "tt0000001"); }); }
     if ((TV.load("stremioHasV", 0) || 0) < 2) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 2); }
     var keepSoon = TV.debounce(function () {
@@ -1125,7 +1129,7 @@
         if (chosen[url]) return finalLink(chosen[url]);
         var u = parseUrl(url);
         if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
-            if (!imdb) throw new Error(T("Your Stremio addons found nothing that plays on a TV for this title."));
+            if (!imdb) throw reason(T("Your Stremio addons found nothing that plays on a TV for this title."));
             return resolve("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb));
         });
         // (2.0) what plays is taken as soon as it is there: the version chosen before for this series as soon as its
@@ -1149,8 +1153,11 @@
             if (r === last && r !== null) TV.log("stremio: playing without waiting for the slower addons");
             var list = r.playable;
             if (!list.length) {
-                if (r.hidden && r.hidden.length) throw new Error(T("Your stream filters leave out every version of this title ({n}). Settings, Addons, Stream Filters.", { n: r.hidden.length }));
-                throw new Error(r.any && r.noServer ? T("Your Stremio addons only found torrents. Set a Stremio streaming server in this playlist's settings to play them.")
+                if (r.hidden && r.hidden.length) throw reason(T("Your stream filters leave out every version of this title ({n}). Settings, Addons, Stream Filters.", { n: r.hidden.length }));
+                // (2.4.3) a list with only the first two addons (Cinemeta, OpenSubtitles: titles and subtitles, nothing to
+                // play): said so, with what to do (report GE758N: "movies and series don't start")
+                if (!r.any && !mayPlay(parseUrl(url) && parseUrl(url).type)) throw reason(noPlayText());
+                throw reason(r.any && r.noServer ? T("Your Stremio addons only found torrents. Set a Stremio streaming server in this playlist's settings to play them.")
                                                     : T("Your Stremio addons found nothing that plays on a TV for this title."));
             }
             // the kind chosen before for this series (its next episodes) or this movie, when it is there again
@@ -1252,7 +1259,7 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,
                    account: account, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
-                   debrid: { services: DEBRID, get: dGet, set: dSet, name: dName, test: dTest, link: dLink }, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, mayPlay: mayPlay,
+                   debrid: { services: DEBRID, get: dGet, set: dSet, name: dName, test: dTest, link: dLink }, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, isReason: function (s) { return !!said && s === said; }, mayPlay: mayPlay,
                    // (2.4, #128) an addon's own JSON (js/ytaddon.js: the YouTube addon's channels and videos)
                    addonJSON: function (a, path, ms) { return getJSON(addonBase(a.url) + path, ms || 15000); } };
 })(window);

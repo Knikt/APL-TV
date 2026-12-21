@@ -264,13 +264,16 @@
         ++token;
         root.innerHTML = "";
         inner = el("div", "person__in" + (TV.NATIVE ? " nat-y nat-page" : ""));
-        var head = el("div", "person__head"), pic = el("div", "person__photo person__photo--coll"), txt = el("div", "person__txt");
+        // (2.4.3) round: a YouTube channel's picture (js/ytchannels.js); noPic: a page without one
+        var head = el("div", "person__head" + (o.noPic ? " person__head--plain" : "")), pic = el("div", "person__photo" + (o.round ? "" : " person__photo--coll")), txt = el("div", "person__txt");
+        pageBack = o.onBack || null;
         if (o.pic) pic.style.backgroundImage = "url('" + o.pic + "')";
         else pic.innerHTML = "<span class='person__picname'>" + esc(o.title) + "</span>";
         txt.innerHTML = "<div class='person__name'>" + esc(o.title) + "</div><div class='person__meta'>" + esc(o.meta || "") + "</div>" + (o.desc ? "<div class='person__bio'>" + esc(o.desc) + "</div>" : "");
         var bar = el("div", "person__btns");
         txt.appendChild(bar);
-        head.appendChild(pic); head.appendChild(txt);
+        if (!o.noPic) head.appendChild(pic);
+        head.appendChild(txt);
         inner.appendChild(head);
         var rows = el("div", "person__rows");
         inner.appendChild(rows);
@@ -281,7 +284,7 @@
         (o.buttons || []).forEach(function (b) { addBtn(bar, b.label, b.icon, b.run); });
         (o.rows || []).forEach(function (r) {
             if (!r.items.length) return;
-            var s = new TV.Strip({ title: r.title, sub: r.sub, items: r.items, height: 440, make: r.make || function (it) { return TV.card.poster(it); } });
+            var s = new TV.Strip({ title: r.title, sub: r.sub, items: r.items, height: r.height || 440, make: r.make || function (it) { return TV.card.poster(it); } });
             strips.push(s); rows.appendChild(s.root);
         });
         if (!strips.length && o.empty) rows.appendChild(el("div", "person__empty", esc(o.empty)));
@@ -335,15 +338,16 @@
     }
 
     function paint() {
-        btns.forEach(function (b, i) { b.el.classList.toggle("is-focused", zone === -1 && i === btnIndex); });
+        btns.forEach(function (b, i) { if (zone === -1 && i === btnIndex) TV.grow(b.el); b.el.classList.toggle("is-focused", zone === -1 && i === btnIndex); });
         strips.forEach(function (s, i) { s.setActive(i === zone); });
         var s = strips[zone];
-        inner.style.transform = s ? "translateY(" + (-Math.max(0, s.root.offsetTop - 430)) + "px)" : "translateY(0)";
+        var top = s ? Math.max(0, s.root.offsetTop - 430) : 0;
+        inner.style.transform = "translateY(" + -top + "px)";
     }
-    var pageOk = null;
+    var pageOk = null, pageBack = null;        // pageBack (2.4.3): the page this one was opened from, Back shows it again
     function close() {
         token++;
-        isOpen = false; pageOk = null;
+        isOpen = false; pageOk = null; pageBack = null;
         root.classList.remove("is-open");
         TV.popNav(screen);
     }
@@ -352,7 +356,7 @@
         pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js
         key: function (code) {
             var K = TV.KEY;
-            if (TV.isBack(code)) { close(); return; }
+            if (TV.isBack(code)) { if (pageBack) { var b0 = pageBack; pageBack = null; TV.sound.tick(); b0(); } else close(); return; }
             // (2.4) the buttons under the name
             if (zone === -1) {
                 if (code === K.LEFT || code === K.RIGHT) { var j = btnIndex + (code === K.LEFT ? -1 : 1); if (j < 0 || j >= btns.length) TV.sound.edge(); else { btnIndex = j; TV.sound.tick(); paint(); } return; }
@@ -380,7 +384,7 @@
         }
     };
 
-    TV.person = { open: open, openPlatform: openPlatform, openCollection: openCollection, close: close, isOpen: function () { return isOpen; },
+    TV.person = { key: function () { return cur; }, open: open, openPlatform: openPlatform, openCollection: openCollection, close: close, isOpen: function () { return isOpen; },
                   page: function (o) { pageOk = o.onOk || null; openPage(o); },       // (2.4) js/universes.js
                   playlistCats: playlistCats };                                     // (2.5, #147) js/catalog.js
 })(window);

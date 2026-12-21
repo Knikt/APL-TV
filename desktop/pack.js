@@ -10,11 +10,16 @@ const { packager } = require("@electron/packager");
 const platform = process.argv[2] || "linux", arch = process.argv[3] || (platform === "darwin" ? "universal" : "x64");
 
 /* The Mac's icon file (.icns) from the app's 512 px picture: one PNG entry ("ic09"), which macOS scales */
-function icns(png, file) {
-    const entry = Buffer.alloc(8), head = Buffer.alloc(8);
-    entry.write("ic09", 0, "ascii"); entry.writeUInt32BE(8 + png.length, 4);
-    head.write("icns", 0, "ascii"); head.writeUInt32BE(16 + png.length, 4);
-    fs.writeFileSync(file, Buffer.concat([head, entry, png]));
+function icns(dir, file) {
+    // (2.4.3) every size a Mac shows (the menu bar's list to the App switcher), each drawn at its size (tools/make-icons.py)
+    const parts = [["icp4", 16], ["icp5", 32], ["ic11", 32], ["ic12", 64], ["ic07", 128], ["ic08", 256], ["ic13", 256], ["ic09", 512], ["ic14", 512], ["ic10", 1024]].map(([type, n]) => {
+        const png = fs.readFileSync(path.join(dir, "mac-" + n + ".png")), h = Buffer.alloc(8);
+        h.write(type, 0, "ascii"); h.writeUInt32BE(8 + png.length, 4);
+        return Buffer.concat([h, png]);
+    });
+    const body = Buffer.concat(parts), head = Buffer.alloc(8);
+    head.write("icns", 0, "ascii"); head.writeUInt32BE(8 + body.length, 4);
+    fs.writeFileSync(file, Buffer.concat([head, body]));
     return file;
 }
 const version = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "app", "version.json"), "utf8")).version;
@@ -86,7 +91,7 @@ function zipDir(dir, base, file) {
 (async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     const icon = platform === "win32" ? path.join(__dirname, "icon.ico")
-        : platform === "darwin" ? icns(fs.readFileSync(path.join(__dirname, "www", "icon.png")), path.join(os.tmpdir(), "apl-tv.icns"))
+        : platform === "darwin" ? icns(path.join(__dirname, "..", "brand", "apple"), path.join(os.tmpdir(), "apl-tv.icns"))
         : path.join(__dirname, "www", "icon.png");
     const dirs = await packager({
         dir: __dirname, out: OUT, platform, arch, overwrite: true, prune: true, asar: true,

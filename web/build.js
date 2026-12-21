@@ -61,7 +61,9 @@ cut(/[ \t]*<!-- Samsung API[^\n]*\r?\n[ \t]*<script src="\$WEBAPIS[^"]*"><\/scri
 html = html.replace(/<meta name="viewport"[^>]*>/, '<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">\n' +
     '    <meta name="description" content="APL TV in your browser: your IPTV playlists (M3U, Xtream, Stalker), live TV, guide, movies and series. Free.">\n' +
     '    <meta name="theme-color" content="#000000">\n    <meta name="referrer" content="no-referrer">\n' +
-    '    <link rel="icon" href="icon-square.png">\n    <link rel="apple-touch-icon" href="icon-square.png">');
+    '    <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">\n    <link rel="icon" type="image/png" href="icon.png" sizes="512x512">\n    <link rel="apple-touch-icon" href="apple-touch-icon.png">');
+// (2.4.3) the tab's icon and the iPhone's Home Screen one, at their own sizes (tools/make-icons.py)
+for (const f of ["favicon.ico", "favicon-16.png", "favicon-32.png", "favicon-48.png", "apple-touch-icon.png"]) fs.copyFileSync(path.join(ROOT, "brand", "web", f), path.join(OUT, f));
 const tags = ['js/web.config.js', 'vendor/hls.min.js', 'vendor/mpegts.js', 'vendor/subtle.js', 'js/gamepad.desktop.js', 'js/keys.desktop.js']
     .map((s) => '<script src="' + s + '"></script>').join("\n    ") + "\n    ";
 const at = html.indexOf("<script");

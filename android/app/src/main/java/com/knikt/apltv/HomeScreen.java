@@ -203,7 +203,7 @@ final class HomeScreen {
             if (u == null) { Log.w(TAG, "home screen: no channel made"); return; }
             ch = ContentUris.parseId(u);
             sp.edit().putLong("channel", ch).apply();
-            Bitmap logo = BitmapFactory.decodeResource(c.getResources(), R.mipmap.ic_launcher);
+            Bitmap logo = BitmapFactory.decodeResource(c.getResources(), R.mipmap.ic_logo);        // a picture: the launcher icon is an xml since 2.4.3
             if (logo != null) ChannelLogoUtils.storeChannelLogo(c, ch, logo);
             // an app's first channel: on the Home without a question (only asked once: taken away by you, it stays away)
             TvContractCompat.requestChannelBrowsable(c, ch);

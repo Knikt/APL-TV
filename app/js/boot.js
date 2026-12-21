@@ -106,10 +106,27 @@
        other, each file waited for the one before it to be read and run (70 files, 70 waits; the web version's, over the
        network). The update's kept text: one by one as before (a kept text runs as soon as it is put in the page). */
     if (!useBundle) {
-        list.forEach(function (path) {
+        /* (2.4.3) One of them that does not come (the web version: a connection dropped) left the app half started, an
+           error for each file that needs it and a black page: the page loaded again, 3 times at most, then it says so.
+           The two .local.js files are only there on the maker's computer */
+        var RETRY = "apltv.bootRetry", again = false;
+        var missing = function (path) {
+            if (again || /\.local\.js/.test(path)) return;
+            again = true;
+            var n = 9;
+            try { n = +global.sessionStorage.getItem(RETRY) || 0; global.sessionStorage.setItem(RETRY, String(n + 1)); } catch (e) {}
+            try { console.error("APL TV: " + path + " did not load" + (n < 3 ? ", the page is loaded again" : "")); } catch (e) {}
+            if (n < 3) { setTimeout(function () { global.location.reload(); }, 500 * (n + 1)); return; }
+            try { global.sessionStorage.removeItem(RETRY); } catch (e) {}
+            var m = document.getElementById("bootMsg");
+            if (m) m.textContent = "APL TV could not load. Check your connection, then reload the page.";
+        };
+        list.forEach(function (path, k) {
             var s = document.createElement("script");
             s.async = false;
             s.src = path;
+            s.onerror = function () { missing(path); };
+            if (k === list.length - 1) s.onload = function () { if (!again) try { global.sessionStorage.removeItem(RETRY); } catch (e) {} };
             document.body.appendChild(s);
         });
         return;

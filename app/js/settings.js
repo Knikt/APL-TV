@@ -226,6 +226,12 @@
         // (2.4, #139) Samsung: the cushion of live channels (js/live.js), bigger by itself for a channel that comes unevenly
         if (TV.TIZEN) rows.push(choiceRow(T("Live Buffer"), "liveBuffer", [["auto", T("Automatic")], ["short", T("Short")], ["long", T("Long")]],
             T("Automatic: channels start quickly, and one whose picture races or stops for a moment gets a few more seconds of cushion. Short: always quick to start. Long: always 10 seconds, a steadier picture a little behind live.")));
+        // (2.4.3, #156) Android: the same choice, and the movies' and series' one on both (js/player.js, Player.java Cushion)
+        var andBuf = TV.ANDROID && global.APLAndroid && global.APLAndroid.canBuffer;
+        if (andBuf) rows.push(choiceRow(T("Live Buffer"), "liveBuffer", [["auto", T("Automatic")], ["long", T("Long")]],
+            T("Automatic: channels start quickly. Long: always 10 seconds, a steadier picture a little behind live.")));
+        if (TV.TIZEN || andBuf) rows.push(choiceRow(T("Movie Buffer"), "vodBuffer", [["auto", T("Automatic")], ["long", T("Long")]],
+            T("For movies and series. Automatic: they start quickly. Long: 10 seconds are loaded before the picture starts, for a slow or uneven connection.")));
         // (2.4.2, #153) Samsung: a channel whose MPEG sound is at 44.1 kHz played at 48 kHz through the helper (js/player.js mpaCheck)
         if (TV.TIZEN) rows.push(choiceRow(T("Convert 44.1 kHz MPEG Sound"), "mpa48", [["off", T("Off")], ["auto", T("Automatic")]],
             T("Some Samsung TVs stutter on channels whose MPEG sound is at 44.1 kHz. Automatic: APL TV converts that sound to 48 kHz on those channels. Off: the sound as it comes.")));
@@ -288,6 +294,9 @@
         }
         rows.push({ label: T("Streaming Services"), value: TV.pref("platformRow") === false ? T("Off") : T("On"), acc: "chevron", icon: "film",
             desc: ownDesc(T("Netflix, Prime Video, Disney+ and the others on Home: each one opens its series and movies that your playlists have.")), run: function () { push(platformsPage()); } });
+        // (2.4.3, #128) YouTube channels found by name and kept (js/ytchannels.js)
+        if (TV.ytChannels && TV.ytChannels.can()) rows.push({ label: T("YouTube Channels"), value: TV.ytChannels.mine().length ? String(TV.ytChannels.mine().length) : T("None"), acc: "chevron", icon: "play",
+            desc: T("Search any YouTube channel by its name and add it: a row on Home, its live broadcasts and its latest videos."), run: function () { TV.ytChannels.open(); } });
         rows.push(toggleRow(T("Sports Tab"), "sportsTab", ownDesc(T("The Sports tab in the top bar. Off: it goes away, and Sports loads nothing at all.")), function () { TV.shell.retab(); }));
         // (2.3) the live scores over a video, the reminder before your teams' matches (js/scores.js), the match behind Sports' banner
         if (TV.scores) {
@@ -584,6 +593,8 @@
         });
         // (2.5, #147) "Netflix Movies", "HBO Max Series"…: turned on with the services
         if (TV.catalog && TV.platforms && TV.meta.enabled()) rows.push({ label: T("Rows of the Streaming Services"), acc: "chevron", icon: "film", desc: T("A row of a service's movies or of its series, such as Netflix Movies or HBO Max Series."), run: function () { push(platformsPage()); } });
+        // (2.4.3, #158) the genres and the years you like, for Top Picks for You (js/home.js taste)
+        if (TV.meta.enabled() && !TV.SMALL) rows.push({ label: T("Top Picks for You"), acc: "chevron", icon: "star", desc: T("Your favorite genres in order, and from which year: your picks follow them."), run: function () { push(picksPage()); } });
         rows.push({ section: T("Your Collections") });
         colList().forEach(function (c) { rows.push({ label: c.name, value: c.manual || c.kind === "mixed" ? T("Movies and Series") : c.kind === "series" ? T("Series") : T("Movies"), acc: "chevron", run: function () { push(collectionPage(c.id)); } }); });
         rows.push({ label: T("New Collection"), icon: "plus", acc: "chevron", desc: T("A row of Home made from what you choose: an original language, a genre, a minimum rating, years. It fills itself with what your playlists have, and keeps up when new titles come."), run: function () { push(collectionPage(null)); } });
@@ -592,6 +603,37 @@
     }
     var COL_LANGS = ["en", "fr", "es", "de", "it", "pt", "nl", "sv", "da", "no", "fi", "pl", "tr", "ar", "hi", "ja", "ko", "zh", "ru", "el", "he", "th", "id"];
     var colGenres = {};
+    function picksPage() {
+        var rows = [], gl = colGenres.movie, mine = TV.pref("picksGenres"), from = +TV.pref("picksFrom") || 0;
+        mine = Array.isArray(mine) ? mine : [];
+        if (!gl) TV.meta.genres("movie").then(function (l) {
+            colGenres.movie = (l || []).filter(function (g) { return typeof g.id === "number" || /^\d+$/.test(String(g.id)); });
+            if (pages[pages.length - 1].rebuild === picksPage) redraw();
+        });
+        function nameOf(id) { return ((gl || []).filter(function (g) { return +g.id === +id; })[0] || {}).name || String(id); }
+        function save(l, shift) { TV.setPref("picksGenres", l.length ? l : null); if (TV.homeRows) TV.homeRows.changed(); redraw(shift ? (nav ? nav.index : 0) + shift : undefined); }
+        function moved(i, d) { var l = mine.slice(); l.splice(i + d, 0, l.splice(i, 1)[0]); save(l, d); }
+        mine.forEach(function (id, i) {
+            rows.push({ label: (i + 1) + ".  " + nameOf(id), acc: "chevron", run: function () {
+                TV.menu(nameOf(id), [
+                    i > 0 ? { label: T("Move Up"), run: function () { moved(i, -1); } } : null,
+                    i < mine.length - 1 ? { label: T("Move Down"), run: function () { moved(i, 1); } } : null,
+                    { label: T("Remove"), icon: "trash", danger: true, run: function () { var l = mine.slice(); l.splice(i, 1); save(l); } }
+                ].filter(Boolean));
+            } });
+        });
+        if (mine.length < 8) rows.push({ label: T("Add a Genre"), icon: "plus", acc: "chevron", desc: T("The first one counts the most."), run: function () {
+            var left = (gl || []).filter(function (g) { return mine.map(Number).indexOf(+g.id) < 0; });
+            if (left.length) TV.menu(T("Genre"), left.map(function (g) { return { label: g.name, run: function () { save(mine.concat([+g.id]), 1); } }; }));
+        } });
+        var years = [[0, T("Any")]], now = new Date().getFullYear();
+        [now - 1, 2020, 2015, 2010, 2000, 1990, 1980, 1970].forEach(function (y) { years.push([y, String(y)]); });
+        rows.push({ label: T("Released From"), value: from ? String(from) : T("Any"), acc: "chevron", run: function () {
+            TV.menu(T("Released From"), years.map(function (o) { return { label: o[1], check: from === o[0], focus: from === o[0], run: function () { TV.setPref("picksFrom", o[0]); if (TV.homeRows) TV.homeRows.changed(); redraw(); } }; }));
+        } });
+        return { title: T("Top Picks for You"), icon: "star", rows: rows, rebuild: picksPage,
+            desc: T("Top Picks come from what you liked and watched. The genres you choose here go first, in your order, and only titles released from the year you choose are shown.") };
+    }
     function collectionPage(id) {
         var all = colList(), c = all.filter(function (x) { return x.id === id; })[0], draft = c ? JSON.parse(JSON.stringify(c)) : { id: "", name: "", kind: "movies", lang: "", genre: 0, rating: 0, from: 0, to: 0, sort: "popular" };
         function page() {

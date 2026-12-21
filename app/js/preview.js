@@ -20,7 +20,7 @@
     "use strict";
 
     var TV = global.TV;
-    var cur = null, timer = null, watch = null, failed = {}, restUntil = 0, ended = null, away = false;
+    var cur = null, timer = null, watch = null, failed = {}, restUntil = 0, ended = null, away = false, late = 0;
 
     // Settings > Playback (js/settings.js): off at first, 3 s, without sound
     function delay() { var d = +TV.pref("previewDelay"); return [2, 3, 5, 10].indexOf(d) >= 0 ? d * 1000 : 3000; }
@@ -31,7 +31,7 @@
         return !TV.PORTRAIT && !TV.SMALL && !(TV.ANDROID && (TV.TV_2G || TV.LOW_RAM)) && (TV.WEB || !!(TV.helper && TV.helper.PORT));
     }
     function busy() {
-        return !!document.hidden || away || Date.now() < restUntil || !!TV.ytPlaying || document.body.classList.contains("has-video") ||
+        return !!document.hidden || away || late >= 3 || Date.now() < restUntil || !!TV.ytPlaying || document.body.classList.contains("has-video") ||
             !!(TV.osd && TV.osd.pip && TV.osd.pip.on && TV.osd.pip.on()) || !!(TV.helper && TV.helper.down && TV.helper.down());
     }
     function on() { return !!TV.pref("trailerPreviews") && can() && !!(TV.meta && TV.meta.enabled && TV.meta.enabled()); }
@@ -94,7 +94,15 @@
         watch = setInterval(function () {
             if (cur !== w) return;
             // the title left, the page covered, a video started, the app in the background; or no picture after 12 s
-            if (!ok(w) || (!w.playing && Date.now() - w.at > 12000)) stop();
+            // (2.4.3, #161) said in the log, with how far YouTube's player went; a TV that never starts one is asked 3 times
+            if (ok(w) && !w.playing && Date.now() - w.at > 12000) {
+                late++;
+                TV.log("preview: no picture after 12 s (YouTube's player " + (w.state !== undefined ? "state " + w.state : w.told ? "ready, not started" : w.any ? "loaded, not ready" : "silent") + ")");
+                if (late === 3) TV.log("preview: 3 trailers in a row did not start on this screen, none before APL TV's next start");
+                stop();
+                return;
+            }
+            if (!ok(w)) stop();
         }, 500);
         TV.log("preview: trailer of " + (w.item.title || w.item.name) + (TV.WEB ? " (YouTube's player)" : ""));
     }
@@ -133,10 +141,11 @@
         var m; try { m = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data; } catch (e) { return; }
         m = heard(m);
         if (!m) return;
+        w.any = true; if (m.state !== undefined && m.state !== null) w.state = m.state;
         if (m.error !== undefined && m.error !== null) { failed[w.yt] = 1; TV.log("preview: trailer refused (" + m.error + ")"); stop(); return; }
         if (m.muted === 1 && !w.told) { w.told = true; cmd(w, "play"); return; }
         if (m.state === 1 && !w.playing && (w.told || viaWeb())) {
-            w.playing = true;
+            w.playing = true; late = 0;
             if (sound()) cmd(w, "unmute");
             // YouTube's own words over its first seconds (its title, its channel) are left out
             setTimeout(function () { if (cur === w && !w.ending && ok(w)) show(w, true); }, 2000);

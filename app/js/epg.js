@@ -1035,6 +1035,8 @@
                 batch.push(c);
             }
             if (!batch.length) return;
+            // (2.4.3) none has a name to look for (only signs, an empty name): the server answered 400
+            if (!n) { batch.forEach(function (c) { settle(c, "", false); }); return; }
             var body = {};
             Object.keys(q).forEach(function (code) { body[code] = Object.keys(q[code]); });
             return TV.cloud.post("/v1/logos", { q: body }, 20000).then(function (j) {

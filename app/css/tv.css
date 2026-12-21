@@ -129,13 +129,13 @@ body.is-preview { cursor: default; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 14px; height: 76px; padding: 0 40px; border-radius: 38px; font-size: 28px; font-weight: 600; color: #fff;
     background: var(--glass), rgba(60, 64, 78, 0.62); box-shadow: var(--glass-shadow); transition: transform 240ms var(--spring), background 150ms ease, color 150ms ease; white-space: nowrap; }
 .btn--primary { background: var(--glass), rgba(255,255,255,0.26); }
-.btn.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); box-shadow: 0 18px 40px rgba(0,0,0,0.45); z-index: 2; }
+.btn.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); transform: scale(var(--grow, 1.08)); box-shadow: 0 18px 40px rgba(0,0,0,0.45); z-index: 2; }
 .btn--round { width: 76px; padding: 0; }
 .chip { display: inline-flex; align-items: center; height: 58px; padding: 0 28px; border-radius: 29px; font-size: 24px; font-weight: 600; color: rgba(255,255,255,0.86); white-space: nowrap;
     background: var(--glass), rgba(40, 43, 54, 0.66); box-shadow: var(--glass-shadow); transition: transform 220ms var(--spring), background 150ms ease, color 150ms ease; }
 .chip.is-current { background: rgba(255,255,255,0.22); color: #fff; }
 .chip.is-on { color: #fff; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.45); }
-.chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); box-shadow: 0 14px 30px rgba(0,0,0,0.4); z-index: 2; }
+.chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); transform: scale(var(--grow, 1.08)); box-shadow: 0 14px 30px rgba(0,0,0,0.4); z-index: 2; }
 .chip__n { margin-left: 12px; font-size: 20px; opacity: 0.6; }
 .chip.is-focused .lrow__flag { background: rgba(0,0,0,0.08); color: #3a3a3c; }
 
@@ -560,9 +560,11 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 /* ===================== BOOT ===================== */
 .boot { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 60; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; transition: opacity 500ms ease; }
 .boot.is-hidden { opacity: 0; pointer-events: none; }
-.boot__logo { display: flex; align-items: baseline; gap: 14px; animation: bootIn 900ms var(--ease); }
-.boot__mark { font-size: 120px; font-weight: 700; letter-spacing: -3px; }
-.boot__tv { font-size: 120px; font-weight: 400; letter-spacing: -2px; color: rgba(255,255,255,0.7); }
+/* (2.4.3) the logo: its arrow, then its name (LG's own start picture is the same, tools/make-icons.py) */
+.boot__logo { display: flex; align-items: center; animation: bootIn 900ms var(--ease); }
+.boot__arrow { width: 195px; height: 220px; margin-right: 50px; flex: none; }
+.boot__mark { font-size: 92px; font-weight: 700; letter-spacing: -2px; margin-right: 20px; }
+.boot__tv { font-size: 92px; font-weight: 400; letter-spacing: -1px; color: rgba(255,255,255,0.7); }
 .boot__msg { font-size: 26px; color: var(--faint); min-height: 32px; }
 @keyframes bootIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
 
@@ -665,7 +667,7 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .match__photo, .match__tint { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
 .match__photo { background: center 35% / cover no-repeat; animation: fadeIn 500ms ease; }
 .match__photo::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(180deg, rgba(6,7,11,0.62) 0%, rgba(6,7,11,0.74) 40%, rgba(6,7,11,0.97) 68%); }
-.match__in { position: absolute; left: 0; top: 0; width: 1920px; padding-top: 86px; text-align: center; transition: transform 380ms var(--ease); will-change: transform; }
+.match__in { position: absolute; left: 0; top: 0; width: 1920px; padding-top: 58px; text-align: center; transition: transform 380ms var(--ease); will-change: transform; }
 .match__kicker { margin-bottom: 30px; font-size: 26px; font-weight: 600; color: rgba(255,255,255,0.72); }
 .match__board { display: flex; align-items: flex-start; justify-content: center; gap: 60px; }
 .match__side { width: 480px; display: flex; flex-direction: column; align-items: center; }
@@ -684,8 +686,8 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .match__st { display: flex; align-items: center; gap: 12px; margin-top: 20px; font-size: 28px; font-weight: 600; color: rgba(255,255,255,0.75); }
 .match__st.is-live { color: #fff; }
 .match__st.is-live::before { content: ""; width: 14px; height: 14px; border-radius: 7px; background: var(--live); box-shadow: 0 0 14px var(--live); }
-.match__info { margin-top: 28px; font-size: 22px; color: rgba(255,255,255,0.55); }
-.match__btns { display: flex; justify-content: center; gap: 24px; margin-top: 40px; }
+.match__info { margin-top: 20px; font-size: 22px; color: rgba(255,255,255,0.55); }
+.match__btns { display: flex; justify-content: center; gap: 28px; margin-top: 32px; }
 .match__note { max-width: 1100px; margin: 36px auto 0; font-size: 27px; line-height: 1.4; color: rgba(255,255,255,0.7); }
 .match__where { margin-top: 44px; text-align: left; }
 .match__credit { position: absolute; right: 56px; bottom: 30px; font-size: 18px; color: rgba(255,255,255,0.32); }
@@ -957,10 +959,10 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 /* A match's page: the scorers, the tabs and what they show (sports.js, FotMob style) */
 .match__goals { margin-top: 10px; font-size: 22px; line-height: 1.45; color: rgba(255,255,255,0.78); }
 .match__tabs { display: flex; justify-content: center; gap: 14px; margin-top: 30px; }
-.match__tabs.seg { width: -webkit-max-content; width: max-content; margin: 30px auto 0; gap: 4px; padding: 6px; border-radius: 40px; background: var(--glass), rgba(40,43,54,0.62); box-shadow: var(--glass-shadow); }
+.match__tabs.seg { width: -webkit-max-content; width: max-content; margin: 28px auto 0; gap: 4px; padding: 6px; border-radius: 40px; background: var(--glass), rgba(40,43,54,0.62); box-shadow: var(--glass-shadow); }
 .match__tabs.seg .chip { height: 60px; padding: 0 30px; border-radius: 30px; font-size: 25px; background: none; box-shadow: none; color: rgba(255,255,255,0.72); }
 .match__tabs.seg .chip.is-current { background: rgba(255,255,255,0.2); color: #fff; }
-.match__tabs.seg .chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
+.match__tabs.seg .chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); transform: scale(var(--grow, 1.06)); box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
 .match__body { width: 1500px; height: 560px; margin: 24px auto 0; overflow: hidden; text-align: left; }
 .match__body--where { width: 1920px; margin-left: 0; margin-right: 0; }
 .match__body .match__note { margin-top: 30px; text-align: center; }
@@ -1040,7 +1042,7 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 .mfo__crest { flex: none; width: 36px; height: 36px; margin-right: 14px; background: center / contain no-repeat; }
 .mfo__g strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
 .mfo__g small { flex: none; margin-left: 14px; font-size: 18px; color: var(--dim); white-space: nowrap; }
-.match__note--top { margin: 0 auto 14px; text-align: center; font-size: 23px; }
+.match__note--top { max-width: 1640px; margin: 0 auto 14px; text-align: center; font-size: 23px; }
 /* reading a tab: the page slides up to its tabs (380 ms), the board fades away, the one-line board fades in at the
    top; the tab's content comes in softly and scrolls softly (transforms only, as on Home) */
 .match__mini { position: absolute; left: 0; right: 0; top: 26px; z-index: 3; display: flex; align-items: center; justify-content: center; height: 72px; font-size: 30px; font-weight: 700;

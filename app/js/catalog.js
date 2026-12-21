@@ -248,6 +248,7 @@
         if (ctlIndex < firstCtl()) ctlIndex = firstCtl();
         ctlEls.forEach(function (e, i) {
             if (e._html !== html[i]) { e.innerHTML = html[i]; e._html = html[i]; e._w = undefined; }
+            if (zone === "chips" && i === ctlIndex) TV.grow(e);
             e.classList.toggle("is-focused", zone === "chips" && i === ctlIndex);
             e.classList.toggle("is-current", CTLS[i] === kind);
             e.classList.toggle("is-on", on[i]);

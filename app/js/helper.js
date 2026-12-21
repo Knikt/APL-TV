@@ -392,6 +392,14 @@
             return base;
         });
     }
+    // the address that answers: kept for the next requests, and for the next start
+    function atHost(b) {
+        baseIndex = hosts().indexOf(b);
+        var p = portOf(b);
+        if (p !== PORT) TV.log("helper on port " + p + (p === PORTS[0] ? "" : " (8765 is held by another program)"));
+        PORT = p; if (TV.helper) TV.helper.PORT = p;
+        try { global.localStorage.setItem("apltv.helperPort", String(p)); } catch (e) {}
+    }
     function waitUp(until) {
         return new Promise(function (resolve, reject) {
             (function again() {
@@ -411,14 +419,7 @@
                         return;
                     }
                     var b = list[i++];
-                    ping(b).then(function () {
-                        baseIndex = list.indexOf(b);
-                        var p = portOf(b);
-                        if (p !== PORT) TV.log("helper on port " + p + " (8765 is held by another program)");
-                        PORT = p; if (TV.helper) TV.helper.PORT = p;
-                        try { global.localStorage.setItem("apltv.helperPort", String(p)); } catch (e) {}
-                        resolve();
-                    }, tryNext);
+                    ping(b).then(function () { atHost(b); resolve(); }, tryNext);
                 })();
             })();
         });
@@ -434,7 +435,27 @@
                 return r;
             });
         }
-        return once().then(function (r) { askVersion(); return r; }, function () { return startService().then(once); });
+        return once().then(function (r) { answered = true; askVersion(); return r; }, function (e) {
+            /* (2.4.3) A request that failed is not a helper that stopped: a provider that took more than 2 minutes had
+               another copy started for each request waiting (crash report #317, Tizen 9: three helpers on ports 8766 to
+               8768, twice and three times the memory, and the TV closed APL TV). It is asked first (/ping, on all its
+               ports); started only when it says nothing. A request out of time is not asked again: it would wait as long */
+            return alive().then(function () { return true; }, function () { return false; }).then(function (up) {
+                if (!up) return startService().then(once);
+                answered = true;
+                if (e && e.message === "timeout") { TV.log("helper: " + path.split("?")[0] + " out of time, the helper itself answers"); throw e; }
+                return once();
+            });
+        });
+    }
+    /* The helper asked whether it is there: its port of now, then each of its ports once. One that answered before and
+       leaves the question waiting (not refused: it is busy, a big list being read) gets 8 s more */
+    var answered = false;
+    function alive() {
+        var list = hosts(), slow = false;
+        function one(b) { return ping(b).then(function () { atHost(b); }, function (e) { if (e && e.message === "timeout") slow = true; throw e; }); }
+        return list.reduce(function (p, b) { return p.then(null, function () { return one(b); }); }, one(list[baseIndex] || list[0]))
+            .then(null, function (e) { if (!answered || !slow) throw e; return waitUp(Date.now() + 8000); });
     }
     function json(r) { try { return JSON.parse(r.text); } catch (e) { throw new Error("helper: bad answer"); } }
     var noXlist = false;            // (2.0.3) a helper without /xlist (one from before; Android's has it since 2.1.3): not asked again
@@ -453,11 +474,21 @@
        reports #152 to #307, Samsung TVs closed while a big playlist loaded). null: not this way (no answer on the port
        the helper had, another answer than 200, a browser without streams): asked the usual way (xlistWhole) */
     var streamOff = false;
+    /* (2.4.3) A 404 to a question on a kept list: the list lost only when it is the helper's own answer ("no such list
+       here", service.js catQuery, Helper.java). Any other 404 is another program now on the port the helper had (it
+       started again on another one): the helper looked for again on its ports and asked once more (xq), never taken
+       for a lost list (js/data.js reloaded the whole playlist, and Search no longer found the titles kept apart) */
+    function notThere(text) {
+        var e;
+        if (/no such list here/.test(text || "")) { e = new Error("helper: not there"); e.gone = true; }
+        else { e = new Error("helper: another answer on port " + PORT); e.moved = true; }
+        return e;
+    }
     function xlistStream(body, kind, each, path) {
         if (streamOff || !global.fetch || !global.TextDecoder || baseIndex < 0 || !hosts()[baseIndex]) return Promise.resolve(null);
         var t0 = Date.now();
         return global.fetch(hosts()[baseIndex] + (path || "/xlist"), { method: "POST", body: body, headers: { "Content-Type": "text/plain" } }).then(function (res) {
-            if (res.status === 404 && path) { var gone = new Error("helper: not there"); gone.gone = true; throw gone; }
+            if (res.status === 404 && path) return res.text().then(function (tx) { throw notThere(tx); }, function () { throw notThere(""); });
             if (res.status !== 200 || !res.body || !res.body.getReader) { if (res.status === 200) streamOff = true; return null; }
             var rd = res.body.getReader(), dec = new global.TextDecoder("utf-8"), buf = "", head = null, rows = [], idle = null, failed = null, n = 0;
             function batch(text) {
@@ -631,19 +662,23 @@
         },
         /* (2.4.2) A list the helper keeps (xlist keep): { store, op: "rows" (bits) | "cat" (cat, max) | "find" (words, max) |
            "drop" }, its rows given to each(rows, fields) as they come. Rejects with e.gone when the helper no longer has it */
-        xq: function (q, kind, each) {
+        xq: function (q, kind, each, again) {
             var body = JSON.stringify(q);
             if (q.op === "drop") return call("/xq", { method: "POST", timeout: 20000, body: body }).then(function () {}, function () {});
             return xlistStream(body, kind, each, "/xq").then(function (j) {
                 if (j) return j;
                 return call("/xq", { method: "POST", timeout: 120000, body: body }).then(function (r) {
-                    if (r.status === 404) { var e = new Error("helper: not there"); e.gone = true; throw e; }
+                    if (r.status === 404) throw notThere(r.text);
                     if (r.status !== 200) throw new Error("helper: HTTP " + r.status);
                     var w = json(r);
                     if (!w || !Array.isArray(w.rows) || !Array.isArray(w.fields)) throw new Error("helper: bad answer");
                     if (each && w.rows.length) { each(w.rows, w.fields); w.streamed = w.rows.length; w.rows = []; }
                     return w;
                 });
+            }).then(null, function (e) {
+                if (!e || !e.moved || again) throw e;
+                TV.log(e.message + ": the helper looked for again on its ports");
+                return waitUp(Date.now() + 4000).then(function () { return TV.helper.xq(q, kind, each, true); });
             });
         },
         // (2.1, B1) why the last xlist gave null (js/data.js loadXtream: a big playlist's movies kept when "old" or "down")

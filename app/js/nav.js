@@ -87,6 +87,20 @@
     TV.later = function (fn) { laterQ.push(fn); laterKick(); };
 
     var lifted = [], liftGen = 0, liftDrop = null, LIFT_MAX = 24;
+    /* (2.4.3) A focused button grows by 8 %: a wide one ("Watch on..." and a long channel name, 750 px) grew by 30 px on each
+       side and covered the button next to it, 24 px away. A wide one grows by a few pixels on each side, whatever its
+       width, less than the space around it (css: scale(var(--grow, 1.08))); measured once per element, its text read again */
+    TV.grow = function (e) {
+        if (!e || !e.style || !e.classList) return;
+        var n = (e.textContent || "").length, w;
+        if (e._growN === n || !(w = e.offsetWidth)) return;
+        e._growN = n;
+        // two halves of one switch (Movies | Series, a match's tabs) sit 4 px apart
+        var seg = e.parentNode && e.parentNode.classList && /(^| )(seg|catalog__seg)( |$)/.test(e.parentNode.className);
+        var side = seg ? 2 : e.classList.contains("btn") ? 11 : e.classList.contains("chip") || e.classList.contains("pv__tab") ? 6 : 0;
+        if (side && w * 0.04 > side) e.style.setProperty("--grow", (1 + 2 * side / w).toFixed(4));
+        else if (side) e.style.removeProperty("--grow");
+    };
     TV.lift = function () {
         liftGen++;
         for (var i = 0; i < arguments.length; i++) {
@@ -248,11 +262,12 @@
         if (prev) prev.classList.remove("is-focused");
         this.index = i;
         TV.lift(this.tiles[i]);
+        TV.grow(this.tiles[i]);
         this.tiles[i].classList.add("is-focused");
         this.onFocus(i, this.tiles[i]);
     };
     Nav.prototype.blur = function () { var c = this.current(); if (c) c.classList.remove("is-focused"); };
-    Nav.prototype.refocus = function () { var c = this.current(); if (c) { c.classList.add("is-focused"); this.onFocus(this.index, c); } };
+    Nav.prototype.refocus = function () { var c = this.current(); if (c) { TV.grow(c); c.classList.add("is-focused"); this.onFocus(this.index, c); } };
     function box(el) { var r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
     function gap(p, a, b) { return p < a ? a - p : (p > b ? p - b : 0); }
     Nav.prototype.neighbour = function (dir) {

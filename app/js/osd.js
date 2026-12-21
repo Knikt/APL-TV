@@ -135,6 +135,20 @@
         root.classList.remove("is-shown");
     }
     function hideBar() { clearTimeout(hideTimer); root.classList.remove("is-shown"); }
+    /* (2.4.3, Reddit d3lf05: "after Next Episode the menus stay on the screen", a Samsung) Whatever kept it (a player that
+       says "paused" while its picture moves, a timer lost between two episodes): the picture moving and nothing pressed
+       for 9 s, the bar goes. Asked once a second while it shows (openOsd's clock) */
+    var openedAt = 0, lastPos = -1, moves = 0;
+    function barLeft() {
+        if (mode !== "vod" || !vod || pip) { moves = 0; return; }
+        var p = TV.player.position(), d = p - lastPos;
+        lastPos = p;
+        moves = d > 0.2 && d < 10 ? moves + 1 : 0;
+        if (moves < 3 || scrub || pop || zone === "next" || Date.now() - Math.max(keyIn, ptrAt, mouseAt || 0, openedAt) < 9000) return;
+        TV.log("bar: still there with the picture moving (" + TV.player.state() + ", " + zone + "): put away");
+        if (zone !== "track" && zone !== "skip") { zone = "track"; drawVod(); }
+        hideBar();
+    }
 
     /* ---------- (2.0.1) a still page over the video ----------
        Light Mode on an Android TV: a video full screen with nothing over it for 3 s (no bar, no subtitles, no spinner, no
@@ -200,7 +214,7 @@
     function openOsd(m) {
         if (!root) build();
         if (TV.PHONE && TV.videoTurn) TV.videoTurn(true);   // (2.0) a video plays sideways on a phone (js/core.js)
-        mode = m; open = true;
+        mode = m; open = true; openedAt = Date.now(); lastPos = -1; moves = 0;
         zone = m === "live" ? "live" : "track"; iconIndex = 0; tabIndex = 0;
         streamQ = null; qFor = null; qAsked = false;
         closePop(true);
@@ -221,7 +235,7 @@
             watchQualities();
             if (tsh) tsTick();
             var shown = root.classList.contains("is-shown");
-            if (shown) tickClock();
+            if (shown) { tickClock(); barLeft(); shown = root.classList.contains("is-shown"); } else moves = 0;
             if (!shown) { stillTick(); return; }
             if (mode === "live") { if (++ticks % 15 === 0 || tsh) drawLive(); } else drawVod();
         }, 1000);
@@ -314,7 +328,9 @@
         audio.forEach(function (a) { if (a.index === curA) chosenAudio = a; });
         // (2.5, #148) Samsung: a sound its player has no decoder for (DTS, TrueHD: the TV's or the file's own word for it)
         // is not chosen while another one is there
-        var mute = function (a) { return !!a && !!TV.TIZEN && /dts|true-?hd|mlp/i.test((a.codec || "") + " " + (a.fcodec || "")); };
+        // (2.4.3) DTS still decoded by the 2016 and 2017 screens (js/mkv.js dtsOk)
+        var MUTE = TV.mkv && TV.mkv.dtsOk ? /true-?hd|mlp/i : /dts|true-?hd|mlp/i;
+        var mute = function (a) { return !!a && !!TV.TIZEN && MUTE.test((a.codec || "") + " " + (a.fcodec || "")); };
         var heardOk = audio.filter(function (a) { return !mute(a); }), pool = heardOk.length ? heardOk : audio;
         if (audio.length > 1) {
             var wants = [TV.pref("audioLang"), TV.pref("audioLang2")];
@@ -1385,6 +1401,8 @@
                     TV.player.play(again, freshOpts());
                     return;
                 }
+                // (2.4.3) your addons have nothing for this title: their own words (js/stremio.js reason), readable from the sofa
+                if (TV.stremio && TV.stremio.isReason && TV.stremio.isReason(String(e))) { error(T("Nothing to play for this title."), "", String(e)); return; }
                 // a format the screen cannot decode (HEVC 10-bit on a small Android box, an old Samsung…)
                 var dec = /DECOD|FORMAT_UNSUPPORTED|NOT_SUPPORTED/i.test(String(e));
                 // refused right after a video of the same provider was left (#27: Next pressed before the end)
@@ -1562,7 +1580,7 @@
         }
         put("zone", zone + iconIndex + "/" + tabIndex, function () {
             vb.icons.forEach(function (b, i) { b.classList.toggle("is-focused", zone === "icons" && i === iconIndex); });
-            vb.tabs.forEach(function (b, i) { b.classList.toggle("is-focused", zone === "tabs" && i === tabIndex); });
+            vb.tabs.forEach(function (b, i) { if (zone === "tabs" && i === tabIndex) TV.grow(b); b.classList.toggle("is-focused", zone === "tabs" && i === tabIndex); });
             bar.classList.toggle("is-track", zone === "track");
         });
     }

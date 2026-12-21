@@ -82,7 +82,20 @@
         for (var k = 0; k < n; k++) all.push(next());
         return Promise.all(all);
     }
+    /* (2.4.3, #158) What you say you like (Settings > Home > Top Picks for You): your genres, the first one counts the
+       most, and from which year. TMDB numbers some genres of its series apart (Sci-Fi & Fantasy, Action & Adventure…) */
+    var TV_GENRE = { 28: 10759, 12: 10759, 14: 10765, 878: 10765, 10752: 10768 };
+    function taste() {
+        var g = TV.pref("picksGenres"), up = {}, any = false;
+        (Array.isArray(g) ? g : []).forEach(function (id, i) {
+            var w = Math.max(0.35, 1 - i * 0.18);
+            [id, TV_GENRE[id]].forEach(function (x) { if (x && !(up[x] >= w)) up[x] = w; });
+            any = true;
+        });
+        return { up: up, any: any, from: +TV.pref("picksFrom") || 0 };
+    }
     function smartPicks() {
+        var tst = taste();
         var cat = D.catalog(), l = TV.likes.all();
         if (!cat) return Promise.resolve([]);
         function itemOf(id) { return cat.movies.byId[id] || cat.series.byId[id]; }
@@ -138,8 +151,13 @@
             Object.keys(score).forEach(function (k) {
                 var b = brief[k], s = score[k], g = 0;
                 if (s <= 0 || own[k]) return;
+                if (tst.from && b.y && b.y < tst.from) return;
                 (b.g || []).forEach(function (x) { g += (genre[x] || 0) / gMax; });
                 s *= 1 + 0.25 * Math.max(-2, Math.min(3, g));
+                if (tst.any) {
+                    var tg = (b.g || []).map(function (x) { return tst.up[x] || 0; }).sort(function (x, y) { return y - x; });
+                    s *= tg[0] ? 1 + 1.4 * tg[0] + 0.5 * (tg[1] || 0) : 0.4;
+                }
                 if (hits[k] >= 2) s *= 1 + 0.35 * (hits[k] - 1);
                 if (b.l && lang[b.l]) s *= 1.1;
                 // good ones: well rated by many, a little lift for the best
@@ -226,7 +244,7 @@
     }
     function picksRow() {
         if (TV.SMALL || !TV.meta.enabled()) return null;
-        var sig = picksSig(), ready = picks.items && picks.items.length >= 4 ? picks : null;
+        var sig = picksSig() + "|" + (Array.isArray(TV.pref("picksGenres")) ? TV.pref("picksGenres").join(",") : "") + "|" + (TV.pref("picksFrom") || 0), ready = picks.items && picks.items.length >= 4 ? picks : null;
         if (picks.sig === sig || picks.asking) return ready;
         picks.asking = sig;
         smartPicks().then(function (items) {
@@ -799,7 +817,7 @@
         }
         // (2.0) js/look.js: the rows of movies and series in wide pictures (the rows that draw their own covers keep them)
         var land = kind === "poster" && !opts.make && TV.card.land();
-        var rowH = kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : 300;
+        var rowH = kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : kind === "ytchannel" ? 250 : 300;
         var s = new TV.Strip({
             // (08/12) the streaming services' tiles have no caption under them: no room kept for one
             title: title, sub: opts.sub, items: items, kind: kind, height: rowH,
@@ -827,7 +845,7 @@
         }
     }, 800);
     function focusItem(it, kind) {
-        if (kind === "channel" || kind === "platform") return;
+        if (kind === "channel" || kind === "platform" || kind === "ytchannel") return;
         if (kind === "universe") { var u0 = it.list && it.list[0]; if (u0) bgSoon(u0.item); return; }      // (2.4) js/universes.js
         if (kind === "collection") { var c0 = it.cover && D.fromRef(it.cover) || collectionItems(it)[0]; if (c0) bgSoon(c0); return; }
         bgSoon(it.item || it);
@@ -953,6 +971,8 @@
         if (!small) addRow(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 30), "poster", { sub: T("This week"), rid: "trendseries" });
         // (2.4, Reddit) in Light Mode too: logos only, nothing to load (js/platforms.js)
         if (TV.meta.enabled() && TV.pref("platformRow") !== false) addRow(T("Streaming Services"), platformsShown(), "platform", { make: platformCard, rid: "platforms" });
+        // (2.4.3, #128) your YouTube channels (js/ytchannels.js), once you added one
+        if (TV.ytChannels) { var yts = TV.ytChannels.mine(); if (yts.length) addRow(T("YouTube Channels"), yts, "ytchannel", { make: TV.ytChannels.card, rid: "youtube" }); }
         /* (2.5, #147) a row of a service's movies or of its series ("Netflix Movies"), each one you turned on (Settings >
            Streaming Services; none at first): the first titles of its catalog (js/catalog.js), drawn once they are found */
         if (TV.catalog && TV.meta.enabled()) platformsAll().forEach(function (p) {
@@ -1070,6 +1090,7 @@
         if (!it) return;
         if (kind === "channel") { TV.live.play(it, strips[zone].items); return; }
         if (kind === "platform") { TV.person.openPlatform(it); return; }
+        if (kind === "ytchannel") { TV.ytChannels.channel(it); return; }          // (2.4.3)
         if (kind === "universe") { TV.universes.open(it.u); return; }      // (2.4) a universe's page, in story order
         if (kind === "collection") { TV.person.openCollection(it); return; }
         if (kind === "recording") { TV.rec.play(it); return; }
@@ -1134,11 +1155,12 @@
             if (!s) { zone = strips.length ? Math.min(zone, strips.length - 1) : -1; paint(true); return; }
             activate(s.current(), s.kindOf);
         },
-        canHold: function () { return zone >= 0 && strips[zone] && (strips[zone].kindOf === "channel" || strips[zone].kindOf === "poster" || strips[zone].kindOf === "wide" || strips[zone].kindOf === "platform" || strips[zone].kindOf === "recording" || strips[zone].kindOf === "collection"); },
+        canHold: function () { return zone >= 0 && strips[zone] && (strips[zone].kindOf === "channel" || strips[zone].kindOf === "poster" || strips[zone].kindOf === "wide" || strips[zone].kindOf === "platform" || strips[zone].kindOf === "ytchannel" || strips[zone].kindOf === "recording" || strips[zone].kindOf === "collection"); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();
             if (!it) return;
             if (s.kindOf === "platform") { platformMenu(it); return; }
+            if (s.kindOf === "ytchannel") { TV.ytChannels.menu(it, function () { view.invalidate(true); }); return; }
             if (s.kindOf === "collection") { collectionMenu(it); return; }
             if (s.kindOf === "recording") { TV.rec.menu(it, function () { view.invalidate(true); }); return; }
             if (s.kindOf === "channel") {
@@ -1257,6 +1279,7 @@
                         ["platforms", T("Streaming Services")], ["universes", T("Universes")], ["collections", T("Your Collections")], ["newmovies", T("New Movies")], ["newshows", T("New Shows")], ["topmovies", T("Top Rated Movies")],
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
             if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
+            if (TV.ytChannels && TV.ytChannels.mine().length) base.forEach(function (r, i) { if (r[0] === "platforms" && base[i + 1][0] !== "youtube") base.splice(i + 1, 0, ["youtube", T("YouTube Channels")]); });
             collections().forEach(function (c) { base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
             // (2.5, #147) the services' rows you turned on, after the Streaming Services row
             var shown = homePrefs().shown || {}, at = base.length;

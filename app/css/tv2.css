@@ -46,6 +46,10 @@
 .lv__hero { position: absolute; left: 96px; top: 150px; width: 1100px; }
 .lv__brand { display: flex; align-items: center; gap: 22px; height: 80px; margin-bottom: 18px; }
 .lv__logo { height: 76px; width: 220px; background: left center / contain no-repeat; display: flex; align-items: center; font-size: 40px; font-weight: 700; }
+/* (2.4.3) a channel without a logo: its name on one line, as wide as it needs up to a limit, then cut with "...": it
+   ran into the LIVE badge (TELEMUNDO) or over the title under it on three lines (beIN SPORTS 3 TR). Empty (its logo
+   on the way): the logo's place kept */
+.lv__logo:not([style*="url"]):not(:empty) { flex: none; width: auto; min-width: 0; max-width: 620px; display: block; line-height: 76px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lv__title { font-size: 62px; font-weight: 700; letter-spacing: -1px; line-height: 1.05; margin-bottom: 16px; text-shadow: 0 2px 24px rgba(0,0,0,0.5);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .lv__meta { display: flex; align-items: center; gap: 18px; font-size: 25px; font-weight: 500; color: rgba(255,255,255,0.92); margin-bottom: 14px; }
@@ -64,6 +68,11 @@
     background: linear-gradient(160deg, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.10) 100%), rgba(30,34,46,0.55); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.14); }
 .lcard__logo { position: absolute; left: 44px; right: 44px; top: 30px; bottom: 34px; background: center / contain no-repeat; display: flex; align-items: center; justify-content: center;
     text-align: center; font-size: 30px; font-weight: 700; line-height: 1.05; }
+/* (2.4.3) a long name without a logo: smaller letters, inside its tile (six lines ran over its number and its edges) */
+.lcard__logo.is-long { font-size: 24px; line-height: 1.1; overflow: hidden; }
+.lcard__logo.is-xlong { left: 26px; right: 26px; top: 34px; bottom: 26px; font-size: 19px; line-height: 1.12; overflow: hidden; }
+.lv__cards.is-down .lcard__logo.is-long { font-size: 16px; }
+.lv__cards.is-down .lcard__logo.is-xlong { left: 12px; right: 12px; top: 26px; bottom: 8px; font-size: 13px; line-height: 1.1; }
 .lcard__num { position: absolute; left: 14px; top: 10px; font-size: 17px; font-weight: 700; color: rgba(255,255,255,0.8); }
 .lcard__q { position: absolute; right: 12px; top: 10px; font-size: 14px; font-weight: 700; padding: 1px 6px; border-radius: 4px; border: 1.5px solid rgba(255,255,255,0.6); color: rgba(255,255,255,0.85); }
 .lcard__fav { position: absolute; right: 12px; bottom: 16px; color: #ffd60a; display: flex; }
@@ -318,7 +327,7 @@ html.is-web.is-desktop .status__fs:hover { background: rgba(255, 255, 255, 0.16)
 .pv__tabs { display: flex; gap: 16px; margin-top: 20px; }
 .pv__tab { height: 56px; padding: 0 28px; border-radius: 28px; display: flex; align-items: center; font-size: 24px; font-weight: 600; background: rgba(255,255,255,0.12);
     transition: transform 220ms var(--zoom); will-change: transform; }
-.pv__tab.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.07); }
+.pv__tab.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.07); transform: scale(var(--grow, 1.07)); }
 .osd--vod.is-shown .osd__subs { bottom: 400px; }
 .osd__liveicons { margin-left: auto; align-self: center; }
 /* the menus above the buttons */
@@ -569,6 +578,8 @@ body.reduce .glass, body.reduce .menu, body.reduce .alert { background-color: rg
 /* (2.4, #84) a recent search (js/search.js recentCard): a magnifier over its words, no LIVE badge */
 .card--recent .card__logo--txt { flex-direction: column; font-size: 30px; padding: 0 18px; }
 .card--recent .card__logo--txt.is-long { top: 22px; bottom: 22px; }
+.card--recent .card__logo--txt.is-find { left: 14px; right: 14px; top: 20px; bottom: 20px; padding: 0 8px; font-size: 25px; line-height: 1.15; }
+.card--recent .card__logo--txt.is-find span { white-space: normal; }
 .card--recent .card__logo--txt svg { flex: none; opacity: 0.7; margin-bottom: 10px; }
 .card--recent .card__logo--txt span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .card--recent .card__cap { visibility: hidden; }
@@ -736,6 +747,15 @@ html.is-oled .tabs, html.is-oled .status, html.is-oled .menu__panel, html.is-ole
 .person__btn svg { flex: none; }
 .person__btns--corner { position: absolute; top: 110px; right: 96px; margin: 0; }
 .is-portrait .person__btns--corner { position: static; }
+/* (2.4.3, #128) YouTube channels (js/ytchannels.js): round pictures in a row, a page without a picture, Search's words
+   when only YouTube is left */
+.pcard--yt { width: 200px; }
+.pcard--yt .pcard__photo { font-size: 60px; font-weight: 700; color: rgba(255,255,255,0.85); background-position: center; }
+.person__head--plain { height: auto; min-height: 330px; }
+.person__head--plain .person__txt { padding-top: 40px; }
+.card--yt .card__fallback { display: none; }
+.search__none { padding: 24px 96px 34px; font-size: 30px; color: var(--dim); }
+.is-portrait .search__none { padding: 24px var(--pad) 20px; }
 .person__picname { display: flex; align-items: center; justify-content: center; height: 100%; padding: 0 24px; font-size: 44px; font-weight: 800; text-align: center; line-height: 1.1; }
 .card__uninum { position: absolute; left: 12px; top: 12px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: 22px; background: rgba(0,0,0,0.72);
     color: #fff; font-size: 24px; font-weight: 800; line-height: 44px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }
@@ -1017,6 +1037,11 @@ html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
 .is-portrait .match__score.is-long span { font-size: 26px; }
 .is-portrait .match__time { font-size: 64px; }
 .is-portrait .match__btns { flex-wrap: wrap; padding: 0 24px; gap: 14px; }
+/* (2.4.3) "Watch on" a channel with a very long name: cut with "...", never past the screen's edges */
+.match__btns .btn { min-width: 0; max-width: 620px; }
+.match__btns .btn svg { flex: none; }
+.btn__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-portrait .match__btns .btn { max-width: 100%; }
 .is-portrait .match__note { max-width: var(--cw); padding: 0 24px; }
 .is-portrait .match__body { width: calc(var(--cw) + 20px); max-width: 1100px; }
 .is-portrait .match__body--where { width: var(--pw, 760px); max-width: none; }
@@ -1432,6 +1457,9 @@ html.lite .pcard.is-focused .pcard__photo { box-shadow: 0 0 0 5px #fff; }
 /* the Search field on a phone: the real field fills the old one's place */
 .search__field--real { padding: 0; background: none !important; box-shadow: none !important; transform: none !important; }
 .search__field--real .tf { flex: 1; }
+/* (2.4.3) a real field on a wide screen (a browser, Windows, a Mac): lifted with the results as the TV's field, or the
+   first results row's title (Movies, Series) went under it */
+html:not(.is-portrait) .is-results .search__field--real { transform: translateY(-110px) scale(0.9) !important; transform-origin: left center; }
 
 /* a short text asked in a box (a group's name...): the box at the top, under the status bar, so the keyboard never
    covers it; its field, then Cancel and OK side by side */
@@ -1746,6 +1774,14 @@ html.is-touch.is-portrait .vod__chips .chip.is-on { box-shadow: inset 0 0 0 2px 
    bar from edge to edge as the pages, and the buttons on a row of their own under the title (they took the title's
    room: "L..." for The Shawshank Redemption on an iPhone) */
 html.is-portrait body.is-fullscreen .phead { opacity: 0 !important; pointer-events: none; }
+/* (2.4.3) a phone held upright: the player's message inside the screen (it was 900 wide, cut on both sides), under the
+   Back arrow and above the title, its letters following the screen's width (a browser's full screen lays the page out in
+   393 px instead of 743); its buttons on one line each */
+html.is-portrait .osd__err { left: var(--pad); right: var(--pad-r); top: calc(var(--safe-top, 0px) + 164px); width: auto; padding: 30px 26px; padding: min(34px, 5.4vw) min(30px, 5vw); transform: none; }
+html.is-portrait .osd__err h3 { font-size: 30px; font-size: min(34px, 5.6vw); margin-bottom: 10px; }
+html.is-portrait .osd__err p { font-size: 22px; font-size: min(25px, 4.1vw); overflow-wrap: break-word; word-break: break-word; }
+html.is-portrait .pv__tabs { gap: 12px; }
+html.is-portrait .pv__tab { padding: 0 20px; padding: 0 min(24px, 4vw); font-size: 20px; font-size: min(22px, 3.9vw); white-space: nowrap; }
 html.is-portrait .osd--vod .osd__bar { left: var(--pad); right: var(--pad-r); }
 html.is-portrait .osd--vod .pv__top { flex-wrap: wrap; align-items: flex-start; gap: 18px 0; }
 html.is-portrait .osd--vod .pv__titles { flex: 1 1 100%; }
@@ -2081,8 +2117,6 @@ html.is-portrait .match__tabs.seg { max-width: var(--cw); }
 .no-gap .menu__item > .dot { margin-left: calc(14px + 40px); }
 .no-gap .alert__buttons > * + * { margin-top: 18px; }
 .no-gap .boot > * + * { margin-top: 40px; }
-.no-gap .boot__logo > * + * { margin-left: 14px; }
-.no-gap .boot__logo > .dot { margin-left: calc(14px + 14px); }
 .no-gap .setup__row > * + * { margin-left: 24px; }
 .no-gap .setup__row > .dot { margin-left: calc(14px + 24px); }
 .no-gap .sports__bar > * + * { margin-left: 14px; }
@@ -2095,8 +2129,8 @@ html.is-portrait .match__tabs.seg { max-width: var(--cw); }
 .no-gap .match__score > .dot { margin-left: calc(14px + 28px); }
 .no-gap .match__st > * + * { margin-left: 12px; }
 .no-gap .match__st > .dot { margin-left: calc(14px + 12px); }
-.no-gap .match__btns > * + * { margin-left: 24px; }
-.no-gap .match__btns > .dot { margin-left: calc(14px + 24px); }
+.no-gap .match__btns > * + * { margin-left: 28px; }
+.no-gap .match__btns > .dot { margin-left: calc(14px + 28px); }
 .no-gap .sfav__steps > * + * { margin-left: 34px; }
 .no-gap .sfav__steps > .dot { margin-left: calc(14px + 34px); }
 .no-gap .sfav__step > * + * { margin-left: 12px; }

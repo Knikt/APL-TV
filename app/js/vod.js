@@ -394,6 +394,7 @@
             var here = zone === "chips" && TV.shell.focusOn() === "view";
             if (lensEl) lensEl.classList.toggle("is-focused", lens && here);
             chipEls.forEach(function (e, i) {
+                if (i === chipIndex && !lens && here) TV.grow(e);
                 e.classList.toggle("is-focused", i === chipIndex && !lens && here);
                 e.classList.toggle("is-current", chips[i].id === catId || (chips[i].id === "genres" && inList(catId) && chipOf(catId) < 0));
             });

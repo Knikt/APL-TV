@@ -921,11 +921,18 @@
             // A cushion against small network hiccups: 3 s before starting, 8 s after a pause in the stream
             // (2.4, #139) a live channel that comes unevenly: the bigger one js/live.js chose for it (opts.buf)
             try {
-                var lb = opts.live && opts.buf ? opts.buf : null;
+                // (2.4.3, #156) Settings > Playback > Movie Buffer: Long
+                var lb = opts.live && opts.buf ? opts.buf : !opts.live && TV.pref("vodBuffer") === "long" ? [10, 15] : null;
                 av.setBufferingParam("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", lb ? lb[0] : opts.live ? 3 : 4);
                 av.setBufferingParam("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", lb ? lb[1] : opts.live ? 8 : 10);
-                if (lb && lb[0] > 3) TV.log("live cushion " + lb[0] + " s");
+                if (lb && lb[0] > 3 && !TV.ANDROID) TV.log((opts.live ? "live" : "movie") + " cushion " + lb[0] + " s");
             } catch (e) {}
+            // (2.4.3, #156) Android's player: the same choices (Player.java Cushion)
+            if (TV.ANDROID && global.APLAndroid && global.APLAndroid.canBuffer) {
+                var more = TV.pref(opts.live ? "liveBuffer" : "vodBuffer") === "long";
+                try { av.setStreamingProperty("BUFFER_MS", more ? "10000" : "0"); } catch (e) {}
+                if (more) TV.log((opts.live ? "live" : "movie") + " cushion 10 s");
+            }
             if (opts.live) { try { av.setTimeoutForBuffering(15); } catch (e) {} }
             av.prepareAsync(function () {
                 if (!cur || cur.token !== my) return;

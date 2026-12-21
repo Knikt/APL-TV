@@ -100,29 +100,15 @@ for name in ("phone-en.html", "phone-fr.html", "phone-pl.html", "phone-it.html",
     if '"__APLTV_TOKEN__"' not in open(os.path.join(helper_dir, name), encoding="utf-8").read():
         sys.exit(name + ": the code placeholder is missing, update tools/make-android.py")
 
-# ---- icons and the Android TV banner (320 x 180), from the 512 x 512 icon
-from PIL import Image, ImageDraw, ImageFont
-icon = Image.open(os.path.join(A, "icon.png")).convert("RGBA")
-for folder, size in (("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):
-    d = os.path.join(MAIN, "res", folder)
-    os.makedirs(d, exist_ok=True)
-    icon.resize((size, size), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"))
-banner = Image.new("RGB", (320, 180), (0, 0, 0))
-px = banner.load()
-for y in range(180):
-    for x in range(320):
-        t = (x / 320.0) * 0.6 + (y / 180.0) * 0.4
-        px[x, y] = (int(28 - 20 * t), int(38 - 28 * t), int(57 - 42 * t))
-logo = icon.resize((112, 112), Image.LANCZOS)
-banner.paste(logo, (26, 34), logo)
-draw = ImageDraw.Draw(banner)
-font = None
-for f in (os.path.join(A, "fonts", "SFPRODISPLAYBOLD.OTF"), "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
-    if os.path.exists(f):
-        font = ImageFont.truetype(f, 46); break
-draw.text((156, 62), "APL TV", fill=(255, 255, 255), font=font or ImageFont.load_default())
-os.makedirs(os.path.join(MAIN, "res", "drawable"), exist_ok=True)
-banner.save(os.path.join(MAIN, "res", "drawable", "banner.png"))
+# ---- the icons, the adaptive icon and the Android TV banner: drawn at each size by tools/make-icons.py (brand/android)
+import glob
+res = os.path.join(MAIN, "res")
+for old in glob.glob(os.path.join(res, "mipmap-*")) + glob.glob(os.path.join(res, "drawable-*dpi")):
+    shutil.rmtree(old)
+if os.path.exists(os.path.join(res, "drawable", "banner.png")):
+    os.remove(os.path.join(res, "drawable", "banner.png"))       # before 2.4.3: one size for every screen
+for d in sorted(os.listdir(os.path.join(ROOT, "brand", "android"))):
+    shutil.copytree(os.path.join(ROOT, "brand", "android", d), os.path.join(res, d))
 
 # ---- the tools (on this PC: E:, where there is room; on GitHub: what the runner provides)
 win = os.name == "nt"

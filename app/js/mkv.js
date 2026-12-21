@@ -348,10 +348,15 @@
        Vision picture with no HDR10 or SDR picture under it (profile 5: Samsung shows no Dolby Vision, it comes out green
        and purple). null: nothing known against it. Kept on this screen by a short fingerprint of the link, never the
        address: Play and Versions know it before trying (js/player.js cantHere, js/data.js, js/detail.js). */
-    var NO_SOUND = /^A_(DTS|TRUEHD|MLP)/;
+    var NO_SOUND = /^A_(DTS|TRUEHD|MLP)/, NO_SOUND_OLD = /^A_(TRUEHD|MLP)/;
+    /* (2.4.3) Samsung's 2016 and 2017 screens (Tizen 2.4 and 3.0) still decode DTS: there, only TrueHD is refused, as
+       in 2.4.1 for the rest (a DTS movie played there and was refused by 2.4.2). Tizen read from the browser, as in
+       js/core.js codecOk; unknown: counted as a recent screen. */
+    var tizenVer = +((String(global.navigator && navigator.userAgent).match(/Tizen (\d+(\.\d+)?)/) || [])[1] || 0);
+    function noSound() { return tizenVer && tizenVer < 4 ? NO_SOUND_OLD : NO_SOUND; }
     function verdict(info) {
         if (!info || !TV.TIZEN) return null;
-        var bad = info.audio.filter(function (a) { return NO_SOUND.test(a.codec); }), names = [];
+        var NS = noSound(), bad = info.audio.filter(function (a) { return NS.test(a.codec); }), names = [];
         bad.forEach(function (a) { var n = nameOf(a.codec); if (names.indexOf(n) < 0) names.push(n); });
         if (info.audio.length && bad.length === info.audio.length) return { what: "sound", codec: names.join(", ") };
         var v = (info.video || [])[0];
@@ -378,9 +383,10 @@
         if (!TV.TIZEN || !url) return null;
         if (known[url]) return verdict(known[url]);
         var r = noLoad()[fpOf(url)];
+        if (r && r.w === "sound" && noSound() === NO_SOUND_OLD && /DTS/.test(r.c)) return null;   // (2.4.3) noted by 2.4.2: a DTS track plays here
         return r ? { what: r.w, codec: r.c } : null;
     }
 
     TV.mkv = { wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; },
-               cantOf: cantOf, anyCant: function () { return !!TV.TIZEN && (noLoad(), noCount > 0); }, describe: describe };
+               cantOf: cantOf, dtsOk: !!(TV.TIZEN && tizenVer && tizenVer < 4), anyCant: function () { return !!TV.TIZEN && (noLoad(), noCount > 0); }, describe: describe };
 })(window);

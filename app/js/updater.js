@@ -104,9 +104,30 @@
         var text = JSON.stringify(slim(bundle));
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
         // Not enough room: the old downloaded version goes first, then once more
-        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); }
-        catch (e2) { throw new Error(T("not enough space on the screen")); }
+        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); return; } catch (e2) {}
+        /* (2.4.3, #163, PR #162 by heeeedi) The page's storage is a small fixed one (5.2 million characters on Chromium),
+           whatever room the TV has: once what APL TV can fetch or make again had filled the rest, every update was
+           refused, for good. That goes, a part at a time, until the update fits; never your things */
+        var freed = 0, n;
+        for (var i = 0; i < 12; i++) {
+            n = TV.makeRoom(1);
+            if (!n) break;
+            freed += n;
+            try { global.localStorage.setItem(U.KEY, text); TV.log("update: kept after making room (" + freed + " characters of caches, made again when needed)"); return; } catch (e3) {}
+        }
+        TV.log("update: " + text.length + " characters do not fit in the page's storage" + (freed ? ", " + freed + " freed" : ""));
+        throw new Error(T("not enough space on the screen"));
     }
+    // what is fetched or worked out again by itself, the least missed first (js/core.js TV.makeRoom)
+    ["sportsLogoTint", "sportsLogoLook2", "sportsLogos", "progArt", "stremioHas", "stremioImdb"].forEach(function (k) {
+        TV.onFull(function () {
+            var v = null;
+            try { v = global.localStorage.getItem("apltv." + k); } catch (e) {}
+            if (!v || v.length < 200) return 0;
+            TV.drop(k);
+            return v.length;
+        });
+    });
 
     /* manual: asked from Settings (messages shown) */
     function check(manual) {

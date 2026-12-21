@@ -1745,7 +1745,13 @@
     var LANGS = { fr: "French", en: "English", es: "Spanish", pt: "Portuguese", it: "Italian", de: "German", nl: "Dutch", sq: "Albanian", ar: "Arabic", tr: "Turkish",
                   pl: "Polish", ro: "Romanian", el: "Greek", ru: "Russian", sr: "Serbo-Croatian", hi: "Hindi", ur: "Urdu", fa: "Persian", sv: "Swedish", no: "Norwegian",
                   da: "Danish", fi: "Finnish", zh: "Chinese", ja: "Japanese", ko: "Korean", ku: "Kurdish", af: "Africa", multi: "Multi-Language" };
-    function langName(l) { return l === "yours" ? T("Your Channels") : LANGS[l] ? T(LANGS[l]) : l ? l.toUpperCase() : T("Other"); }
+    // (2.4.3, #155) "*": every language's channels, in the order of the languages
+    function langList(w, l) {
+        if (!w || l === null) return [];
+        return l === "*" ? w.order.reduce(function (a, x) { return a.concat(w.langs[x]); }, []) : w.langs[l] || [];
+    }
+    function langIn(w, ch) { for (var i = 0; w && i < w.order.length; i++) if (w.langs[w.order[i]].some(function (x) { return x.ch === ch; })) return w.order[i]; return ""; }
+    function langName(l) { return l === "*" ? T("All Languages") : l === "yours" ? T("Your Channels") : LANGS[l] ? T(LANGS[l]) : l ? l.toUpperCase() : T("Other"); }
     // your channels changed: every match's channels arranged again
     TV.onPref(function (k) { if (k === "sportsChannels" || k === "sportsLang") findSoon(200); });
 
@@ -3051,9 +3057,11 @@
     function ytDraw() {
         if (!yt.el) return;
         var q = function (s) { return yt.el.querySelector(s); }, now = q(".ytp__now"), len = q(".ytp__len"), bar = q(".ytp__track i"), hint = q(".ytp__hint");
-        if (now) now.textContent = mmss(yt.t);
-        if (len) len.textContent = yt.d ? mmss(yt.d) : "";
-        if (bar) bar.style.width = yt.d ? Math.min(100, 100 * yt.t / yt.d).toFixed(2) + "%" : "0";
+        // (2.4.3, #128) a live broadcast: YouTube counts from its first day (2,985 hours for a news channel)
+        var live = !!(yt.v && yt.v.live);
+        if (now) now.textContent = live ? T("LIVE") : mmss(yt.t);
+        if (len) len.textContent = !live && yt.d ? mmss(yt.d) : "";
+        if (bar) bar.style.width = live ? "100%" : yt.d ? Math.min(100, 100 * yt.t / yt.d).toFixed(2) + "%" : "0";
         if (hint) hint.textContent = yt.muted ? T("Press OK for the sound") : yt.st === 2 ? T("Paused · OK to play") : (yt.v && yt.v.hint) || T("OK pause · ◀ ▶ 10 s · Back to the match");
     }
     // the bar comes up with each press and goes after a few seconds, unless paused or muted
@@ -3186,8 +3194,9 @@
         var m = sheet.m, r = sheet.el, st = statusOf(m), two = sides(m), w = where[m.id], dc = details[m.id], d = dc && dc.d;
         var keepZone = sheet.zone, keepBtn = sheet.nav ? sheet.nav.index : 0, keepCh = sheet.strip ? sheet.strip.index : 0, keepLang = sheet.lang;
         // "" is a language too: Other, the channels with none (#53: Others chosen, English came back, as if nothing was)
-        if (w && (sheet.lang === null || !w.langs[sheet.lang])) sheet.lang = w.order.length ? w.order[0] : null;
-        var list = w && w.langs[sheet.lang] ? w.langs[sheet.lang] : [];
+        // (2.4.3, #155) every language's channels together at first, yours before; Versions shows one language only
+        if (w && (sheet.lang === null || !langList(w, sheet.lang).length)) sheet.lang = w.order.length > 1 ? "*" : w.order.length ? w.order[0] : null;
+        var list = langList(w, sheet.lang);
         sheet.list = list;
         // (2.1.3) a phone: the page drawn again (a score, the summary found) stays where the finger left it
         var oldIn = TV.NATIVE && !first ? r.querySelector(".match__in") : null, keepTop = oldIn ? oldIn.scrollTop : 0;
@@ -3244,7 +3253,7 @@
         var btns = el("div", "match__btns"), tiles = [], acts = [];
         function btn(html, run, primary) { var b = el("div", "btn" + (primary ? " btn--primary" : ""), html); btns.appendChild(b); tiles.push(b); acts.push(run); }
         if (list.length) {
-            btn(TV.icon("play", 28) + esc(T("Watch on {name}", { name: list[0].ch.name })), function () { play(0); }, true);
+            btn(TV.icon("play", 28) + "<span class='btn__t'>" + esc(T("Watch on {name}", { name: list[0].ch.name })) + "</span>", function () { play(0); }, true);
             btn(TV.icon("speaker", 28) + esc(T("Versions") + " · " + langName(sheet.lang)), versions);
             if (isLive(m) && liveWithTv().some(function (x) { return x.id !== m.id; })) { var mi = mvItem(m); btn(TV.icon("grid", 28) + esc(mi.label), mi.run); }
         }
@@ -3348,15 +3357,24 @@
         if (t === "where") {
             var reach = T("The channel comes with your TV guide, the day before.");
             if (list.length) {
-                if (w && w.guess) body.appendChild(el("div", "match__note match__note--top", esc(w.here ? T("{net} has this competition where you live: the match should be on one of its channels. The exact one comes with the TV guide, the day before.", { net: w.net }) :
+                // (2.4.3) every channel shown is only a likely one: said in a line, under the network's name. A channel named after the
+                // match among them (another language's): the likely ones are marked one by one instead
+                var allGuess = !!(w && w.guess) && !list.some(function (x) { return x.how !== "rights"; });
+                if (allGuess) body.appendChild(el("div", "match__note match__note--top", esc(w.here ? T("{net} has this competition where you live: the match should be on one of its channels. The exact one comes with the TV guide, the day before.", { net: w.net }) :
                     T("{net} has this competition in these channels' country: the match should be on one of them. The exact one comes with the TV guide, the day before.", { net: w.net }))));
                 // (2.4.2) the channels the guide names first, then the likely ones (a network that has the competition), marked
                 var likely = {};
                 list.forEach(function (x) { if (x.how === "rights") likely[x.ch.id] = 1; });
-                sheet.strip = new TV.Strip({ title: w && w.guess ? (w.here ? w.net : T("Likely on {net}", { net: w.net })) : langName(sheet.lang), sub: list.length > 1 ? T("{n} channels", { n: list.length }) : T("1 channel"),
+                sheet.strip = new TV.Strip({ title: allGuess ? (w.here ? w.net : T("Likely on {net}", { net: w.net })) : langName(sheet.lang), sub: list.length > 1 ? T("{n} channels", { n: list.length }) : T("1 channel"),
                     items: list.map(function (x) { return x.ch; }), kind: "channel", height: 270, make: function (ch) {
-                        var c = TV.card.channel(ch), cap = likely[ch.id] && !(w && w.guess) && c.querySelector(".card__cap");
+                        var c = TV.card.channel(ch), cap = likely[ch.id] && !allGuess && c.querySelector(".card__cap");
                         if (cap) cap.textContent = T("Likely") + " · " + ch.name;
+                        // (2.4.3, #155) all the languages together: each channel's own under it
+                        else if (sheet.lang === "*" && (cap = c.querySelector(".card__cap"))) {
+                            var l = langIn(w, ch);
+                            if (l === "yours") l = langOf(ch);
+                            if (l) cap.textContent = langName(l) + " · " + ch.name;
+                        }
                         return c;
                     } });
                 body.appendChild(sheet.strip.root);
@@ -3492,7 +3510,7 @@
         if (!t || t[0] === sheet.tab) return;
         sheet.tab = t[0];
         sheet.tabNav.tiles.forEach(function (c, k) { c.classList.toggle("is-current", k === i); });
-        var m = sheet.m, w = where[m.id], dc = details[m.id], list = w && w.langs[sheet.lang] ? w.langs[sheet.lang] : [];
+        var m = sheet.m, w = where[m.id], dc = details[m.id], list = langList(w, sheet.lang);
         sheet.strip = null;
         sheet.body.innerHTML = "";
         sheet.body.scrollTop = 0;
@@ -3544,13 +3562,13 @@
     function versions() {
         var w = where[sheet.m.id];
         if (!w) return;
-        TV.menu(T("Versions"), w.order.map(function (l) {
-            var n = w.langs[l].length;
+        TV.menu(T("Versions"), (w.order.length > 1 ? ["*"] : []).concat(w.order).map(function (l) {
+            var n = langList(w, l).length;
             return { label: langName(l) + " · " + (n > 1 ? T("{n} channels", { n: n }) : T("1 channel")), check: l === sheet.lang, focus: l === sheet.lang,
                      run: function () {
                          sheet.lang = l; sheet.zone = "btns"; sheet.tab = "where";
                          // (2.1, #92) a language chosen here is kept: first on every match from now on (not Your Channels, not Other)
-                         if (l && l !== "yours" && TV.pref("sportsLang") !== l) { TV.setPref("sportsLang", l); TV.toast(T("{lang}: first on every match", { lang: langName(l) })); }
+                         if (l && l !== "yours" && l !== "*" && TV.pref("sportsLang") !== l) { TV.setPref("sportsLang", l); TV.toast(T("{lang}: first on every match", { lang: langName(l) })); }
                          sheet.draw();
                      } };
         }));

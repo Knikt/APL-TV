@@ -152,6 +152,7 @@
         var focusOn = zone === "chips" && TV.shell.focusOn() === "view";
         if (lensEl) lensEl.classList.toggle("is-focused", focusOn && lens);
         chipEls.forEach(function (e, i) {
+            if (focusOn && !lens && i === catIndex) TV.grow(e);
             e.classList.toggle("is-focused", focusOn && !lens && i === catIndex);
             e.classList.toggle("is-current", i === catIndex);
         });
@@ -189,7 +190,7 @@
     function renderCard(ch) {
         if (!ch) return el("div", "lcard");          // a row asked while the list was changing (a report: live.js:130)
         if (TV.mark) TV.mark("card");
-        var c = el("div", "lcard" + (playing && playing.id === ch.id ? " is-playing" : "")), art = el("div", "lcard__art"), logo = el("div", "lcard__logo");
+        var c = el("div", "lcard" + (playing && playing.id === ch.id ? " is-playing" : "")), art = el("div", "lcard__art"), logo = el("div", "lcard__logo" + (String(ch.name).length > 40 ? " is-xlong" : String(ch.name).length > 24 ? " is-long" : ""));
         TV.logoBox(logo, ch);
         art.appendChild(el("span", "lcard__num", String(ch.num)));
         if (ch.q && ch.q !== "SD") art.appendChild(el("span", "lcard__q", esc(ch.q)));

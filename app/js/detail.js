@@ -627,7 +627,7 @@
     function topIn(e) { var y = 0; while (e && e !== inner) { y += e.offsetTop; e = e.offsetParent; } return y; }
     function paint() {
         if (zone === "btns") btnNav.refocus(); else btnNav.blur();
-        seasonEls.forEach(function (c, i) { c.classList.toggle("is-current", i === seasonIndex); c.classList.toggle("is-focused", zone === "seasons" && i === seasonIndex); });
+        seasonEls.forEach(function (c, i) { c.classList.toggle("is-current", i === seasonIndex); if (zone === "seasons" && i === seasonIndex) TV.grow(c); c.classList.toggle("is-focused", zone === "seasons" && i === seasonIndex); });
         /* Many seasons (#49: 17 on a portal): the row follows the season chosen, the ones past the screen's edge came into
            view no more, and changing season seemed to change nothing */
         var sc = seasonEls[seasonIndex];
