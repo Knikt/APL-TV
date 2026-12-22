@@ -32,7 +32,11 @@
     // 200,000 movies and as many series (#30, #84: a portal of 200,000 titles); 40,000 on a device with little memory.
     // (2.0, #84) A category was cut at 60 pages (840 titles: "English Movies" showed 840 of its 36,000): 3,000 now, the
     // pages left asked across the categories in turn (every category's 2nd page, then every 3rd...), not one after another
-    var MAX_PAGES = 3000, JOBS = 8, MAX_ITEMS = TV.SMALL ? 40000 : 200000;
+    var MAX_PAGES = 3000, JOBS = 8, MAX_ITEMS = 200000;
+    /* (2.4.8, #84) With little memory it stopped at 40,000 movies and 40,000 series, from when a title weighed five times
+       more (js/titles.js) and a catalog had to be in memory whole (js/data.js capItems): a portal of 200,000 titles showed
+       a part of them. It stops now only when the page's memory is really full. */
+    function memoryFull() { var m = window.performance && performance.memory; return !!(TV.SMALL && m && m.usedJSHeapSize > 220 * 1048576); }
 
     /* "00:1a:79:12:34:56", "001A79123456" -> "00:1A:79:12:34:56" */
     function normMac(m) {
@@ -240,8 +244,8 @@
             take(j);
             if (!got) {
                 var d0 = j && j.data && j.data[0];
-                TV.log("stalker logos: none page by page either" + (d0 ? " (a channel's fields: " + Object.keys(d0).slice(0, 40).join(",") + ")" : ""));
-                return;
+                TV.log("stalker logos: none page by page either" + (d0 ? " (a channel's fields: " + Object.keys(d0).slice(0, 60).join(",") + ")" : ""));
+                return byNumber(src, chans);
             }
             var total = parseInt(j && j.total_items, 10) || chans.length, per = parseInt(j && j.max_page_items, 10) || ((j && j.data) || []).length || 14;
             var list = [];
@@ -253,12 +257,38 @@
             });
         }, function (e) { TV.log("stalker logos: page by page: " + e.message); });
     }
+    /* (2.4.8, #84) The portal says no logo for any channel, and other players show them with it: Ministra names a logo's file
+       after the channel's number ("1032.png" in misc/logos/320). Eight channels tried; when most of them have a picture,
+       every channel gets its own that way. The report says what came. */
+    function byNumber(src, chans) {
+        var some = [], step = Math.max(1, Math.floor(chans.length / 8)), i, exts = ["png", "jpg"];
+        for (i = 0; i < chans.length && some.length < 8; i += step) if (/^\d+$/.test(String(chans[i].sid))) some.push(chans[i]);
+        if (some.length < 4) return;
+        function there(u) {
+            return new Promise(function (r) {
+                var im = new Image(), t = setTimeout(function () { im.src = ""; r(false); }, 8000);
+                im.onload = function () { clearTimeout(t); r(im.naturalWidth > 1); };
+                im.onerror = function () { clearTimeout(t); r(false); };
+                im.src = u;
+            });
+        }
+        return exts.reduce(function (p, ext) {
+            return p.then(function (found) {
+                if (found) return found;
+                return Promise.all(some.map(function (c) { return there(chanLogo(src, c.sid + "." + ext)); })).then(function (l) {
+                    var n = l.filter(Boolean).length;
+                    TV.log("stalker logos: by the channel's number (." + ext + "): " + n + " of " + some.length);
+                    return n * 2 > some.length ? ext : "";
+                });
+            });
+        }, Promise.resolve("")).then(function (ext) { if (ext) chans.forEach(function (c) { if (!c.logo && c.sid != null) c.logo = chanLogo(src, c.sid + "." + ext); }); });
+    }
     function logoLine(chans, sample) {
         var withLogo = chans.filter(function (c) { return c.logo; }), inDir = withLogo.filter(function (c) { return LOGO_DIR.test(c.logo); }).length, l0 = withLogo[0] && withLogo[0].logo;
         TV.log("stalker logos: " + withLogo.length + " of " + chans.length + " channels have a logo" + (inDir ? " (" + inDir + " given as a file name, read in the portal's logos folder)" : "") +
                (l0 ? ", like " + String(l0).replace(/^(https?:\/\/)[^\/]+/i, "$1…").replace(/[?#].*$/, "").slice(0, 70) : ""));
         // none: the names of the fields a channel has (no values), to see where such a portal keeps them
-        if (!withLogo.length && sample) TV.log("stalker logos: a channel's fields: " + Object.keys(sample).slice(0, 40).join(","));
+        if (!withLogo.length && sample) TV.log("stalker logos: a channel's fields: " + Object.keys(sample).slice(0, 60).join(","));
     }
     function img(src, u) {
         if (!u) return "";
@@ -334,21 +364,40 @@
        of that category's titles from before; key(m): a title's id as the catalog writes it. */
     function newPages(src, list, paramsOf, add, known, key) {
         var asked = 0, found = 0;
+        var seenCats = [];
         return eachLimit(list, JOBS, function (ct) {
-            var had = known(ct), params = paramsOf(ct), n = 1;
+            var had = known(ct), params = paramsOf(ct), n = 1, at = null;
             return (function next() {
                 return page(src, params, n).then(function (j) {
                     asked++;
                     var d = (j && j.data) || [], fresh = d.filter(function (m) { return m && !had[key(m)]; });
                     var total = parseInt(j && j.total_items, 10) || d.length, per = parseInt(j && j.max_page_items, 10) || d.length || 14;
                     found += fresh.length;
+                    // (2.4.8) how many the portal says this category has, for the pages never read (tailPages)
+                    if (!at) seenCats.push(at = { ct: ct, params: params, total: total, per: per, fresh: 0 });
+                    at.fresh += fresh.length;
                     add(fresh, ct);
                     if (fresh.length < d.length || !d.length || n >= 25 || n >= Math.ceil(total / Math.max(1, per))) return;
                     n++;
                     return next();
                 }, function (e) { TV.log("stalker: " + ct.name + " page " + n + ": " + e.message); });
             })();
-        }).then(function () { return { pages: asked, found: found }; });
+        }).then(function () { return { pages: asked, found: found, cats: seenCats }; });
+    }
+    /* (2.4.8, #84) What a catalog from before never got: a loading cut in the middle (APL TV closed, pages refused), or
+       stopped at a limit. The categories were read page by page, all together, so each one has its newest titles and lacks
+       the rest: its pages go on from there. nIn(ct): how many of its titles are here; whole(ct): how many of them, from
+       the newest, without a hole (the old limit went on with the series once the movies were full, and left those out);
+       done: the total of a category already read to its end (some titles of a portal never come: not asked again at each
+       refresh). */
+    function tailPages(seenCats, nIn, whole, done) {
+        var rest = [], i = 0;
+        seenCats.forEach(function (c) {
+            var have = nIn(c.ct) + c.fresh, miss = c.total - have, last = Math.min(MAX_PAGES, Math.ceil(c.total / Math.max(1, c.per)));
+            if (miss <= Math.max(c.per, c.total * 0.01) || (done[c.ct.id] && c.total - done[c.ct.id] <= c.fresh + c.per)) return;
+            for (var p = Math.max(2, Math.floor((whole(c.ct) + c.fresh) / Math.max(1, c.per)) - JOBS); p <= last; p++) rest.push({ ct: c.ct, params: c.params, p: p, i: i++ });
+        });
+        return rest.sort(function (a, b) { return a.p - b.p || a.i - b.i; });
     }
     /* The catalog. onFirst(out), when given, is called once the channels and the first page of every category
        are in: the screen can be used while the other pages come (#19: a big portal took minutes).
@@ -356,7 +405,20 @@
        portal's movies and series are thousands of pages: read again at each refresh, they took 30 to 60 minutes on an
        LG TV, and APL TV closed in the middle */
     function load(src, progress, base, onFirst, liveOnly, prev, old) {
-        var out = base, vodCats = {};
+        var out = base, vodCats = {}, nM = prev ? count1(prev.movies) : 0, nS = prev ? count1(prev.series) : 0;
+        function count1(p) { return p.capped ? p.capped.n : p.items.length; }
+        function countIn(p, id) { return p.capped && p.capped.total ? p.capped.total[id] || 0 : p.items.reduce(function (n, x) { return n + (x.cat === id ? 1 : 0); }, 0); }
+        // (2.4.8) small as they come (js/titles.js), not once all are there
+        var mk = TV.titles ? { m: TV.titles.maker(src.id, "movies").any, s: TV.titles.maker(src.id, "series").any } : { m: function (x) { return x; }, s: function (x) { return x; } };
+        var stopped = false, looked = 0;
+        function fullM() { return stopped || nM >= MAX_ITEMS || tooMuch(); }
+        function fullS() { return stopped || nS >= MAX_ITEMS || tooMuch(); }
+        function tooMuch() {
+            if (++looked % 64 || !memoryFull()) return false;
+            stopped = true;
+            TV.log("stalker: this screen's memory is full: stopped at " + nM + " movies and " + nS + " series");
+            return true;
+        }
         /* prev (2.1.1, #84): the catalog from before, for a refresh of the new titles only (newPages): the ids of its
            titles by category, made once */
         var byCat = null;
@@ -376,43 +438,46 @@
            Series, in a category of the same name. Its episodes come with it when the portal lists them there, or are
            asked when its page opens (seriesInfo). */
         function addVodSeries(s, ct) {
-            if (out.series.items.length >= MAX_ITEMS) return;
+            if (fullS()) return;
+            nS++;
             var cid = src.id + ":v" + ct.id.split(":").pop();
             ct.hasSeries = true;                                                 // its pages are still wanted when the movies are full
             if (!vodCats[cid]) { vodCats[cid] = 1; out.series.cats.push({ id: cid, name: ct.name, raw: ct.raw, tag: ct.tag, lang: ct.lang, adult: ct.adult, kind: "series", count: 0 }); }
             var name = s.name || s.o_name || "", t = S.title(name), list = Array.isArray(s.series) ? s.series : [], sn = seasonOf(name);
-            out.series.items.push({
+            out.series.items.push(mk.s({
                 id: src.id + "|v" + s.id, src: src.id, seriesId: s.id, kind: "series", name: name, title: t.title !== name ? t.title : undefined,
                 year: t.year || parseInt(s.year, 10) || 0, _yp: !t.year || undefined, poster: img(src, s.screenshot_uri || s.cover_big), cat: cid, rating: parseFloat(s.rating_imdb || s.rating_kinopoisk) || 0,
                 added: Date.parse(String(s.added || "").replace(" ", "T")) / 1000 || 0,
                 eps: list.length ? list.map(function (n) { var e = parseInt(n, 10) || 0; return { id: s.id + "_" + sn + "_" + e, season: sn, episode: e, url: addr(src, "vod", s.cmd, e) }; }) : undefined
-            });
+            }));
         }
         function addMovies(d, ct) {
             d.forEach(function (m) {
                 if (!m || !m.cmd) return;
                 if (m.is_series == 1) { addVodSeries(m, ct); return; }
-                if (out.movies.items.length >= MAX_ITEMS) return;
+                if (fullM()) return;
+                nM++;
                 var name = m.name || m.o_name || "", t = S.title(name);
-                out.movies.items.push({
+                out.movies.items.push(mk.m({
                     id: src.id + "|m" + m.id, src: src.id, sid: m.id, url: addr(src, "vod", m.cmd) + "::m" + encodeURIComponent(m.id), kind: "movie", name: name, title: t.title !== name ? t.title : undefined,
                     year: t.year || parseInt(m.year, 10) || 0, _yp: !t.year || undefined, poster: img(src, m.screenshot_uri || m.cover_big), cat: ct.id, rating: parseFloat(m.rating_imdb || m.rating_kinopoisk) || 0,
                     added: Date.parse(String(m.added || "").replace(" ", "T")) / 1000 || 0, ext: "mp4"
-                });
+                }));
             });
-            progress(T("Loading movies…") + " " + out.movies.items.length);
+            progress(T("Loading movies…") + " " + nM);
         }
         function addSeries(d, ct) {
             d.forEach(function (s) {
-                if (!s || out.series.items.length >= MAX_ITEMS) return;
+                if (!s || fullS()) return;
+                nS++;
                 var name = s.name || s.o_name || "", t = S.title(name);
-                out.series.items.push({
+                out.series.items.push(mk.s({
                     id: src.id + "|s" + s.id, src: src.id, seriesId: s.id, kind: "series", name: name, title: t.title !== name ? t.title : undefined,
                     year: t.year || parseInt(s.year, 10) || 0, _yp: !t.year || undefined, poster: img(src, s.screenshot_uri || s.cover_big), cat: ct.id, rating: parseFloat(s.rating_imdb) || 0,
                     added: Date.parse(String(s.added || "").replace(" ", "T")) / 1000 || 0
-                });
+                }));
             });
-            progress(T("Loading series…") + " " + out.series.items.length);
+            progress(T("Loading series…") + " " + nS);
         }
         function movieParams(ct) { return "type=vod&action=get_ordered_list&category=" + encodeURIComponent(ct.id.split(":").pop()) + "&genre=*&sortby=added&fav=0"; }
         function seriesParams(ct) { return "type=series&action=get_ordered_list&category=" + encodeURIComponent(ct.id.split(":").pop().replace(/^s/, "")) + "&genre=*&sortby=added&fav=0"; }
@@ -518,16 +583,46 @@
             if (liveOnly || !prev) return;
             /* the new titles first, then the ones from before; the categories as the portal gives them now, and the ones
                made for its series filed among the movies */
-            var nm = out.movies.items.length, ns = out.series.items.length, seen = {};
-            out.movies.items = out.movies.items.concat(prev.movies.items);
-            out.series.items = out.series.items.concat(prev.series.items);
+            var nm = (newM ? newM.found : 0), ns = (newS ? newS.found : 0), seen = {};
+            // (2.4.8) only what is new here: js/data.js puts it with the ones from before (loadStalker grown)
             out.series.cats.forEach(function (c) { seen[c.id] = 1; });
             prev.series.cats.forEach(function (c) { if (!seen[c.id] && c.id.indexOf(":v") > 0) out.series.cats.push(c); });
             if (!out.movies.cats.length && prev.movies.cats.length) out.movies.cats = prev.movies.cats;
             if (!out.series.cats.length && prev.series.cats.length) out.series.cats = prev.series.cats;
-            TV.log("stalker: new titles only, " + nm + " movies and " + ns + " series new in " + ((newM ? newM.pages : 0) + (newS ? newS.pages : 0)) + " pages (" +
-                   prev.movies.items.length + " movies and " + prev.series.items.length + " series from before)");
+            TV.log("stalker: new titles only, " + (nm + ns) + " new in " + ((newM ? newM.pages : 0) + (newS ? newS.pages : 0)) + " pages (" +
+                   count1(prev.movies) + " movies and " + count1(prev.series) + " series from before)");
             out.newOnly = true;
+            // (2.4.8, #84) the pages never read before
+            var tail = {}, was = prev.tail || {}, g = function (ct) { return src.id + ":v" + ct.id.split(":").pop(); };
+            Object.keys(was).forEach(function (k) { tail[k] = was[k]; });
+            // the dates of the titles in memory, by category (the pages come the newest first)
+            var dates = null;
+            function datesIn(id) {
+                if (!dates) { dates = {}; [prev.movies.items, prev.series.items].forEach(function (l) { l.forEach(function (x) { (dates[x.cat] = dates[x.cat] || []).push(+x.added || 0); }); }); }
+                return dates[id] || [];
+            }
+            function least(l) { return l.reduce(function (a, b) { return b < a ? b : a; }, Infinity); }
+            function wholeIn(ct) {
+                var a = datesIn(ct.id), b = datesIn(g(ct)), lim;
+                if (!a.length || !b.length) return a.length + b.length;
+                lim = Math.max(least(a), least(b));                      // both kinds are all there down to that day
+                return lim ? a.concat(b).filter(function (d) { return d > lim; }).length : 0;
+            }
+            var restA = tailPages((newM && newM.cats) || [], function (ct) { return countIn(prev.movies, ct.id) + countIn(prev.series, g(ct)); }, wholeIn, was);
+            var restB = tailPages((newS && newS.cats) || [], function (ct) { return countIn(prev.series, ct.id); }, function (ct) { return datesIn(ct.id).length; }, was);
+            dates = null;
+            out.tail = tail;
+            if (!restA.length && !restB.length) return;
+            TV.log("stalker: " + (restA.length + restB.length) + " pages never read before, read now");
+            var all = restA.length + restB.length, got = 0, tick = function () { got++; if (progress.share) progress.share(got / all); };
+            function only(add, idOf, cats2) { var had = {}; return function (d, ct) { var h = had[ct.id] || (had[ct.id] = knownIn.apply(null, cats2(ct))); add(d.filter(function (m) { if (!m || h[idOf(m)]) return false; h[idOf(m)] = 1; return true; }), ct); }; }
+            byCat = null;
+            return restPages(src, restA, only(addMovies, function (m) { return src.id + (m.is_series == 1 ? "|v" : "|m") + m.id; }, function (ct) { return [ct.id, g(ct)]; }), function () { return fullM() && fullS(); }, tick)
+                .then(function () { return restPages(src, restB, only(addSeries, function (m) { return src.id + "|s" + m.id; }, function (ct) { return [ct.id]; }), fullS, tick); })
+                .then(function () {
+                    if (stopped) return;                      // (not marked read: the next refresh goes on)
+                    ((newM && newM.cats) || []).concat((newS && newS.cats) || []).forEach(function (c) { tail[c.ct.id] = c.total; });
+                });
         }).then(function () {
             if (liveOnly || prev) return;
             TV.log("stalker: " + out.live.chans.length + " channels, first pages: " + out.movies.items.length + " movies, " + out.series.items.length + " series; " + (restM.length + restS.length) + " pages left");
@@ -536,13 +631,13 @@
             var tick = function () { got++; if (progress.share && all) progress.share(got / all); };
             /* A movie category stops once the movies are full; one that holds series goes on while the series aren't (#30:
                40,000 movies reached early, and every series category, filed among the movies, kept its first 14 shows) */
-            return restPages(src, restM, addMovies, function (r) { return r.ct.hasSeries ? out.series.items.length >= MAX_ITEMS : out.movies.items.length >= MAX_ITEMS; }, tick)
-                .then(function () { return restPages(src, restS, addSeries, function () { return out.series.items.length >= MAX_ITEMS; }, tick); });
+            return restPages(src, restM, addMovies, function (r) { return r.ct.hasSeries ? fullS() : fullM(); }, tick)
+                .then(function () { return restPages(src, restS, addSeries, fullS, tick); });
         }).then(function () {
         }).then(function () {
             return logoJob;
         }).then(function () {
-            TV.log("stalker: " + out.live.chans.length + " channels" + (liveOnly ? " (its channels only: its movies and series stay)" : ", " + out.movies.items.length + " movies, " + out.series.items.length + " series"));
+            TV.log("stalker: " + out.live.chans.length + " channels" + (liveOnly ? " (its channels only: its movies and series stay)" : ", " + nM + " movies, " + nS + " series"));
             // (2.1.2) the portal's year said for nearly every title (the day it was added): left out (js/data.js dropAddedYear)
             if (TV.dropAddedYear) [["movies", "stalker movies"], ["series", "stalker series"]].forEach(function (k) {
                 var it = out[k[0]].items, idx = [];

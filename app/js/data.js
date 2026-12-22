@@ -508,25 +508,88 @@
            up to 183,000 titles, its storage full ("QuotaExceededError"), and closed at 55 minutes (crash report #115).
            From 50,000 titles (and in Light Mode) a copy once the catalog doubled; in Light Mode every 6 minutes at most;
            none after a copy the TV had no room for (the last one, at the end, still tries) */
-        var snapFull = false;
+        var snapFull = false, snapped = null, snapBusy = false, grow = prev ? grower(src, prev, out) : null;
         function snap() {
             var n = count(out);
+            if (grow) { if (stillThere(src.id)) grow.flush(); return; }
+            /* (2.4.8, #84) after the first copy, only what came since is added to it: a copy each time the catalog doubled
+               lost half of an hour's loading when APL TV closed */
+            if (snapped) {
+                if (snapFull || snapBusy || !stillThere(src.id) || n < savedN + 500) return;
+                savedN = n; snapBusy = true;
+                sequence(["movies", "series"], function (k) {
+                    var l = out[k].items.slice(snapped[k]);
+                    if (!l.length) return null;
+                    return appendVod((k === "movies" ? "catm:" : "cats:") + src.id, k, src.id, l, out[k].cats).then(function (r) { if (r) snapped[k] += l.length; else snapFull = true; });
+                }).then(function () { snapBusy = false; TV.log("unfinished catalog of " + src.name + ": " + n + " titles so far" + (snapFull ? ", not all saved" : "")); });
+                return;
+            }
             if (snapFull || !stillThere(src.id) || n <= before || n < savedN * (TV.SMALL || savedN >= 50000 ? 2 : 1.3)) return;
             savedN = n;
+            var lens = { movies: out.movies.items.length, series: out.series.items.length };
             saveCatalog({ id: out.id, v: out.v, at: out.at, type: out.type, account: out.account || null, live: out.live, unfinished: true,
                           movies: { cats: out.movies.cats.slice(), items: out.movies.items.slice() }, series: { cats: out.series.cats.slice(), items: out.series.items.slice() } })
                 .then(function (r) {
                     if (r && (!r.movies || !r.series)) { snapFull = true; TV.log("unfinished catalog of " + src.name + ": not saved whole (" + n + " titles so far), no other copy until the end"); }
-                    else TV.log("unfinished catalog of " + src.name + " saved: " + n + " titles so far");
+                    else { snapped = lens; TV.log("unfinished catalog of " + src.name + " saved: " + n + " titles so far"); }
                 });
         }
         var p = TV.stalker.load(src, progress, out, function (c) {
             if (onFirst) onFirst(c);
             snap();
-            timer = setInterval(snap, (TV.SMALL ? 6 : 3) * 60000);
+            timer = setInterval(snap, +TV.load("snapTest", 0) || 3 * 60000);
         }, liveOnly, prev, old);
+        if (grow && !liveOnly) {
+            timer = setInterval(snap, +TV.load("snapTest", 0) || 2 * 60000);
+            p = p.then(function (c) { return grow.end(c); });
+        }
         p.then(function () { clearInterval(timer); delete loading[src.id]; }, function () { clearInterval(timer); delete loading[src.id]; });
         return p;
+    }
+
+    /* (2.4.8, #84) A portal's new titles, and the ones it never gave before (js/stalker.js tailPages), put with the ones from
+       before: added to the saved copy as they come (a loading cut in the middle goes on from there), whether that copy is in
+       memory whole or not (capItems). Before, a portal of more than 100,000 titles was read again whole at each refresh. */
+    function grower(src, prev, out) {
+        var fresh = { movies: [], series: [] }, ok = { movies: true, series: true }, n = {}, cs = {}, chain = Promise.resolve();
+        function keyOf(k) { return (k === "movies" ? "catm:" : "cats:") + src.id; }
+        function flush() {
+            chain = chain.then(function () { return sequence(["movies", "series"], function (k) {
+                var batch = out[k].items.splice(0), idx = [], i;
+                if (!batch.length) return null;
+                for (i = 0; i < batch.length; i++) if (batch[i].year && batch[i]._yp) idx.push(i);
+                dropAddedYear(batch, idx, "stalker " + k);
+                for (i = 0; i < batch.length; i++) if (batch[i]._yp) batch[i]._yp = undefined;
+                if (!ok[k]) { fresh[k] = fresh[k].concat(batch); return null; }
+                return appendVod(keyOf(k), k, src.id, batch, out[k].cats).then(function (r) {
+                    if (!r) { ok[k] = false; TV.log("stalker: the saved " + k + " could not take " + batch.length + " new ones"); }
+                    else { n[k] = r.n; cs[k] = r.cats; }
+                    fresh[k] = fresh[k].concat(r ? r.added : batch);
+                });
+            }); }).catch(function (e) { TV.log("stalker: " + (e && e.message)); });
+            return chain;
+        }
+        function end(c) {
+            c.grown = {};
+            return flush().then(function () { return sequence(["movies", "series"], function (k) {
+                var was = prev[k], cap = was.capped, l = fresh[k], tot;
+                if (!l.length) { c[k] = was; c.grown[k] = true; return null; }
+                var part = { cats: cs[k] || (c[k].cats.length ? c[k].cats : was.cats), items: l.concat(was.items) };
+                TV.log("stalker: " + l.length + " " + k + " added to the " + nOf(was) + " from before");
+                if (cap) {
+                    tot = {};
+                    Object.keys(cap.total || {}).forEach(function (id) { tot[id] = cap.total[id]; });
+                    l.forEach(function (x) { tot[x.cat] = (tot[x.cat] || 0) + 1; });
+                    part.capped = { n: n[k] || cap.n, key: cap.key, total: tot };
+                }
+                c[k] = part;
+                c.grown[k] = ok[k] || !!cap;                                    // (a copy in memory in part is never written over the whole one)
+                if (cap || !ok[k] || !smallSrc(src.id) || part.items.length <= partQuota(src.id, k, part.items.length)) return null;
+                // more than this device holds now: read again from the saved copy, to fit
+                return readVodPart(keyOf(k), k, src.id).then(function (p) { if (p && p.items.length) c[k] = p; });
+            }); }).then(function () { return c; });
+        }
+        return { flush: flush, end: end };
     }
 
     /* ---------- media servers (Jellyfin, Emby, Plex: js/media.js), Stremio (js/stremio.js) and the Public Domain
@@ -821,7 +884,9 @@
        Read in full again only when unfinished or of an older shape. */
     function newOnly(src) {
         var c = cats[src.id];
-        return hasVod(c) && !c.unfinished && (c.v || 1) >= CATALOG_V && count(c) >= 20000 && !c.movies.capped && !c.series.capped;      // (2.4.2) all of it again when read to fit
+        // (2.4.8, #84) also when read to fit this device, and when its loading was cut: it goes on from there (js/stalker.js tailPages)
+        function here(p) { return !p.capped || (!p.capped.helper && !!p.capped.key); }
+        return hasVod(c) && (c.v || 1) >= CATALOG_V && count(c) >= (c.unfinished ? 2000 : 20000) && here(c.movies) && here(c.series);
     }
     function loadFull(src, progress, liveOnly, upd) {
         return (src.type === "xtream" ? loadXtream(src, progress, liveOnly) : src.type === "stalker" ? loadStalker(src, progress, null, liveOnly && hasVod(cats[src.id]), upd ? cats[src.id] : null, cats[src.id]) : isMedia(src) ? loadMedia(src, progress) : loadM3U(src, progress)).then(function (c) { return took(src, c); }, function (e) {
@@ -866,7 +931,10 @@
             var had = prev && prev[k] && prev[k].items && prev[k].items.length || 0;
             if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio")) {
                 missed.push(k);
-                if (had) { c[k] = prev[k]; TV.log(k + " of " + src.name + " not received (" + (failed[k] || "empty") + "): the " + had + " from before stay"); }
+                // (2.4.8) grown (grower): the ones from before are in it, with the new ones
+                // (or as many came all the same: a portal's series found among its movies, its series section refused)
+                if (had && ((c.grown && c.grown[k]) || nOf(c[k]) >= had)) TV.log(k + " of " + src.name + " not all received (" + (failed[k] || "empty") + ")");
+                else if (had) { c[k] = prev[k]; TV.log(k + " of " + src.name + " not received (" + (failed[k] || "empty") + "): the " + had + " from before stay"); }
                 // nothing from before either: saved as unfinished, so the next start asks again instead of keeping an
                 // empty Movies tab for 6 hours (#30: an empty list was saved and showed until a Refresh by hand)
                 else c.unfinished = true;
@@ -881,8 +949,11 @@
            stay, and with them the index of titles, the lists made from it and their saved copy (js/data.js rebuild) */
         var ask = vodKept || !prev ? [] : ["movies", "series"].filter(function (k) { return missed.indexOf(k) < 0 && prev[k] && c[k] && c[k] !== prev[k]; }), same = {};
         return sequence(ask, function (k) { return sameItems(prev[k], c[k], k).then(function (yes) { if (yes) { c[k] = prev[k]; same[k] = true; } }); }).then(function () {
-            var kept = vodKept || (same.movies || same.series ? { movies: !!same.movies, series: !!same.series } : false);
-            if (kept && kept !== true) TV.log(src.name + ": " + [same.movies ? "the same " + c.movies.items.length + " movies" : "", same.series ? "the same " + c.series.items.length + " series" : ""].filter(Boolean).join(" and ") + " as before: kept as they were");
+            // (2.4.8) grown: its new titles are in the saved copy already (grower)
+            var gr = c.grown || {};
+            delete c.grown;
+            var kept = vodKept || (same.movies || same.series || gr.movies || gr.series ? { movies: !!(same.movies || gr.movies), series: !!(same.series || gr.series) } : false);
+            if ((same.movies || same.series) && kept !== true) TV.log(src.name + ": " + [same.movies ? "the same " + c.movies.items.length + " movies" : "", same.series ? "the same " + c.series.items.length + " series" : ""].filter(Boolean).join(" and ") + " as before: kept as they were");
             cats[src.id] = c;
             updateSource(src.id, { error: "", at: c.at, counts: { live: c.live.chans.length, movies: nOf(c.movies), series: nOf(c.series) }, account: c.account || null });
             // (2.4.2) a part the helper keeps whole: made to fit first, only what stays in memory saved here
@@ -963,8 +1034,10 @@
     }
     /* (2.4.2) The movies or series packed a slice at a time (rows of version 3): a picture is two values there, its
        folder's place in dirs and its file, read back as they are (a small title keeps them so, js/titles.js) */
-    function packer(part, kind, srcId) {
-        var idx = {}, F = FIELDS[kind], cut = srcId.length + 1, dirs = [], dirIdx = {}, d = -1, file = null;
+    // dirs0: (2.4.8) the folders of a saved copy these rows are added to (appendVod)
+    function packer(part, kind, srcId, dirs0) {
+        var idx = {}, F = FIELDS[kind], cut = srcId.length + 1, dirs = (dirs0 || []).slice(), dirIdx = {}, d = -1, file = null;
+        dirs.forEach(function (s, i) { dirIdx[s] = i; });
         part.cats.forEach(function (c, i) { idx[c.id] = i; });
         function dirOf(s) { var i = dirIdx[s]; if (i === undefined) { i = dirIdx[s] = dirs.length; dirs.push(s); } return i; }
         // the picture f of x: d (its folder's place, -1 for none) and file
@@ -1075,6 +1148,37 @@
             return TV.idb.set(key + "/" + i++, rows).then(next);
         }
         return dropVod(key).then(function () { return next(); });
+    }
+    /* (2.4.8, #84) Titles added to a saved copy, in parts of their own, the others not read into memory: the ones it has
+       already are left out. Its categories keep their places, new ones after them. Promise of { n, cats, added }, or null
+       when there is no such copy (or no room): the copy stays as it was. */
+    function appendVod(key, kind, srcId, items, cats0) {
+        return TV.idb.get(key).then(function (h) {
+            if (!h || h.packed !== 3 || h.capped || !h.cc) return null;
+            var cut = srcId.length + 1, mine = {}, left = items.length;
+            items.forEach(function (x) { mine[String(x.id).slice(cut)] = 1; });
+            return eachRow(key, h, function (r) { if (left && mine[r[0]] === 1) { mine[r[0]] = 0; left--; } }).then(function (ok) {
+                if (!ok) return null;
+                var add = items.filter(function (x) { var i = String(x.id).slice(cut); if (mine[i] !== 1) return false; mine[i] = 0; return true; });
+                if (!add.length) return { n: h.n, cats: h.cats, added: [] };
+                var cs = h.cats.slice(), have = {}, i = 0, parts = h.parts, cc;
+                cs.forEach(function (c) { have[c.id] = 1; });
+                (cats0 || []).forEach(function (c) { if (!have[c.id]) { have[c.id] = 1; cs.push(c); } });
+                var pk = packer({ cats: cs }, kind, srcId, h.dirs);
+                return (function next() {
+                    if (i >= add.length) {
+                        cc = pk.cc.slice();
+                        h.cats.forEach(function (c, j) { cc[j] += h.cc[j] || 0; });
+                        cc[cc.length - 1] += h.cc[h.cats.length] || 0;
+                        return TV.idb.set(key, { packed: 3, cats: cs, dirs: pk.dirs, n: h.n + add.length, parts: parts, cc: cc })
+                            .then(function (r) { return r === false ? null : { n: h.n + add.length, cats: cs, added: add }; });
+                    }
+                    var rows = add.slice(i, i + CHUNK).map(pk.row);
+                    i += CHUNK;
+                    return TV.idb.set(key + "/" + parts++, rows).then(function (r) { return r === false ? null : next(); });
+                })();
+            });
+        }).catch(function (e) { TV.log("saved copy of " + kind + ": " + (e && e.message)); return null; });
     }
     function readVodPart(key, kind, id) {
         return TV.idb.get(key).then(function (h) {
@@ -1492,6 +1596,7 @@
             var head = { id: id, v: c.v || 1, at: c.at, type: c.type, account: c.account || null, epgUrl: c.epgUrl || "", live: pack(c.live, "live", id), parts: 3, saved: saved };
             if (c.unfinished) head.unfinished = true;
             if (c.addonCats) head.addonCats = true;          // (2.2, #106) a Stremio source's catalogs: read back at the next start
+            if (c.tail) head.tail = c.tail;                  // (2.4.8) a portal's categories read to their end (js/stalker.js tailPages)
             if (c.dropY) head.dropY = c.dropY;               // (2.4.2) the year a provider gives all its titles (loadXtream sink)
             return TV.idb.set("cat:" + id, head).then(function (r) {
                 TV.log("catalog saved: channels " + (r !== false) + ", movies " + saved.movies + ", series " + saved.series + (keep.movies && keep.series ? " (as they were)" : keep.movies ? " (the movies as they were)" : keep.series ? " (the series as they were)" : "") + (c.unfinished ? ", unfinished" : ""));

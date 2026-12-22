@@ -883,7 +883,7 @@
     var gNeg = {};                // (2.4.2) channel id -> the countries the server had no logo for it in ("gb,us")
     var gMiss = {};               // channel id -> when it could not be asked (no server, no country): not again for 10 minutes
     var gWait = {}, gQueue = [], gTimer = null, gBusy = false, gLoad = null, gSave = null, gNoServer = false, gFound = 0, gAsked = 0, gSaid = 0;
-    var GLOGO_DAYS = 7, GLOGO_MISS_DAYS = 2, GLOGO_BATCH = 300, GLOGO_KEEP = 20000;
+    var GLOGO_DAYS = 7, GLOGO_MISS_DAYS = 1, GLOGO_BATCH = 300, GLOGO_KEEP = 20000;
     function today() { return Math.floor(Date.now() / 86400000); }
     // (2.4, #84) Settings > TV Guide > Logos for Channels Without One
     function libOff() { return TV.pref("logoLibrary") === false; }
@@ -907,7 +907,8 @@
                 var e = s.m[id];
                 if (!e || glogo[id] !== undefined) return;
                 if (e.length === 3 && s.d[e[1]] !== undefined && day - e[0] < GLOGO_DAYS) { glogo[id] = s.d[e[1]] + e[2]; gDay[id] = e[0]; }
-                else if (s.v === 2 && e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
+                // (2.4.8, #84) the misses of before are asked again once: the server knows more channels now, and the names are read better
+                else if (s.v === 2 && s.nv === 1 && e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
             });
         }, function () {});
         return gLoad;
@@ -940,14 +941,23 @@
             if (at[d] === undefined) { at[d] = dirs.length; dirs.push(d); }
             m[id] = [gDay[id], at[d], u.slice(k)];
         });
-        if (TV.idb) TV.idb.set("glogos", { v: 2, d: dirs, m: m });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 1, d: dirs, m: m });
     }
     function logoKeys(c) {
         var out = [];
         if (c.epg) out.push("#id:" + String(c.epg).toLowerCase());
-        var k = compact(c.cname || c.name);
+        var k = compact(c.cname || c.name), e = endCountry(c);
         if (k) out.push(k);
+        // (2.4.8, #84) "UTSAV PLUS UK": its name without the country
+        if (e && e.key) out.push(e.key);
         return out;
+    }
+    /* (2.4.8, #84) A name that ends with a country ("STAR BHARAT USA", "UTSAV PLUS UK" in a Hindi category): that country,
+       and the name before it. Never for a name that is only that, or a single word before it of 2 letters */
+    var END_CC = { uk: "gb", gb: "gb", usa: "us", us: "us", canada: "ca", ca: "ca", australia: "au", aus: "au", india: "in", uae: "ae", pakistan: "pk", ireland: "ie", nz: "nz", mena: "ae" };
+    function endCountry(c) {
+        var m = /^(.*\S)[\s\-|(\[]+([a-z]{2,9})[)\]]?\s*$/i.exec(String(c.cname || c.name || "")), cc = m && END_CC[m[2].toLowerCase()], k = cc ? compact(m[1]) : "";
+        return k.length > 2 ? { cc: cc, key: k } : null;
     }
     /* (2.4.2, #151) Change Logo > Search by Name: the logos the public guides give (APL TV's server: their <icon>s and
        iptv-org's) for a name typed, in the channel's countries, the screen's, then the countries with the most channels
@@ -1011,6 +1021,8 @@
     /* (2.5, #84) where to look for a channel's logo: the country of its own tag ("IN: Star Plus"), then its category's */
     function logoCountries(c, ct) {
         var t = S.channel ? S.channel(c.raw || c.name || "").tag : "", out = (TAG_COUNTRY[t] || []).slice();
+        var e = endCountry(c);
+        if (e && out.indexOf(e.cc) < 0) out.unshift(e.cc);
         countriesOf(ct).forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); });
         return out.slice(0, 3);
     }
