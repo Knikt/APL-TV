@@ -358,6 +358,7 @@
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
     DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
+    DEFAULTS.liveKeep = true;                       // (2.4.9, #177) the channel goes on behind the list of channels
     DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
     DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
     var prefs = TV.load("prefs", {}) || {};
@@ -370,7 +371,8 @@
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
                      language: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
                      homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1,   // (2.4, #137) its own Home: rows, order, services
-                     picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1 };                  // (2.4.3, #158 #128) its Top Picks, its YouTube channels
+                     picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1,                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
+                     cardShape: 1, cwCards: 1, cardEdge: 1 };                    // (2.4.9, #172) its cards: a child's choice stays on its profile
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }
     function has(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }

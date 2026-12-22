@@ -352,16 +352,38 @@
         else { try { global.APLAndroid.volume(muted ? 0 : 1); } catch (e) { return false; } }
         return true;
     }
+    /* (2.4.9, #175) A channel or a title whose picture is squeezed or stretched (its stream says a wrong shape): 4:3, 16:9 or
+       2.35:1, chosen in the player and kept for that one only (a series: all its episodes). The picture is drawn stretched
+       to a window of that shape, the largest one that fits: every player can do that, Samsung's too */
+    var RATIOS = { "4:3": 4 / 3, "16:9": 16 / 9, "2.35:1": 2.35 }, shape = "", shapeKey = "";
+    function shapes() { return TV.load("shapes", {}) || {}; }
+    function shapeFor(url, opts) { opts._shapeOf = opts._shapeOf || opts.shapeKey || url; shapeKey = fp(opts._shapeOf); shape = shapes()[shapeKey] || ""; if (!RATIOS[shape]) shape = ""; }
+    function setShape(s) {
+        var m = shapes(), k = Object.keys(m);
+        shape = RATIOS[s] ? s : "";
+        if (!shapeKey) return;
+        if (k.length > 300) delete m[k[0]];
+        if (shape) m[shapeKey] = shape; else delete m[shapeKey];
+        TV.save("shapes", m);
+        if (cur) { place(rect); applyPicture(); }
+    }
+    function shaped(at) {
+        var r = RATIOS[shape], w = at[2], h = at[3];
+        if (!r || !(w > 0 && h > 0)) return at;
+        if (w / h > r) w = Math.round(h * r / 2) * 2; else h = Math.round(w / r / 2) * 2;
+        return [at[0] + Math.round((at[2] - w) / 2), at[1] + Math.round((at[3] - h) / 2), w, h];
+    }
     function place(r) {
         rect = r || FULL;
         if (useAv) {
             // (2.3) the screen's own picture in a window (Live TV, the Guide, the corner) inside the margins (js/margins.js)
-            var at = TV.margins ? TV.margins.rect(rect, FULL) : rect;
+            var at = shaped(TV.margins ? TV.margins.rect(rect, FULL) : rect);
             try { av.setDisplayRect(at[0], at[1], at[2], at[3]); } catch (e) { TV.log("setDisplayRect: " + e.message); }
             if (wide169 && TV.TIZEN) applyPicture();                // (2.4) the window may not be 16:9 any more
         } else if (video) {
-            video.style.left = rect[0] + "px"; video.style.top = rect[1] + "px";
-            video.style.width = rect[2] + "px"; video.style.height = rect[3] + "px";
+            var on = shaped(rect);
+            video.style.left = on[0] + "px"; video.style.top = on[1] + "px";
+            video.style.width = on[2] + "px"; video.style.height = on[3] + "px";
         }
     }
 
@@ -380,6 +402,7 @@
     var wide169 = false;
     function is169(w, h) { return w > 0 && h > 0 && Math.abs(w / h - 16 / 9) < 0.03; }
     function displayMethod(mode) {
+        if (shape) return METHODS.fill;
         var at = TV.margins && rect ? TV.margins.rect(rect, FULL) : rect || FULL;
         return mode === "fit" && TV.TIZEN && wide169 && is169(at[2], at[3]) ? METHODS.fill : METHODS[mode];
     }
@@ -390,7 +413,7 @@
         applyPicture();
         var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit", at = TV.margins && rect ? TV.margins.rect(rect, FULL) : rect || FULL;
         var full = at[0] <= 0 && at[1] <= 0 && at[2] >= FULL[2] && at[3] >= FULL[3];
-        TV.log("Samsung picture: " + displayMethod(mode).replace("PLAYER_DISPLAY_MODE_", "") + " (Picture Size " + mode + ")" + ", " + (full ? "full screen" : "window " + at.join(",")) +
+        TV.log("Samsung picture: " + displayMethod(mode).replace("PLAYER_DISPLAY_MODE_", "") + " (Picture Size " + (shape || mode) + ")" + ", " + (full ? "full screen" : "window " + at.join(",")) +
                ", 4K mode " + (cur.opts && cur.opts.uhd && canUhd() ? "on" : "off") + (cur.opts && cur.opts._best ? ", best picture through the helper" : "") +
                (TV.pref("screenMargin") ? ", margins " + TV.pref("screenMargin") + " %" : "") + (document.body.classList.contains("is-fullscreen") ? ", the player full screen" : ", in a page"));
     }
@@ -404,7 +427,7 @@
                 TV.log("picture " + mode + ": " + e.message);
                 try { av.setDisplayMethod(METHODS.fit); } catch (e2) {}
             }
-        } else if (video) video.style.objectFit = mode === "fill" ? "fill" : mode === "zoom" ? "cover" : "contain";
+        } else if (video) video.style.objectFit = shape || mode === "fill" ? "fill" : mode === "zoom" ? "cover" : "contain";
     }
     function setPicture(mode) { TV.setPref("pictureMode", mode); if (cur) applyPicture(); }
     if (TV.turned) TV.turned(function () { if (cur && TV.pref("pictureMode") === "zoom") applyPicture(); });
@@ -471,8 +494,9 @@
        noted (js/mkv.js neverStarts) and the next version opens. true: being tried. */
     /* (2.4.7, #148) its box: MPEG-TS (as this TV's live channels), a 4K HEVC picture described as an ordinary one ("ts":
        Green Book is 3836x1916 cut out of 3840x1920, "High tier"; another 4K film plays on the same TV), then the same
-       with its own description ("ts0"). The one that played is kept (a 1: 2.4.5's, in MP4) */
-    var BOXES = ["ts", "ts0"];
+       without the notes between the pictures ("bare", 2.4.9: HDR10+, Dolby Vision; the colours stay HDR10. It replaces
+       "ts0", the film's own description, which changed nothing). The one that played is kept (a 1: 2.4.5's, in MP4) */
+    var BOXES = ["ts", "bare"];
     function knownBox(url) { var b = (TV.load("mkBox", {}) || {})[fp(url)]; return b === 1 ? "mp4" : b || ""; }
     function rememberBox(url, box) { var m = TV.load("mkBox", {}) || {}, k = Object.keys(m); if (m[fp(url)] === box) return; if (k.length > 200) delete m[k[0]]; m[fp(url)] = box; TV.save("mkBox", m); }
     function forgetBox(url) { var m = TV.load("mkBox", {}) || {}; if (m[fp(url)]) { delete m[fp(url)]; TV.save("mkBox", m); } }
@@ -508,7 +532,7 @@
         var mk = opts._mk, url = mk.url, stuck = opts._stuck;
         opts._mk = null;
         // (2.4.7, #148) what the player asked for: the log says where it stops
-        if (TV.helper.mkAsked) TV.helper.mkAsked(mk.hls).then(function (a) { TV.log("the player asked the helper: " + (a.asked || []).join(" ") + " · " + a.got + " pieces given, " + Math.round((a.bytes || 0) / 1048576 * 10) / 10 + " MB"); if (a.sps) TV.log("the film says of its picture: " + a.sps); }, function () {}).then(function () { boxClose(mk); });
+        if (TV.helper.mkAsked) TV.helper.mkAsked(mk.hls).then(function (a) { TV.log("the player asked the helper: " + (a.asked || []).join(" ") + " · " + a.got + " pieces given, " + Math.round((a.bytes || 0) / 1048576 * 10) / 10 + " MB"); if (a.sps) TV.log("the film says of its picture: " + a.sps); if (a.parts) TV.log("its first pictures (" + mk.box + "): " + a.parts); if (a.enc) TV.log("made with: " + a.enc); }, function () {}).then(function () { boxClose(mk); });
         else boxClose(mk);
         // it played that way a moment ago (the helper was closed while APL TV was away): made again, once
         if (mk.ok && !opts._mkAgain) { opts._mkAgain = true; opts._mkTried = false; if (viaHelper(url, opts)) return; }
@@ -767,6 +791,7 @@
         // domain movie: its real link is asked first (a portal's lasts a short time only; a server's carries its key;
         // Stremio's addons are asked for their streams, chosen in a list)
         var via = /^stalker:/.test(url) ? TV.stalker : /^media:/.test(url) ? TV.media : /^stremio:/.test(url) ? TV.stremio : /^free:/.test(url) ? TV.freeFilms : null;
+        shapeFor(url, opts);                                       // (2.4.9, #175)
         if (via) {
             var my = ++token;
             clearTimeout(watchdog); clearTimeout(retryTimer);
@@ -938,7 +963,7 @@
             stuckTimer = setInterval(function () {
                 if (!cur || cur.token !== my || started) { clearInterval(stuckTimer); return; }
                 if (bufPct !== pct0) { pct0 = bufPct; moved = Date.now(); }
-                if (bufPct >= 90 && Date.now() - moved >= 10000 && state() === "IDLE" && !TV.pageHidden()) {
+                if (bufPct >= 90 && Date.now() - moved >= (opts._mk ? 7000 : 10000) && state() === "IDLE" && !TV.pageHidden()) {
                     clearInterval(stuckTimer);
                     TV.log("the player has " + bufPct + " % of what it asked for and doesn't start");
                     if (opts._mk || viaHelper(url, opts)) { clearTimeout(watchdog); if (opts._mk && cur && cur.token === my) boxFailed(opts); }
@@ -1636,7 +1661,7 @@
 
     TV.player = {
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
-        tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, canZoom: canZoom,
+        tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, setShape: setShape, shape: function () { return shape; }, canZoom: canZoom,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, codecInfo: codecInfo, FULL: FULL, native: useAv,
         // (2.4, #139) the same stream opened again (a live channel's new cushion, js/live.js), on the screen's own player
         // (2.5, #134) a relinker's link asked again first: the address it led to carries a token that runs out in minutes

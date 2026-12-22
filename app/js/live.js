@@ -390,7 +390,7 @@
         }
         // (2.4, #139) Samsung: the cushion this channel needs, and what tells it comes unevenly (timeshift's copy aside)
         var even = TV.TIZEN && (!url || more.ts || more.srv);
-        TV.player.play(addr, playOpts = {
+        TV.player.play(addr, playOpts = { shapeKey: "live:" + ch.id,
             live: true, rect: rect || FULL, uhd: ch.q === "4K",
             buf: even ? LIVE_BUF[bufLevel(ch)] : null,
             onHiccup: even ? function (why) { hiccup(ch, why, rect); } : null,
@@ -470,7 +470,8 @@
                (Keep the Channel in the Guide, or Automatic Preview). It stopped, and only Settings and back brought it (Reddit). */
             var toGuide = !visible && last && document.body.classList.contains("in-guide") && (TV.pref("guideKeep") || TV.pref("autoPreview"));
             if (toGuide) { TV.player.setRect(FULL); if (TV.views.guide && TV.views.guide.playing) TV.views.guide.playing(last.id); }
-            else if (!visible) { TV.player.stop(); playing = null; markPlaying(); }
+            // (2.4.9, #177) or the channel stops with the player, picture and sound, if you asked so (Keep Playing in the Channel List)
+            else if (!visible || TV.pref("liveKeep") === false) { TV.player.stop(); playing = null; markPlaying(); }
             else if (TV.PORTRAIT) TV.player.setRect(rectNow());
         }, function onZap(c) { playing = c; });
         if (kept && !TV.osd.tsAuto(ch)) playChannel(ch, FULL);
@@ -590,7 +591,11 @@
             }));
         });
     }
-    function channelMenu(ch) {
+    function channelMenu(ch) { TV.menu(ch.num + "  " + ch.name, function () { return channelItems(ch); }); }
+    // (2.4.9, #174) made again after each Move Up or Move Down: the menu stays open on it
+    function channelItems(ch) {
+        var at = -1, shown = cards.items || [];
+        shown.forEach(function (x, k) { if (x.id === ch.id) at = k; });
         var fav = D.isFav(ch.id), inFav = cats[catIndex] && cats[catIndex].id === "fav";
         var items = [
             { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () {
@@ -621,16 +626,14 @@
         if (TV.friends && TV.friends.canInvite()) items.splice(2, 0, { label: T("Watch With a Friend"), icon: "friends", run: function () { TV.friends.inviteChannel(ch); } });
         var az = TV.pref("chanOrder") === "az";            // A to Z: no order of yours to change
         if (inFav && fav && !az) {
-            items.push({ label: T("Move Up"), icon: "chevron", run: function () { if (D.moveFav(ch.id, -1)) loadCategory(ch.id); } });
-            items.push({ label: T("Move Down"), icon: "chevron", run: function () { if (D.moveFav(ch.id, 1)) loadCategory(ch.id); } });
+            items = items.concat(TV.moveItems(at, shown.length, function (d) { if (D.moveFav(ch.id, d)) loadCategory(ch.id); }, "chevron"));
         }
         var curCat = cats[catIndex];
         if (curCat && curCat.mine) {
             var gid = curCat.id.replace(/^grp:/, "");
             items.push({ label: T("Remove from “{group}”", { group: curCat.name }), icon: "trash", run: function () { D.toggleChanGroup(gid, ch.id); afterGroups(); } });
             if (!az) {
-                items.push({ label: T("Move Up"), icon: "chevron", run: function () { if (D.moveInChanGroup(gid, ch.id, -1)) loadCategory(ch.id); } });
-                items.push({ label: T("Move Down"), icon: "chevron", run: function () { if (D.moveInChanGroup(gid, ch.id, 1)) loadCategory(ch.id); } });
+                items = items.concat(TV.moveItems(at, shown.length, function (d) { if (D.moveInChanGroup(gid, ch.id, d)) loadCategory(ch.id); }, "chevron"));
             }
         }
         // hidden: the card goes, the next one takes its place (in Favorites or a group of yours it stays, with Show Again)
@@ -644,7 +647,7 @@
                 return { label: (v.q || T("Standard")) + "  ·  " + (v.raw || v.name), check: playing && playing.id === v.id, run: function () { fullScreen(v); } };
             }));
         } });
-        TV.menu(ch.num + "  " + ch.name, items);
+        return items;
     }
     /* The channel's TV guide: automatic, a channel of the provider's guide, or another channel's programmes */
     function guideMenu(ch) {

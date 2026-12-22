@@ -138,7 +138,8 @@
             more++; pos++; mine[it.id] = 1;
             seeds.push({ it: it, w: autoLike ? 1 : it.kind === "movie" ? 0.7 : 0.5 });
         });
-        if (!pos) return Promise.resolve([]);
+        // (2.4.9, #172) a kids profile that watched and liked nothing yet: the best rated of its age (the row was missing)
+        if (!pos) return Promise.resolve(TV.profiles.isKid() ? kidFill([], {}, function (x) { return !mine[x.id] && !watching[x.id] && !D.watched(x) && !(TV.likes.of(x.id) < 0); }, 30) : []);
         var score = {}, brief = {}, hits = {}, genre = {}, lang = {}, own = {}, share = { movie: 0, tv: 0 }, from = {}, best = {};
         return pool(seeds, 2, function (s) {
             return TV.meta.lookup(s.it).then(function (m) {
@@ -303,9 +304,15 @@
         var when = days <= 0 ? T("Today") : days === 1 ? T("Tomorrow") : days < 7 ? d.toLocaleDateString(TV.locale, { weekday: "long" }) : d.toLocaleDateString(TV.locale, { day: "numeric", month: "short" });
         return when + " · " + ep;
     }
+    // (2.4.9, #172) a kids profile's titles come a little after Home: its picks worked out again with them
+    function kidSig() {
+        if (!TV.profiles.isKid()) return "";
+        var age = TV.profiles.kidAge();
+        return "|k" + ["g:x:kids", "g:x:age"].map(function (g) { return D.itemsIn("movies", g + age).length + "," + D.itemsIn("series", g + age).length; }).join(",");
+    }
     function picksRow() {
         if (TV.SMALL || !TV.meta.enabled()) return null;
-        var sig = picksSig() + "|" + (Array.isArray(TV.pref("picksGenres")) ? TV.pref("picksGenres").join(",") : "") + "|" + (TV.pref("picksFrom") || 0), ready = picks.items && picks.items.length >= 4 ? picks : null;
+        var sig = picksSig() + "|" + (Array.isArray(TV.pref("picksGenres")) ? TV.pref("picksGenres").join(",") : "") + "|" + (TV.pref("picksFrom") || 0) + kidSig(), ready = picks.items && picks.items.length >= 4 ? picks : null;
         if (picks.sig === sig || picks.asking) return ready;
         picks.asking = sig;
         smartPicks().then(function (items) {
@@ -859,7 +866,7 @@
         var r = D.resumeOf(x.id);
         return x.id + (r ? "@" + Math.round((r.pos || 0) / 60) + (r.done ? "d" : "") + (r.epLabel || "") : "") + (D.watched(x) ? "w" : "");
     }
-    function rowSig(title, items, kind) { return homeGen + "|" + kind + "|" + title + "|" + items.map(stateOf).join(","); }
+    function rowSig(title, items, kind) { return homeGen + "|" + kind + (TV.pref("cardShape") === "landscape" ? "L" : "") + "|" + title + "|" + items.map(stateOf).join(","); }
     function nextRow() {
         rowTimer = null;
         var r = rowQueue.shift();
@@ -1012,7 +1019,7 @@
         var bl = liked && liked !== lastSeen ? becauseRow("liked", liked) : null;
         if (bl) addRow(T("Because You Liked {title}", { title: bl.title }), bl.items, "poster", { rid: "liked" });
         var pk = picksRow();
-        if (pk) addRow(T("Top Picks for You"), pk.items, "poster", { sub: T("From what you liked and watched"), rid: "picks" });
+        if (pk) addRow(T("Top Picks for You"), pk.items, "poster", { sub: D.recentlyWatched().length || TV.likes.last() || !TV.profiles.isKid() ? T("From what you liked and watched") : "", rid: "picks" });
         var tk = traktRow();
         if (tk) addRow(T("Recommended by Trakt"), tk.items, "poster", { rid: "trakt" });
         var t10 = top10Row();
@@ -1347,7 +1354,11 @@
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
             if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
             if (TV.ytChannels && TV.ytChannels.mine().length) base.forEach(function (r, i) { if (r[0] === "platforms" && base[i + 1][0] !== "youtube") base.splice(i + 1, 0, ["youtube", T("YouTube Channels")]); });
-            collections().forEach(function (c) { base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
+            // (2.4.9, #172) a kids profile arranges its own Home: its two rows too, and of the grown-ups' collections and of
+            // the genres only those with something for it (their names said more than a child should read)
+            var kid = TV.profiles.isKid();
+            if (kid) base.forEach(function (r, i) { if (r[0] === "recordings" && base[i + 1][0] !== "kidschosen") base.splice(i + 1, 0, ["kidschosen", T("Chosen for You")], ["kids", T("For Kids")]); });
+            collections().forEach(function (c) { if (!kid || collectionItems(c).length) base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
             // (2.5, #147) the services' rows you turned on, after the Streaming Services row
             var shown = homePrefs().shown || {}, at = base.length;
             base.forEach(function (r, i) { if (r[0] === "platforms") at = i + 1; });
@@ -1355,7 +1366,7 @@
                 ["movies", "series"].forEach(function (k) { var id = "svc:" + p.id + ":" + k; if (shown[id]) base.splice(at++, 0, [id, TV.catalog.rowName(p, k)]); });
             });
             // each genre row on its own too (Anime, Action…), after the switch for all of them
-            HOME_GENRES.forEach(function (g) { var k = g.kind + g.id; if (genreNames[k] && !svcTwin(g)) base.push([k, genreNames[k] + (g.kind === "series" ? " · " + T("Series") : "")]); });
+            HOME_GENRES.forEach(function (g) { var k = g.kind + g.id; if (genreNames[k] && !svcTwin(g) && (!kid || D.itemsIn(g.kind, "g:" + g.id).length)) base.push([k, genreNames[k] + (g.kind === "series" ? " · " + T("Series") : "")]); });
             var order = homePrefs().order || [];
             return base.map(function (r, i) { return { id: r[0], name: r[1], i: i }; })
                 .sort(function (a, b) { var ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 1000 + a.i : ia) - (ib < 0 ? 1000 + b.i : ib); });

@@ -192,12 +192,16 @@
             TV.menu(T("Simple TV") + "  ·  " + ids.length + " / " + MAX, items, { onCancel: done });
         }
         function row(i) {
-            var c = D.channel(ids[i]), items = [];
-            function move(to) { var x = ids.splice(i, 1)[0]; ids.splice(to, 0, x); save(); list(to); }
-            if (i > 0) items.push({ label: T("Move Up"), run: function () { move(i - 1); } });
-            if (i < ids.length - 1) items.push({ label: T("Move Down"), run: function () { move(i + 1); } });
-            items.push({ label: T("Remove"), icon: "trash", danger: true, run: function () { ids.splice(i, 1); save(); list(Math.min(i, ids.length)); } });
-            TV.menu(c ? c.name : "?", items, { onCancel: function () { list(i); } });
+            var c = D.channel(ids[i]);
+            function named() { return (i + 1) + "   " + (c ? c.name : "?"); }
+            // (2.4.9, #174) it stays open while the channel moves; its number says where it is
+            var up = null;
+            TV.menu(named(), function () {
+                if (up) { var h = TV.$("menu").querySelector(".menu__title"); if (h) h.textContent = named(); }
+                up = true;
+                return TV.moveItems(i, ids.length, function (d) { ids.splice(i + d, 0, ids.splice(i, 1)[0]); i += d; save(); }).concat([
+                    { label: T("Remove"), icon: "trash", danger: true, run: function () { ids.splice(i, 1); save(); list(Math.min(i, ids.length)); } }]);
+            }, { onCancel: function () { list(i); } });
         }
         function add() {
             var cat = D.catalog(), adult = TV.pref("showAdult");

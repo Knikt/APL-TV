@@ -94,7 +94,7 @@
             { id: "lang", label: T("Languages and Subtitles"), icon: "cc", desc: T("The language of the sound and of the subtitles, and how they look."),
               has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitle Style"] },
             { id: "live", label: T("Live TV"), icon: "tv", desc: T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
-              has: ["Automatic Preview", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
+              has: ["Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
               has: ["Trailers on Home", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
@@ -128,7 +128,19 @@
     }
     function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free"; }
     function typeIcon(s) { return s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
+    /* (2.4.9, #172) A kids profile: what Settings shows there. Its Home and its look, kept on its profile, and the way to
+       another profile (a grown-up's asks its code). No playlist, no account, nothing that changes the others' screens.
+       asKid: as the profile was when Settings opened (a grown-up who has just made this one a kids profile stays here) */
+    var asKid = false;
+    function kidPage() {
+        return { title: T("My Space"), icon: "star", desc: T("Your Home, your colors and your cards. The rest is on a grown-up's profile."), rebuild: kidPage, rows: [
+            { label: T("Home"), acc: "chevron", icon: "grid", desc: T("Show, hide, move and rename the rows of your Home."), run: function () { push(homePage()); } },
+            { label: T("Appearance"), acc: "chevron", icon: "star", desc: T("Your colors and your cards."), run: function () { push(TV.look.page(push, choose, redraw, true)); } },
+            { label: T("Change Profile"), acc: "chevron", icon: "person", value: TV.profiles.current().name || T("Me"), desc: T("Another person on this screen."), run: function () { TV.askWho(true); } }
+        ] };
+    }
     function mainPage() {
+        if (asKid) return kidPage();
         var rows = [];
         // (2.0) the account first, as on a phone: everything that follows a person from screen to screen
         if (TV.account) {
@@ -187,6 +199,8 @@
         var extRow = TV.external && TV.external.row(redraw);
         if (extRow) rows.push(extRow);
         rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
+        // (2.4.9, #177)
+        rows.push(toggleRow(T("Keep Playing in the Channel List"), "liveKeep", T("Back from full screen, the channel goes on behind the list of channels. Off: it stops at once, picture and sound, until you press OK on a channel.")));
         // (iPhone 08/12) a phone: the featured title's trailer at the top of Home (js/home.js), on unless turned off
         if (TV.PHONE) rows.push({ label: T("Trailers on Home"), value: TV.pref("homeTrailers") !== false ? T("On") : T("Off"),
             desc: T("On a phone, the featured title's trailer plays at the top of Home, without sound until you turn it on."),
@@ -390,6 +404,21 @@
                 run: function () { choose(T("Screen Protection (OLED)"), "screenSaver", [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]].concat(TV.WEBOS ? [["screenoff", T("Turn the Screen Off")]] : [])); } });
         }
         rows.push({ label: T("Time Format"), value: TV.pref("timeFormat") === "12" ? "12 h" : "24 h", run: function () { TV.setPref("timeFormat", TV.pref("timeFormat") === "12" ? "24" : "12"); redraw(); } });
+        /* (2.4.9, Reddit) some TVs give their apps a time an hour off their own clock (js/clock.js corrects the ones it is
+           sure of): the right one chosen here, for the clock, the guide and the days. Each choice says the time it makes */
+        if (TV.clock && ((!TV.PHONE && !TV.WEB) || TV.clock.how() === "hand")) rows.push({ label: T("Clock"), acc: "chevron", value: TV.hhmm(new Date()) + (TV.clock.how() === "hand" ? " (" + shiftName(TV.clock.shift()) + ")" : ""),
+            desc: T("The time APL TV shows, in its clock and in the guide. Some TVs give their apps a time an hour off their own clock: choose the right one here. APL TV restarts with it."),
+            run: function () {
+                var hand = TV.clock.how() === "hand" ? TV.clock.shift() : null, l = [], m;
+                for (m = -180; m <= 180; m += 30) l.push(m);      // (0: as the TV gives it to its apps, whatever its own clock says)
+                TV.menu(T("Clock"), [null].concat(l).map(function (v) {
+                    return { label: (v === null ? T("Automatic") : TV.hhmm(TV.clock.at(v))), sub: v === null ? TV.hhmm(TV.clock.at(null)) : shiftName(v), check: v === hand, focus: v === hand, run: function () {
+                        if (v === hand) return;
+                        TV.setPref("clockShift", v);
+                        setTimeout(function () { global.location.reload(); }, 300);
+                    } };
+                }));
+            } });
         // A list rather than OK going round the languages: each change restarts APL TV
         var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"]];
         rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
@@ -611,6 +640,8 @@
         return { title: T("Recordings"), icon: "rec", rows: rows, rebuild: recordingsPage,
             desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records.") };
     }
+    // "+1 h", "-30 min" (Clock)
+    function shiftName(m) { if (!m) return "0 h"; var a = Math.abs(m), h = Math.floor(a / 60), r = a % 60; return (m < 0 ? "-" : "+") + (h ? h + " h" : "") + (r ? (h ? " " : "") + r + " min" : ""); }
     /* ---------- (2.0, #65) Home: its rows as you want them, and your own collections ---------- */
     function homePrefsCopy() { var p = TV.pref("homeRows") || {}; return { order: (p.order || []).slice(), hidden: JSON.parse(JSON.stringify(p.hidden || {})), names: JSON.parse(JSON.stringify(p.names || {})), shown: JSON.parse(JSON.stringify(p.shown || {})) }; }
     // shift: a row moved up (-1) or down (1), the focus goes with it
@@ -622,18 +653,17 @@
         list.forEach(function (r, i) {
             // (2.5, #147) a streaming service's row is off until turned on (shown), the others on until hidden
             var svc = r.id.indexOf("svc:") === 0, hidden = svc ? !p.shown[r.id] : !!p.hidden[r.id], name = p.names[r.id] || r.name;
-            rows.push({ label: name, value: hidden ? T("row|Hidden") : T("row|Shown"), acc: "chevron", run: function () {
+            rows.push({ label: name, value: hidden ? T("row|Hidden") : T("row|Shown"), acc: "chevron", run: function () { TV.menu(name, function () {
+                // (2.4.9, #174) made again after each move: its place in the list as it is now
+                var ids = TV.homeRows.list().map(function (x) { return x.id; }), at = ids.indexOf(r.id);
                 function move(d) {
-                    var ids = list.map(function (x) { return x.id; }), j = i + d;
-                    if (j < 0 || j >= ids.length) return;
-                    ids.splice(j, 0, ids.splice(i, 1)[0]);
+                    if (at + d < 0 || at + d >= ids.length) return;
+                    ids.splice(at + d, 0, ids.splice(at, 1)[0]);
                     var q = homePrefsCopy(); q.order = ids; saveHome(q, d);
                 }
                 var items = [
-                    { label: hidden ? T("Show") : T("Hide"), icon: hidden ? "eye" : "eyeOff", run: function () { var q = homePrefsCopy(), m = svc ? q.shown : q.hidden; if (m[r.id]) delete m[r.id]; else m[r.id] = 1; saveHome(q); } },
-                    i > 0 ? { label: T("Move Up"), run: function () { move(-1); } } : null,
-                    i < list.length - 1 ? { label: T("Move Down"), run: function () { move(1); } } : null
-                ];
+                    { label: hidden ? T("Show") : T("Hide"), icon: hidden ? "eye" : "eyeOff", run: function () { var q = homePrefsCopy(), m = svc ? q.shown : q.hidden; if (m[r.id]) delete m[r.id]; else m[r.id] = 1; saveHome(q); } }
+                ].concat(TV.moveItems(at, ids.length, move));
                 if (r.id !== "genres" && r.id !== "live" && r.id.indexOf("u:") !== 0) items.push({ label: T("Rename"), icon: "pencil", run: function () {
                     TV.prompt({ title: T("Rename"), value: name, placeholder: r.name, onDone: function (v) {
                         var q = homePrefsCopy(); v = String(v || "").trim();
@@ -641,13 +671,18 @@
                         saveHome(q);
                     } });
                 } });
-                TV.menu(name, items.filter(Boolean));
-            } });
+                return items;
+            }, { side: true }); } });
         });
         // (2.5, #147) "Netflix Movies", "HBO Max Series"…: turned on with the services
         if (TV.catalog && TV.platforms && TV.meta.enabled()) rows.push({ label: T("Rows of the Streaming Services"), acc: "chevron", icon: "film", desc: T("A row of a service's movies or of its series, such as Netflix Movies or HBO Max Series."), run: function () { push(platformsPage()); } });
         // (2.4.3, #158) the genres and the years you like, for Top Picks for You (js/home.js taste)
         if (TV.meta.enabled() && !TV.SMALL) rows.push({ label: T("Top Picks for You"), acc: "chevron", icon: "star", desc: T("Your favorite genres in order, and from which year: your picks follow them."), run: function () { push(picksPage()); } });
+        // (2.4.9, #172) the collections are the whole screen's: a kids profile shows, hides and moves their rows, no more
+        if (asKid) {
+            rows.push({ label: T("Back to the Usual Home"), icon: "restart", desc: T("Every row shown again, in its usual order and with its usual name."), run: function () { TV.setPref("homeRows", null); if (TV.homeRows) TV.homeRows.changed(); TV.toast(T("Home is back as usual")); redraw(); } });
+            return { title: T("Home"), icon: "grid", rows: rows, rebuild: homePage, desc: T("Show, hide, move and rename the rows of your Home.") };
+        }
         rows.push({ section: T("Your Collections") });
         colList().forEach(function (c) { rows.push({ label: c.name, value: c.manual || c.kind === "mixed" ? T("Movies and Series") : c.kind === "series" ? T("Series") : T("Movies"), acc: "chevron", run: function () { push(collectionPage(c.id)); } }); });
         rows.push({ label: T("New Collection"), icon: "plus", acc: "chevron", desc: T("A row of Home made from what you choose: an original language, a genre, a minimum rating, years. It fills itself with what your playlists have, and keeps up when new titles come."), run: function () { push(collectionPage(null)); } });
@@ -665,14 +700,13 @@
         });
         function nameOf(id) { return ((gl || []).filter(function (g) { return +g.id === +id; })[0] || {}).name || String(id); }
         function save(l, shift) { TV.setPref("picksGenres", l.length ? l : null); if (TV.homeRows) TV.homeRows.changed(); redraw(shift ? (nav ? nav.index : 0) + shift : undefined); }
-        function moved(i, d) { var l = mine.slice(); l.splice(i + d, 0, l.splice(i, 1)[0]); save(l, d); }
         mine.forEach(function (id, i) {
             rows.push({ label: (i + 1) + ".  " + nameOf(id), acc: "chevron", run: function () {
-                TV.menu(nameOf(id), [
-                    i > 0 ? { label: T("Move Up"), run: function () { moved(i, -1); } } : null,
-                    i < mine.length - 1 ? { label: T("Move Down"), run: function () { moved(i, 1); } } : null,
-                    { label: T("Remove"), icon: "trash", danger: true, run: function () { var l = mine.slice(); l.splice(i, 1); save(l); } }
-                ].filter(Boolean));
+                TV.menu(nameOf(id), function () {
+                    var l = (TV.pref("picksGenres") || []).slice(), at = l.indexOf(id);
+                    return TV.moveItems(at, l.length, function (d) { l.splice(at + d, 0, l.splice(at, 1)[0]); save(l, d); }).concat([
+                        { label: T("Remove"), icon: "trash", danger: true, run: function () { l.splice(at, 1); save(l); } }]);
+                }, { side: true });
             } });
         });
         if (mine.length < 8) rows.push({ label: T("Add a Genre"), icon: "plus", acc: "chevron", desc: T("The first one counts the most."), run: function () {
@@ -811,11 +845,11 @@
         function save(l, shift) { TV.setPref("sportsChannels", l); redraw(shift ? (nav ? nav.index : 0) + shift : undefined); }
         list.forEach(function (c, i) {
             rows.push({ label: (i + 1) + ".  " + c.n, acc: "chevron", run: function () {
-                TV.menu(c.n, [
-                    i > 0 ? { label: T("Move Up"), run: function () { var l = sportsChans(); l.splice(i - 1, 0, l.splice(i, 1)[0]); save(l, -1); } } : null,
-                    i < list.length - 1 ? { label: T("Move Down"), run: function () { var l = sportsChans(); l.splice(i + 1, 0, l.splice(i, 1)[0]); save(l, 1); } } : null,
-                    { label: T("Remove"), icon: "trash", danger: true, run: function () { var l = sportsChans(); l.splice(i, 1); save(l); } }
-                ].filter(Boolean));
+                TV.menu(c.n, function () {
+                    var l = sportsChans(), at = l.map(function (x) { return x.k; }).indexOf(c.k);
+                    return TV.moveItems(at, l.length, function (d) { l.splice(at + d, 0, l.splice(at, 1)[0]); save(l, d); }).concat([
+                        { label: T("Remove"), icon: "trash", danger: true, run: function () { l.splice(at, 1); save(l); } }]);
+                }, { side: true });
             } });
         });
         rows.push({ label: T("Add a Channel"), icon: "plus", acc: "chevron", desc: T("Type a few letters of its name (Sky Sports, Canal+ Foot, beIN…), then choose it."), run: addSportsChannel });
@@ -1169,6 +1203,10 @@
         if (p.kid) rows.push({ label: T("Sports Tab"), value: p.sports ? T("On") : T("Off"),
             desc: T("The Sports tab on this kids profile: scores and times of the matches. The sports channels stay hidden there."),
             run: function () { upd({ sports: p.sports ? null : true }); if (id === TV.profiles.current().id && TV.shell && TV.shell.retab) TV.shell.retab(); } });
+        // (2.4.9, #172) its Home, its colors and its cards: the child's own, unless a grown-up says no
+        if (p.kid) rows.push({ label: T("Can Change Its Home and Colors"), value: p.fixed ? T("Off") : T("On"),
+            desc: T("On this kids profile, Settings opens a small page with its Home, its colors and its cards, and nothing else. Off: Settings only changes profile."),
+            run: function () { upd({ fixed: p.fixed ? null : true }); } });
         rows.push({ label: T("Kids Profile"), value: p.kid ? T("Up to {n} years", { n: p.kid }) : T("Off"), acc: "chevron",
             desc: T("Only the children's categories of your playlists, and the films and series TMDB rates for that age. No adult content, and Settings ask a grown-up's code."),
             run: function () { TV.menu(T("Kids Profile"), TV.kidChoices(p.kid || 0, function (age) { upd({ kid: age || null }); if (id === TV.profiles.current().id) TV.toast(T("Starts again on this profile when you change profile.")); }, function () { redraw(); })); } });
@@ -2229,18 +2267,22 @@
         // rebuilt on the way back (2.0: the addons sent from the phone's page were not in the list until you left it)
         return { title: T("Your Addons"), icon: "list", desc: T("The order is the order of their streams. OK on an addon: set it up, move it or remove it."), rows: rows, rebuild: function () { return addonsPage(id); } };
     }
-    function addonMenu(s, a, i) {
-        var n = (s.addons || []).length, items = [];
-        function act(p, msg, shift) { p.then(function () { addonsChanged(s, msg); replaceTop(addonsPage(s.id), shift); }, function (e) { TV.toast(e.message, true); }); }
+    function addonMenu(s, a) {
+        function made() {
+        // its place now: moved, the list is another one
+        var l = ((D.sources().filter(function (x) { return x.id === s.id; })[0] || s).addons || []), items = [], at = -1;
+        l.forEach(function (x, k) { if (x.url === a.url) at = k; });
+        function act(p, msg, shift) { return p.then(function () { addonsChanged(s, msg); replaceTop(addonsPage(s.id), shift); }, function (e) { TV.toast(e.message, true); }); }
         if (a.m.configurable) items.push({ label: T("Set Up on Your Phone"), icon: "phone", run: function () { push(configurePage(s.id, a.url, a.m.name)); } });
-        if (i > 0) items.push({ label: T("Move Up"), icon: "sort", run: function () { act(TV.stremio.move(s, a.url, -1), undefined, -1); } });
-        if (i < n - 1) items.push({ label: T("Move Down"), icon: "sort", run: function () { act(TV.stremio.move(s, a.url, 1), undefined, 1); } });
+        if (l.length > 1) items = items.concat(TV.moveItems(at, l.length, function (d) { return act(TV.stremio.move(s, a.url, d), undefined, d); }, "sort"));
         if (!a.locked) items.push({ label: T("Remove from Stremio"), icon: "trash", danger: true, run: function () {
             TV.alert({ title: T("Remove “{name}”?", { name: a.m.name }), message: T("It leaves your Stremio account, on every device. You can add it again later."), buttons: [
                 { label: T("Cancel") }, { label: T("Remove"), danger: true, run: function () { act(TV.stremio.remove(s, a.url), T("“{name}” is removed", { name: a.m.name })); } }] });
         } });
-        if (!items.length) { TV.toast(T("Stremio keeps this addon: it cannot be removed.")); return; }
-        TV.menu(a.m.name, items);
+        return items;
+        }
+        if (!made().length) { TV.toast(T("Stremio keeps this addon: it cannot be removed.")); return; }
+        TV.menu(a.m.name, made, { side: true });
     }
     /* Stremio's catalog of addons: the official ones, then the community's by what they give */
     function addAddonPage(id) {
@@ -2969,6 +3011,7 @@
             if (!root) build();
             visible = true;
             TV.bg("", "dark");
+            if (asKid !== TV.profiles.isKid()) { asKid = !asKid; pages = []; }
             if (!pages.length) pages = [mainPage()];
             redraw();
         },
@@ -2996,6 +3039,8 @@
             try { redraw(0); } finally { slideIn(g, false); }
         },
         openPage: function (name) {
+            // (2.4.9, #172) asked from anywhere on a kids profile (a phone, an empty Home): its own page, never these
+            if (TV.profiles.isKid()) { asKid = true; pages = [mainPage()]; if (visible && root) redraw(0); return; }
             pages = [mainPage(), addPage()];
             if (name === "phone") pages.push(phonePage());
             if (name === "remote") pages.push(formPage({ type: "xtream" }));

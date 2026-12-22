@@ -573,7 +573,7 @@
             return call("/svc/restart", { timeout: 8000 }).then(function (r) { try { return JSON.parse(r.text || "{}"); } catch (e) { return { ok: 0 }; } }, function (e) { return { ok: 0, why: e.message }; });
         },
         /* (2.4.5, #148) an MKV given as HLS by the helper on this screen: { hls, subs, audio }; no hls: why (kind, error) */
-        // box: (2.4.7) "ts": in MPEG-TS, an HEVC 4K picture made ordinary; "ts0": the same as it is
+        // box: (2.4.7) "ts": in MPEG-TS, an HEVC 4K picture made ordinary; "bare": also without the notes between its pictures
         mkOpen: function (url, ua, box) {
             return call("/mk/open", { method: "POST", timeout: 25000, body: JSON.stringify({ url: url, ua: ua || "", box: box || "ts" }) }).then(function (r) {
                 if (r.status !== 200) throw new Error("helper too old");

@@ -3104,17 +3104,46 @@
             out.push(seen[k]);
         });
         return out.map(function (g) {
-            if (g.versions.length > 1) {
-                pref = pref || versionPrefs();
-                var want = pref[prefKey(g.item)], chosen = null;
-                if (want) for (var i = 0; i < g.versions.length; i++) if (g.versions[i].id === want) { chosen = g.versions[i]; break; }
-                g.item = chosen || bestVersion(g.versions);
-            }
-            g.item.versions = g.versions.length > 1 ? g.versions : null;
-            return g.item;
+            if (g.versions.length > 1) pref = pref || versionPrefs();
+            return oneOf(g.versions, pref);
         });
     }
-    function itemsIn(kind, catId) { return catId === "top" || catId === "trend" || String(catId).indexOf("g:") === 0 ? itemsInRaw(kind, catId) : groupVersions(itemsInRaw(kind, catId)); }
+    // the card of a title: the version you chose, else the best one here; the others behind it
+    function oneOf(l, pref) {
+        var it = l[0];
+        if (l.length > 1) {
+            var want = pref[prefKey(it)], chosen = null;
+            if (want) for (var i = 0; i < l.length; i++) if (l[i].id === want) { chosen = l[i]; break; }
+            it = chosen || bestVersion(l);
+        }
+        it.versions = l.length > 1 ? l : null;
+        return it;
+    }
+    /* (2.4.9, a mail of 22/12) All the movies of many servers: their versions are already side by side in the index made
+       once the screen is calm (warmVersions), in the list's order. Movies opened from it at once; reading every name again
+       froze a slow TV about 2 s with 12 servers. null: the index is not ready, or the list is short */
+    function allFromIndex(kind) {
+        var part = merged && merged[kind], ix = part && verIndex && verIndex[kind === "series" ? "series" : "movie"];
+        if (!ix || part.items.length < 5000) return null;
+        var adult = TV.pref("showAdult"), hid = anyHidden(), pref = versionPrefs(), out = [];
+        function ok(x) { return (adult || !catOf(x).adult) && (!hid || !isHidden(x)); }
+        ix.forEach(function (v) {
+            if (!Array.isArray(v)) { if (ok(v)) { v.versions = null; out.push(v); } return; }
+            var rest = v.filter(ok);
+            // one number for two titles happens (30 bits): the names tell them apart, read again only when not written alike
+            while (rest.length) {
+                var a = rest[0], an = a.title || a.name, ay = a.year || "", ak = null, same = [a], other = [];
+                for (var i = 1; i < rest.length; i++) {
+                    var x = rest[i];
+                    if (((x.title || x.name) === an && (x.year || "") === ay) || vkNow(x) === (ak = ak || vkNow(a))) same.push(x); else other.push(x);
+                }
+                out.push(oneOf(same, pref));
+                rest = other;
+            }
+        });
+        return out;
+    }
+    function itemsIn(kind, catId) { return catId === "top" || catId === "trend" || String(catId).indexOf("g:") === 0 ? itemsInRaw(kind, catId) : (catId === "all" && allFromIndex(kind)) || groupVersions(itemsInRaw(kind, catId)); }
 
     /* A title reduced for comparing, in any alphabet (Arabic, Cyrillic… are kept): no case, accents, spaces or punctuation */
     function titleKey(s) {

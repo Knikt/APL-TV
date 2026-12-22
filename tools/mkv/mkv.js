@@ -545,6 +545,7 @@ Session.prototype.setup = function (info, tracks, cues, cb) {
     }
     // (2.4.7, #148) a picture larger than HD, for a TV: made ordinary (above), unless it was asked for as it is
     v.fix = !!(this.ts && this.fix && v.fourcc === "hvc1" && v.pw > 1920);
+    v.bare = !!(v.fix && this.bare);
     v.fd90 = v.defDur ? Math.round(v.defDur * 90000 / 1e9) : 0;
 
     var unsupported = [];
@@ -737,16 +738,35 @@ function paramSets(v) {
         return { size: (p[4] & 3) + 1, sets: Buffer.concat(out) };
     }
     at = 23;
-    for (k = 0; k < p[22] && at + 3 <= p.length; k++) { n = p.readUInt16BE(at + 1); at += 3; for (i = 0; i < n && at + 2 <= p.length; i++) { l = p.readUInt16BE(at); var nal = p.subarray(at + 2, at + 2 + l); if (((nal[0] >> 1) & 63) === 33) v.sps = nal; out.push(SC, v.fix ? ordinary(nal) : nal); at += 2 + l; } }
+    for (k = 0; k < p[22] && at + 3 <= p.length; k++) { n = p.readUInt16BE(at + 1); at += 3; for (i = 0; i < n && at + 2 <= p.length; i++) { l = p.readUInt16BE(at); var nal = p.subarray(at + 2, at + 2 + l), nt = (nal[0] >> 1) & 63; at += 2 + l; if (nt === 33) v.sps = nal; if (nt === 34) v.pps = nal; if (v.bare && nt > 34) continue; out.push(SC, v.fix ? ordinary(nal) : nal); } }
     return { size: (p[21] & 3) + 1, sets: Buffer.concat(out) };
+}
+/* (2.4.9, #148) what the first pictures of a film are made of, for the log of one that never starts: each part's kind and size
+   ("39/5:24", a note of kind 5; 62 is Dolby Vision's). Nothing of the picture itself. */
+function noteParts(v, f, size) {
+    if (!v.parts) v.parts = [];
+    if (v.parts.length >= 3) return;
+    var at = 0, out = [], l, t, s, k;
+    while (at + size <= f.length && out.length < 24) {
+        l = f.readUIntBE(at, size); at += size;
+        if (!l || at + l > f.length) break;
+        t = (f[at] >> 1) & 63; s = "";
+        if (t === 39 || t === 40) { k = at + 2; s = 0; while (f[k] === 255 && k < at + l) { s += 255; k++; } if (s + f[k] === 5 && !v.enc) v.enc = f.toString("latin1", k + 18, Math.min(at + l, k + 900)).replace(/[^ -~]+/g, " ").replace(/^.{0,12}?(x26[45])/, "$1").trim(); s = "/" + (s + f[k]); }      // (5: the encoder's own settings, x265 writes them)
+        out.push(t + s + ":" + l);
+        at += l;
+    }
+    v.parts.push(out.join(" "));
 }
 function annexB(v, f, key) {
     var ps = v.ps || (v.ps = paramSets(v)), hevc = v.fourcc !== "avc1", out = [Buffer.from(hevc ? [0, 0, 0, 1, 0x46, 1, 0x50] : [0, 0, 0, 1, 9, 0xF0])], at = 0;
+    if (hevc) noteParts(v, f, ps.size);
     if (key) out.push(ps.sets);
     while (at + ps.size <= f.length) {
         var l = f.readUIntBE(at, ps.size), type = hevc ? (f[at + ps.size] >> 1) & 63 : f[at + ps.size] & 31;
         at += ps.size;
         if (!l || at + l > f.length) break;
+        // (2.4.9, #148) bare: the pictures only, without the notes between them (HDR10+, mastering screen, Dolby Vision)
+        if (v.bare && type > 34) { at += l; continue; }
         if (type !== (hevc ? 35 : 9)) out.push(SC, v.fix && (type === 32 || type === 33) ? ordinary(f.subarray(at, at + l)) : f.subarray(at, at + l));        // (its own delimiter: ours is there)
         at += l;
     }
@@ -1211,12 +1231,13 @@ Session.prototype.answer = function (w, now) {
 /* what the player asked for, what it was given, and what the film says of its picture (its SPS) */
 var last = null;
 Session.prototype.told = function () {
-    var said = "";
+    var said = "", parts = "";
     try {
         paramSets(this.v);
+        parts = (this.v.parts || []).join(" | ") + (this.v.pps ? " · pps " + this.v.pps.toString("hex").slice(0, 80) : "");
         if (this.v.sps) { var q = spsRead(unescaped(this.v.sps)); said = q.w + "x" + q.h + (q.cut ? " cut " + q.cut.join(",") : "") + ", profile " + q.profile + (q.tier ? " High" : " Main") + " " + q.level / 30 + ", " + q.bits + " bits, " + q.dpb + " pictures kept, " + this.v.sps.toString("hex"); }
     } catch (e) {}
-    return { id: this.id, asked: this.asked, got: this.got, bytes: this.given, sps: said };
+    return { id: this.id, asked: this.asked, got: this.got, bytes: this.given, sps: said, parts: parts, enc: (this.v && this.v.enc) || "" };
 };
 Session.prototype.close = function () {
     if (this.closed) return;
@@ -1314,7 +1335,7 @@ module.exports = {
     open: function (url, ua, cb, o) {
         if (cur) { cur.close(); cur = null; }
         var s = cur = new Session(Date.now().toString(36), url, ua);
-        s.ts = !!(o && o.ts); s.fix = !!(o && o.fix); s.asked = []; s.got = 0; s.given = 0;
+        s.ts = !!(o && o.ts); s.fix = !!(o && o.fix); s.bare = !!(o && o.bare); s.asked = []; s.got = 0; s.given = 0;
         s.start(function (o) {
             if (cur !== s) { cb({ kind: "mkv", error: "closed" }); return; }
             if (!o.hls) { if (o.error) log(s.id + ": " + redact(url) + ": " + o.error); s.close(); cur = null; }

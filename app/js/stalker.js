@@ -64,7 +64,7 @@
     }
     function headers(src, token) {
         var tz = "Europe/Paris";
-        try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
+        try { tz = (TV.clock && TV.clock.zone()) || Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (e) {}
         var root = normPortal(src.portal).replace(/\/(c|portal\.php|server\/load\.php|stalker_portal.*)$/i, "");
         var h = { "User-Agent": uaOf(src), "X-User-Agent": "Model: " + modelOf(src) + "; Link: WiFi", "Referer": root + "/c/",
                   "Cookie": "mac=" + encodeURIComponent(normMac(src.mac)) + "; stb_lang=en; timezone=" + encodeURIComponent(tz) };

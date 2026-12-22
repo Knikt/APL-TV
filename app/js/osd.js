@@ -905,15 +905,18 @@
     }
     /* Picture Size: the whole picture (black bars if needed), stretched to the whole screen, or the shape the video asks for */
     function pictureItems() {
-        var cur = TV.pref("pictureMode") || "fit";
+        var cur = TV.pref("pictureMode") || "fit", shape = TV.player.shape();
         if (cur === "zoom" && !TV.player.canZoom()) cur = "fit";
         // (2.1.2) a phone: Zoom, the whole screen filled as YouTube does it (two fingers apart in a film, js/osd.js pinch)
         var zoom = TV.PHONE && TV.player.canZoom() ? [["zoom", T("Zoom to Fill"), T("The whole screen filled, the edges of the picture cut off")]] : [];
         return [["fit", T("Fit to Screen"), T("The whole picture, with black bars if it is not 16:9")]].concat(zoom, [
                 ["fill", T("Fill the Screen"), T("Stretched to the whole screen, no black bars")],
                 ["auto", T("Original Shape"), T("The shape the video asks for: for old 4:3 channels that look squeezed")]]).map(function (m) {
-            return { label: m[1], sub: m[2], check: m[0] === cur, run: function () { TV.setPref("pictureMode", m[0]); TV.player.setPicture(m[0]); closePop(); } };
-        });
+            return { label: m[1], sub: m[2], check: !shape && m[0] === cur, run: function () { TV.player.setShape(""); TV.setPref("pictureMode", m[0]); TV.player.setPicture(m[0]); closePop(); } };
+        }).concat(["4:3", "16:9", "2.35:1"].map(function (s) {
+            // (2.4.9, #175) forced, for what is playing only
+            return { label: s, sub: ch && !vod ? T("Forced, for this channel only") : T("Forced, for this title only"), check: shape === s, run: function () { TV.player.setShape(s); closePop(); } };
+        }));
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
@@ -1419,7 +1422,7 @@
         var start = o.start || 0;
         stateBox.classList.add("is-on");
         var usingAlt = null;
-        var popts = {
+        var popts = { shapeKey: o.item && o.item.id ? "vod:" + o.item.id : "",
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length),
             lengthNow: o.lengthNow || null,                     // (2.0) a recording still being written: its length so far

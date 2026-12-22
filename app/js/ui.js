@@ -1153,16 +1153,33 @@
         var list = el("div", "menu__list");
         panel.appendChild(list);
         // { header: "…" }: a heading between the choices (a playlist's name, Stremio), never focused
-        var tiles = [];
+        var tiles = [], open = true;
+        /* (2.4.9, #174) items as a function: the menu stays open on a choice marked keep (Move Up, Move Down). It is run,
+           the choices are made again (a move may give a Promise) and the focus stays on the same one: OK again and again
+           moves on. off: a choice that can do nothing now (the first row can't go up): dimmed, still under the focus */
+        var make = typeof items === "function" ? items : null;
+        function draw() {
+        if (make) items = make() || [];
+        list.innerHTML = ""; tiles = [];
         items.forEach(function (it) {
             if (it.header) { list.appendChild(el("div", "menu__head", esc(it.header))); return; }
             // (2.4.2, #151) img: a picture at the left of the choice (a logo found for a channel)
-            var r = el("div", "menu__item" + (it.danger ? " is-danger" : "") + (it.img ? " menu__item--pic" : ""), (it.img ? "<span class='menu__pic'></span>" : "") + "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            var r = el("div", "menu__item" + (it.off ? " is-off" : "") + (it.danger ? " is-danger" : "") + (it.img ? " menu__item--pic" : ""), (it.img ? "<span class='menu__pic'></span>" : "") + "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
             if (it.img) (function (pic) { loadLogo(it.img, function (a) { if (!a) return; var im = new Image(); im.alt = ""; im.src = a; pic.appendChild(im); }); })(r.firstChild);
             list.appendChild(r);
             tiles.push(r);
         });
         items = items.filter(function (it) { return !it.header; });
+        }
+        draw();
+        function again(i) {
+            if (!open) return;
+            var s = list.scrollTop;
+            draw();
+            if (!tiles.length) { close(); return; }
+            list.scrollTop = s;
+            nav.setTiles(tiles, Math.min(i, tiles.length - 1));
+        }
         function inView(t) {
             var top = t.offsetTop, h = t.offsetHeight, view = list.clientHeight, s = list.scrollTop, room = 44;
             if (list.scrollHeight <= view + 1) return;
@@ -1171,14 +1188,31 @@
         }
         var nav = new TV.Nav({
             onFocus: function (i, t) { inView(t); },
-            onSelect: function (i) { close(); if (items[i].run) items[i].run(); },
+            onSelect: function (i) {
+                var it = items[i], r;
+                if (it.off) { TV.sound.edge(); return; }
+                if (it.keep && make) {
+                    r = it.run();
+                    if (r && r.then) r.then(function () { again(i); }, function () { again(i); }); else again(i);
+                    return;
+                }
+                close(); if (it.run) it.run();
+            },
             onBack: function () { close(); if (o && o.onCancel) o.onCancel(); }
         });
-        function close() { root.classList.remove("is-open"); TV.popNav(nav); }
+        function close() { open = false; root.classList.remove("is-open"); TV.popNav(nav); }
+        // (2.4.9, #174) o.side: over the left of a page of Settings, whose list stays in sight while its row moves
+        root.classList.toggle("is-side", !!(o && o.side) && !TV.PORTRAIT);
         root.classList.add("is-open");
         TV.pushNav(nav);
         nav.setTiles(tiles, Math.max(0, items.map(function (x) { return !!x.focus; }).indexOf(true)));
         return close;
+    };
+
+    /* Move Up and Move Down, for a menu that stays open: at: its place now, n: how many, move(-1 or 1) */
+    TV.moveItems = function (at, n, move, icon) {
+        return [{ label: T("Move Up"), icon: icon, keep: true, off: at <= 0, run: function () { return move(-1); } },
+                { label: T("Move Down"), icon: icon, keep: true, off: at < 0 || at >= n - 1, run: function () { return move(1); } }];
     };
 
     /* ---------- alert ---------- */

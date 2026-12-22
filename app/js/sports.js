@@ -517,7 +517,7 @@
        webws.365scores.com (its site's own API, no key): a competition's games over a span in one request, the
        standings for the clubs, a club's fixtures. Logos from its image server. */
     var S365 = "https://webws.365scores.com/web/", TZ = "";
-    try { TZ = global.Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+    try { TZ = (TV.clock && TV.clock.zone()) || global.Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
     function is365(lg) { return !!lg && String(lg[0]).indexOf("s365:") === 0; }
     function q365() { return "appTypeId=5&langId=1&userCountryId=5" + (TZ ? "&timezoneName=" + encodeURIComponent(TZ) : ""); }
     function img365(kind, id, ver) { return "https://imagecache.365scores.com/image/upload/f_png,w_160,h_160,c_limit,q_auto:eco,dpr_1,d_" + kind + ":default1.png/v" + (ver || 1) + "/" + kind + "/" + id; }
