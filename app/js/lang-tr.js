@@ -2345,5 +2345,17 @@ window.TV_LANG_TR = {
     "This version doesn't start on this TV: trying another one ({name})": "Bu sürüm bu TV'de başlamıyor: başka biri deneniyor ({name})",
     "This TV can't start this video.": "Bu TV bu videoyu başlatamıyor.",
     "The TV received the file, but its player never showed a picture. Choose another version of it, if there is one.": "TV dosyayı aldı ama oynatıcısı hiç görüntü göstermedi. Varsa başka bir sürüm seç.",
-    "A part of APL TV can't start on this TV with the version that was installed, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup or Apps2Samsung). After that, it updates itself.": "APL TV'nin bir parçası kurulu sürümle bu TV'de başlamıyor: büyük listeler ve rehberler daha yavaş, APL TV kapanabilir. APL TV'yi ilk kurduğun gibi bir kez daha kur (APL Launcher Setup veya Apps2Samsung). Sonra kendini günceller."
+    "A part of APL TV can't start on this TV with the version that was installed, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup or Apps2Samsung). After that, it updates itself.": "APL TV'nin bir parçası kurulu sürümle bu TV'de başlamıyor: büyük listeler ve rehberler daha yavaş, APL TV kapanabilir. APL TV'yi ilk kurduğun gibi bir kez daha kur (APL Launcher Setup veya Apps2Samsung). Sonra kendini günceller.",
+    "APL TV {v} is still being put online: it is tried again in 10 minutes.": "APL TV {v} hâlâ yayına alınıyor: 10 dakika sonra yeniden denenecek.",
+    "Marked as unwatched": "İzlenmedi olarak işaretlendi",
+    "Marked as watched": "İzlendi olarak işaretlendi",
+    "More": "Daha fazla",
+    "Install the New APL TV App": "Yeni APL TV uygulamasını kur",
+    "The app installed on this device is an old one: its player lacks Dolby Digital sound, Match Frame Rate and the fixes for low memory.": "Bu cihazda kurulu uygulama eski: oynatıcısında Dolby Digital ses, kare hızı eşleştirme ve düşük bellek düzeltmeleri yok.",
+    "Last Updated": "Son güncelleme",
+    "APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.": "APL TV, liste birkaç saatlikse açılışta onu kendisi yeniden okur. \"Şimdi yenile\" bunu hemen yapar.",
+    "Open the Downloader app, type 9141513, then Install.": "Downloader uygulamasını aç, 9141513 yaz, sonra Yükle'yi seç.",
+    "Open aplsuite.com/download on this device and install the Android file. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.": "Bu cihazda aplsuite.com/download adresini aç ve Android dosyasını kur. Google Play Protect engellerse \"Diğer ayrıntılar\"ı, sonra \"Yine de yükle\"yi seç: bu, Google'a bildirdiğimiz yanlış bir alarm.",
+    "Open the Downloader app, type 9141513, then Install. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.": "Downloader uygulamasını aç, 9141513 yaz, sonra Yükle'yi seç. Google Play Protect engellerse \"Diğer ayrıntılar\"ı, sonra \"Yine de yükle\"yi seç: bu, Google'a bildirdiğimiz yanlış bir alarm.",
+    "APL TV updates its pages by itself, but the app installed on this device is still {v}. The new one adds Dolby Digital sound, Match Frame Rate (smoother films) and uses less memory. Your playlists and settings stay.": "APL TV sayfalarını kendisi günceller, ama bu cihazda kurulu uygulama hâlâ {v}. Yenisi Dolby Digital ses, kare hızı eşleştirme (daha akıcı filmler) ekler ve daha az bellek kullanır. Listelerin ve ayarların kalır."
 };

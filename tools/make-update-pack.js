@@ -5,8 +5,13 @@
    characters for 2.4.2: refused, "not enough space on the screen", crash report #319); later ones take the comments
    out (4 million).
 
-   Run in the public repository once the release's files are made (the packages keep the readable files):
-       node tools/make-update-pack.js [folder of the repository]
+   Run in the public repository once the release's files are made (the packages keep the readable files), by
+   tools/push-update.sh, which sends it in two times:
+       node tools/make-update-pack.js [folder of the repository] [--files]
+   (2.4.6) GitHub goes on giving a changed file's old text for some 5 minutes: a TV that updated right then got new and
+   old files together (seen at 2.4.5: version 2.4.5 with 2.4.4's app.js). So each version's light files have a name of
+   their own (app.2-4-6.min.js), --files writes them without naming them in version.json yet, and version.json, sent
+   later, says what each file must be (sums), which js/updater.js checks.
    Writes, in app/js: each script without its comments (<name>.min.js), the seven languages in one file
    (langs.min.js: each English text once, not seven times), and app/version.json naming them. The styles keep their
    names: js/boot.js turns the installed ones off by their name. Every file is read again and compared before
@@ -20,9 +25,15 @@ const APP = path.join(ROOT, "app"), read = (p) => fs.readFileSync(path.join(APP,
 const up = read("js/updater.js"), from = up.indexOf("    function slimText"), to = up.indexOf("    function slim(bundle)");
 if (from < 0 || to < 0) throw new Error("slimText not found in app/js/updater.js");
 const slimText = vm.runInNewContext("(" + up.slice(from, to).trim() + ")");
+const sf = up.indexOf("    function sumOf"), st = up.indexOf("    /* sumOf's end */");
+if (sf < 0 || st < 0) throw new Error("sumOf not found in app/js/updater.js");
+const sumOf = vm.runInNewContext("(" + up.slice(sf, st).trim() + ")");
+const FILES_ONLY = process.argv.includes("--files");
 
 const v = JSON.parse(read("version.json"));
 if (v.scripts.some((s) => /\.min\.js$/.test(s))) throw new Error("app/version.json already names the light files: run tools/make-build.py first");
+
+const EXT = "." + String(v.version).replace(/[^\d]+/g, "-") + ".min.js";      // app.2-4-6.min.js
 
 // ---------- the languages ----------
 const langs = v.scripts.filter((s) => /^js\/lang-\w+\.js$/.test(s)), tables = {};
@@ -51,18 +62,20 @@ const packed = "(function (w) {\nvar K = " + js(keys) + ";\n" +
 // ---------- the scripts ----------
 const out = {}, scripts = [];
 v.scripts.forEach((s) => {
-    if (langs.indexOf(s) >= 0) { if (s === langs[0]) { out["js/langs.min.js"] = packed; scripts.push("js/langs.min.js"); } return; }
+    if (langs.indexOf(s) >= 0) { if (s === langs[0]) { out["js/langs" + EXT] = packed; scripts.push("js/langs" + EXT); } return; }
     if (/\.local\./.test(s)) { scripts.push(s); return; }              // only there on the maker's computer
-    const name = s.replace(/\.js$/, ".min.js"), text = slimText(read(s), false) + "\n";
+    const name = s.replace(/\.js$/, EXT), text = slimText(read(s), false) + "\n";
     new vm.Script(text, { filename: name });
     out[name] = text;
     scripts.push(name);
 });
 
-fs.readdirSync(path.join(APP, "js")).filter((f) => /\.min\.js$/.test(f)).forEach((f) => { if (!out["js/" + f]) fs.unlinkSync(path.join(APP, "js", f)); });
+if (!FILES_ONLY) fs.readdirSync(path.join(APP, "js")).filter((f) => /\.min\.js$/.test(f)).forEach((f) => { if (!out["js/" + f]) fs.unlinkSync(path.join(APP, "js", f)); });
 Object.keys(out).forEach((p) => fs.writeFileSync(path.join(APP, p), out[p]));
-const nv = Object.assign({}, v, { scripts });
-fs.writeFileSync(path.join(APP, "version.json"), JSON.stringify(nv, null, 1) + "\n");
+const sums = {};
+scripts.concat(v.styles).filter((p) => !/\.local\./.test(p)).forEach((p) => { sums[p] = sumOf(out[p] || read(p)); });
+const nv = Object.assign({}, v, { scripts, sums });
+if (!FILES_ONLY) fs.writeFileSync(path.join(APP, "version.json"), JSON.stringify(nv, null, 1) + "\n");
 
 const kept = (list, slim) => { const files = {}; list.filter((p) => !/\.local\./.test(p)).forEach((p) => { const t = out[p] || read(p); files[p] = slim ? slimText(t, /\.css$/.test(p)) : t; }); return JSON.stringify({ files, body: v.body, scripts: list }).length; };
 console.log("update " + v.version + ": " + Object.keys(out).length + " light files, " + keys.length + " texts in " + langs.length + " languages");

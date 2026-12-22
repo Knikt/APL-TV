@@ -20,6 +20,15 @@ const apk = ["apl-tv-android.apk", "apl-tv-v" + ver + "-android.apk", "apl-tv-v"
 if (apk) m.android = Object.assign({ version: ver, code: code, url: base + "/apl-tv-android.apk" }, part(apk));
 const ipk = path.join(dist, "apl-tv-v" + ver + "-lg-webos.ipk");
 if (fs.existsSync(ipk)) m.webos = Object.assign({ version: ver, url: base + "/apl-tv-v" + ver + "-lg-webos.ipk" }, part(ipk));
+// (2.4.6) Fire TV's own list: the only Android devices without Play Protect (app/js/updater.js apkList). The release's .apk:
+// gh release download v<version> -p apl-tv-android.apk -D dist/fire
+const fire = path.join(dist, "fire", "apl-tv-android.apk");
+if (fs.existsSync(fire)) {
+    const ft = JSON.stringify({ version: ver, made: m.made, android: Object.assign({ version: ver, code: code, url: base + "/apl-tv-android.apk" }, part(fire)) }, null, 1) + "\n";
+    fs.writeFileSync(path.join(app, "update-fire.json"), ft);
+    fs.writeFileSync(path.join(app, "update-fire.sig"), crypto.sign("sha256", Buffer.from(ft, "utf8"), { key: fs.readFileSync(keyFile), dsaEncoding: "der" }).toString("base64") + "\n");
+    console.log("update-fire.json signed: " + ver);
+}
 const text = JSON.stringify(m, null, 1) + "\n";
 const sig = crypto.sign("sha256", Buffer.from(text, "utf8"), { key: fs.readFileSync(keyFile), dsaEncoding: "der" }).toString("base64");
 fs.writeFileSync(path.join(app, "update.json"), text);

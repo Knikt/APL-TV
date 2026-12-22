@@ -88,7 +88,8 @@ try:
     _v, _manifest, _build_js = _mb.build(_cur.get("notes", ""))
     if any(x.endswith(".min.js") for x in _cur.get("scripts", [])):       # the public branch after a release: the light list
         _langs = [x for x in _mb.SCRIPTS if x.startswith("js/lang-")]
-        _want = ["js/langs.min.js"] + [x if ".local." in x else x[:-3] + ".min.js" for x in _mb.SCRIPTS if x not in _langs]
+        _x = "." + re.sub(r"[^\d]+", "-", _cur["version"]) + ".min.js"
+        _want = ["js/langs" + _x] + [x if ".local." in x else x[:-3] + _x for x in _mb.SCRIPTS if x not in _langs]
         _gone = [x for x in _want if ".local." not in x and not os.path.exists(os.path.join(APP, x))]
         if _cur["scripts"] != _want or _gone:
             errors.append("app/version.json's light files are not this version's: run python tools/make-build.py, then node tools/make-update-pack.js")

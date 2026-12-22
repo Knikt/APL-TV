@@ -129,6 +129,15 @@
         });
     });
 
+    /* (2.4.6) a file's length and a short sum of its text, as version.json gives it (tools/make-update-pack.js): GitHub
+       goes on giving a changed file's old text for some 5 minutes, and an update taken then mixed two versions */
+    function sumOf(text) {
+        var h = 0, s = String(text);
+        for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+        return s.length + "." + (h >>> 0).toString(36);
+    }
+    /* sumOf's end */
+    var againTimer = null;
     /* manual: asked from Settings (messages shown) */
     function check(manual) {
         if (busy) return Promise.resolve();
@@ -174,6 +183,13 @@
             var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
             var files = {};
             return Promise.all(paths.map(function (p) { return getText(raw() + p).then(function (t) { files[p] = t; }); })).then(function () {
+                var old = v.sums ? paths.filter(function (p) { return v.sums[p] && sumOf(files[p]) !== v.sums[p]; }) : [];
+                if (old.length) {
+                    TV.log("update " + v.version + ": GitHub still gives " + old.length + " old files (" + old.slice(0, 3).join(", ") + "), again in 10 minutes");
+                    if (manual) TV.toast(T("APL TV {v} is still being put online: it is tried again in 10 minutes.", { v: v.version }));
+                    clearTimeout(againTimer); againTimer = setTimeout(function () { check(false); }, 600000);
+                    return;
+                }
                 save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now(), channel: beta() ? "beta" : "stable" });
                 leaving = false;
                 TV.log("update " + v.version + " downloaded");
@@ -297,11 +313,29 @@
         }
         if (!document.hidden && apkPending && apkOk() && global.APLAndroid.apkCanInstall()) { var a = apkPending; apkPending = null; setTimeout(function () { onApk(a); }, 1500); }
     });
+    /* (2.4.6) The .apk's own updates stopped with 2.0.2: Google's Play Protect calls it harmful by mistake, and people would
+       have seen that warning over their TV. The pages went on updating, the app around them did not: nobody in the crash
+       reports had an app newer than 2.3.3 (Reddit: "AC3 still missing", films that judder; both are in the app since 2.4).
+       - Fire TV has no Play Protect: its updates are back, from a list of their own (update-fire.json, signed the same way;
+         update.json keeps no android part, which every version before this one would take on every device).
+       - The others: said once, with what is missing and how to install it; and in Settings > Updates. */
+    var APP_MIN = "2.4.0";
+    function oldApp() { return TV.ANDROID && !TV.IOS && !store() && !!U.installed && U.cmp(U.installed, APP_MIN) < 0; }
+    function tellApp(asked) {
+        if (!oldApp() || (!asked && TV.pref("oldAppTold") === APP_MIN + " " + U.installed)) return;
+        TV.setPref("oldAppTold", APP_MIN + " " + U.installed);
+        TV.log("told: a newer APL TV app to install (installed " + U.installed + ")");
+        var steps = TV.FIRETV ? T("Open the Downloader app, type 9141513, then Install.")
+            : TV.TOUCH ? T("Open aplsuite.com/download on this device and install the Android file. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.")
+            : T("Open the Downloader app, type 9141513, then Install. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.");
+        TV.alert({ title: T("Install the New APL TV App"), message: T("APL TV updates its pages by itself, but the app installed on this device is still {v}. The new one adds Dolby Digital sound, Match Frame Rate (smoother films) and uses less memory. Your playlists and settings stay.", { v: U.installed }) + "\n\n" + steps, buttons: [{ label: T("OK") }] });
+    }
+    function apkList() { return TV.FIRETV ? ["update-fire.json", "update-fire.sig"] : ["update.json", "update.sig"]; }
     function apkUpdate(manual) {
         // a manual check asks once (check() and TV.updater.check both come here: the .apk was downloaded twice at once)
         if (!TV.ANDROID || !apkOk() || Date.now() - apkAsked < (manual ? 15000 : 3 * 3600000)) return;
         apkAsked = Date.now();
-        getRaw("update.json").then(function (j) { return Promise.all([j, getText(raw() + "update.sig")]); }).then(function (r) {
+        getRaw(apkList()[0]).then(function (j) { return Promise.all([j, getText(raw() + apkList()[1])]); }).then(function (r) {
             global.APLAndroid.apkFetch(r[0], r[1].trim());
         }).catch(function (e) { TV.log("apk update: " + e.message); });
     }
@@ -355,6 +389,6 @@
     TV.updater = { check: function (manual) { var p = check(manual); serviceUpdate(!!manual); apkUpdate(!!manual); return p; }, reset: reset, service: serviceUpdate, onApk: onApk, apk: apkUpdate, running: function () { return U.running; },
                    // (2.0) LG: quitting APL TV with a new .ipk ready starts its install (true: give it a moment before closing)
                    beforeExit: function () { return TV.WEBOS && ipkReady ? ipkInstall() : false; },
-                   installed: function () { return U.installed; }, fromBundle: function () { return U.fromBundle; },
+                   installed: function () { return U.installed; }, oldApp: oldApp, tellApp: tellApp, fromBundle: function () { return U.fromBundle; },
                    channel: function () { return beta() ? "beta" : "stable"; }, runsBeta: function () { return U.channel === "beta" && !left; }, setChannel: setChannel };
 })(window);

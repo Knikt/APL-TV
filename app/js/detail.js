@@ -324,7 +324,11 @@
         mainEl.appendChild(el("div", "detail__meta", bits.join("<span class='dot'></span>")));
         TV.trimDots(mainEl.lastChild);
         if (m.tagline) mainEl.appendChild(el("div", "detail__tagline", esc(m.tagline)));
-        mainEl.appendChild(el("div", "detail__desc", esc(m.overview || it._plot || it.plot || (meta === null ? "" : T("No description available.")))));
+        var plot = m.overview || it._plot || it.plot || "", descEl = el("div", "detail__desc", esc(plot || (meta === null ? "" : T("No description available."))));
+        /* (2.4.6, Reddit) a long synopsis stops after a few lines: Up from the buttons (or a tap) opens all of it. "More"
+           only when some of it is hidden, measured once it is on the screen (clipDesc) */
+        descFull = plot ? { title: m.title || it.title || it.name, text: plot, el: descEl } : null;
+        mainEl.appendChild(descEl);
 
         var r = D.resumeOf(it.id), start = it.kind === "series" ? startEp() : null;
         if (it.kind === "movie" && r && r.dur && r.pos > 60 && !r.done) {
@@ -391,6 +395,19 @@
             TV.toast(on ? T("Added to My List") : T("Removed from My List"));
             draw();
         });
+        /* (2.4.6, #168) watched without playing it: it was only in the menu of a held OK. A series: all of it, the season
+           on the screen, or one of the others */
+        if (it.kind === "movie" || seasonKeys.length) {
+            var seenAll = it.kind === "movie" ? D.watched(it) : allEps().every(function (e) { return D.watched(it, e); });
+            add("", TV.icon("eyeCheck", 28) + esc(seenAll ? T("Watched") : T("Mark as Watched")), function () {
+                if (it.kind === "movie") { D.markWatched(it, null, !seenAll); TV.toast(seenAll ? T("Marked as unwatched") : T("Marked as watched")); draw(); return; }
+                TV.menu(T("Mark as Watched"), [{ label: seenAll ? T("Mark Series as Unwatched") : T("Mark Series as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, allEps(), !seenAll); draw(); } }]
+                    .concat(seasonKeys.length > 1 ? seasonKeys.map(function (k, i) {
+                        var sd = seasonDone(k);
+                        return { label: sd ? T("Mark Season {n} as Unwatched", { n: k }) : T("Mark Season {n} as Watched", { n: k }), check: sd, focus: false, run: function () { D.markWatched(it, seasons[k], !sd); draw(); } };
+                    }) : []));
+            });
+        }
         // (2.0) like it or not: liked ones bring "Because You Liked" on Home, the others stay out of the suggestions
         var lk = TV.likes.of(it.id);
         add("", TV.icon(lk < 0 ? "thumbDown" : lk > 1 ? "thumbsUp" : "thumbUp", 28) + esc(lk < 0 ? T("I Don't Like It") : lk > 1 ? T("I Love It") : lk > 0 ? T("I Like It") : T("Rate")), function () {
@@ -453,6 +470,14 @@
         }
         inner.appendChild(sectionEl);
         zones = ["btns"];
+        clipDesc();
+        /* (2.4.6) every button there can be (Resume, Start Over, Versions, Trailer, a friend, the list, watched, rate) is
+           wider than a TV: on two lines then, the arrows go from one to the other (key) */
+        if (!TV.PORTRAIT && !TV.WIDE) (function fit() {
+            var last = btns[btns.length - 1], w = last ? last.offsetLeft + last.offsetWidth : 0;
+            if (!w) return;
+            if (w > (btnsEl.clientWidth || 1728) + 2) { btnsEl.classList.add("is-two"); btnNav.setTiles(btns, btnNav.index); if (zone !== "btns") btnNav.blur(); }
+        })();
         if (seasonRow) zones.push("seasons");
         if (epStrip && epStrip.items.length) zones.push("eps");
         extras.forEach(function (x) { zones.push(x.id); });
@@ -627,6 +652,7 @@
     function topIn(e) { var y = 0; while (e && e !== inner) { y += e.offsetTop; e = e.offsetParent; } return y; }
     function paint() {
         if (zone === "btns") btnNav.refocus(); else btnNav.blur();
+        if (descFull && descFull.more) descFull.more.classList.toggle("is-focused", zone === "desc");
         seasonEls.forEach(function (c, i) { c.classList.toggle("is-current", i === seasonIndex); if (zone === "seasons" && i === seasonIndex) TV.grow(c); c.classList.toggle("is-focused", zone === "seasons" && i === seasonIndex); });
         /* Many seasons (#49: 17 on a portal): the row follows the season chosen, the ones past the screen's edge came into
            view no more, and changing season seemed to change nothing */
@@ -660,6 +686,44 @@
     // (2.3) a resume point kept with another playlist: its episode by season and number
     function epByNum(sn, en) { if (sn === undefined) return null; var l = seasons[sn] || seasons[String(sn)] || []; for (var j = 0; j < l.length; j++) if (+l[j].episode === +en) return l[j]; return null; }
     function nextEp(ep) { var all = allEps(), i = all.indexOf(ep); return i >= 0 ? all[i + 1] || null : null; }
+
+    /* ---------- the whole synopsis (2.4.6) ---------- */
+    var descFull = null;
+    function clipDesc() {
+        var d = descFull;
+        if (!d) return;
+        function look() {
+            if (descFull !== d || !d.el.parentNode) return;
+            var clipped = d.el.scrollHeight > d.el.clientHeight + 4;
+            if (clipped === !!d.clipped) return;
+            d.clipped = clipped;
+            if (clipped) { d.more = el("div", "detail__more", esc(T("More"))); d.el.parentNode.insertBefore(d.more, d.el.nextSibling); d.el.classList.add("has-more"); }
+            else { if (d.more && d.more.parentNode) d.more.parentNode.removeChild(d.more); d.more = null; d.el.classList.remove("has-more"); }
+            var at = zones.indexOf("desc");
+            if (clipped && at < 0) zones.unshift("desc");
+            else if (!clipped && at >= 0) { zones.splice(at, 1); if (zone === "desc") { zone = "btns"; paint(); } }
+            if (d.more) d.more.classList.toggle("is-focused", zone === "desc");
+        }
+        if (d.el.isConnected !== false && d.el.clientHeight) look();
+        requestAnimationFrame(look);
+    }
+    function readDesc() {
+        var d = descFull;
+        if (!d) return;
+        var box = el("div", "synop", esc(d.text));
+        TV.alert({ title: d.title, node: box, buttons: [{ label: T("Close") }] });
+        TV.$("alert").firstChild.classList.add("alert__box--read");
+        // longer than the screen: the arrows move it (a finger scrolls it by itself)
+        var nav = TV.topNav();
+        if (nav && nav.key) {
+            var was = nav.key;
+            nav.key = function (code) {
+                var K = TV.KEY;
+                if ((code === K.DOWN || code === K.UP) && box.scrollHeight > box.clientHeight + 4) { box.scrollTop += (code === K.DOWN ? 1 : -1) * Math.round(box.clientHeight * 0.6); TV.sound.tick(); return; }
+                return was.apply(nav, arguments);
+            };
+        }
+    }
 
     /* ---------- OK held ---------- */
     function titleMenu() {
@@ -1005,6 +1069,7 @@
                buttons in between (they flashed), and on a phone held upright, where the buttons are on two lines, Right
                from Play went down to Trailer, Up came back to Play, and Versions never opened */
             var b = btnNav ? btnNav.tiles.indexOf(btnNav.tiles.filter(function (t) { return t.contains(el); })[0]) : -1;
+            if (descFull && descFull.clipped && descFull.el.parentNode.contains(el) && (descFull.el.contains(el) || descFull.more && descFull.more.contains(el))) { zone = "desc"; paint(); return true; }
             if (b >= 0) { var was = zone; zone = "btns"; if (btnNav.index !== b) btnNav.focus(b); if (was !== "btns") paint(); return true; }
             for (var si = 0; si < seasonEls.length; si++) if (seasonEls[si].contains(el)) { zone = "seasons"; pickSeason(si); return true; }
             var list = [], ids = [];
@@ -1016,7 +1081,7 @@
         key: function (code) {
             var K = TV.KEY, zi = zones.indexOf(zone);
             // (2.1) a phone's Back leaves at once, as its arrow does: the walk back to the buttons is for the remote
-            if (TV.isBack(code)) { if (zone !== "btns" && !TV.PHONE) { zone = "btns"; paint(); return; } close(); return; }
+            if (TV.isBack(code)) { if (zone !== "btns" && zone !== "desc" && !TV.PHONE) { zone = "btns"; paint(); return; } close(); return; }
             // the buttons on two lines (a phone held upright): up and down go between their lines first
             if (zone === "btns" && btnNav && (code === K.UP || code === K.DOWN) && btnNav.neighbour(code === K.UP ? "up" : "down") !== -1) { btnNav.key(code); return; }
             if (code === K.DOWN) { if (zi < zones.length - 1) { zone = zones[zi + 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
@@ -1034,6 +1099,7 @@
             if (s && (code === K.LEFT || code === K.RIGHT)) { if (!s.move(code === K.LEFT ? -1 : 1)) TV.sound.edge(); }
         },
         ok: function () {
+            if (zone === "desc") { readDesc(); return; }
             if (zone === "btns") { btnNav.ok(); return; }
             if (zone === "seasons") { if (zones.indexOf("eps") >= 0) { zone = "eps"; paint(); } return; }
             if (zone === "cast") { var who = castStrip && castStrip.current(); if (who) TV.person.open(who, item); return; }

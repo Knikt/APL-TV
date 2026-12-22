@@ -483,6 +483,9 @@
                     }));
                 } });
             rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
+            // (2.4.6) Android: the pages update themselves, the app around them did not (Play Protect); what it lacks, and how
+            if (TV.ANDROID && !TV.IOS && TV.updater.oldApp && TV.updater.oldApp()) rows.push({ label: T("Install the New APL TV App"), value: TV.updater.installed(), icon: "download", acc: "chevron",
+                desc: T("The app installed on this device is an old one: its player lacks Dolby Digital sound, Match Frame Rate and the fixes for low memory."), run: function () { TV.updater.tellApp(true); } });
             if (TV.updater && TV.updater.fromBundle()) rows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
                 desc: TV.TIZEN ? T("Runs the version installed with APL Launcher Setup again, until the next update.") : T("Runs the installed version again, until the next update."), run: function () { TV.updater.reset(); } });
         }
@@ -1575,6 +1578,9 @@
             run: function (row) { edit(row, { value: s.epg || "", url: true, onDone: function (v) { D.updateSource(id, { epg: v }); D.rebuild(); TV.epg.loadAll(true); redraw(); } }); } });
         // the subscription's end, for every playlist that gives it (Xtream, Stalker), as OTT Navigator shows it (#36)
         if (s.account && s.account.exp) rows.push({ label: T("Subscription Ends"), value: new Date(s.account.exp).toLocaleDateString(TV.locale) });
+        // (2.4.6, Reddit) when it was read last: people refreshed by hand at each start, not knowing it was up to date
+        if (s.at && s.type !== "free") rows.push({ label: T("Last Updated"), value: new Date(s.at).toLocaleString(TV.locale, { weekday: "short", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }),
+            desc: T("APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.") });
         // (2.0) how many of the account's connections are in use, as the provider said at the last loading
         if (s.account && +s.account.max) rows.push({ label: T("Connections"), value: (s.account.active !== undefined ? s.account.active + " / " : "") + s.account.max, desc: T("In use / allowed by your subscription, when the playlist was last loaded.") });
         /* The name APL TV gives the provider's server (Reddit: a portal wanted a player's name). Empty: automatic, the

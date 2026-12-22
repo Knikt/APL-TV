@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.4.5";
+    TV.VERSION = "2.4.6";
     TV.DONATE = "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
@@ -1002,7 +1002,12 @@
             /* (2.1) an Android box whose APL TV app is still 1.4's: the page is new, the app around it is not (a Shield on
                1.4.7 stopped answering four times with a big playlist, crash report). Said once too. */
             var inst = TV.updater && TV.updater.installed ? String(TV.updater.installed() || "") : "";
-            if (TV.ANDROID && !TV.IOS && /^1\./.test(inst)) setTimeout(function () { tellOldHelper("apk " + inst, true); }, 20000);
+            if (TV.ANDROID && !TV.IOS && /^1\./.test(inst) && TV.pref("oldHelperTold") !== "apk " + inst) setTimeout(function () { tellOldHelper("apk " + inst, true); }, 20000);
+            // (2.4.6) or older than 2.4 (js/updater.js oldApp): once, when nothing plays and nothing else is asked
+            else if (TV.updater && TV.updater.oldApp && TV.updater.oldApp()) setTimeout(function tellSoon() {
+                if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { setTimeout(tellSoon, 60000); return; }
+                TV.updater.tellApp(false);
+            }, 40000);
             var asked = simple || readRequest();
             // (2.0) a channel when APL TV opens (Settings > Playback): the last one or one you chose
             var sp = TV.pref("startPlay"), startCh = !asked && hasData && sp ? D.channel(sp === "last" ? TV.pref("lastChannel") : sp) : null;
