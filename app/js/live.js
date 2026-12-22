@@ -452,7 +452,10 @@
             return;
         }
         // the same channel opened again after it was stopped (from Home, the Guide…): it starts again
-        if (!playing || playing.id !== ch.id || TV.player.state() === "NONE") playChannel(ch, FULL);
+        // (2.4.7) automatic timeshift: the player opens it itself, once full screen (js/osd.js tsAuto)
+        var kept = TV.osd.tsAutoCan && TV.osd.tsAutoCan(ch);
+        if (kept) { playing = ch; markPlaying(); }
+        else if (!playing || playing.id !== ch.id || TV.player.state() === "NONE") playChannel(ch, FULL);
         else {
             TV.player.setRect(FULL);
             if (quiet === ch) { quiet = null; D.pushRecent(ch.id); if (!TV.privateSession) TV.setPref("lastChannel", ch.id); }      // (2.3)
@@ -470,6 +473,7 @@
             else if (!visible) { TV.player.stop(); playing = null; markPlaying(); }
             else if (TV.PORTRAIT) TV.player.setRect(rectNow());
         }, function onZap(c) { playing = c; });
+        if (kept && !TV.osd.tsAuto(ch)) playChannel(ch, FULL);
     }
     function select(id) {
         for (var i = 0; i < cards.items.length; i++) if (cards.items[i].id === id) { cards.focus(i, true); showInfo(cards.items[i]); return; }
@@ -529,8 +533,23 @@
             { label: T("Search by Name"), icon: "search", sub: T("The logos of the public TV guides and of your playlists"), run: function () {
                 TV.prompt({ title: T("Search by Name"), value: ch.name, onDone: function (q) { q = String(q || "").trim(); if (q) logoFind(ch, q); } });
             } },
+            // (2.4.7, Reddit) your own packs (js/logopack.js): the ones named as the channel, or any other name typed
+            TV.logoPacks && TV.logoPacks.list().length ? { label: T("Your Logo Packs"), icon: "grid", sub: TV.logoPacks.list().map(function (p) { return TV.logoPacks.nameOf(p.url); }).join(", "), run: function () { logoPack(ch, ch.name); } } : null,
             { label: T("Enter an Address"), icon: "link", run: byAddress }
-        ]);
+        ].filter(Boolean));
+    }
+    /* The logos of your packs for a name; none, or not the right ones: another name */
+    function logoPack(ch, q) {
+        TV.toast(T("Searching…"));
+        function other() { TV.prompt({ title: T("Search by Name"), value: q, onDone: function (v) { v = String(v || "").trim(); if (v) logoPack(ch, v); } }); }
+        // the channel's name as it is, then without its quality and country ("UK: BBC One FHD")
+        var names = [q].concat(ch.name === q ? [String(ch.cname || "").trim()] : []).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+        TV.logoPacks.find(names[0], 48).then(function (l) { return l.length || !names[1] ? l : TV.logoPacks.find(names[1], 48); }).then(function (l) {
+            if (!l.length) { TV.toast(T("No logo found for “{name}”", { name: q })); other(); return; }
+            TV.menu(T("Logos for “{name}”", { name: q }), [{ label: T("Another Name"), icon: "search", run: other }].concat(l.map(function (x, i) {
+                return { label: x.label, sub: x.sub, img: x.url, check: x.url === ch.logo, focus: i === 0, run: function () { logoSet(ch, x.url); } };
+            })));
+        });
     }
     function hostOf(u) { var m = /^https?:\/\/([^\/?#:]+)/i.exec(u || ""); return m ? m[1].replace(/^www\./, "") : ""; }
     function logoFind(ch, q) {

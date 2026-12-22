@@ -132,6 +132,8 @@
         inner.scrollTop = 0;
         draw();
         TV.pushNav(screen);
+        // (2.4.7, #166) its trailer behind the page, as on Home (js/preview.js: Trailer Previews, its delay and its sound)
+        if (TV.preview) TV.preview.want("detail", it, function () { return isOpen && item === it && TV.topNav() === screen; }, bgEl);
         var t0 = Date.now();
         // Stremio: a movie's streams join its Versions (a title of the playlist is found in Stremio by its IMDb id, from TMDB)
         stremioFor(it, null, my);
@@ -208,6 +210,7 @@
         token++;
         lastClosed = item;
         isOpen = false;
+        if (TV.preview) TV.preview.leave("detail");
         root.classList.remove("is-open");
         TV.popNav(screen);
         if (onCloseCb) onCloseCb();
@@ -291,6 +294,8 @@
     function seasonDone(k) { var l = seasons[k] || []; return l.length > 0 && l.every(function (e) { return D.watched(item, e); }); }
 
     /* ---------- drawing ---------- */
+    // (2.4.7) the icon of the button just used gives a small bounce (css/tv2.css .is-lively)
+    function popped() { var ic = inner.querySelector(".detail__btns .btn.is-focused svg"); if (ic) ic.classList.add("is-pop"); }
     function draw() {
         var it = item, m = withOwn(meta || {}, item);
         var keepZone = zone, keepBtn = btnNav ? btnNav.index : 0, keep = {};
@@ -299,6 +304,8 @@
         extras.forEach(function (x) { keep[x.id] = x.strip.index; });
         // (2.1.3) a phone: where the page was scrolled (each new detail drew it again, and it went back to its top)
         var keepY = TV.NATIVE ? inner.scrollTop : 0;
+        // (2.4.7) drawn again while its lines come in (its logo, its age rating): they go on from where they were
+        if (arriveAt) inner.style.setProperty("--late", Math.round(arriveAt - Date.now()) + "ms");
         inner.innerHTML = "";
 
         // ---- the first screen: everything one under the other, anchored at the bottom ----
@@ -331,11 +338,11 @@
         mainEl.appendChild(descEl);
 
         var r = D.resumeOf(it.id), start = it.kind === "series" ? startEp() : null;
-        if (it.kind === "movie" && r && r.dur && r.pos > 60 && !r.done) {
+        if (it.kind === "movie" && r && r.dur && r.pos > D.BEGUN && !r.done) {
             mainEl.appendChild(el("div", "detail__progress", "<div class='bar'><i style='width:" + Math.round(100 * r.pos / r.dur) + "%'></i></div><span>" +
                 esc(T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) })) + "</span>"));
         }
-        if (start && !start.next && start.pos > 60) {
+        if (start && !start.next && start.pos > D.BEGUN) {
             var er = D.resumeOf(it.id + "|" + start.ep.id);
             if (er && er.dur) mainEl.appendChild(el("div", "detail__progress", "<div class='bar'><i style='width:" + Math.round(100 * er.pos / er.dur) + "%'></i></div><span>" +
                 esc(T("S{s} E{e}", { s: start.ep.season, e: start.ep.episode }) + " · " + T("{n} min left", { n: Math.max(1, Math.round((er.dur - er.pos) / 60)) })) + "</span>"));
@@ -343,14 +350,14 @@
         var btnsEl = el("div", "detail__btns"), btns = [], acts = [];
         function add(cls, html, act) { var b = el("div", "btn" + (cls ? " " + cls : ""), html); btnsEl.appendChild(b); btns.push(b); acts.push(act); }
         if (it.kind === "movie") {
-            if (r && r.pos > 60 && !r.done) {
+            if (r && r.pos > D.BEGUN && !r.done) {
                 add("btn--primary", TV.icon("play", 28) + esc(T("Resume")), function () { play(it, r.pos); });
                 add("", TV.icon("restart", 28) + esc(T("Start Over")), function () { play(it, 0); });
             } else add("btn--primary", TV.icon("play", 28) + esc(T("Play")), function () { play(it, 0); });
         } else {
             var first = start ? start.ep : firstEp();
             if (first) {
-                var resuming = start && !start.next && start.pos > 60;
+                var resuming = start && !start.next && start.pos > D.BEGUN;
                 var label = resuming ? T("Resume S{s} E{e}", { s: first.season, e: first.episode }) : T("Play S{s} E{e}", { s: first.season, e: first.episode });
                 add("btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
             } else if (infoErr) {
@@ -370,7 +377,7 @@
         }
         // (2.3) a phone: what Play starts, on the TV of the account (js/remote.js), at this phone's resume point
         if (TV.remote && TV.remote.canSend({ item: it })) {
-            var tvEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null, tvPos = it.kind === "movie" ? (r && r.pos > 60 && !r.done ? r.pos : 0) : (start && !start.next && start.pos > 60 ? start.pos : 0);
+            var tvEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null, tvPos = it.kind === "movie" ? (r && r.pos > D.BEGUN && !r.done ? r.pos : 0) : (start && !start.next && start.pos > D.BEGUN ? start.pos : 0);
             if (it.kind === "movie" || tvEp) add("", TV.icon("toTv", 28) + esc(T("Watch on TV")), function () { TV.remote.watchOnTv({ item: it, ep: tvEp, pos: tvPos }); });
         }
         // its trailer, from TMDB, played inside the app (#39)
@@ -380,7 +387,7 @@
         // (2.3) js/friends.js: friends invited to watch it with you, each from their own playlists (it waits for them, paused)
         if (TV.friends && TV.friends.canInvite()) {
             var fEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null;
-            var fPos = it.kind === "movie" ? (r && r.pos > 60 && !r.done ? r.pos : 0) : (start && !start.next && start.pos > 60 ? start.pos : 0);
+            var fPos = it.kind === "movie" ? (r && r.pos > D.BEGUN && !r.done ? r.pos : 0) : (start && !start.next && start.pos > D.BEGUN ? start.pos : 0);
             if (it.kind === "movie" || fEp) add("", TV.icon("friends", 28) + esc(T("Watch With a Friend")), function () { TV.friends.inviteFor(it, fEp, fPos); });
         }
         // (2.0) every episode's rating in a grid, season by season
@@ -393,14 +400,14 @@
         add("", TV.icon(inl ? "check" : "plus", 28) + esc(T("My List")), function () {
             var on = D.toggleMyList(it.id);
             TV.toast(on ? T("Added to My List") : T("Removed from My List"));
-            draw();
+            draw(); popped();
         });
         /* (2.4.6, #168) watched without playing it: it was only in the menu of a held OK. A series: all of it, the season
            on the screen, or one of the others */
         if (it.kind === "movie" || seasonKeys.length) {
             var seenAll = it.kind === "movie" ? D.watched(it) : allEps().every(function (e) { return D.watched(it, e); });
             add("", TV.icon("eyeCheck", 28) + esc(seenAll ? T("Watched") : T("Mark as Watched")), function () {
-                if (it.kind === "movie") { D.markWatched(it, null, !seenAll); TV.toast(seenAll ? T("Marked as unwatched") : T("Marked as watched")); draw(); return; }
+                if (it.kind === "movie") { D.markWatched(it, null, !seenAll); TV.toast(seenAll ? T("Marked as unwatched") : T("Marked as watched")); draw(); popped(); return; }
                 TV.menu(T("Mark as Watched"), [{ label: seenAll ? T("Mark Series as Unwatched") : T("Mark Series as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, allEps(), !seenAll); draw(); } }]
                     .concat(seasonKeys.length > 1 ? seasonKeys.map(function (k, i) {
                         var sd = seasonDone(k);
@@ -409,9 +416,10 @@
             });
         }
         // (2.0) like it or not: liked ones bring "Because You Liked" on Home, the others stay out of the suggestions
-        var lk = TV.likes.of(it.id);
+        // (2.4.7, #170) no rating of yours yet, and watched to the end: liked by itself (js/core.js TV.likes.auto)
+        var mineLk = TV.likes.of(it.id), lk = mineLk || TV.likes.auto(it);
         add("", TV.icon(lk < 0 ? "thumbDown" : lk > 1 ? "thumbsUp" : "thumbUp", 28) + esc(lk < 0 ? T("I Don't Like It") : lk > 1 ? T("I Love It") : lk > 0 ? T("I Like It") : T("Rate")), function () {
-            TV.rate({ title: m.title || it.title || it.name, value: lk, onPick: function (v) { TV.likes.set(it.id, v, it.kind); draw(); } });
+            TV.rate({ title: m.title || it.title || it.name, value: mineLk, auto: !mineLk && lk > 0, onPick: function (v) { TV.likes.set(it.id, v, it.kind); draw(); popped(); } });
         });
         mainEl.appendChild(btnsEl);
         // (2.0) the premium formats this title has, among your playlist's versions and Stremio's
@@ -607,11 +615,18 @@
        it was drawn a first time with the playlist's name, then again with the logo, the text and the people, and on a
        phone it flashed and jumped up and down (12/12). logoSeen: the logos already loaded, drawn at once. */
     var holdUntil = 0, metaTried = false, certTried = false, logoSeen = {};
+    var arriveAt = 0, arriveTimer = null;
     function revealIfReady() {
         if (!inner.classList.contains("is-waiting")) return;
         var lg = meta && meta.logo;
         // the age rating too: it came 100 to 300 ms after the rest, and the line under the title grew to two lines
-        if (Date.now() >= holdUntil || (metaTried && certTried && (!lg || logoSeen[lg]))) inner.classList.remove("is-waiting");
+        if (Date.now() >= holdUntil || (metaTried && certTried && (!lg || logoSeen[lg]))) {
+            inner.classList.remove("is-waiting");
+            // (2.4.7) its lines come in one after the other, once
+            arriveAt = Date.now(); inner.style.setProperty("--late", "0ms"); inner.classList.add("is-arriving");
+            clearTimeout(arriveTimer);
+            arriveTimer = setTimeout(function () { arriveAt = 0; inner.classList.remove("is-arriving"); }, 900);
+        }
     }
     function drawSoon() {
         if (drawFrame) return;
@@ -1037,7 +1052,7 @@
         function label(e) { return T("S{s} E{e}", { s: e.season, e: e.episode }) + ((e._name || e.title) ? " · " + (e._name || e.title) : ""); }
         // -1: from the very beginning, whatever the resume point says (Continue Watching, Start Over)
         if (start === -1) start = 0;
-        else if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > 60) start = r.pos; }
+        else if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > D.BEGUN) start = r.pos; }
         // Stremio chosen for this series (or an episode only Stremio has): from Stremio
         var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep);
         TV.osd.vod({ url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,

@@ -469,23 +469,28 @@
        it the same pictures and sound in another box (HLS, service.js mkReady; nothing encoded again, one connection to
        the provider). The one that works is remembered for that file; when that one doesn't start either, the file is
        noted (js/mkv.js neverStarts) and the next version opens. true: being tried. */
-    function knownBox(url) { return !!(TV.load("mkBox", {}) || {})[fp(url)]; }
-    function rememberBox(url) { var m = TV.load("mkBox", {}) || {}, k = Object.keys(m); if (m[fp(url)]) return; if (k.length > 200) delete m[k[0]]; m[fp(url)] = 1; TV.save("mkBox", m); }
+    /* (2.4.7, #148) its box: MPEG-TS (as this TV's live channels), a 4K HEVC picture described as an ordinary one ("ts":
+       Green Book is 3836x1916 cut out of 3840x1920, "High tier"; another 4K film plays on the same TV), then the same
+       with its own description ("ts0"). The one that played is kept (a 1: 2.4.5's, in MP4) */
+    var BOXES = ["ts", "ts0"];
+    function knownBox(url) { var b = (TV.load("mkBox", {}) || {})[fp(url)]; return b === 1 ? "mp4" : b || ""; }
+    function rememberBox(url, box) { var m = TV.load("mkBox", {}) || {}, k = Object.keys(m); if (m[fp(url)] === box) return; if (k.length > 200) delete m[k[0]]; m[fp(url)] = box; TV.save("mkBox", m); }
     function forgetBox(url) { var m = TV.load("mkBox", {}) || {}; if (m[fp(url)]) { delete m[fp(url)]; TV.save("mkBox", m); } }
     function viaHelper(url, opts) {
         if (!useAv || !TV.TIZEN || opts.live || opts._mkTried || !TV.helper || !TV.helper.mkOpen || !TV.mkv || !TV.mkv.canBox(url) || /^http:\/\/127\.0\.0\.1/.test(url)) return false;
         opts._mkTried = true;
-        opts._stuck = bufPct >= 90 && !!cur && cur.url === url;            // received, and not started: the file itself (boxFailed)
+        opts._box = opts._box || knownBox(url) || BOXES[0];
+        opts._stuck = opts._stuck || (bufPct >= 90 && !!cur && cur.url === url);            // received, and not started: the file itself (boxFailed)
         clearTimeout(watchdog); clearInterval(stuckTimer);
         closeAv();
         var mine = ++token, keep = lastTime;
         cur = { url: url, opts: opts, token: mine };
         buffering = true; emit("onBuffering", true);
-        TV.log("the same file through the helper (its MKV given as HLS)");
-        TV.helper.mkOpen(url, TV.vidUaFor(url)).then(function (o) {
+        TV.log("the same file through the helper (its MKV given as HLS, " + opts._box + ")");
+        TV.helper.mkOpen(url, TV.vidUaFor(url), opts._box).then(function (o) {
             if (!cur || cur.token !== mine) return;
             if (!o.hls) throw new Error((o.kind || "") + " " + (o.error || o.what || ""));
-            opts._mk = { url: url, hls: o.hls, subs: o.subs || [] };
+            opts._mk = { url: url, hls: o.hls, subs: o.subs || [], box: opts._box };
             boxOn = -1; boxText = "";
             open(o.hls, opts, true);
             lastTime = keep;
@@ -501,9 +506,15 @@
     function boxClose(mk) { boxOn = -1; boxText = ""; boxCues = null; if (mk && TV.helper && TV.helper.mkClose) TV.helper.mkClose(mk.hls); }
     function boxFailed(opts) {
         var mk = opts._mk, url = mk.url, stuck = opts._stuck;
-        opts._mk = null; boxClose(mk);
+        opts._mk = null;
+        // (2.4.7, #148) what the player asked for: the log says where it stops
+        if (TV.helper.mkAsked) TV.helper.mkAsked(mk.hls).then(function (a) { TV.log("the player asked the helper: " + (a.asked || []).join(" ") + " · " + a.got + " pieces given, " + Math.round((a.bytes || 0) / 1048576 * 10) / 10 + " MB"); if (a.sps) TV.log("the film says of its picture: " + a.sps); }, function () {}).then(function () { boxClose(mk); });
+        else boxClose(mk);
         // it played that way a moment ago (the helper was closed while APL TV was away): made again, once
         if (mk.ok && !opts._mkAgain) { opts._mkAgain = true; opts._mkTried = false; if (viaHelper(url, opts)) return; }
+        // the next box, when the player received this one and still did nothing with it
+        var nextBox = BOXES[BOXES.indexOf(mk.box) + 1];
+        if (!mk.ok && stuck && nextBox) { opts._box = nextBox; opts._mkTried = false; if (viaHelper(url, opts)) return; }
         TV.log("not through the helper either");
         // the provider, or the helper: nothing to say about the file
         if (mk.ok || !stuck) { forgetBox(url); fail("timeout"); return; }
@@ -782,7 +793,7 @@
         opts._best = false; opts._orig = null;
         opts._mpa = null;                                      // (2.4.2, #153)
         if (cur && cur.opts && cur.opts._mk) boxClose(cur.opts._mk);      // the film before: its connection to the provider let go
-        opts._mk = null; opts._mkTried = opts._mkAgain = false;           // (2.4.5, #148)
+        opts._mk = null; opts._box = ""; opts._stuck = false; opts._mkTried = opts._mkAgain = false;           // (2.4.5, #148)
         attempts = 0;
         opts._ways = null;                                     // (a computer: the ways a link was tried, deskRescue)
         if (!opts.uhd && knownUhd(url)) opts.uhd = true;
@@ -959,7 +970,7 @@
                 // (2.4.4) this second opening (above): the next version now, not five more tries of this one
                 if ((again && !opts._try2k) || opts.live || opts._orig) reconnect("start timeout"); else emit("onError", "timeout");
             }
-        }, opts.live || in4k || (opts._try2k && !opts.live) ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
+        }, opts._mk ? 20000 : opts.live || in4k || (opts._try2k && !opts.live) ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
         if (!useAv) {
             var v = ensureVideo();
             v._token = my;
@@ -1004,7 +1015,7 @@
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
                         if (opts._best && opts._orig && si && si.h) rememberBest(opts._orig, opts, true);      // (2.5, #134)
                         mpaCheck(url, opts, my);                   // (2.4.2, #153)
-                        if (opts._mk && !opts._mk.ok) { opts._mk.ok = true; rememberBox(opts._mk.url); TV.log("plays through the helper (its MKV given as HLS): remembered"); }      // (2.4.5, #148)
+                        if (opts._mk && !opts._mk.ok) { opts._mk.ok = true; rememberBox(opts._mk.url, opts._mk.box); TV.log("plays through the helper (its MKV given as HLS, " + opts._mk.box + "): remembered"); }      // (2.4.5, #148)
                         if (opts._try2k) { opts._try2k = false; rememberNoUhd(url); TV.log("plays without the 4K mode: remembered"); }
                         if (si && si.w >= 3000 && !opts.uhd && !opts._was4k && canUhd() && TV.TIZEN) {
                             // a 4K picture without Samsung's 4K mode: opened again in 4K mode, where it was

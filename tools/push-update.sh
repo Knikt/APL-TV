@@ -21,7 +21,7 @@ node tools/make-update-pack.js . --files
 git checkout -q "$OLD" -- app/version.json app/update.json app/update.sig
 if git cat-file -e "$OLD:app/update-fire.json" 2>/dev/null; then git checkout -q "$OLD" -- app/update-fire.json app/update-fire.sig; else rm -f app/update-fire.json app/update-fire.sig; fi
 git ls-tree -r --name-only "$OLD" -- app/js | grep '\.min\.js$' | while read -r f; do git checkout -q "$OLD" -- "$f"; done
-git add -A; who commit -q -m "APL TV $V's files, before its update is announced"
+git add -A; who commit -q -m "APL TV $V's files, before its update is announced [skip ci]"        # (half a release: the checks run on the second push)
 [ -n "$DRY" ] || git push -q origin HEAD:main
 echo "1/2 the files of $V are sent"
 

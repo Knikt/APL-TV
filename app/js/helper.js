@@ -573,13 +573,16 @@
             return call("/svc/restart", { timeout: 8000 }).then(function (r) { try { return JSON.parse(r.text || "{}"); } catch (e) { return { ok: 0 }; } }, function (e) { return { ok: 0, why: e.message }; });
         },
         /* (2.4.5, #148) an MKV given as HLS by the helper on this screen: { hls, subs, audio }; no hls: why (kind, error) */
-        mkOpen: function (url, ua) {
-            return call("/mk/open", { method: "POST", timeout: 25000, body: JSON.stringify({ url: url, ua: ua || "" }) }).then(function (r) {
+        // box: (2.4.7) "ts": in MPEG-TS, an HEVC 4K picture made ordinary; "ts0": the same as it is
+        mkOpen: function (url, ua, box) {
+            return call("/mk/open", { method: "POST", timeout: 25000, body: JSON.stringify({ url: url, ua: ua || "", box: box || "ts" }) }).then(function (r) {
                 if (r.status !== 200) throw new Error("helper too old");
                 return json(r);
             });
         },
         mkClose: function (hls) { call("/mk/close?id=" + encodeURIComponent((/\/mk\/(\w+)\//.exec(String(hls)) || [])[1] || ""), { timeout: 5000 }).then(null, function () {}); },
+        // (2.4.7, #148) what the player asked the helper for, and got
+        mkAsked: function (hls) { return TV.fetchJSON(String(hls).replace(/main\.m3u8.*$/, "asked"), { timeout: 3000, noProxy: true }); },
         mkCues: function (hls, track, from, to) {
             return TV.fetchJSON(String(hls).replace(/main\.m3u8.*$/, "cues?t=" + track + "&from=" + from.toFixed(1) + "&to=" + to.toFixed(1)), { timeout: 5000, noProxy: true });
         },
@@ -760,8 +763,9 @@
         },
         editClose: function () { return call("/edit/close", { timeout: 5000 }).catch(function () {}); },
         /* Timeshift (1.0.11): the service keeps the channel; the player reads it back from tsUrl */
-        tsStart: function (url) {
-            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url }) }).then(function (r) {
+        // max: (2.4.7) at most that many bytes (automatic timeshift)
+        tsStart: function (url, max) {
+            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify(max ? { url: url, max: max } : { url: url }) }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) { var e; try { e = new Error(JSON.parse(r.text).error); } catch (x) { e = new Error("HTTP " + r.status); } throw e; }
                 return json(r);

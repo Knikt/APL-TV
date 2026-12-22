@@ -543,6 +543,8 @@ Session.prototype.setup = function (info, tracks, cues, cb) {
         if (v.dw === v.pw && v.dh === v.ph) v.dw = v.dh = 0;
         v.pw = Math.ceil(v.pw / ALIGN) * ALIGN; v.ph = Math.ceil(v.ph / ALIGN) * ALIGN;
     }
+    // (2.4.7, #148) a picture larger than HD, for a TV: made ordinary (above), unless it was asked for as it is
+    v.fix = !!(this.ts && this.fix && v.fourcc === "hvc1" && v.pw > 1920);
     v.fd90 = v.defDur ? Math.round(v.defDur * 90000 / 1e9) : 0;
 
     var unsupported = [];
@@ -611,6 +613,7 @@ Session.prototype.setup = function (info, tracks, cues, cb) {
 
 /* ---------- the playlists ---------- */
 Session.prototype.master = function () {
+    if (this.ts) return this.list("t", "", ".ts");                        // (2.4.7) one list, no choice to make
     var me = this, out = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"], names = {};
     function unique(n, g) { var b = n, k = 2; while (names[g + "|" + n]) n = b + " (" + (k++) + ")"; names[g + "|" + n] = 1; return n; }
     this.a.forEach(function (t, i) {
@@ -629,11 +632,183 @@ Session.prototype.master = function () {
 };
 Session.prototype.list = function (prefix, init, ext) {
     var td = Math.ceil(Math.max.apply(null, this.durs) + 0.001);
-    var out = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:" + td, "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-INDEPENDENT-SEGMENTS"];
+    var out = ["#EXTM3U", "#EXT-X-VERSION:" + (this.ts ? 3 : 7), "#EXT-X-TARGETDURATION:" + td, "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"].concat(this.ts ? [] : ["#EXT-X-INDEPENDENT-SEGMENTS"]);
     if (init) out.push("#EXT-X-MAP:URI=\"" + init + "\"");
     this.durs.forEach(function (d, k) { out.push("#EXTINF:" + d.toFixed(3) + ",", prefix + k + ext); });
     out.push("#EXT-X-ENDLIST");
     return out.join("\n") + "\n";
+};
+
+/* ---------- (2.4.7, #148) the same pieces as MPEG-TS ----------
+   A Samsung TV that never starts this film in its MKV did not start it in MP4 pieces either (an S95F, Green Book in 4K).
+   Its live channels in 4K are HEVC in MPEG-TS, and play: for a TV the pieces are made that way, picture and every sound
+   track together, nothing encoded again. Times: 90 kHz; a picture's PTS is TS_ROOM after the file's, so that it never comes
+   before its DTS (the B pictures). */
+var TS_AT = 126000, TS_ROOM = 36000, TS_PAT = 0, TS_PMT = 0x100, TS_V = 0x101;
+var CRC = (function () { var t = []; for (var i = 0; i < 256; i++) { var c = i << 24; for (var k = 0; k < 8; k++) c = c & 0x80000000 ? (c << 1) ^ 0x04C11DB7 : c << 1; t.push(c >>> 0); } return t; })();
+function psi(id, ext, body) {
+    var len = body.length + 9, b = Buffer.concat([Buffer.from([0, id, 0xB0 | (len >> 8), len & 255, ext >> 8, ext & 255, 0xC1, 0, 0]), body]), c = 0xFFFFFFFF;
+    for (var i = 1; i < b.length; i++) c = ((c << 8) ^ CRC[((c >>> 24) ^ b[i]) & 255]) >>> 0;
+    return Buffer.concat([b, u32(c)]);
+}
+function pts33(v, tag) {
+    var hi = Math.floor(v / 1073741824) & 7, mid = Math.floor(v / 32768) & 0x7FFF, lo = v & 0x7FFF;
+    return Buffer.from([(tag << 4) | (hi << 1) | 1, mid >> 7, ((mid & 127) << 1) | 1, lo >> 7, ((lo & 127) << 1) | 1]);
+}
+function pes(sid, pts, dts, data) {
+    var both = dts !== null && dts !== pts, h = both ? Buffer.concat([pts33(pts, 3), pts33(dts, 1)]) : pts33(pts, 2), n = 3 + h.length + data.length;
+    if (sid >= 0xE0 && sid < 0xF0 || n > 65535) n = 0;               // a picture's length is left open
+    return Buffer.concat([Buffer.from([0, 0, 1, sid, n >> 8, n & 255, 0x84, both ? 0xC0 : 0x80, h.length]), h, data]);
+}
+/* one unit (a table, a picture, a few sounds) in packets of 188 bytes; o.pcr and o.key on its first one. o.fill: packets
+   added at least, to end the piece on a whole turn of the counter (each piece can then be made on its own) */
+function tsPackets(out, cc, pid, data, o) {
+    o = o || {};
+    var first = o.pcr !== undefined ? 8 : o.key ? 2 : 0, n = data.length <= 184 - first ? 1 : 1 + Math.ceil((data.length - (184 - first)) / 184), at = 0, i;
+    if (o.turn) while ((cc[pid] + n) % 16) n++;
+    if (out.len + n * 188 > out.buf.length) { var more = Buffer.allocUnsafe(Math.max(out.buf.length * 2, out.len + n * 188)); out.buf.copy(more, 0, 0, out.len); out.buf = more; }
+    for (i = 0; i < n; i++) {
+        var af = i ? 0 : first, left = data.length - at, take = Math.min(184 - af, n - i === 1 ? left : Math.max(Math.ceil(left / (n - i)), left - (n - i - 1) * 184)), pad = 184 - af - take, p = out.buf, b = out.len;
+        out.len += 188;
+        p[b] = 0x47; p[b + 1] = (i ? 0 : 0x40) | (pid >> 8); p[b + 2] = pid & 255; p[b + 3] = (af || pad ? 0x30 : 0x10) | (cc[pid] & 15);
+        cc[pid]++;
+        if (af || pad) {
+            p.fill(0xFF, b + 4, b + 188 - take);
+            p[b + 4] = af + pad - 1;
+            if (p[b + 4] > 0) p[b + 5] = (i === 0 && o.key ? 0x40 : 0) | (i === 0 && o.pcr !== undefined ? 0x10 : 0);
+            if (i === 0 && o.pcr !== undefined) { var c = Math.max(0, o.pcr); p.writeUInt32BE(Math.floor(c / 2) >>> 0, b + 6); p[b + 10] = ((c % 2) << 7) | 0x7E; p[b + 11] = 0; }
+        }
+        data.copy(p, b + 188 - take, at, at + take);
+        at += take;
+    }
+}
+/* (2.4.7, #148) What an HEVC film says of itself, made ordinary. The same TV plays another 4K film (3840x1600) and not
+   Green Book: 3836x1916 cut out of 3840x1920, "High tier" level 5.0. The cut is taken off (the 4 points it hid are the
+   encoder's own repeat of the edge), the tier and the level are the usual ones of a 4K film (Main, 5.1). Only these few
+   bits of the VPS and the SPS change: every picture stays as it is. */
+function unescaped(n) { var o = [], z = 0; for (var i = 0; i < n.length; i++) { if (z >= 2 && n[i] === 3) { z = 0; continue; } o.push(n[i]); z = n[i] ? 0 : z + 1; } return o; }
+function escaped(o) { var r = [], z = 0; for (var i = 0; i < o.length; i++) { if (z >= 2 && o[i] <= 3) { r.push(3); z = 0; } r.push(o[i]); z = o[i] ? 0 : z + 1; } return Buffer.from(r); }
+function spsRead(raw) {
+    var pos = 16, o = {};                                                          // after the NAL's two bytes
+    function u(n) { var v = 0; while (n--) { v = v * 2 + ((raw[pos >> 3] >> (7 - (pos & 7))) & 1); pos++; } return v; }
+    function ue() { var z = 0; while (pos < raw.length * 8 && !u(1)) z++; return z ? Math.pow(2, z) - 1 + u(z) : 0; }
+    u(4); var sub = u(3); u(1);
+    o.ptl = pos >> 3; o.tier = (raw[o.ptl] >> 5) & 1; o.profile = raw[o.ptl] & 31; o.level = raw[o.ptl + 11];
+    pos += 96;
+    var pr = [], lv = [], i;
+    for (i = 0; i < sub; i++) { pr.push(u(1)); lv.push(u(1)); }
+    if (sub) for (i = sub; i < 8; i++) u(2);
+    for (i = 0; i < sub; i++) { if (pr[i]) pos += 88; if (lv[i]) pos += 8; }
+    ue(); o.chroma = ue(); if (o.chroma === 3) u(1);
+    o.w = ue(); o.h = ue();
+    o.cutAt = pos; o.cut = u(1) ? [ue(), ue(), ue(), ue()] : null; o.cutEnd = pos;      // left, right, top, bottom
+    o.bits = 8 + ue(); ue(); ue();
+    i = u(1) ? 0 : sub;
+    for (; i <= sub; i++) { o.dpb = ue() + 1; o.reorder = ue(); ue(); }
+    return o;
+}
+function ordinary(nal) {
+    var type = (nal[0] >> 1) & 63, raw;
+    if (type !== 32 && type !== 33) return nal;
+    raw = unescaped(nal);
+    if (type === 32) { raw[6] &= 0xDF; if (raw[17] >= 150 && raw[17] < 153) raw[17] = 153; return escaped(raw); }
+    var s = spsRead(raw), out = raw;
+    raw[s.ptl] &= 0xDF; if (raw[s.ptl + 11] >= 150 && raw[s.ptl + 11] < 153) raw[s.ptl + 11] = 153;
+    if (s.cut) {
+        // the bits before the cut, a 0 (no cut), and the bits after it, up to the end mark (the last 1)
+        var last = raw.length * 8 - 1, bits = [], i;
+        while (last > 0 && !((raw[last >> 3] >> (7 - (last & 7))) & 1)) last--;
+        for (i = 0; i < s.cutAt; i++) bits.push((raw[i >> 3] >> (7 - (i & 7))) & 1);
+        bits.push(0);
+        for (i = s.cutEnd; i <= last; i++) bits.push((raw[i >> 3] >> (7 - (i & 7))) & 1);
+        while (bits.length % 8) bits.push(0);
+        out = [];
+        for (i = 0; i < bits.length; i += 8) out.push((bits[i] << 7) | (bits[i + 1] << 6) | (bits[i + 2] << 5) | (bits[i + 3] << 4) | (bits[i + 4] << 3) | (bits[i + 5] << 2) | (bits[i + 6] << 1) | bits[i + 7]);
+    }
+    return escaped(out);
+}
+var SC = Buffer.from([0, 0, 0, 1]);
+/* the parameter sets of the box (avcC, hvcC), as they are written before a key picture */
+function paramSets(v) {
+    var p = v.priv, out = [], i, k, n, l, at;
+    if (v.fourcc === "avc1") {
+        at = 5;
+        for (k = 0; k < 2; k++) { n = p[at++] & (k ? 255 : 31); for (i = 0; i < n && at + 2 <= p.length; i++) { l = p.readUInt16BE(at); out.push(SC, p.subarray(at + 2, at + 2 + l)); at += 2 + l; } }
+        return { size: (p[4] & 3) + 1, sets: Buffer.concat(out) };
+    }
+    at = 23;
+    for (k = 0; k < p[22] && at + 3 <= p.length; k++) { n = p.readUInt16BE(at + 1); at += 3; for (i = 0; i < n && at + 2 <= p.length; i++) { l = p.readUInt16BE(at); var nal = p.subarray(at + 2, at + 2 + l); if (((nal[0] >> 1) & 63) === 33) v.sps = nal; out.push(SC, v.fix ? ordinary(nal) : nal); at += 2 + l; } }
+    return { size: (p[21] & 3) + 1, sets: Buffer.concat(out) };
+}
+function annexB(v, f, key) {
+    var ps = v.ps || (v.ps = paramSets(v)), hevc = v.fourcc !== "avc1", out = [Buffer.from(hevc ? [0, 0, 0, 1, 0x46, 1, 0x50] : [0, 0, 0, 1, 9, 0xF0])], at = 0;
+    if (key) out.push(ps.sets);
+    while (at + ps.size <= f.length) {
+        var l = f.readUIntBE(at, ps.size), type = hevc ? (f[at + ps.size] >> 1) & 63 : f[at + ps.size] & 31;
+        at += ps.size;
+        if (!l || at + l > f.length) break;
+        if (type !== (hevc ? 35 : 9)) out.push(SC, v.fix && (type === 32 || type === 33) ? ordinary(f.subarray(at, at + l)) : f.subarray(at, at + l));        // (its own delimiter: ours is there)
+        at += l;
+    }
+    return Buffer.concat(out);
+}
+function adts(t, f) {
+    var a = t.asc, v = (a[0] << 8) | a[1], aot = v >> 11, fi = (v >> 7) & 15, ch = (v >> 3) & 15, n = f.length + 7;
+    var prof = aot === 5 || aot === 29 || aot > 4 ? 1 : aot - 1;                     // HE-AAC: its core, the rest is found in the sound
+    if (fi > 12) { fi = AAC_RATES.indexOf(t.rate); if (fi < 0) fi = 3; }
+    if (!ch) ch = t.ch === 8 ? 7 : Math.min(7, t.ch);
+    return Buffer.concat([Buffer.from([0xFF, 0xF1, (prof << 6) | (fi << 2) | (ch >> 2), ((ch & 3) << 6) | (n >> 11), (n >> 3) & 255, ((n & 7) << 5) | 0x1F, 0xFC]), f]);
+}
+Session.prototype.tables = function () {
+    var v = this.v, es = [], pat = psi(0, 1, Buffer.concat([u16(1), u16(0xE000 | TS_PMT)]));
+    function stream(type, pid, desc) { es.push(Buffer.from([type]), u16(0xE000 | pid), u16(0xF000 | desc.length), desc); }
+    stream(v.fourcc === "avc1" ? 0x1B : 0x24, TS_V, v.fourcc === "avc1" ? Buffer.alloc(0) : Buffer.from("\x05\x04HEVC", "latin1"));
+    this.a.forEach(function (t) {
+        var l = langTag(t), d = [], c = String(t.lang || l || "und").toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        if (t.fmt !== "aac") d.push(Buffer.from("\x05\x04" + (t.fmt === "ac3" ? "AC-3" : "EAC3"), "latin1"));
+        if (c.length === 3 && c !== "und") d.push(Buffer.from("\x0A\x04" + c + "\0", "latin1"));
+        stream(t.fmt === "aac" ? 0x0F : t.fmt === "ac3" ? 0x81 : 0x87, TS_V + 1 + t.i, Buffer.concat(d));
+    });
+    function whole(b) { return b.length % 184 ? Buffer.concat([b, Buffer.alloc(184 - b.length % 184, 0xFF)]) : b; }
+    return { pat: whole(pat), pmt: whole(psi(2, 1, Buffer.concat([u16(0xE000 | TS_V), u16(0xF000)].concat(es)))) };
+};
+Session.prototype.tsPiece = function (k) {
+    var me = this, s = this.segs[k], v = this.v, out = { buf: Buffer.allocUnsafe(Math.max(65536, Math.round(s.bytes * 1.08) + 65536)), len: 0 }, cc = {}, tb = this.tb || (this.tb = this.tables()), units = [], d = s.vt.base;
+    cc[TS_PAT] = cc[TS_PMT] = cc[TS_V] = 0;
+    s.vt.samples.forEach(function (x) {
+        var dts = d + TS_AT, pts = Math.max(dts, d + x.cto + TS_AT + TS_ROOM);
+        units.push({ at: dts, pid: TS_V, key: x.key, dts: dts, make: function () { return pes(0xE0, pts, dts, annexB(v, x.data, x.key)); } });
+        d += x.dur;
+    });
+    this.a.forEach(function (t) {
+        var a = s.at[t.i], pid = TS_V + 1 + t.i, i = 0, at;
+        cc[pid] = 0;
+        if (!a) return;
+        at = a.base;
+        while (i < a.samples.length) {
+            // a few sounds together (about a tenth of a second)
+            var from = i, t0 = at;
+            while (i < a.samples.length && (i === from || at - t0 < t.rate / 10)) { at += a.samples[i].dur; i++; }
+            (function (list, pts) {
+                units.push({ at: pts - TS_ROOM, pid: pid, make: function () {
+                    return pes(t.fmt === "aac" ? 0xC0 + t.i : 0xBD, pts, null, Buffer.concat(list.map(function (x) { return t.fmt === "aac" ? adts(t, x.data) : x.data; })));
+                } });
+            })(a.samples.slice(from, i), Math.round(t0 * 90000 / t.rate) + TS_AT + TS_ROOM);
+        }
+    });
+    units.forEach(function (u, i) { u.i = i; });
+    units.sort(function (x, y) { return x.at - y.at || x.i - y.i; });
+    var last = {};
+    units.forEach(function (u) { last[u.pid] = u; });
+    // the tables, sixteen times over the piece (a whole turn of their counters)
+    var step = Math.max(1, Math.ceil(units.length / 16)), told = 0;
+    function tell() { tsPackets(out, cc, TS_PAT, tb.pat); tsPackets(out, cc, TS_PMT, tb.pmt); told++; }
+    units.forEach(function (u, i) {
+        if (i % step === 0 && told < 16) tell();
+        tsPackets(out, cc, u.pid, u.make(), { pcr: u.pid === TS_V ? u.dts - 63000 : undefined, key: u.key, turn: last[u.pid] === u });
+    });
+    while (told % 16) tell();
+    return [out.buf.slice(0, out.len)];
 };
 
 /* ---------- the init segments ---------- */
@@ -929,7 +1104,10 @@ Session.prototype.throttle = function (r) {
     if (!r.res || r.dead) return;
     var want = Math.max(this.askV, this.askA);
     this.waiters.forEach(function (w) { if (!w.gone && w.n > want && w.n <= r.cur + AHEAD + 1) want = w.n; });
-    var stop = r.cur > want && (r.cur > want + AHEAD || this.bytes > KEEP_BYTES);
+    /* (2.4.7) never while a piece asked for is the one being read: back at the start of a 4K film, the pieces kept from
+       before filled the memory allowed, the reader stopped at once, and the player waited a minute for nothing */
+    var me = this, waited = this.waiters.some(function (w) { return !w.gone && w.kind !== "init" && w.n >= r.firstOpen && w.n <= r.cur && !(me.segs[w.n] && me.segs[w.n].ready); });
+    var stop = !waited && r.cur > want && (r.cur > want + AHEAD || this.bytes > KEEP_BYTES);
     if (stop && !r.paused) { r.paused = true; r.res.pause(); }
     else if (!stop && r.paused) { r.paused = false; r.res.resume(); }
 };
@@ -939,21 +1117,28 @@ Session.prototype.forget = function () {
         var s = this.segs[k];
         if (s.ready && (+k < lo || +k > hi)) { this.bytes -= s.bytes; delete this.segs[k]; }
     }
+    // (2.4.7) still too much (4K, after a jump): the pieces farthest from what plays go first
+    if (this.bytes > KEEP_BYTES) {
+        var me = this, at = Math.max(this.askV, this.askA), from = Math.min(this.askV, this.askA);
+        Object.keys(this.segs).map(Number).filter(function (n) { return me.segs[n].ready && (n < from || n > at + AHEAD); })
+            .sort(function (x, y) { return Math.abs(y - at) - Math.abs(x - at); })
+            .forEach(function (n) { if (me.bytes > KEEP_BYTES) { me.bytes -= me.segs[n].bytes; delete me.segs[n]; } });
+    }
 };
 
 /* ---------- what AVPlayer asks ---------- */
 Session.prototype.ask = function (kind, n, track, req, res) {
-    if (kind === "v") this.askV = n; else if (kind === "a") this.askA = n;
-    if (kind === "v" || kind === "a") this.forget();
+    if (kind === "t") this.askV = this.askA = n; else if (kind === "v") this.askV = n; else if (kind === "a") this.askA = n;
+    if (kind !== "init") this.forget();
     var w = { kind: kind, n: n, track: track, res: res, t0: Date.now(), gone: false };
     req.on("close", function () { if (!res.writableEnded) w.gone = true; });
-    if (kind === "v" || kind === "a") {
+    if (kind !== "init") {
         var s = this.segs[n];
         if (!(s && s.ready)) {
             // behind what the reader has finished (a piece let go since, after a seek back), or well ahead of it: read
             // again from there; the piece it is on, or one just after, comes as it is read
             var far = this.far(n);
-            if (far && kind === "v") this.restartSoon(n);
+            if (far && kind !== "a") this.restartSoon(n);
             else if (far) w.restartAt = Date.now() + 1500;      // sound asked first after a seek: its picture comes
         }
     }
@@ -1009,7 +1194,9 @@ Session.prototype.answer = function (w, now) {
     }
     var s = this.segs[w.n];
     if (s && s.ready) {
-        if (w.kind === "v") sendParts(w.res, fragment(w.n + 1, s.vt.base, s.vt.samples, true), "video/mp4");
+        this.got++; this.given += s.bytes;
+        if (w.kind === "t") sendParts(w.res, this.tsPiece(w.n), "video/mp2t");
+        else if (w.kind === "v") sendParts(w.res, fragment(w.n + 1, s.vt.base, s.vt.samples, true), "video/mp4");
         else { var a = s.at[w.track] || { base: 0, samples: [] }; sendParts(w.res, fragment(w.n + 1, a.base, a.samples, false), "audio/mp4"); }
         return true;
     }
@@ -1021,8 +1208,19 @@ Session.prototype.answer = function (w, now) {
     if (waited > 60000) { send(w.res, 504, { error: "piece " + w.n + " not read in time" }); return true; }
     return false;
 };
+/* what the player asked for, what it was given, and what the film says of its picture (its SPS) */
+var last = null;
+Session.prototype.told = function () {
+    var said = "";
+    try {
+        paramSets(this.v);
+        if (this.v.sps) { var q = spsRead(unescaped(this.v.sps)); said = q.w + "x" + q.h + (q.cut ? " cut " + q.cut.join(",") : "") + ", profile " + q.profile + (q.tier ? " High" : " Main") + " " + q.level / 30 + ", " + q.bits + " bits, " + q.dpb + " pictures kept, " + this.v.sps.toString("hex"); }
+    } catch (e) {}
+    return { id: this.id, asked: this.asked, got: this.got, bytes: this.given, sps: said };
+};
 Session.prototype.close = function () {
     if (this.closed) return;
+    if (this.v && this.asked) last = this.told();
     this.closed = true;
     this.stopReading();
     this.drop(this.ticket);
@@ -1078,9 +1276,10 @@ function handle(req, res, path) {
     var m = /^\/(?:ios\/mkv|mk)\/(\w+)\/([\w.-]+)$/.exec(path);
     if (!m) return false;
     var s = cur;
+    if (m[2] === "asked" && last && last.id === m[1]) { send(res, 200, last); return true; }
     if (!s || s.id !== m[1] || !s.v) { send(res, 404, { error: "gone" }); return true; }
-    s.used = Date.now();
     var f = m[2], k;
+    if (f !== "cues" && f !== "asked") { s.used = Date.now(); if (s.asked.length < 40) s.asked.push(f); }
     if (f === "main.m3u8") send(res, 200, s.master(), M3U8);
     else if (f === "v.m3u8") send(res, 200, s.list("v", "v-init.mp4", ".m4s"), M3U8);
     else if ((k = /^a(\d+)\.m3u8$/.exec(f)) && s.a[+k[1]]) send(res, 200, s.list("a" + k[1] + "-", "a" + k[1] + "-init.mp4", ".m4s"), M3U8);
@@ -1088,7 +1287,9 @@ function handle(req, res, path) {
     else if ((k = /^a(\d+)-init\.mp4$/.exec(f)) && s.a[+k[1]]) s.ask("init", 0, +k[1], req, res);
     else if ((k = /^v(\d+)\.m4s$/.exec(f)) && +k[1] < s.count) s.ask("v", +k[1], 0, req, res);
     else if ((k = /^a(\d+)-(\d+)\.m4s$/.exec(f)) && s.a[+k[1]] && +k[2] < s.count) s.ask("a", +k[2], +k[1], req, res);
+    else if ((k = /^t(\d+)\.ts$/.exec(f)) && s.ts && +k[1] < s.count) s.ask("t", +k[1], 0, req, res);
     else if (f === "cues") send(res, 200, s.cues(req));
+    else if (f === "asked") { send(res, 200, s.told()); return true; }          // (2.4.7, #148) for the log of a film that never starts
     else send(res, 404, { error: "none" });
     return true;
 }
@@ -1103,15 +1304,17 @@ setInterval(function () {
     if (idle > 60000 && s.r && !s.r.dead && !s.waiters.length) { log(s.id + ": not read for a minute, the connection is let go"); s.stopReading(); }
     // a provider that stops sending without closing: its connection given up, opened again where AVPlayer waits
     var r = s.r;
-    if (r && !r.dead && !r.paused && r.res && Date.now() - r.lastData > 20000 && s.waiters.some(function (w) { return !w.gone && (w.kind === "v" || w.kind === "a"); })) s.lost(r, "nothing comes for 20 s");
+    if (r && !r.dead && !r.paused && r.res && Date.now() - r.lastData > 20000 && s.waiters.some(function (w) { return !w.gone && w.kind !== "init"; })) s.lost(r, "nothing comes for 20 s");
     if (idle > 300000 && s.bytes) { s.segs = {}; s.bytes = 0; }
     if (idle > 6 * 3600000) { s.close(); if (cur === s) cur = null; }
 }, 1000).unref();
 
 module.exports = {
-    open: function (url, ua, cb) {
+    // o.ts: (2.4.7) MPEG-TS pieces (a Samsung TV)
+    open: function (url, ua, cb, o) {
         if (cur) { cur.close(); cur = null; }
         var s = cur = new Session(Date.now().toString(36), url, ua);
+        s.ts = !!(o && o.ts); s.fix = !!(o && o.fix); s.asked = []; s.got = 0; s.given = 0;
         s.start(function (o) {
             if (cur !== s) { cb({ kind: "mkv", error: "closed" }); return; }
             if (!o.hls) { if (o.error) log(s.id + ": " + redact(url) + ": " + o.error); s.close(); cur = null; }
@@ -1123,5 +1326,5 @@ module.exports = {
     // a TV: its own address, less read ahead (its helper has little memory), its own name
     config: function (o) { if (o.base) BASE = o.base; if (o.ua) UA0 = o.ua; if (o.ahead) AHEAD = o.ahead; if (o.keep) KEEP_BYTES = o.keep; if (o.target) TARGET = o.target; if (o.align) ALIGN = o.align; },
     setLog: function (f) { log = f; },
-    _test: { vint: vint, head: head, ac3Info: ac3Info, eac3Frames: eac3Frames, dec3: dec3, hevcCodec: hevcCodec, subText: subText }
+    _test: { vint: vint, head: head, ac3Info: ac3Info, eac3Frames: eac3Frames, dec3: dec3, hevcCodec: hevcCodec, subText: subText, ordinary: ordinary, spsRead: spsRead, unescaped: unescaped }
 };

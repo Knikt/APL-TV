@@ -47,7 +47,7 @@
        votes, 5.8 at least); never what you watched, are watching, or rated down. Worked out again when your
        ratings or your last title change: each title's recommendations are kept a week, so it is quick. */
     var picks = { sig: null };
-    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0]; return Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : "") + ":" + traktHist.sig.length; }
+    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0], wt = D.watchedTitles(12); return (TV.pref("autoLike") === false ? "" : "a") + wt.map(function (x) { return x.id; }).join(",") + Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : "") + ":" + traktHist.sig.length; }
     /* (2.3, #123) Trakt (js/trakt.js): what it says you watched lately, here or in another app, and its recommendations
        for you, the titles your playlists have; Home drawn again when they come or change */
     var traktHist = { sig: "", items: [] }, traktRec = { sig: "", items: [] };
@@ -124,6 +124,20 @@
             if (mine[it.id] || fromTrakt >= 8) return;
             seeds.push({ it: it, w: it.kind === "movie" ? 0.7 : 0.5 }); mine[it.id] = 1; pos++; fromTrakt++;
         });
+        /* (2.4.7, #170) what you watched to the end, ticked by hand too (it counted for nothing): liked, unless you rated it or
+           turned that off (then the small yes above); never suggested again */
+        var autoLike = TV.pref("autoLike") !== false, more = 0;
+        D.watchedTitles(60).forEach(function (x) {
+            var it = x.item;
+            watching[it.id] = 1;
+            if (mine[it.id]) {
+                if (autoLike) seeds.forEach(function (s) { if (s.it === it && s.w > 0 && s.w < 1) s.w = 1; });
+                return;
+            }
+            if (more >= 12) return;
+            more++; pos++; mine[it.id] = 1;
+            seeds.push({ it: it, w: autoLike ? 1 : it.kind === "movie" ? 0.7 : 0.5 });
+        });
         if (!pos) return Promise.resolve([]);
         var score = {}, brief = {}, hits = {}, genre = {}, lang = {}, own = {}, share = { movie: 0, tv: 0 }, from = {}, best = {};
         return pool(seeds, 2, function (s) {
@@ -196,10 +210,57 @@
                     var wantA = ia < a.length && (ib >= b.length || ia / (res.length + 1) <= ra);
                     res.push(wantA ? a[ia++] : b[ib++]);
                 }
+                // (2.4.7, #167) a kids profile: the rest from the titles of its age, the genres it watches and the best rated first
+                if (TV.profiles.isKid() && res.length < 30) res = res.concat(kidFill(res, genre, ok, 30 - res.length));
                 TV.log("top picks: " + seeds.length + " titles crossed, " + out.length + " found, " + res.length + " in your catalog");
                 return res;
             });
         });
+    }
+    /* (2.4.7, #167) A kids profile: few of TMDB's recommendations are both of its age and in your playlists. Its own titles
+       (TMDB's for its age, data.js) complete them: those of the genres it watches first, then the best rated */
+    function kidFill(have, genre, ok, n) {
+        var age = TV.profiles.kidAge(), at = {}, gMax = 1, all = [];
+        ["g:x:kids", "g:x:age"].forEach(function (g) { ["movies", "series"].forEach(function (k) { all = all.concat(D.itemsIn(k, g + age).slice(0, 250)); }); });
+        have.forEach(function (x) { at[x.id] = 1; });
+        Object.keys(genre).forEach(function (g) { gMax = Math.max(gMax, Math.abs(genre[g])); });
+        var l = oneEach(all).filter(function (x) { return !at[x.id] && ok(x); }).map(function (x, i) {
+            var m = TV.meta.known ? TV.meta.known(x) : null, r = x._ref || {}, g = 0;
+            ((m && m.genreIds) || []).forEach(function (k) { g += (genre[k] || 0) / gMax; });
+            return { x: x, s: (r.n >= 100 ? (r.v || 0) - 6 : 0) + 2 * Math.max(-1, Math.min(2, g)) - i / 400 };
+        });
+        l.sort(function (a, b) { return b.s - a.s; });
+        // movies and series in turn, whichever list is longer
+        var a = l.filter(function (e) { return e.x.kind === "movie"; }), b = l.filter(function (e) { return e.x.kind !== "movie"; }), out = [];
+        for (var i = 0; out.length < n && (i < a.length || i < b.length); i++) { if (a[i]) out.push(a[i].x); if (b[i] && out.length < n) out.push(b[i].x); }
+        return out;
+    }
+    /* (2.4.7, #169) A series you had finished has a new season or episode in your playlist: it comes back to Continue
+       Watching by itself. TMDB says whether something came out after your last episode (kept 12 hours, js/meta.js airing),
+       and only then the playlist is asked for the series; without TMDB, when the playlist says the series changed.
+       Started 40 s after Home, one series at a time, nothing playing; then every 6 hours */
+    var backAt = 0, backTimer = null;
+    function lookBack() {
+        if (Date.now() - backAt < 6 * 3600000) return;
+        if (!visible || !D.catalog() || (TV.player && TV.player.current && TV.player.current())) { backTimer = setTimeout(lookBack, 120000); return; }
+        backAt = Date.now();
+        var seen = TV.load("cameBack", {}) || {}, now = Date.now(), any = 0, keep = {}, list = D.finishedSeries().slice(0, TV.SMALL ? 15 : 50);
+        list.forEach(function (x) { if (seen[x.id]) keep[x.id] = seen[x.id]; });
+        pool(list, 1, function (x) {
+            var k = keep[x.id];
+            if (k && k.at > now - (k.end ? 14 * 86400000 : 12 * 3600000) && k.w === x.at) return;
+            function done(end) { keep[x.id] = { at: now, w: x.at, end: end ? 1 : 0 }; }
+            function ask(fresh) { return D.comeBack(x, fresh).then(function (ok) { if (ok) { any++; TV.log("continue watching: " + (x.item.title || x.item.name) + " is back, after S" + x.s + " E" + x.e + (fresh ? " (new)" : "")); } done(false); }); }
+            var changed = x.item.added * 1000 > x.at;
+            return (TV.meta.enabled() ? TV.meta.lookup(x.item).then(function (m) { return m && m.tmdbId ? TV.meta.airing(m.tmdbId) : null; }, function () { return null; }) : Promise.resolve(null)).then(function (a) {
+                var l = a && a.last;
+                if (!l || !l.s) return changed ? ask(true) : done(false);
+                if (!(l.s > x.s || (l.s === x.s && l.e > x.e))) return done(/^(ended|canceled)$/i.test(a.status || ""));
+                var fresh = Date.parse(l.date + "T12:00:00") > x.at;
+                // out before you stopped there (ticked by hand, or a playlist that lacked it): only if you watched it these last two months
+                return fresh || x.at > now - 60 * 86400000 ? ask(fresh) : done(false);
+            });
+        }).then(function () { TV.save("cameBack", keep); if (any) view.invalidate(); });
     }
     /* (2.0) "New Episodes": the series you watch or keep in My List whose new episode came out these last 10 days
        (newest first), or comes in the next 14 days (soonest first); TMDB's dates, asked every 12 hours per series */
@@ -508,6 +569,9 @@
     // (2.4, #126) what the banner shows: drawn again only when it changes (js/home.js render)
     var heroSig = "";
     function heroSigOf(item) { return item ? homeGen + "|" + stateOf(item) + "|" + featured.length + "|" + heroIndex + "|" + D.inMyList(item.id) : ""; }
+    // (2.4.7) the banner's words come in one after the other when it turns to another title, not each time it is drawn (css/tv2.css .is-lively)
+    var turnTimer = null;
+    function turning() { heroEl.classList.add("is-turning"); clearTimeout(turnTimer); turnTimer = setTimeout(function () { heroEl.classList.remove("is-turning"); }, 900); }
     function drawHero(item) {
         heroEl.innerHTML = "";
         heroSig = heroSigOf(item);
@@ -518,7 +582,7 @@
         var desc = el("div", "hero__desc", esc(item.plot || ""));
         var btns = el("div", "hero__btns");
         var r = D.resumeOf(item.id);
-        var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > 60 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
+        var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > D.BEGUN ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
         var more = el("div", "btn", TV.icon("info", 28) + esc(T("More Info")));
         btns.appendChild(play); btns.appendChild(more);
         [kicker, title, meta, desc, btns].forEach(function (n) { heroEl.appendChild(n); });
@@ -553,7 +617,7 @@
         });
     }
     function heroStep(d) {
-        heroIndex = (heroIndex + d + featured.length) % featured.length;
+        heroIndex = (heroIndex + d + featured.length) % featured.length; turning();
         TV.sound.tick();
         drawHero(featured[heroIndex]);
         heroNav.refocus();
@@ -567,7 +631,7 @@
             if (tr || (TV.preview && TV.preview.busy())) return;     // (2.4.2, #154) nor over a trailer preview (js/preview.js)
             if (upright() ? (!visible || !featured.length || TV.topNav() !== TV.shell.screen || !heroInSight())
                           : (!visible || zone !== -1 || !featured.length || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view")) return;
-            heroIndex = (heroIndex + 1) % featured.length;
+            heroIndex = (heroIndex + 1) % featured.length; turning();
             drawHero(featured[heroIndex]);
             if (zone === -1) heroNav.refocus();
         }, 10000);
@@ -807,7 +871,7 @@
     function makeRow(title, items, kind, opts) {
         opts = opts || {};
         // (2.4, #126) the same row as before: kept as it is (see oldRows)
-        var key = rowKey(title, kind, opts), sig = rowSig(title, items, kind), old = oldRows && oldRows[key];
+        var key = rowKey(title, kind, opts), sig = rowSig(title, items, kind) + (opts.height || ""), old = oldRows && oldRows[key];
         if (old && old.sig === sig) {
             delete oldRows[key];
             old.opts = opts;
@@ -817,7 +881,7 @@
         }
         // (2.0) js/look.js: the rows of movies and series in wide pictures (the rows that draw their own covers keep them)
         var land = kind === "poster" && !opts.make && TV.card.land();
-        var rowH = kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : kind === "ytchannel" ? 250 : 300;
+        var rowH = opts.height ? opts.height : kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : kind === "ytchannel" ? 250 : 300;
         var s = new TV.Strip({
             // (08/12) the streaming services' tiles have no caption under them: no room kept for one
             title: title, sub: opts.sub, items: items, kind: kind, height: rowH,
@@ -904,8 +968,9 @@
     }
     function buildPlan() {
         var cw = D.continueWatching();
-        addRow(T("Continue Watching"), cw, "wide", { rid: "continue",
-            make: TV.card.resume
+        var cwTall = TV.pref("cwCards") === "poster";               // (2.4.7, Reddit) Settings > Display > Appearance
+        addRow(T("Continue Watching"), cw, "wide", { rid: "continue", height: cwTall ? 440 : 0,
+            make: cwTall ? TV.card.resumePoster : TV.card.resume
         });
         cwCheck(cw);
         var favs = D.favChannels();
@@ -1111,6 +1176,8 @@
             if (!strips.length) render(); else if (dirty) redraw(); else { strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); paint(); }
             TV.bg("");
             heroPicture();
+            if (!backTimer) backTimer = setTimeout(lookBack, 40000);                    // (2.4.7, #169)
+            else if (backAt) lookBack();
             // what you watched on your Jellyfin or Emby server from another device: the rows are drawn again when it comes
             if (TV.media && TV.media.fresh) TV.media.fresh();
             // (2.1.1) and in your Stremio account's library (js/stremio.js libFresh)

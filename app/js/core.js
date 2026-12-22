@@ -358,6 +358,7 @@
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
     DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
+    DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
     DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
@@ -369,7 +370,7 @@
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
                      language: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
                      homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1,   // (2.4, #137) its own Home: rows, order, services
-                     picksGenres: 1, picksFrom: 1, ytChannels: 1 };                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
+                     picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1 };                  // (2.4.3, #158 #128) its Top Picks, its YouTube channels
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }
     function has(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
@@ -1205,6 +1206,13 @@
     TV.likes = {
         all: function () { return TV.load("likes", {}) || {}; },
         of: function (id) { var x = TV.likes.all()[id]; return x ? x.v : 0; },
+        /* (2.4.7, #170) 1: watched to the end and not rated: counted as liked (Settings > Home > Top Picks for You). Worked
+           out when asked, never saved as a rating of yours */
+        auto: function (it) {
+            if (!it || TV.pref("autoLike") === false || TV.likes.of(it.id)) return 0;
+            if (it.kind === "movie") return TV.data.watched(it) ? 1 : 0;
+            return it.kind === "series" && TV.data.watchedTitles(60).some(function (x) { return x.id === it.id; }) ? 1 : 0;
+        },
         set: function (id, v, kind) {
             var l = TV.likes.all(), k;
             if (v) l[id] = { v: v, at: Date.now(), kind: kind || "" }; else delete l[id];

@@ -60,15 +60,23 @@
     var CATS = [["Playback", "play"], ["Display", "eye"], ["TV Guide", "calendar"], ["Movie and Series Information", "film"],
                 ["Voice", "speaker"], ["Profiles", "person"], ["Privacy", "lock"], ["Updates", "download"], ["About", "info"]];
     function catOf(name) { for (var i = 0; i < CATS.length; i++) if (T(CATS[i][0]) === name) return CATS[i]; return null; }
-    function phoneRoot(rows) {
+    /* (2.4.7, #84) the same on a TV, as in the Apple TV's own Settings: the list had grown past a hundred rows. All of it on
+       one page again: Settings > Display > All Settings on One Page */
+    function catDesc(n) {
+        return n === "Playback" ? T("Languages, subtitles, live TV, previews, recordings and the remote's buttons.")
+             : n === "Display" ? T("The colors, the text size, Home, the tabs and the language of APL TV.")
+             : n === "TV Guide" ? T("The programs, your own guides, the channels' logos and your reminders.")
+             : n === "Movie and Series Information" ? T("Synopses, ratings, age ratings and suggestions.") : "";
+    }
+    function phoneRoot(rows, PH) {
         var out = [], cat = null, cats = [];
         rows.forEach(function (r) {
             if (r.section) { cat = catOf(r.section); if (cat) { if (cats.indexOf(cat) < 0) cats.push(cat); return; } out.push(r); return; }
             if (!cat) out.push(r);
         });
-        out.push({ section: "" });
+        out.push({ section: PH ? "" : T("Settings") });
         cats.forEach(function (c) {
-            out.push({ label: T(c[0]), acc: "chevron", run: function () { push(catPage(T(c[0]))); } });
+            out.push({ label: T(c[0]), acc: "chevron", icon: c[1], desc: PH ? "" : catDesc(c[0]), run: function () { push(catPage(T(c[0]))); } });
         });
         return out;
     }
@@ -76,7 +84,42 @@
         var all = mainPage().rows, rows = [], on = false;
         all.forEach(function (r) { if (r.section) { on = r.section === name; return; } if (on) rows.push(r); });
         var c = catOf(name);
-        return { title: name, icon: c ? c[1] : "gear", rows: rows, rebuild: function () { return catPage(name); } };
+        return { title: name, icon: c ? c[1] : "gear", rows: grouped(rows), rebuild: function () { return catPage(name); } };
+    }
+    /* (2.4.7, #171) In Playback and Display, the rows that go together open a page of their own: the languages and the
+       subtitles, live TV, the trailers, sports, what is hidden. Named as the rows are; All Settings on One Page keeps them
+       where they were */
+    function groupsOf() {
+        return [
+            { id: "lang", label: T("Languages and Subtitles"), icon: "cc", desc: T("The language of the sound and of the subtitles, and how they look."),
+              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitle Style"] },
+            { id: "live", label: T("Live TV"), icon: "tv", desc: T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
+              has: ["Automatic Preview", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
+                    "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
+            { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
+              has: ["Trailers on Home", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
+            { id: "sports", label: T("Sports"), icon: "star", desc: T("Your sports channels and competitions, the scores, the reminders."),
+              has: ["Hide Scores", "Sports Channels", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match"] },
+            { id: "hidden", label: T("Hidden Content"), icon: "eyeOff", desc: T("What you hid, to bring it back: countries, categories, themes, titles, channels, adult content."),
+              has: ["Adult Content", "Countries and Categories", "Hidden Themes", "Hidden Titles", "Hidden Channels"] }
+        ];
+    }
+    function inGroup(g, r) { return g.has.some(function (l) { return T(l) === r.label; }); }
+    function grouped(rows) {
+        var out = [], gs = groupsOf(), done = {};
+        rows.forEach(function (r) {
+            var g = gs.filter(function (x) { return inGroup(x, r); })[0];
+            // a group with a single row here (a phone, a browser): the row itself
+            if (!g || rows.filter(function (x) { return inGroup(g, x); }).length < 2) { out.push(r); return; }
+            if (done[g.id]) return;
+            done[g.id] = 1;
+            out.push({ label: g.label, icon: g.icon, acc: "chevron", desc: g.desc, run: function () { push(groupPageOf(g.id)); } });
+        });
+        return out;
+    }
+    function groupPageOf(id) {
+        var g = groupsOf().filter(function (x) { return x.id === id; })[0];
+        return { title: g.label, icon: g.icon, desc: g.desc, rows: mainPage().rows.filter(function (r) { return !r.section && inGroup(g, r); }), rebuild: function () { return groupPageOf(id); } };
     }
     function typeLabel(s) {
         return s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
@@ -155,6 +198,7 @@
             if (TV.pref("trailerPreviews")) {
                 rows.push(choiceRow(T("Preview Delay"), "previewDelay", [2, 3, 5, 10].map(function (n) { return [n, T("{n} seconds", { n: n })]; }), T("How long a title stays highlighted before its trailer starts.")));
                 rows.push(choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
+                rows.push(toggleRow(T("Full-Screen Trailers"), "previewFull", T("After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.")));
             }
         }
         if (TV.rec && !TV.WEB) rows.push({ label: T("Recordings"), acc: "chevron", icon: "rec", desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records."),
@@ -220,6 +264,8 @@
                 : T("When a video is paused or nothing plays for this long without the remote, the screen goes black to save power (on an OLED screen its pixels are off). Any key brings it back where you were.")));
         // (2.3) not in a browser: the helper keeps the channel (no helper there)
         if (!TV.WEB) rows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
+        // (2.4.7, Reddit) js/osd.js tsAuto
+        if (!TV.WEB && !TV.IOS && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Automatic Timeshift"), "autoTimeshift", T("Every channel you open full screen is kept from its first second: ◀ goes back in it without pausing first, a few minutes on a TV. Channels take a little longer to start, and it uses this screen's memory.")));
         rows.push({ label: T("Live Stream Format"), value: TV.pref("liveFormat") === "m3u8" ? "HLS (m3u8)" : "MPEG-TS", desc: T("For Xtream accounts. Try HLS if channels stutter or do not start."),
             // your choice: APL TV no longer changes it by itself (a frozen picture, HLS refused; js/live.js)
             run: function () { TV.setPref("liveFormat", TV.pref("liveFormat") === "m3u8" ? "ts" : "m3u8"); TV.setPref("liveFormatMine", 1); redraw(); } });
@@ -255,6 +301,7 @@
         // (2.0) js/look.js: theme, accent colour, glass, cards, top bar, animated background
         if (TV.look) rows.push({ label: T("Appearance"), acc: "chevron", icon: "star", desc: T("The colors of APL TV, its glass, its cards and its top bar."),
             run: function () { push(TV.look.page(push, choose, redraw)); } });
+        if (!phoneLook()) rows.push(toggleRow(T("All Settings on One Page"), "settingsOnePage", T("Off: Playback, Display, TV Guide and the others each open their own page. On: every setting in one long list.")));
         // (2.1, asked on Reddit) the words you read a size or two larger: plots, the guide, Live TV, lists, Settings
         rows.push(choiceRow(T("Text Size"), "textSize", [["m", T("Normal")], ["l", T("Large")], ["xl", T("Extra Large")]],
             T("The plots, the TV guide, what plays on a channel, the lists and Settings, larger to read from the sofa."), applyTextSize));
@@ -363,6 +410,9 @@
         rows.push({ label: T("Logos for Channels Without One"), value: TV.pref("logoLibrary") === false ? T("Off") : T("On"),
             desc: T("A channel your provider gives no logo gets the one of the public TV guides or of iptv-org's list of channels, found by its name and its country. Off: its name is shown instead."),
             run: function () { TV.setPref("logoLibrary", TV.pref("logoLibrary") === false); redraw(); } });
+        // (2.4.7, Reddit) js/logopack.js: lists of logos of your own, for Change Logo
+        if (TV.logoPacks) rows.push({ label: T("Your Logo Packs"), value: TV.logoPacks.list().length ? String(TV.logoPacks.list().length) : T("None"), acc: "chevron", icon: "grid",
+            desc: T("The address of a list of channel logos. Hold OK on a channel, then Change Logo, to search them by name."), run: function () { push(logoPacksPage()); } });
         if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programs of the next 24 hours again."), run: function () {
             TV.toast(T("Updating the TV guide…"));
             TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); });
@@ -634,6 +684,7 @@
         rows.push({ label: T("Released From"), value: from ? String(from) : T("Any"), acc: "chevron", run: function () {
             TV.menu(T("Released From"), years.map(function (o) { return { label: o[1], check: from === o[0], focus: from === o[0], run: function () { TV.setPref("picksFrom", o[0]); if (TV.homeRows) TV.homeRows.changed(); redraw(); } }; }));
         } });
+        rows.push(toggleRow(T("What You Watched Counts as Liked"), "autoLike", T("A movie watched to the end, or a series with three episodes watched, counts as liked until you give it your own rating on its page."), function () { if (TV.homeRows) TV.homeRows.changed(); }));
         return { title: T("Top Picks for You"), icon: "star", rows: rows, rebuild: picksPage,
             desc: T("Top Picks come from what you liked and watched. The genres you choose here go first, in your order, and only titles released from the year you choose are shown.") };
     }
@@ -1355,6 +1406,27 @@
         rows.push(toggleRow(T("Your Guides First"), "myGuidesFirst", T("On: a channel your guide has shows its programs instead of your provider's. Off: your guides only fill the channels without programs."),
             function () { TV.epg.loadAll(true); }));
         return { title: T("Your Guides"), desc: T("XMLTV guides you add, for the channels your provider's guide misses."), rows: rows, rebuild: guidesPage };
+    }
+    /* (2.4.7, Reddit) Your Logo Packs (js/logopack.js) */
+    function logoPacksPage() {
+        var P = TV.logoPacks, rows = P.list().map(function (p) {
+            return { label: P.nameOf(p.url), value: T("{n} logos", { n: p.n || 0 }), desc: p.url, acc: "chevron", run: function () {
+                TV.menu(P.nameOf(p.url), [
+                    { label: T("Read It Again"), icon: "refresh", run: function () { TV.toast(T("Reading the logos…")); P.add(p.url).then(function (n) { TV.toast(n ? T("{n} logos", { n: n }) : T("No logo found at this address")); redraw(); }, function () { TV.toast(T("This address doesn't answer")); }); } },
+                    { label: T("Remove"), icon: "trash", danger: true, run: function () { P.remove(p.url); redraw(); } }
+                ]);
+            } };
+        });
+        rows.push({ label: T("Add a Logo Pack"), acc: "chevron", icon: "plus", desc: T("A folder of logos on GitHub, a JSON list, an M3U playlist, an XMLTV guide, or a text file with one address per line."), run: function () {
+            TV.prompt({ title: T("Add a Logo Pack"), placeholder: "https://…", url: true, onDone: function (t) {
+                t = guideUrl(t);
+                if (!/^https?:\/\/\S+\.\S+/i.test(t)) { TV.toast(T("The address must start with http:// or https://")); return; }
+                TV.toast(T("Reading the logos…"));
+                P.add(t).then(function (n) { TV.toast(n ? T("{n} logos added: hold OK on a channel, then Change Logo", { n: n }) : T("No logo found at this address"), true); if (pages[pages.length - 1].rebuild === logoPacksPage) redraw(); },
+                    function (e) { TV.log("logo pack: " + (e && e.message)); TV.toast(T("This address doesn't answer")); });
+            } });
+        } });
+        return { title: T("Your Logo Packs"), icon: "grid", rows: rows, rebuild: logoPacksPage, desc: T("Your own logos for the channels. Each address is read once, then again after a week.") };
     }
     /* Countries and Categories: the countries and regions of your playlists, most channels and titles first */
     function countriesPage() {
@@ -2737,7 +2809,7 @@
         var keep = typeof index === "number" ? index : (nav ? nav.index : 0), PH = phoneLook();
         var key = pages.length + "|" + (p.title || ""), top0 = listWrap.scrollTop;
         if (drawnKey && drawnKey !== key) scrolls[drawnKey] = top0;
-        var prows = PH && pages.length === 1 ? phoneRoot(p.rows) : p.rows;
+        var prows = pages.length === 1 && p.title === T("Settings") && (PH || !TV.pref("settingsOnePage")) ? phoneRoot(p.rows, PH) : p.rows;
         root.classList.toggle("is-ph", PH);
         // (2.1) a page below another: room at the left of its name for the Back button, set with the page (html.has-tback
         // came a moment later, and the name jumped aside)

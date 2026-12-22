@@ -160,7 +160,7 @@
             heroEl.style.display = ""; rowsEl.style.paddingTop = "0";
             drawHero(featured[heroIndex]);
             addRow(T("Continue Watching"), D.continueWatching().filter(mine), "wide", {
-                make: TV.card.resume
+                height: TV.pref("cwCards") === "poster" ? 440 : 0, make: TV.pref("cwCards") === "poster" ? TV.card.resumePoster : TV.card.resume
             });
             // (2.4) Hide Watched of Movies or Series (their Sort menu): here too
             function unseen(x) { return !(x && (x.kind === "movie" || x.kind === "series") && TV.pref((x.kind === "movie" ? "movies" : "series") + "HideWatched") && D.watched(x)); }

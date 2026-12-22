@@ -237,7 +237,7 @@
             var shown = root.classList.contains("is-shown");
             if (shown) { tickClock(); barLeft(); shown = root.classList.contains("is-shown"); } else moves = 0;
             if (!shown) { stillTick(); return; }
-            if (mode === "live") { if (++ticks % 15 === 0 || tsh) drawLive(); } else drawVod();
+            if (mode === "live") { if (++ticks % 15 === 0 || tsBehind()) drawLive(); } else drawVod();
         }, 1000);
         TV.pushNav(screen);
     }
@@ -837,10 +837,11 @@
                 items.push({ label: v.q || T("Standard"), sub: v.raw || v.name, check: !!ch && v.id === ch.id, run: function () {
                     closePop();
                     if (!ch || v.id === ch.id) return;
+                    if (tsh) tsLive(true);
                     ch = v; lastLive = v;              // another version of the same channel: the channel before stays
                     errBox.classList.remove("is-on");
                     drawLive(); show();
-                    TV.live.playChannel(v, TV.player.FULL); if (onZap) onZap(v);
+                    if (!tsAuto(v)) TV.live.playChannel(v, TV.player.FULL); if (onZap) onZap(v);
                 } });
             });
         }
@@ -1046,7 +1047,7 @@
     function liveIcons() {
         if (simple()) return [];                              // (2.3) Simple TV: the picture alone, no buttons
         var s = TV.player.tracks().filter(function (t) { return t.type === "TEXT"; }).length, out = [];
-        if (tsh) out.push("golive");                          // behind live: a button to catch up (no Stop key on many remotes)
+        if (tsBehind()) out.push("golive");                          // behind live: a button to catch up (no Stop key on many remotes)
         if (prevOk()) out.push("recall");                     // (2.2.1) the channel before, for remotes without PRE-CH
         if (tsOn()) out.push("ts");
         if (s) out.push("subs");
@@ -1117,7 +1118,7 @@
         TV.epg.ensure([c]);
         clearTimeout(zapTimer);
         // A short wait: pressing ▲ three times quickly opens only the third channel
-        zapTimer = setTimeout(function () { TV.live.playChannel(c, TV.player.FULL); if (onZap) onZap(c); }, 380);
+        zapTimer = setTimeout(function () { if (!tsAuto(c)) TV.live.playChannel(c, TV.player.FULL); if (onZap) onZap(c); }, 380);
         if (root.classList.contains("has-list")) { vlist.refresh(); }
     }
     function zap(d) {
@@ -1173,17 +1174,17 @@
         items = items.concat(extraItems("live"));
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         // (2.3) js/party.js: a channel watched together, each on the same channel of their own playlists; js/friends.js
-        if (TV.party && !tsh) { items.push(TV.party.menuItem()); if (TV.friends) items = items.concat(TV.friends.playerItems()); }
+        if (TV.party && !tsBehind()) { items.push(TV.party.menuItem()); if (TV.friends) items = items.concat(TV.friends.playerItems()); }
         // the provider's replay: the programme on now, from its start (issue #10)
         var pnow = TV.epg.now(ch), pcur = pnow && pnow.cur;
         /* (2.4, a user's mail) Record from the channel watched full screen too (its programme until the end, or for a
            time): only Live TV's and the Guide's menus had it, and a channel now opens full screen from them */
         if (TV.rec && !simple()) items.splice.apply(items, [1, 0].concat(TV.rec.items(ch, pcur && pcur[1] > Date.now() ? pcur : null)));
-        if (!tsh && pcur && TV.catchup && TV.catchup.can(ch, pcur[0])) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
+        if (!tsBehind() && pcur && TV.catchup && TV.catchup.can(ch, pcur[0])) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
             var c = ch, ctx0 = ctx; finish(); TV.catchup.play(c, pcur, function () { TV.live.play(c, ctx0); });
         } });
         if (prevOk()) items.unshift({ label: T("Previous Channel: {ch}", { ch: prevCh.name }), icon: "recall", run: function () { if (!tsAsk(K.PREV_CH)) recall(); } });
-        if (tsh) items.unshift({ label: T("Back to Live"), icon: "fwd10", run: function () { tsLive(); } });
+        if (tsBehind()) items.unshift({ label: T("Back to Live"), icon: "fwd10", run: function () { tsCatchUp(); } });
         else if (tsOn()) items.unshift({ label: T("Pause Live TV"), icon: "pause", run: function () { tsPause(); } });
         sleepItem(items);
         TV.menu(ch.num + "  " + ch.name, items);
@@ -1195,8 +1196,59 @@
        While behind live: ◀ ▶ 10 s (held: 30 s), ⏯ pause again, ⏹ or Back to Live (menu) to catch up. Another channel,
        or leaving full screen, goes back to live and the service lets the channel go. */
     function tsOn() { return TV.pref("timeshift") !== false && !!TV.helper && !!TV.helper.tsStart && mode === "live" && !simple(); }
-    function tsSource(c) {
-        var cur = TV.player.current(), u = (cur && cur.url) || D.streamUrl(c);   // the real address (a portal's already asked)
+    /* (2.4.7, Reddit) Automatic timeshift (Settings > Playback, off at first): a channel opened full screen is kept from its
+       first second, so ◀ goes back in it without a pause. The helper reads the channel and the player reads the helper, from
+       the start: one connection for the provider, as after a pause, and no cut in the picture later on. tsh is then there
+       all along: tsBehind says whether you are behind live (its bar, Back to Live, the warning before it is lost).
+       A channel it can't keep, or that fails that way, plays directly, and is not tried again until APL TV restarts. */
+    var tsNot = {};
+    function tsAutoOn() { return TV.pref("timeshift") !== false && !!TV.pref("autoTimeshift") && !!TV.helper && !!TV.helper.tsStart && !TV.WEB && !TV.IOS && !simple(); }
+    // a TV keeps it in its memory: a few minutes, not the 400 MB of a pause
+    function tsAutoMax() { return TV.ANDROID || TV.DESKTOP ? 0 : (TV.SMALL ? 60 : 200) * 1024 * 1024; }
+    function tsAutoCan(c) {
+        if (!c || !tsAutoOn() || tsNot[c.id] || (TV.multiview && TV.multiview.isOpen()) || (TV.party && TV.party.active())) return false;
+        var s = D.sourceOf(c);
+        return !!s && s.type !== "stalker" && !!tsSource(c, true);
+    }
+    function tsAuto(c) {
+        if (!open || mode !== "live" || !tsAutoCan(c)) return false;
+        var url = tsSource(c, true), max = tsAutoMax(), t0 = Date.now(), my;
+        if (tsh) tsLive(true);
+        TV.player.stop();                                          // one connection at a time at the provider
+        my = tsh = { auto: true, id: null, ch: c, at: t0, from: t0, segs: [], start: null, pos0: null, paused: false, busy: true, lag: 0, edge: true };
+        stateBox.classList.add("is-on");
+        function direct(why) {
+            tsNot[c.id] = 1;
+            TV.log("timeshift: " + c.name + " not kept by itself (" + why + "): played directly");
+            if (tsh === my) tsh = null;
+            if (open && ch === c) TV.live.playChannel(c, TV.player.FULL);
+        }
+        TV.helper.tsStart(url, max).then(function (info) {
+            if (tsh !== my) { if (!tsh) TV.helper.tsStop(); return; }
+            // (a TV's helper from before 2.4.7 would fill its memory: once it is updated)
+            if (max && !info.max) { TV.helper.tsStop(); direct("older helper"); return; }
+            my.id = info.id; my.from = info.from || t0;
+            TV.log("timeshift: " + c.name + " kept from its start");
+            tsPlayFrom(my.from, false);
+        }, function (e) { if (tsh === my) direct(e.message); });
+        return true;
+    }
+    /* Behind live: paused, going back, or later than the few seconds the player always has (lag, measured when it starts at the edge) */
+    function tsBehind() {
+        if (!tsh) return false;
+        if (!tsh.auto || tsh.paused || tsTarget !== null) return true;
+        return tsh.start !== null && tsh.pos0 !== null && !tsh.edge && Date.now() - tsNow() > tsh.lag + 8000;
+    }
+    // back to live without losing what is kept (automatic timeshift); a pause's copy ends
+    function tsCatchUp() {
+        if (!tsh || !tsh.auto || !tsh.id) { tsLive(); return; }
+        if (tsh.busy) return;
+        tsTarget = null; clearTimeout(tsJumpTimer);
+        tsh.edge = true;
+        tsPlayFrom(Date.now(), false);
+    }
+    function tsSource(c, fresh) {
+        var cur = fresh ? null : TV.player.current(), u = (cur && cur.url) || D.streamUrl(c);   // the real address (a portal's already asked)
         if (/^https?:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(u)) return null;
         // an Xtream channel in HLS: its MPEG-TS address (the service keeps MPEG-TS)
         if (/\.m3u8(\?|$)/i.test(u)) { var src = D.sourceOf(c); if (src && src.type === "xtream") u = u.replace(/\.m3u8(\?|$)/i, ".ts$1"); else return null; }
@@ -1220,7 +1272,7 @@
             TV.live.playChannel(my.ch, TV.player.FULL, TV.helper.tsUrl(my.id, start), {
                 onTime: function (ms) {
                     if (tsh !== my) return;
-                    if (my.pos0 === null) my.pos0 = ms;
+                    if (my.pos0 === null) { my.pos0 = ms; if (my.edge) { my.lag = Math.max(0, Date.now() - my.start); my.edge = false; } }
                     if (my.wantPause) { my.wantPause = false; my.at = tsNow(); my.paused = true; my.pausedAt = Date.now(); TV.player.pause(); stateBox.classList.remove("is-on"); drawLive(); show(0); }
                 },
                 onError: function () { if (tsh !== my) return false; tsLost(); return true; }
@@ -1233,7 +1285,7 @@
         if (tsh) {
             if (tsh.busy) return true;
             if (tsh.paused) { tsResume(); return true; }
-            tsh.at = tsNow(); tsh.paused = true; tsh.pausedAt = Date.now();
+            tsh.at = tsNow(); tsh.paused = true; tsh.pausedAt = Date.now(); tsh.edge = false;
             TV.player.pause(); drawLive(); show(0);
             return true;
         }
@@ -1299,7 +1351,7 @@
         tsJumpTimer = setTimeout(function () {
             var t = tsTarget; tsTarget = null;
             if (!tsh || t === null) return;
-            if (Date.now() - t < 6000) { tsLive(); return; }       // back at the live edge
+            if (Date.now() - t < 6000 + (tsh.auto ? tsh.lag : 0)) { tsCatchUp(); return; }       // back at the live edge
             tsPlayFrom(t, false);
         }, 800);
     }
@@ -1315,17 +1367,23 @@
     }
     function tsLost() {
         if (!tsh) return;
+        if (tsh.auto && !tsBehind()) {                             // nothing of yours is lost: the channel itself, and not this way again
+            tsNot[tsh.ch.id] = 1;
+            TV.log("timeshift: " + tsh.ch.name + " stopped while kept by itself: played directly");
+            tsLive();
+            return;
+        }
         TV.toast(T("The paused channel was lost: back to live."));
         tsLive();
     }
     function tsTick() {
-        if (!tsh || !tsh.id || ++tsPoll % 3) return;
+        if (!tsh || !tsh.id || ++tsPoll % (tsBehind() ? 3 : 10)) return;
         var my = tsh;
         TV.helper.tsInfo(my.id).then(function (i) { if (tsh === my) { my.from = i.from || my.from; my.segs = i.segs || my.segs; if (i.err && !i.live) TV.log("timeshift: " + i.err); } },
                                      function () { if (tsh === my) tsLost(); });
     }
     function tsLine() {
-        if (!tsh) return "";
+        if (!tsBehind()) return "";
         var now = Date.now(), from = Math.min(tsh.from || now, now - 1000), at = tsTarget !== null ? tsTarget : tsNow(), behind = Math.max(0, now - at);
         var pct = TV.clamp((at - from) / (now - from) * 100, 0, 100);
         var label = tsh.busy ? T("Pausing…") : behind < 4000 ? T("Live") : "−" + TV.duration(Math.round(behind / 1000));
@@ -1499,9 +1557,9 @@
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
             else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
             else {
-                // (2.0) the next episode only started (under a minute, Continue Watching's limit): the series stays there,
+                // (2.0) the next episode only started (under 20 s, Continue Watching's limit: D.BEGUN): the series stays there,
                 // on this episode (it went: the episodes before watched, the series gone after 10 s of the next one)
-                var was = D.resumeOf(vod.item.id), keep = pos < 60 && was && (was.upNext || was.done || (was.ep && was.ep !== base.ep && was.pos >= 60));
+                var was = D.resumeOf(vod.item.id), keep = pos < D.BEGUN && was && (was.upNext || was.done || (was.ep && was.ep !== base.ep && was.pos >= D.BEGUN));
                 D.setResume(vod.item.id, keep ? { pos: 0, dur: 0, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, upNext: true }
                                                : { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true });
             }
@@ -2059,9 +2117,9 @@
         if ((code === K.PAUSE || code === K.PLAYPAUSE) && !(tsh && tsh.paused) && tsPause()) return;
         if ((code === K.PLAY || code === K.PLAYPAUSE) && tsh && tsh.paused) { tsResume(); return; }
         if (tsh && (code === K.LEFT || code === K.RW)) { tsJump(-1); return; }
-        if (tsh && (code === K.RIGHT || code === K.FF)) { tsJump(1); return; }
-        if (tsh && code === K.STOP) { tsLive(); return; }
-        if (tsh && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(); return; }
+        if (tsBehind() && (code === K.RIGHT || code === K.FF)) { tsJump(1); return; }
+        if (tsBehind() && code === K.STOP) { tsCatchUp(); return; }
+        if (tsBehind() && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(); return; }
         if (code === K.RW && tsOn()) { TV.toast(T("Pause the channel first: APL TV keeps it from that moment.")); return; }
         // paused live TV: another channel would lose what was kept, the first press only warns
         if ((code === K.DOWN || code === K.CH_UP || code === K.CH_DOWN || code === K.PREV_CH || code === K.PREV) && tsAsk(code)) return;
@@ -2092,7 +2150,7 @@
     var tsWarn = { code: 0, at: 0 };
     function tsArmed(code) { return !!tsh && tsWarn.code === code && Date.now() - tsWarn.at <= 3000; }
     function tsAsk(code) {
-        if (!tsh) return false;
+        if (!tsBehind()) return false;
         if (tsArmed(code)) { tsWarn.at = 0; return false; }
         tsWarn = { code: code, at: Date.now() };
         drawLive(); show();
@@ -2454,7 +2512,7 @@
             if (pop) { popOk(); return; }
             if (simple()) { TV.simple.showList(); return; }             // (2.3) Simple TV: OK shows its channels
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     var c = vlist.current();
@@ -2509,7 +2567,7 @@
     };
 
     TV.osd = {
-        live: live, vod: vodPlay, isOpen: function () { return open && !pip; }, tap: liveTap, leave: function () { if (open) finish(); }, screenNav: screen, buffering: buffering, error: error, codecHint: codecHint, number: number,
+        live: live, tsAuto: tsAuto, tsAutoCan: tsAutoCan, vod: vodPlay, isOpen: function () { return open && !pip; }, tap: liveTap, leave: function () { if (open) finish(); }, screenNav: screen, buffering: buffering, error: error, codecHint: codecHint, number: number,
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
         zapTo: function (c) { if (open && mode === "live") zapTo(c); },         // (2.3) js/simpletv.js: a channel of its list
         // (2.3) js/mediasession.js: what plays, for the system's media controls (in the corner too)

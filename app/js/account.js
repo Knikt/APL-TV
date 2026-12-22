@@ -36,7 +36,7 @@
     function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
     function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { syncSources: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1,
+    var DEVICE_PREFS = { syncSources: 1, autoTimeshift: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1,
         /* (2.4.2) the live stream format (Settings > Playback): an iPhone plays HLS itself, a Samsung TV may want MPEG-TS.
            Each screen keeps the one it had (the last one synced); a new screen starts with its own default. A playlist's
            own choice (Settings > the playlist > Live Stream Format) still goes with the playlist. */
@@ -396,6 +396,24 @@
     }
     // a profile's settings: one level more (the hidden categories, their order, the channels' names…)
     function deep(key) { return /^prefs(@|$)/.test(key); }
+    /* (2.4.7) A screen's own settings still held by the account (sent before they became each screen's own, or by an older
+       APL TV): out of the merge, or every sync took them for lost here, kept them, and "changed" the settings again and
+       again. held (when given) keeps them: what is sent back holds them as they were, for the older screens. */
+    function ownOut(keys, held) {
+        Object.keys(keys).forEach(function (k) {
+            var v = keys[k];
+            if (!/^prefs(@|$)/.test(k) || !isObj(v)) return;
+            var own = Object.keys(DEVICE_PREFS).filter(function (p) { return has(v, p); });
+            if (!own.length) return;
+            v = keys[k] = Object.assign({}, v);
+            own.forEach(function (p) { if (held) (held[k] = held[k] || {})[p] = v[p]; delete v[p]; });
+        });
+    }
+    function ownBack(keys, held) {
+        var out = Object.assign({}, keys);
+        Object.keys(held).forEach(function (k) { if (out[k] === undefined || isObj(out[k])) out[k] = Object.assign({}, out[k], held[k]); });
+        return out;
+    }
     function shape(key, v) {
         var o = { top: entries(v), sub: {} };
         if (deep(key) && isObj(v)) Object.keys(v).forEach(function (f) { if (isObj(v[f]) || Array.isArray(v[f])) o.sub[f] = entries(v[f]); });
@@ -646,7 +664,8 @@
                         else Object.keys(o.keys || {}).forEach(function (k2) { var e = o.keys[k2]; if (e && e.v !== null) { remote[k2] = e.v; rt[k2] = e.t; } });   // (the first test accounts)
                     }) : Promise.resolve();
                     return got.then(function () {
-                        var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {}, notHere = {}, back = [];
+                        var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {}, notHere = {}, back = [], held = {};
+                        ownOut(remote, held); ownOut(b0);
                         // (2.4) the tombstones by the marks, as the keys (gl0: as noted here, for what is noted while this sync runs)
                         var gl0 = JSON.parse(JSON.stringify(gone())), gl = swapGone(gl0, m.toMark), gr = rg ? swapGone(rg, m.toMark) : null;
                         if (a.fresh && !a.aside) {      // another account's history: not merged, put aside
@@ -696,7 +715,7 @@
                             return version;
                         };
                         if (!pushNeeded) return done(r.version);
-                        return seal(key, te.encode(JSON.stringify({ v: 2, keys: merged, times: mt, gone: mg }))).then(function (blob) {
+                        return seal(key, te.encode(JSON.stringify({ v: 2, keys: ownBack(merged, held), times: mt, gone: mg }))).then(function (blob) {
                             return api("/v1/sync", { method: "PUT", body: { base: r.version, data: blob } }, a.token).then(function (w) {
                                 if (!isObj(w) || typeof w.version !== "number" || w.version <= r.version) throw badAnswer("put");
                                 sent = true; return done(w.version);

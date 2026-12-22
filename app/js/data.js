@@ -2740,6 +2740,66 @@
         saveResume(r);
         fire("resume");
     }
+    /* (2.4.7, Reddit) a video counts as begun after 20 s (a minute before): Continue Watching, Resume on its page */
+    var BEGUN = 20;
+    /* (2.4.7, #169) The series you finished (every episode there was, or up to where you ticked them), the last watched first:
+       { item, s, e: the last episode watched, at }. Not one under way, taken out of Continue Watching since, or rated down */
+    function finishedSeries() {
+        if (!merged) return [];
+        var r = resumes(), f = forgotten(), by = {};
+        Object.keys(r).forEach(function (k) {
+            var e = r[k], x, m;
+            if (!e || !e.item) return;
+            x = by[e.item] || (by[e.item] = { id: e.item, at: 0, s: -1, e: -1 });
+            if (e.at > x.at) x.at = e.at;
+            if (e.series && !e.done) { x.open = true; return; }
+            if (!e.ep || !e.done) return;
+            m = e.sn !== undefined ? [e.sn, e.en] : epNums[e.item + "|" + e.ep] || (m = /(\d+)\D+(\d+)/.exec(e.epLabel || "")) && [+m[1], +m[2]];
+            if (m && (+m[0] > x.s || (+m[0] === x.s && +m[1] > x.e))) { x.s = +m[0]; x.e = +m[1]; }
+        });
+        return Object.keys(by).map(function (id) { return by[id]; }).filter(function (x) {
+            if (x.open || x.s < 1 || f[x.id] >= x.at || (TV.likes && TV.likes.of(x.id) < 0)) return false;
+            x.item = titleById(x.id);
+            return !!x.item && x.item.kind === "series" && !isHidden(x.item);
+        }).sort(function (a, b) { return b.at - a.at; });
+    }
+    /* Its next episode, when your playlist has it now: the series is back in Continue Watching on that episode ("Up Next").
+       fresh: it came out after the last one you watched (first in the row, marked new); else it takes the place it had */
+    function comeBack(x, fresh) {
+        return seriesInfo(x.item).then(function (info) {
+            var seasons = (info && info.seasons) || {}, next = null, r;
+            Object.keys(seasons).forEach(function (k) { (seasons[k] || []).forEach(function (e) {
+                var s = +e.season, n = +e.episode;
+                if (s < 1 || !(s > x.s || (s === x.s && n > x.e)) || watched(x.item, e)) return;
+                if (!next || s < +next.season || (s === +next.season && n < +next.episode)) next = e;
+            }); });
+            // a hole in the numbers (S1, then S4): the episodes between are not there, not the next one
+            if (!next || +next.season > x.s + 1 || (+next.season === x.s + 1 && +next.episode > 1) || (+next.season === x.s && +next.episode > x.e + 1)) return false;
+            r = resumes()[x.id];
+            if (r && !(r.done || r.manual)) return false;                 // begun again meanwhile
+            setResume(x.id, { pos: 0, dur: 0, item: x.id, ep: next.id, series: true, upNext: true, isNew: fresh ? (+next.season > x.s ? "season" : "episode") : "",
+                              epLabel: T("S{s} E{e}", { s: next.season, e: next.episode }) + ((next._name || next.title) ? " · " + (next._name || next.title) : "") });
+            if (!fresh) { r = resumes(); if (r[x.id]) { r[x.id].at = x.at + 1; saveResume(r); } }
+            return true;
+        }, function () { return false; });
+    }
+    /* (2.4.7, #170) What you watched to the end, played here or ticked by hand, the latest first: a movie, or a series with
+       three episodes watched (or all of it) */
+    function watchedTitles(max) {
+        if (!merged) return [];
+        var r = resumes(), by = {};
+        Object.keys(r).forEach(function (k) {
+            var e = r[k], x;
+            if (!e || !e.item || !e.done) return;
+            x = by[e.item] || (by[e.item] = { id: e.item, at: 0, n: 0 });
+            x.at = Math.max(x.at, e.at || 0);
+            if (e.series) x.n += 3; else x.n++;
+        });
+        return Object.keys(by).map(function (id) { return by[id]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, max * 3).filter(function (x) {
+            x.item = titleById(x.id);
+            return !!x.item && !isHidden(x.item) && (x.item.kind === "movie" || x.n >= 3);
+        }).slice(0, max);
+    }
     /* "Continue Watching": the last things started and not finished */
     function continueWatching(all) {
         var r = resumes(), out = [], f = forgotten();
@@ -2748,7 +2808,7 @@
             if (!e || !e.item || e.manual) return;
             if (f[e.item] && f[e.item] >= e.at) return;         // (2.4, #84) taken out after that (here or on another screen)
             // a series whose episode is over: its next episode waits here ("up next")
-            if (!e.upNext && (e.pos < 60 || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) return;
+            if (!e.upNext && (e.pos < BEGUN || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) return;
             var it = titleById(e.item);
             if (it && !isHidden(it)) out.push({ item: it, resume: it.id === e.item ? e : asHere(e, it), key: k });
         });
@@ -3639,6 +3699,7 @@
         ticksChanged: function () { fire("resume"); },          // (2.0) js/trakt.js: the ticks drawn again
         versionInfo: versionInfo, newestFitting: newestFitting, rankVersions: rankVersions, versionWorked: versionWorked,      // (2.4, #143)
         forgetGenre: function (kind, gid) { delete genreLists[kind + ":" + gid]; delete genreLoading[kind + ":" + gid]; },
+        BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, watchedTitles: watchedTitles,
         isHidden: isHidden, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds

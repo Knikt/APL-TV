@@ -68,8 +68,9 @@
         var b = host.querySelector(".tpv");
         if (!b) {
             b = document.createElement("div");
-            b.className = "tpv" + (w.host ? " tpv--page" : "");
-            host.insertBefore(b, w.host ? host.firstChild : host.querySelector(".bg__scrim"));
+            // (2.4.7, #166) a title's page: in its own backdrop, under the shade the page already has
+            b.className = "tpv" + (w.host ? w.owner === "detail" ? " tpv--detail" : " tpv--page" : "");
+            if (w.owner === "detail") host.appendChild(b); else host.insertBefore(b, w.host ? host.firstChild : host.querySelector(".bg__scrim"));
         }
         return b;
     }
@@ -148,19 +149,45 @@
             w.playing = true; late = 0;
             if (sound()) cmd(w, "unmute");
             // YouTube's own words over its first seconds (its title, its channel) are left out
-            setTimeout(function () { if (cur === w && !w.ending && ok(w)) show(w, true); }, 2000);
+            setTimeout(function () { if (cur === w && !w.ending && ok(w)) { show(w, true); fullSoon(w, 5000); } }, 2000);
             return;
         }
         // its end: the picture back before YouTube draws its own last screen, and not again for this title
         if (w.playing && !w.ending && ((m.d > 0 && m.t > 0 && m.d - m.t < 1.6) || m.state === 0)) {
             w.ending = true;
+            setFull(false);
             show(w, false);
             setTimeout(function () { if (cur === w) { ended = w.item; stop(); } }, 400);
         }
     });
+    /* (2.4.7, #166) Full-Screen Trailers (Settings > Playback, off at first): once its trailer has played 5 s without a key,
+       the page steps aside and the trailer has the whole screen. Any key brings the page back, and does nothing else; the
+       trailer goes on behind it, and takes the screen again after 10 s without a key. */
+    var fullTimer = null, full = false, touched = 0;
+    function setFull(yes) { if (full === yes) return; full = yes; document.documentElement.classList.toggle("tpv-full", yes); }
+    function fullSoon(w, ms) {
+        clearTimeout(fullTimer);
+        if (!TV.pref("previewFull") || (w.host && w.owner !== "detail")) return;        // (a page whose trailer is inside it stays)
+        fullTimer = setTimeout(function () {
+            var quiet = Date.now() - Math.max(TV.keyAt || 0, touched);
+            if (cur !== w || w.ending || !ok(w)) return;
+            if (quiet < ms - 200) { fullSoon(w, ms); return; }
+            setFull(true);
+        }, ms);
+    }
+    function pageBack(e) {
+        touched = Date.now();
+        if (!full) return;
+        setFull(false);
+        if (cur) fullSoon(cur, 10000);
+        if (e && e.type === "keydown") { TV.keyAt = Date.now(); e.preventDefault(); e.stopImmediatePropagation(); }
+    }
+    global.addEventListener("keydown", pageBack, true);
+    ["pointerdown", "pointermove", "wheel"].forEach(function (n) { global.addEventListener(n, pageBack, true); });
     /* At once: the sound stops and the picture comes back (a short fade); the frame goes a moment later */
     function stop() {
         clearTimeout(timer); timer = null;
+        clearTimeout(fullTimer); setFull(false);
         clearInterval(watch); watch = null;
         var w = cur; cur = null;
         if (!w || !w.f) return;

@@ -94,6 +94,20 @@ try:
         if _cur["scripts"] != _want or _gone:
             errors.append("app/version.json's light files are not this version's: run python tools/make-build.py, then node tools/make-update-pack.js")
         _cur["scripts"] = _mb.SCRIPTS
+        def _sum(path):                                                    # as sumOf in js/updater.js: UTF-16 units, 32 bits
+            _b = open(path, encoding="utf-8", newline="").read().encode("utf-16-le")
+            _h = 0
+            for _i in range(0, len(_b), 2):
+                _h = (_h * 31 + _b[_i] + _b[_i + 1] * 256) & 0xFFFFFFFF
+            _o = ""
+            while True:
+                _h, _r = divmod(_h, 36)
+                _o = "0123456789abcdefghijklmnopqrstuvwxyz"[_r] + _o
+                if not _h:
+                    return "%d.%s" % (len(_b) // 2, _o)
+        _bad = [x for x, s in _cur.pop("sums", {}).items() if not os.path.exists(os.path.join(APP, x)) or _sum(os.path.join(APP, x)) != s]
+        if _bad:
+            errors.append("app/version.json's sums do not match " + ", ".join(_bad[:5]) + ": run node tools/make-update-pack.js")
     _css = read(os.path.join(APP, _mb.STYLES[-1]))
     if _mb.COMPAT_BEGIN not in _css or _css[_css.index(_mb.COMPAT_BEGIN):] != _mb.compat_css():
         errors.append("the generated spacing at the end of " + _mb.STYLES[-1] + " is out of date: run python tools/make-build.py")

@@ -84,7 +84,8 @@ function Screen(name, server, store, files, dir) {
         return permissive("document." + String(k));
     } });
     vm.createContext(sb);
-    (files || FILES).forEach(function (f) { vm.runInContext(fs.readFileSync(path.join(dir || APP, f), "utf8"), sb, { filename: f }); });
+    (files || FILES).forEach(function (f) { if (!fs.existsSync(path.join(dir || APP, f))) return;      // (an older copy has fewer files)
+        vm.runInContext(fs.readFileSync(path.join(dir || APP, f), "utf8"), sb, { filename: f }); });
     var TV = sb.TV;
     TV.calm = TV.calm || function (fn) { fn(); return 0; };
     TV.uncalm = TV.uncalm || function () {};
@@ -519,6 +520,19 @@ if (OLD) scenarios.push(
             check("a change on the older screen: B keeps its own", lf(b2), { f: "m3u8", mine: 1 });
             check("a change on the older screen: A keeps it", lf(a), { f: "ts", mine: 1 });
         });
+     }],
+    // (2.4.7) the older copy of a screen's own setting, still on the account: seen in reports as a sync that changed the settings every time
+    ["mixed versions: an own setting left on the account is not a change at each sync", function () {
+        var srv = Server(), a = Screen("A", srv, signedIn("A"), null, OLD), b = Screen("B", srv, signedIn("B"), null, OLD), b2, n = 0, puts;
+        function count() { return srv.log.filter(function (x) { return x.indexOf("PUT /v1/sync") === 0; }).length; }
+        arrange(a); a.TV.setPref("liveFormat", "m3u8"); a.TV.setPref("liveFormatMine", 1);
+        return sync(a).then(function () { return sync(b); }).then(function () {
+            b2 = Screen("B", srv, b.store);
+            return sync(b2);
+        }).then(function () { b2.TV.onPrefsSynced = function () { n++; }; puts = count(); return sync(b2); }).then(function () { return sync(b2); }).then(function () { return sync(b2); }).then(function () {
+            check("three syncs with nothing new", { changed: n, sent: count() - puts }, { changed: 0, sent: 0 });
+            return sync(a);
+        }).then(function () { check("the older screen still has its format", { f: (a.get("prefs") || {}).liveFormat }, { f: "m3u8" }); });
     }]
 );
 

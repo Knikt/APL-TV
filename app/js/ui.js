@@ -739,6 +739,8 @@
         if (m.poster) { tried[m.poster] = 1; artLoader(node, m.poster, null, more, keep)(); }
         else more();
     }
+    // (2.4.7, #169) the next episode of a series you had finished: new since then, or simply next
+    function upNextWord(r) { return r.isNew === "season" ? T("New Season") : r.isNew ? T("New Episode") : T("Up Next"); }
     TV.card = {
         poster: function (item) {
             var c = el("div", "card card--poster"), art = el("div", "card__art");
@@ -864,11 +866,23 @@
         },
         // a movie or a series in a row or a grid: its poster, or its wide picture (above)
         title: function (item) { return TV.card.land() && (item.kind === "movie" || item.kind === "series") ? TV.card.landscape(item) : TV.card.poster(item); },
+        /* (2.4.7, Reddit) the same line on the title's poster (Settings > Display > Appearance > Continue Watching): the bar on
+           it, and under it the episode and the time left (no badge over the poster's own words) */
+        resumePoster: function (x) {
+            var c = TV.card.poster(x.item), r = x.resume, art = c.querySelector(".card__art"), sub = c.querySelector(".card__sub"), seen = art.querySelector(".card__seen");
+            var left = r.dur && !r.upNext ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : "", ep = x.item.kind === "series" ? String(r.epLabel || "").split(" · ")[0] : "";
+            if (seen) art.removeChild(seen);
+            sub.textContent = (r.upNext ? [upNextWord(r), ep] : [ep, left]).filter(Boolean).join(" · ");
+            sub.classList.add("is-cal");                                    // (TMDB's year does not take its place)
+            if (r.dur && !r.upNext && !art.querySelector(".card__bar")) { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(100 * r.pos / r.dur) + "%'></i>"; art.appendChild(b); }
+            return c;
+        },
         // a Continue Watching line ({ item, resume } of TV.data.continueWatching): where you are, the episode's picture
         resume: function (x) {
             // a movie's label is only its year: the time left says more
             var r = x.resume, left = r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : "", label = x.item.kind === "movie" && left ? "" : r.epLabel;
-            var sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (label || left);
+            // (2.4.7, #169) a series you had finished, back with a new season or episode
+            var sub = r.upNext ? upNextWord(r) + " · " + (r.epLabel || "") : (label || left);
             // the episode's numbers, season first in every language ("S6 É1 · …", "T1 E8", "S2 O3")
             var se = x.item.kind === "series" && /^\D*(\d+)\D+(\d+)/.exec(String(r.epLabel || "").split(" · ")[0]);
             return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0), episode: se ? { s: +se[1], e: +se[2] } : null });
@@ -1076,6 +1090,10 @@
                 D.finishEpisode(it).then(function (ok) { if (!ok) TV.toast(T("This episode is no longer in your playlist.")); else done(); });
             } });
             items.push({ label: T("Remove from Continue Watching"), icon: "trash", run: function () { D.forget(it); TV.toast(T("Removed from Continue Watching")); done(); } });
+            // (2.4.7, #169) not for you: out of the row for good (a new season does not bring it back), and rated down, so out of your suggestions
+            items.push({ label: T("Not for Me"), icon: "thumbDown", sub: T("Removed for good, and not suggested again"), run: function () {
+                D.forget(it); TV.likes.set(it.id, -1, it.kind); TV.toast(T("“{name}” won't be suggested again", { name: name })); done();
+            } });
         }
         items = items.concat(TV.kidsItems(it, done));
         items.push({ label: T("Hide This Title"), icon: "eyeOff", run: function () {
@@ -1424,6 +1442,8 @@
             if (c[0] === o.value) at = i;
         });
         box.appendChild(row);
+        // (2.4.7, #170) liked by itself: your own thumb takes its place
+        if (o.auto) box.appendChild(el("div", "rate__hint", esc(T("Liked by itself, because you watched it. Choose your own rating to change it."))));
         if (o.value) box.appendChild(el("div", "rate__hint", esc(TV.PHONE ? T("Tap your rating again to take it off.") : T("OK on your rating again takes it off."))));
         root.appendChild(box);
         function paint() { scr.index = at; btns.forEach(function (b, i) { b.classList.toggle("is-on", i === at); }); }
