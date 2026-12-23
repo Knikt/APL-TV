@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.4") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.5") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.5.4";
+var PORT = 8765, VERSION = "2.5.5";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -4516,6 +4516,9 @@ function phoneCss() {
 }
 /* The phone page in Polish, keyed by its English texts (the French is written next to each one below) */
 var PHONE_PL = {
+    "Or choose a file on this phone": "Albo wybierz plik na tym telefonie",
+    "This file is too big (40 MB at most).": "Ten plik jest za du\u017cy (najwy\u017cej 40 MB).",
+    "This file is not an M3U playlist.": "Ten plik nie jest playlist\u0105 M3U.",
     "This code has expired": "Ten kod wygasł",
     "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Na ekranie otwórz APL TV › Ustawienia › Dodaj playlistę › Z telefonu, a potem zeskanuj nowy kod.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Wyślij playlistę na ekran. Trafi na niego bezpośrednio przez Twoją sieć Wi-Fi, bez pośrednictwa żadnej strony internetowej.",
@@ -4561,6 +4564,9 @@ var PHONE_PL = {
 };
 /* The phone page in Italian, keyed by its English texts */
 var PHONE_IT = {
+    "Or choose a file on this phone": "Oppure scegli un file su questo telefono",
+    "This file is too big (40 MB at most).": "Questo file \u00e8 troppo grande (massimo 40 MB).",
+    "This file is not an M3U playlist.": "Questo file non \u00e8 una playlist M3U.",
     "This code has expired": "Questo codice è scaduto",
     "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Sullo schermo, apri APL TV › Impostazioni › Aggiungi una playlist › Dal telefono, poi inquadra il nuovo codice.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Invia la tua playlist allo schermo. Arriva direttamente attraverso il tuo Wi-Fi, senza passare da nessun altro sito.",
@@ -4607,6 +4613,9 @@ var PHONE_IT = {
 };
 /* The phone page in Portuguese (Brazil), keyed by its English texts */
 var PHONE_PT = {
+    "Or choose a file on this phone": "Ou escolha um arquivo neste celular",
+    "This file is too big (40 MB at most).": "Este arquivo \u00e9 grande demais (m\u00e1ximo de 40 MB).",
+    "This file is not an M3U playlist.": "Este arquivo n\u00e3o \u00e9 uma playlist M3U.",
     "This code has expired": "Este código expirou",
     "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Na tela, abra APL TV › Configurações › Adicionar uma playlist › Pelo celular e escaneie o novo código.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Envie sua playlist para a tela. Ela vai direto pelo seu Wi-Fi, sem passar por nenhum outro site.",
@@ -4653,6 +4662,9 @@ var PHONE_PT = {
 };
 /* The phone page in German, keyed by its English texts */
 var PHONE_DE = {
+    "Or choose a file on this phone": "Oder w\u00e4hle eine Datei auf diesem Handy",
+    "This file is too big (40 MB at most).": "Diese Datei ist zu gro\u00df (h\u00f6chstens 40 MB).",
+    "This file is not an M3U playlist.": "Diese Datei ist keine M3U-Playlist.",
     "This code has expired": "Dieser Code ist abgelaufen",
     "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Öffne auf dem Bildschirm APL TV › Einstellungen › Playlist hinzufügen › Vom Handy und scann dann den neuen Code.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Schick deine Playlist an den Bildschirm. Sie geht direkt über dein WLAN dorthin und nicht über eine andere Website.",
@@ -4699,6 +4711,9 @@ var PHONE_DE = {
 };
 /* The phone page in Turkish, keyed by its English texts */
 var PHONE_TR = {
+    "Or choose a file on this phone": "Ya da bu telefondan bir dosya se\u00e7in",
+    "This file is too big (40 MB at most).": "Bu dosya \u00e7ok b\u00fcy\u00fck (en fazla 40 MB).",
+    "This file is not an M3U playlist.": "Bu dosya bir M3U listesi de\u011fil.",
     "This code has expired": "Bu kodun s\u00fcresi doldu",
     "On the screen, open APL TV \u203a Settings \u203a Add a playlist \u203a From your phone, then scan the new code.": "Ekranda APL TV \u203a Ayarlar \u203a Oynatma Listesi Ekle \u203a Telefonunuzdan'\u0131 a\u00e7\u0131n, sonra yeni kodu taray\u0131n.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Oynatma listenizi ekrana g\u00f6nderin. Ba\u015fka bir web sitesinden ge\u00e7meden, do\u011frudan Wi-Fi a\u011f\u0131n\u0131z \u00fczerinden gider.",
@@ -4745,6 +4760,9 @@ var PHONE_TR = {
 };
 /* The phone page in Spanish, keyed by its English texts */
 var PHONE_ES = {
+    "Or choose a file on this phone": "O elige un archivo en este tel\u00e9fono",
+    "This file is too big (40 MB at most).": "Este archivo es demasiado grande (40 MB como m\u00e1ximo).",
+    "This file is not an M3U playlist.": "Este archivo no es una lista M3U.",
     "This code has expired": "Este c\u00f3digo ha caducado",
     "On the screen, open APL TV \u203a Settings \u203a Add a playlist \u203a From your phone, then scan the new code.": "En la pantalla, abre APL TV \u203a Ajustes \u203a A\u00f1adir una lista \u203a Desde el m\u00f3vil y escanea el c\u00f3digo nuevo.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Env\u00eda tu lista a la pantalla. Llega directamente por tu wifi, sin pasar por ninguna otra web.",
@@ -4790,6 +4808,9 @@ var PHONE_ES = {
 };
 /* The phone page in Arabic, keyed by its English texts */
 var PHONE_AR = {
+    "Or choose a file on this phone": "\u0623\u0648 \u0627\u062e\u062a\u0631 \u0645\u0644\u0641\u064b\u0627 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641",
+    "This file is too big (40 MB at most).": "\u0647\u0630\u0627 \u0627\u0644\u0645\u0644\u0641 \u0643\u0628\u064a\u0631 \u062c\u062f\u064b\u0627 (40 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0643\u062d\u062f \u0623\u0642\u0635\u0649).",
+    "This file is not an M3U playlist.": "\u0647\u0630\u0627 \u0627\u0644\u0645\u0644\u0641 \u0644\u064a\u0633 \u0642\u0627\u0626\u0645\u0629 \u062a\u0634\u063a\u064a\u0644 M3U.",
     "This code has expired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632",
     "On the screen, open APL TV \u203a Settings \u203a Add a playlist \u203a From your phone, then scan the new code.": "\u0639\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629\u060c \u0627\u0641\u062a\u062d APL TV \u203a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u203a \u0625\u0636\u0627\u0641\u0629 \u0642\u0627\u0626\u0645\u0629 \u062a\u0634\u063a\u064a\u0644 \u203a \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u060c \u062b\u0645 \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u062c\u062f\u064a\u062f.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "\u0623\u0631\u0633\u0644 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0625\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629. \u062a\u0635\u0644 \u0625\u0644\u064a\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629\u064b \u0639\u0628\u0631 \u0634\u0628\u0643\u0629 Wi-Fi \u0644\u062f\u064a\u0643\u060c \u062f\u0648\u0646 \u0627\u0644\u0645\u0631\u0648\u0631 \u0628\u0623\u064a \u0645\u0648\u0642\u0639 \u0622\u062e\u0631.",
@@ -4833,7 +4854,7 @@ var PHONE_AR = {
     "User agent (optional)": "User agent (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)",
     "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0630\u064a \u064a\u0639\u0637\u064a\u0647 APL TV \u0644\u062e\u0627\u062f\u0645 \u0645\u0632\u0648\u0651\u062f\u0643\u060c \u0644\u0642\u0648\u0627\u0626\u0645\u0647 \u0648\u0628\u062b\u0651\u0647. \u0641\u0627\u0631\u063a: \u062a\u0644\u0642\u0627\u0626\u064a (\u064a\u062c\u0631\u0651\u0628 APL TV \u0627\u0644\u0623\u0633\u0645\u0627\u0621 \u0627\u0644\u062a\u064a \u062a\u0633\u062a\u062e\u062f\u0645\u0647\u0627 \u0627\u0644\u0645\u0634\u063a\u0651\u0644\u0627\u062a \u0625\u0630\u0627 \u0631\u0641\u0636\u0647 \u0627\u0644\u062e\u0627\u062f\u0645)."
 };
-function phonePage(lang, token, ok, sealed) {
+function phonePage(lang, token, ok, sealed, files) {
     var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || ""), tr = /^tr/i.test(lang || ""), es = /^es/i.test(lang || ""), ar = /^ar/i.test(lang || ""), html = ar ? "<html dir=rtl lang=ar>" : "<html>";
     function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (pt && PHONE_PT[en]) || (de && PHONE_DE[en]) || (tr && PHONE_TR[en]) || (es && PHONE_ES[en]) || (ar && PHONE_AR[en]) || en; }
     var css = phoneCss();
@@ -4850,7 +4871,8 @@ function phonePage(lang, token, ok, sealed) {
         "<div class=row><label>" + t("Password", "Mot de passe") + "</label><input id=pass type=password autocapitalize=off autocorrect=off></div></div>" +
         "<p class=hint>" + t("The three details your provider gave you. A get.php link pasted in Server works too.", "Les trois infos données par ton fournisseur. Un lien get.php collé dans Serveur marche aussi.") + "</p></div>" +
         "<div id=fm class=hide><div class=card><label>" + t("Playlist address (M3U)", "Adresse de la playlist (M3U)") + "</label><input id=url inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/playlist.m3u'></div>" +
-        "<p class=hint>" + t("Paste the link of your M3U playlist.", "Colle le lien de ta playlist M3U.") + "</p></div>" +
+        "<p class=hint>" + t("Paste the link of your M3U playlist.", "Colle le lien de ta playlist M3U.") + "</p>" +
+        (files ? "<button class=more id=pf type=button>" + t("Or choose a file on this phone", "Ou choisis un fichier sur ce téléphone") + "</button><input type=file id=file class=hide>" : "") + "</div>" +
         "<div id=fs class=hide><div class=card><label>" + t("Portal address", "Adresse du portail") + "</label><input id=portal inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080/c/'>" +
         "<div class=row><label>" + t("MAC address", "Adresse MAC") + "</label><input id=mac autocapitalize=characters autocorrect=off placeholder='00:1A:79:12:34:56'></div>" +
         // (2.0.2, #84) the MAG box the portal expects, as in Settings > the playlist > Box Model
@@ -4886,16 +4908,32 @@ function phonePage(lang, token, ok, sealed) {
         "$('go').textContent=m=='plex'?" + JSON.stringify(t("Show the Plex code on the TV", "Afficher le code Plex sur la TV")) + ":" + JSON.stringify(t("Send to the screen", "Envoyer \u00E0 l'\u00E9cran")) + "}" +
         "$('more').onclick=function(){$('more').className='hide';$('fuab').className=''};" +
         "$('bx').onclick=function(){sw('xtream')};$('bm').onclick=function(){sw('m3u')};$('bs').onclick=function(){sw('stalker')};$('bj').onclick=function(){sw('jellyfin')};$('bp').onclick=function(){sw('plex')};" +
+        // (2.5.5) opened from "From a File" on the screen: the M3U page first
+        "if(/[?&]m=m3u/.test(location.search))sw('m3u');" +
         "$('go').onclick=function(){var b={type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim()};if((mode=='xtream'||mode=='m3u')&&$('ua').value.trim())b.ua=$('ua').value.trim().slice(0,200);" +
         "var only=function(m){if(b.tmdb){b.type='key';return true}$('msg').textContent=m;return false};" +
         "if(mode=='xtream'){b.server=$('server').value;b.user=$('user').value;b.pass=$('pass').value;if(!b.server||(!/get\\.php/i.test(b.server)&&(!b.user||!b.pass))){if(!only(" + JSON.stringify(t("Fill in the server, the username and the password.", "Remplis le serveur, l'identifiant et le mot de passe.")) + "))return}}" +
         "else if(mode=='stalker'){b.portal=$('portal').value;b.mac=$('mac').value;b.stb=$('stb').value;b.sn=$('sn').value.trim();b.id1=$('id1').value.trim();b.id2=$('id2').value.trim();if(!b.portal||b.mac.replace(/[^0-9a-f]/gi,'').length!=12){if(!only(" + JSON.stringify(t("Fill in the portal and a MAC address like 00:1A:79:12:34:56.", "Remplis le portail et une adresse MAC comme 00:1A:79:12:34:56.")) + "))return}}" +
         "else if(mode=='jellyfin'){b.server=$('jserver').value;b.user=$('juser').value;b.pass=$('jpass').value;b.epg='';if(!b.server||!b.user){if(!only(" + JSON.stringify(t("Fill in the server's address and your user name.", "Remplis l'adresse du serveur et ton nom d'utilisateur.")) + "))return}}" +
         "else if(mode=='plex'){b.name='';b.epg=''}" +
+        "else if(FT){b.file=FN;b.url=''}" +
         "else{b.url=$('url').value;if(!b.url){if(!only(" + JSON.stringify(t("Paste the playlist's link.", "Colle le lien de la playlist.")) + "))return}}" +
-        "$('go').disabled=true;$('msg').textContent='';var x=new XMLHttpRequest();x.open('POST','/submit');x.setRequestHeader('Content-Type','application/json');" +
+        "$('go').disabled=true;$('msg').textContent='';if(b.file){sendParts(function(n){b.parts=n;post(b)});return}post(b)};" +
+        // (2.5.5) a file: its text cut in pieces, each one locked with its place, then the item that names it
+        "var FT='',FN='',NOANS=" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + ";" +
+        "function sendParts(done){var P=[],i=0,e,n=0,fails=0;while(i<FT.length){e=Math.min(FT.length,i+150000);if(e<FT.length&&(FT.charCodeAt(e-1)&0xFC00)==0xD800)e--;P.push(FT.slice(i,e));i=e}" +
+        "function bad(){if(++fails>40){$('go').disabled=false;$('msg').textContent=NOANS;return}setTimeout(next,700)}" +
+        "function next(){if(n>=P.length){done(P.length);return}$('msg').textContent=Math.round(n*100/P.length)+' %';var x=new XMLHttpRequest();x.open('POST','/submit/part');x.setRequestHeader('Content-Type','application/json');" +
+        "x.onload=function(){if(x.status==200){n++;fails=0;next()}else if(x.status==429)setTimeout(next,250);else if(x.status==403){$('go').disabled=false;$('msg').textContent=" + JSON.stringify(t("This code has expired: scan the new one on the screen.", "Ce code a expiré : scanne le nouveau sur l'écran.")) + "}else bad()};x.onerror=bad;" +
+        "x.send(JSON.stringify({k:K,n:n,box:B.seal(KEY,'part '+n,P[n])}))}next()}" +
+        "if($('pf')){$('pf').onclick=function(){$('file').click()};$('file').onchange=function(){var f=$('file').files[0];if(!f)return;" +
+        "if(f.size>40000000){$('msg').textContent=" + JSON.stringify(t("This file is too big (40 MB at most).", "Ce fichier est trop gros (40 Mo maximum).")) + ";return}" +
+        "var r=new FileReader(),old=false;r.onload=function(){var s=String(r.result||'');if(!old&&s.indexOf('\\uFFFD')>=0){old=true;r.readAsText(f,'windows-1252');return}" +
+        "if(!/#EXTM3U|#EXTINF/i.test(s.slice(0,4096))){FT='';$('msg').textContent=" + JSON.stringify(t("This file is not an M3U playlist.", "Ce fichier n'est pas une playlist M3U.")) + ";return}" +
+        "FT=s;FN=f.name.slice(0,120);$('url').value='';$('pf').textContent=FN;$('msg').textContent=''};r.readAsText(f)};$('url').oninput=function(){if(FT&&$('url').value){FT='';FN='';$('pf').textContent=" + JSON.stringify(t("Or choose a file on this phone", "Ou choisis un fichier sur ce téléphone")) + "}}}" +
+        "function post(b){var x=new XMLHttpRequest();x.open('POST','/submit');x.setRequestHeader('Content-Type','application/json');" +
         "x.onload=function(){if(x.status==200){$('form').className='hide';$('done').className='done';if(b.type=='key')$('donep').textContent=" + JSON.stringify(t("Look at your screen: APL TV is checking your TMDB key.", "Regarde ton écran : APL TV vérifie ta clé TMDB.")) + ";else if(mode=='plex')$('donep').textContent=" + JSON.stringify(t("Look at your TV: the Plex code is there. Type it on plex.tv/link.", "Regarde ta TV : le code Plex y est. Tape-le sur plex.tv/link.")) + "}else{$('go').disabled=false;$('msg').textContent=x.status==403?" + JSON.stringify(t("This code has expired: scan the new one on the screen.", "Ce code a expiré : scanne le nouveau sur l'écran.")) + ":" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + "}};" +
-        "x.onerror=function(){$('go').disabled=false;$('msg').textContent=" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + "};x.send(JSON.stringify(SEAL?{k:K,box:B.seal(KEY,'submit',JSON.stringify(b))}:(b.k=K,b)))};" +
+        "x.onerror=function(){$('go').disabled=false;$('msg').textContent=" + JSON.stringify(t("The screen did not answer. Is the phone on the same Wi-Fi?", "L'écran n'a pas répondu. Le téléphone est-il sur le même Wi-Fi ?")) + "};x.send(JSON.stringify(SEAL?{k:K,box:B.seal(KEY,'submit',JSON.stringify(b))}:(b.k=K,b)))}" +
         "</script></body></html>";
 }
 
@@ -5881,7 +5919,23 @@ function handler(req, res) {
     if (path === "/" || path === "/s") {
         var good = sessionOk(q.k);
         if (q.k && !good) wrongCode();
-        send(res, 200, phonePage(req.headers["accept-language"], good ? q.k : "", good, good && session.sealed), "text/html; charset=utf-8");
+        send(res, 200, phonePage(req.headers["accept-language"], good ? q.k : "", good, good && session.sealed, good && session.takesFiles), "text/html; charset=utf-8");
+        return;
+    }
+    /* (2.5.5, #191) A playlist file chosen on the phone, in locked pieces (the app opens them): four at most wait here,
+       the phone tries again until the app has taken them, so this service never holds the whole file */
+    if (path === "/submit/part" && req.method === "POST") {
+        readBody(req, 900000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || !sessionOk(b.k)) { wrongCode(); send(res, 403, { ok: 0 }); return; }
+            if (!session.takesFiles || typeof b.box !== "string" || !(b.n >= 0 && b.n < 400)) { send(res, 400, { ok: 0 }); return; }
+            session.parts = session.parts || {};
+            if (session.parts[b.n] === undefined && Object.keys(session.parts).length >= 4) { send(res, 429, { ok: 0 }); return; }
+            session.parts[b.n] = b.box;
+            session.at = Date.now();
+            send(res, 200, { ok: 1 });
+        });
         return;
     }
     if (path === "/submit" && req.method === "POST") {
@@ -6039,17 +6093,19 @@ function handler(req, res) {
             var o = null;
             try { o = JSON.parse(body); } catch (e) {}
             // seal: the app puts a key in the QR code and opens the boxes (2.0); "sealed" in the answer: this service can
-            session = { token: newToken(), at: Date.now(), wrong: 0, sealed: !!(o && o.seal) };
+            session = { token: newToken(), at: Date.now(), wrong: 0, sealed: !!(o && o.seal), takesFiles: !!(o && o.seal && o.files) };
             pending = [];
-            send(res, 200, { token: session.token, sealed: 1, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/?k=" + session.token; }) });
+            // files: a playlist chosen on the phone can come too (/submit/part)
+            send(res, 200, { token: session.token, sealed: 1, files: 1, urls: lanAddresses().map(function (a) { return "http://" + a + ":" + PORT + "/?k=" + session.token; }) });
         });
         return;
     }
     if (path === "/session/close") { session = null; pending = []; send(res, 200, { ok: 1 }); return; }
     if (path === "/pending") {
         if (!sessionOk(q.k)) { send(res, 200, { items: [], expired: true }); return; }
-        var items = pending; pending = [];
-        send(res, 200, { items: items });
+        var items = pending, parts = session.parts; pending = [];
+        session.parts = null;
+        send(res, 200, parts ? { items: items, parts: parts } : { items: items });
         return;
     }
     /* A request with the headers a Stalker (MAG) portal wants: the TV's browser refuses to send a Cookie or

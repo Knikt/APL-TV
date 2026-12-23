@@ -34,6 +34,14 @@
        account as it is. MAC portals (Stalker) stay on their screen. */
     var CONN = /^(sources|debrid|tmdbKey)$/;
     function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
+    // (2.5.5, #192) with that switch off, what the last sync saw: the playlists the account holds, and those this screen lacks
+    var kept = { there: 0, miss: 0 };
+    function lookKept(l) {
+        var mine = {};
+        (TV.load("sources", []) || []).forEach(function (s) { if (isObj(s)) mine[markOf(s)] = 1; });
+        l = Array.isArray(l) ? l.filter(function (x) { return isObj(x) && x.id; }) : [];
+        kept = { there: l.length, miss: l.filter(function (x) { return !mine[x.id] && !mine[markOf(x)]; }).length };
+    }
     function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
     var DEVICE_PREFS = { syncSources: 1, autoTimeshift: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, nightMode: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1, clockShift: 1,
@@ -319,7 +327,7 @@
         /* (2.5, #182) a Plex server by its own number, not by the address that answered last: its computer off, that address was
            emptied, the mark changed, and each sync took it for another server and added it again, without end */
         var where = s.type === "plex" && s.serverId ? "id " + s.serverId : s.type === "stremio" ? (s.local && !s.authKey ? "local" : String(s.email || s.user || "account")) : s.type === "free" ? "" :
-            String(s.server || s.url || s.portal || s.base || ""), who = String(s.user || s.userId || s.mac || "");
+            s.file ? "file " + s.file : String(s.server || s.url || s.portal || s.base || ""), who = String(s.user || s.userId || s.mac || "");
         return "~" + cyrb53([s.type, where.trim().toLowerCase().replace(/\/+$/, ""), who.trim().toLowerCase()].join("|")).toString(36);
     }
     /* (2.5, #182) What another screen, or this one before 2.5, sent under a mark made the old way: under today's mark, the same
@@ -385,7 +393,7 @@
                 if (!syncs(key)) continue;
                 var v = JSON.parse(global.localStorage.getItem(k));
                 if (v === null) continue;
-                if (key === "sources" && Array.isArray(v)) v = v.filter(function (x) { return x && x.type !== "stalker"; });
+                if (key === "sources" && Array.isArray(v)) v = v.filter(function (x) { return x && x.type !== "stalker" && !x.file; });          // (2.5.5) nor a playlist from a file
                 if (/^prefs(@|$)/.test(key) && v && typeof v === "object") { v = Object.assign({}, v); Object.keys(DEVICE_PREFS).forEach(function (p) { delete v[p]; }); }
                 out[key] = swap(v, m.toMark);
                 if (key === "sources" && Array.isArray(out[key])) out[key] = once(out[key]).map(noBase);          // (2.5, #182)
@@ -438,7 +446,7 @@
        beside it. MAC portals are never synced; a Plex server without its own number has no mark that lasts. */
     function byMark(l) {
         if (!Array.isArray(l)) return l;
-        return l.filter(function (x) { return !(isObj(x) && x.type === "stalker"); }).map(function (x) {
+        return l.filter(function (x) { return !(isObj(x) && (x.type === "stalker" || x.file)); }).map(function (x) {
             return !isObj(x) || !x.id || /^~/.test(String(x.id)) || (x.type === "plex" && !x.serverId) ? x : { id: markOf(x) };
         });
     }
@@ -644,7 +652,7 @@
                     var y = isObj(x) && x.type === "plex" ? mineS.filter(function (z) { return z && z.id === x.id; })[0] : null;
                     return y && y.base ? Object.assign({}, x, { base: y.base }) : x;
                 });
-                mineS.forEach(function (x) { if (x && x.type === "stalker" && !v.some(function (y) { return y && y.id === x.id; })) v.push(x); });
+                mineS.forEach(function (x) { if (x && (x.type === "stalker" || x.file) && !v.some(function (y) { return y && y.id === x.id; })) v.push(x); });
             }
             if (/^prefs(@|$)/.test(key) && (v === null || isObj(v))) {       // this screen's own settings stay (even when the rest goes)
                 var mine = TV.load(key, {}) || {}, gone = v === null;
@@ -709,6 +717,7 @@
                             gl = {};
                         }
                         [local, remote, b0].forEach(function (o) { Object.keys(o).forEach(function (k2) { ks[k2] = 1; }); });
+                        lookKept(remote.sources);
                         Object.keys(ks).forEach(function (k2) {
                             // (2.1.1) not this screen's to take (its playlists with Sync Playlists and Accounts off): kept as it is
                             // (and left out of this screen's base: taken later, they are new here, not removed)
@@ -976,6 +985,7 @@
         email: function () { var a = acct(); return a ? a.email : ""; },
         lastSync: function () { var a = acct(); return a ? a.at : 0; },
         lastError: function () { return lastErr; },
+        waiting: function () { return connOn() ? null : kept; },          // (2.5.5, #192)
         can: function () { return !!S; },
         signUp: signUp, logIn: logIn, logOut: logOut, recover: recover, startLink: startLink, syncNow: syncNow,
         me: me, removeDevice: removeDevice, changePassword: changePassword, deleteAccount: deleteAccount,

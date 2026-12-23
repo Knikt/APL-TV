@@ -82,7 +82,7 @@ ok(Object.keys(huge).filter((k) => C.logoLookup(ph, k) !== null).every((k) => C.
 
 /* ---------- 2. the data server ---------- */
 const copy = path.join(os.tmpdir(), "apl-tv-data-worker-logos.mjs");
-fs.copyFileSync(path.join(root, "tools/data/worker.js"), copy);
+fs.writeFileSync(copy, fs.readFileSync(path.join(root, "tools/data/worker.js"), "utf8").replace(/import RIGHTS from "[^"]*";/, () => "const RIGHTS = " + fs.readFileSync(path.join(root, "tools/data/rights.json"), "utf8") + ";"));
 const worker = (await import(pathToFileURL(copy).href + "?" + Date.now())).default;
 function memD1() {
     const logos = new Map();
@@ -170,7 +170,7 @@ ok((await worker.fetch(new Request("https://x/v1/logos", { method: "POST", body:
 function sandbox(scripts, TV, extra) {
     // the app's timers at once (setImmediate: Windows' timers wait 15 ms each)
     const ctx = Object.assign({ TV, console, setTimeout: (f) => setImmediate(f), clearTimeout: () => {}, setInterval: () => 0, clearInterval() {}, Promise, JSON, Math, Date, Object, Array, String, encodeURIComponent,
-        document: { addEventListener() {}, querySelectorAll: () => [], createElement: () => ({ style: {} }) }, addEventListener() {}, requestAnimationFrame() {}, navigator: {} }, extra || {});
+        document: { body: { contains: () => false }, addEventListener() {}, querySelectorAll: () => [], createElement: () => ({ style: {} }) }, addEventListener() {}, requestAnimationFrame() {}, navigator: {} }, extra || {});
     ctx.window = ctx;
     vm.createContext(ctx);
     for (const f of scripts) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx, { filename: f });
@@ -203,24 +203,27 @@ const chans = [
 const got = {};
 const want = (A, c) => new Promise((res) => A.TV.epg.guideLogo(c, (u) => { got[c.id] = u; res(u); }));
 await Promise.all(chans.map((c) => want(A, c)));
-ok(A.posts.length === 1 && A.posts[0].p === "/v1/logos", "the channels of a moment: one request (" + A.posts.length + ")");
+// (2.4) then one more request, further: the names not found, in the other countries, the public list ("zz", 2.5.5) last
+const wide0 = A.posts[1] ? A.posts[1].body.q : {}, wideCc = Object.keys(wide0);
+ok(A.posts.length === 2 && A.posts[0].p === "/v1/logos", "the channels of a moment: one request, and one further (" + A.posts.length + ")");
+ok(wideCc.length <= 12 && wideCc[wideCc.length - 1] === "zz" && wide0.zz.indexOf("unknownchannel") >= 0 && wide0.zz.indexOf("tf1") < 0 && JSON.stringify(wide0).indexOf("night") < 0, "further: only the names not found, never an adult channel: " + wideCc.join(" "));
 const q0 = A.posts[0].body.q;
 ok(q0.fr && q0.fr.indexOf("tf1") >= 0 && q0.fr.indexOf("#id:tf1.fr") >= 0 && q0.fr.indexOf("france2") >= 0 && q0.fr.indexOf("unknownchannel") >= 0 && q0.de && q0.de.indexOf("zdf") >= 0, "asked by name and guide id, by country: " + JSON.stringify(q0));
-ok(JSON.stringify(q0).indexOf("night") < 0 && JSON.stringify(q0).indexOf("something") < 0, "an adult channel and one without a known country are not asked");
+ok(JSON.stringify(q0).indexOf("night") < 0 && JSON.stringify(q0).indexOf("something") < 0, "an adult channel is not asked, and one without a known country only further");
 ok(got["s|1"] === "https://iptv-epg.org/images/tf1-token" && got["s|2"] === "https://epg.pw/media/f2.png", "their logos come back");
 ok(got["s|3"] === "" && got["s|4"] === "" && got["s|5"] === "" && got["s|6"] === "", "the others: none (their names)");
 ok(chans[0].logo === "http://provider.example/tf1.png" && chans[1].logo === "https://epg.pw/media/f2.png" && chans[1].glogo === 1, "a channel without a logo gets the guide's; one with its own keeps it");
 await Promise.all(chans.map((c) => want(A, c)));
-ok(A.posts.length === 1, "drawn again: nothing asked again");
+ok(A.posts.length === 2, "drawn again: nothing asked again");
 await tick(30);
-ok(store.glogos && store.glogos.v === 1 && store.glogos.m["s|1"] && store.glogos.m["s|3"] && !store.glogos.m["s|4"] && !store.glogos.m["s|5"], "kept in the screen's storage, a country the server has no logos for left out: " + JSON.stringify(store.glogos));
+ok(store.glogos && store.glogos.v === 2 && store.glogos.m["s|1"] && store.glogos.m["s|3"] && store.glogos.m["s|4"] && !store.glogos.m["s|5"], "kept in the screen's storage, the ones without a logo too, not the adult one: " + JSON.stringify(store.glogos));
 ok(store.glogos.d.length === 2, "each folder once in the storage");
 // the next start: from the storage, only the rest asked
 const B = appTV(store, serverAnswer);
 const c1 = { id: "s|1", name: "TF1 HD", cat: "fr", epg: "TF1.fr" }, c3 = { id: "s|3", name: "Unknown Channel", cat: "fr" }, c4 = { id: "s|4", name: "ZDF", cat: "de" };
 await Promise.all([want(B, c1), want(B, c3), want(B, c4)]);
 ok(got["s|1"] === "https://iptv-epg.org/images/tf1-token" && got["s|3"] === "" && c1.logo === "https://iptv-epg.org/images/tf1-token", "next start: from the storage");
-ok(B.posts.length === 1 && JSON.stringify(B.posts[0].body.q) === JSON.stringify({ de: ["zdf"] }), "only the channel not known is asked again: " + JSON.stringify(B.posts[0] && B.posts[0].body.q));
+ok(B.posts.length === 0, "all of them known: nothing asked again (" + B.posts.length + ")");
 // a week later: asked again
 const old = JSON.parse(JSON.stringify(store));
 Object.keys(old.glogos.m).forEach((k) => { old.glogos.m[k][0] -= 8; });
@@ -239,16 +242,17 @@ const D = appTV({}, async () => { throw new Error("timeout"); });
 await want(D, { id: "d|1", name: "TF1", cat: "fr" });
 await want(D, { id: "d|1", name: "TF1", cat: "fr" });
 ok(D.posts.length === 1, "no answer: not asked again at each drawing");
-// the guide off: nothing asked
-const F = appTV({}, serverAnswer, { tvGuide: false });
+// the logos off in Settings (Logo Library): nothing asked
+const F = appTV({}, serverAnswer, { logoLibrary: false });
 await want(F, { id: "f|1", name: "TF1", cat: "fr" });
-ok(F.posts.length === 0 && got["f|1"] === "", "the TV guide off: nothing asked");
+ok(F.posts.length === 0 && got["f|1"] === "", "the logos off in Settings: nothing asked");
 // 700 channels at once: 300 a request
 const M = appTV({}, serverAnswer);
 const lot = [];
 for (let i = 0; i < 700; i++) lot.push({ id: "m|" + i, name: "chan" + i, cat: "fr" });
 await Promise.all(lot.map((c) => want(M, c)));
-ok(M.posts.length === 3 && M.posts[0].body.q.fr.length === 300, "700 channels: " + M.posts.length + " requests of 300 at most");
+const near = M.posts.filter((x) => !x.body.q.zz), far = M.posts.filter((x) => x.body.q.zz);
+ok(near.length === 3 && near[0].body.q.fr.length <= 310 && far.length === 17 && far.every((x) => Object.keys(x.body.q).every((c) => x.body.q[c].length <= 300)), "700 channels: " + near.length + " requests of 300 at most, and " + far.length + " further, " + Math.max(...far.map((x) => Math.max(...Object.keys(x.body.q).map((c) => x.body.q[c].length)))) + " names a country at most, " + near.map((x) => (x.body.q.fr || []).length).join(" "));
 // the helper's own guide files (no server): their logos kept for the fallback too
 const H = appTV({}, serverAnswer);
 ok(typeof H.TV.epg.guideLogo === "function", "TV.epg.guideLogo is there");
@@ -257,7 +261,7 @@ ok(typeof H.TV.epg.guideLogo === "function", "TV.epg.guideLogo is there");
 function drawTV(opts) {
     const loads = [], logs = [], gl = { n: 0 };
     const TV = {
-        TIZEN: !!opts.tizen, WEBOS: false, hhmm: () => "12:00", el: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, appendChild() {} }), esc: (s) => s, t: (s) => s, $: () => null, log: (m) => logs.push(m),
+        TIZEN: !!opts.tizen, WEBOS: false, hhmm: () => "12:00", load: (k, d) => d, save() {}, pref: () => undefined, onPref() {}, calm: (f) => setImmediate(f), el: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, appendChild() {} }), esc: (s) => s, t: (s) => s, $: () => null, log: (m) => logs.push(m),
         cssUrl: (u) => (u ? 'url("' + String(u).replace(/["\\\n]/g, "") + '")' : "none"),
         helper: { base: () => "http://127.0.0.1:8765", down: () => !!opts.helperDown },
         stalker: { logoAlternatives: (u) => (/\/misc\/logos\/320\//.test(u) ? ["240", "160", "120"].map((s) => u.replace("/320/", "/" + s + "/")) : []) },
@@ -276,7 +280,8 @@ const RELAY = "http://127.0.0.1:8765/px?u=";
 const tizenWorks = (v) => v.indexOf(RELAY) === 0 ? decodeURIComponent(v.slice(RELAY.length)).indexOf("broken") < 0 : /^https:/.test(v) && v.indexOf("bad") < 0;
 const guide = { "c|3": "https://iptv-epg.org/images/g3", "c|5": "https://iptv-epg.org/images/bad", "c|6": "https://iptv-epg.org/images/g6" };
 let U = drawTV({ tizen: true, works: tizenWorks, guide });
-const box = () => ({ style: { backgroundImage: "" }, textContent: "", className: "" });
+const noClass = { add() {}, remove() {}, toggle() {}, contains: () => false };
+const box = () => ({ style: { backgroundImage: "" }, textContent: "", className: "", classList: noClass });
 const b1 = box(), b2 = box(), b3 = box(), b4 = box(), b5 = box(), b6 = box(), b7 = box();
 const ch1 = { id: "c|1", name: "One", logo: "http://provider.example/logos/one.png" }, ch2 = { id: "c|2", name: "Two", logo: "http://provider.example/logos/two.png" };
 U.TV.logoBox(b1, ch1);
@@ -316,11 +321,11 @@ U.TV.logoBox(reused, { id: "c|9", name: "Nine" });
 await tick(40);
 ok(reused.textContent === "Nine" && reused.style.backgroundImage === "", "a box drawn again for another channel: never the first one's logo");
 // a channel card (Home, search): its class follows
-const card = { style: { backgroundImage: "" }, textContent: "One", className: "card__logo card__logo--txt" };
+const card = { style: { backgroundImage: "" }, textContent: "One", className: "card__logo card__logo--txt", classList: noClass };
 U.TV.cardLogo(card, ch6, " card__logo--txt");
 await tick(20);
 ok(card.className === "card__logo" && card.textContent === "" && card.style.backgroundImage.indexOf("g6") > 0, "a channel card: the guide's logo, its letters gone");
-const card2 = { style: { backgroundImage: "" }, textContent: "", className: "card__logo" };
+const card2 = { style: { backgroundImage: "" }, textContent: "", className: "card__logo", classList: noClass };
 U.TV.cardLogo(card2, ch5, " card__logo--txt is-long");
 await tick(30);
 ok(card2.className === "card__logo card__logo--txt is-long" && card2.textContent === "Five", "a channel card without any logo: its name in letters");

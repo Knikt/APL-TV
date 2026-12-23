@@ -68,9 +68,22 @@
         return { server: m[1], user: q.username, pass: q.password };
     }
 
+    /* (2.5.5, #191) An M3U playlist from a file, not from an address: its text is kept on this screen ("m3ufile:<id>"),
+       read again when the lists are made again; src.file is the file's name. It stays on this screen (js/account.js). */
+    var fileText = {};
+    function keepFile(id, text) { fileText[id] = text; return TV.idb.set("m3ufile:" + id, text).then(function (ok) { if (ok === true) delete fileText[id]; }, function () {}); }      // (not kept: until APL TV closes)
+    function readFile(src) {
+        return (fileText[src.id] !== undefined ? Promise.resolve(fileText[src.id]) : TV.idb.get("m3ufile:" + src.id)).then(function (t) {
+            if (typeof t !== "string" || !t) throw new Error(T("The file of this playlist is no longer on this screen. Choose it again in the playlist's page."));
+            return t;
+        });
+    }
+    // another file for the same playlist: its favorites, order and names stay
+    function changeFile(id, name, text) { updateSource(id, { file: name, error: "" }); return keepFile(id, text); }
     function addSource(src) {
-        var list = sources();
-        if (src.type === "m3u") {
+        var list = sources(), text = src.text;
+        delete src.text;
+        if (src.type === "m3u" && !src.file) {
             var x = xtreamFromUrl(src.url);
             var ua = src.ua;                    // (2.5, #130) its User Agent kept
             if (x) { src = { type: "xtream", name: src.name, server: x.server, user: x.user, pass: x.pass, epg: src.epg || "" }; if (ua) src.ua = ua; }
@@ -80,6 +93,7 @@
         if (src.type === "stalker" && TV.stalker) { src.portal = TV.stalker.normPortal(src.portal); src.mac = TV.stalker.normMac(src.mac) || String(src.mac || "").trim(); }
         if (src.type === "jellyfin" && TV.media) { src.server = TV.media.normServer(src.server); if (!String(src.name || "").trim()) src.autoName = true; }
         src.id = src.id || TV.uid();
+        if (src.file) { src.url = ""; keepFile(src.id, text); if (!String(src.name || "").trim()) src.name = String(src.file).replace(/\.[a-z0-9]{2,5}$/i, ""); }
         // (2.4) added on a profile with its own playlists: one of them
         var mine = profileSrcsHere();
         if (mine && TV.profiles) TV.profiles.update(TV.profiles.current().id, { srcs: mine.concat([src.id]) });
@@ -105,6 +119,7 @@
         // (2.4.2) and the copy its helper kept of its movies and series
         ["movies", "series"].forEach(function (k) { var p = cats[id] && cats[id][k]; if (p && p.capped && p.capped.helper && TV.helper && TV.helper.xq) TV.helper.xq({ store: p.capped.helper, op: "drop" }, k); });
         TV.idb.del("cat:" + id); dropVod("catm:" + id); dropVod("cats:" + id); TV.idb.del("epg:" + id);
+        if (gone && gone.file) TV.idb.del("m3ufile:" + id);
         delete cats[id];
         rebuild();
     }
@@ -627,7 +642,7 @@
 
     function parseM3U(text, src, progress) {
         return new Promise(function (resolve, reject) {
-            if (!/#EXTM3U|#EXTINF/i.test(String(text).slice(0, 4096))) { reject(new Error(T("This address does not give an M3U playlist."))); return; }
+            if (!/#EXTM3U|#EXTINF/i.test(String(text).slice(0, 4096))) { reject(new Error(src.file ? T("This file is not an M3U playlist.") : T("This address does not give an M3U playlist."))); return; }
             var lines = String(text).split(/\r?\n/), i = 0, n = lines.length;
             var out = { id: src.id, v: CATALOG_V, at: Date.now(), type: "m3u", live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, epgUrl: "" };
             var head = lines[0] || "";
@@ -708,6 +723,7 @@
     }
 
     function loadM3U(src, progress) {
+        if (src.file) { progress(T("Reading the playlist…")); return readFile(src).then(function (text) { return parseM3U(text, src, progress); }); }
         progress(T("Downloading {name}…", { name: src.name }));
         var tried = {};
         function get() {
@@ -1762,7 +1778,7 @@
     /* The playlists that are due, read again once nothing plays: at the start, and (#179) every so many hours while
        APL TV stays open, for the ones you gave a delay of your own */
     var staleWait = false;
-    function due(s) { var c = cats[s.id]; return !s.off && !!c && (c.unfinished || Date.now() - (c.at || 0) > maxAge(s) || (c.v || 1) < CATALOG_V); }
+    function due(s) { var c = cats[s.id]; return !s.off && !!c && (c.unfinished || (!s.file && Date.now() - (c.at || 0) > maxAge(s)) || (c.v || 1) < CATALOG_V); }
     function staleRefresh(list) {
         var old = list.filter(due);
         if (!old.length || staleWait) return;
@@ -2749,6 +2765,47 @@
         // what a file from another service said); not what you unticked here
         return !e && !!((TV.trakt && TV.trakt.seen(item, ep)) || (TV.imports && TV.imports.seen(item, ep)));
     }
+    /* (2.5.5, #189) Where you are in a series, for its covers: { st: "new" | "on" | "done", season (new: a season, not an
+       episode), ended, n, of, ep }; null: nothing watched. n: the episodes watched, here and on your Trakt account; of: those
+       your playlist has, known once it gave them (seriesInfo). A new season is one your playlist really has (comeOn). */
+    var serIdx = null, serRef = null, serVer = -1, epCount = null, epCountT = 0;
+    function countEps(item, ss) {
+        if (item.kind !== "series") return;
+        var seen = {}, n = 0;
+        Object.keys(ss).forEach(function (k) { (ss[k] || []).forEach(function (e) { var x = e && +e.season > 0 && e.season + ":" + e.episode; if (x && !seen[x]) { seen[x] = 1; n++; } }); });
+        epCount = epCount || TV.load("epCount", {}) || {};
+        if (!n || (epCount[item.id] || [])[0] === n) return;
+        epCount[item.id] = [n, Date.now()];
+        clearTimeout(epCountT);
+        epCountT = setTimeout(function () {
+            var l = Object.keys(epCount);
+            if (l.length > 800) l.sort(function (a, b) { return epCount[a][1] - epCount[b][1]; }).slice(0, l.length - 600).forEach(function (k) { delete epCount[k]; });
+            TV.save("epCount", epCount);
+        }, 2000);
+    }
+    function seriesState(item) {
+        var r = resumes(), e, mine, trakt, set, n = 0, of, best = null, back;
+        if (serRef !== r || serVer !== resumeVer) {
+            serRef = r; serVer = resumeVer; serIdx = {};
+            Object.keys(r).forEach(function (k) {
+                var x = r[k], m;
+                if (!x || !x.ep || !x.done || x.series) return;
+                m = x.sn !== undefined ? [x.sn, x.en] : epNums[x.item + "|" + x.ep] || (m = /(\d+)\D+(\d+)/.exec(x.epLabel || "")) && [+m[1], +m[2]];
+                if (m && +m[0] > 0) (serIdx[x.item] = serIdx[x.item] || {})[+m[0] + ":" + +m[1]] = 1;
+            });
+        }
+        e = resumeOf(item.id);
+        mine = serIdx[item.id]; trakt = TV.trakt && TV.trakt.seenEps ? TV.trakt.seenEps(item) : null;
+        if (!e && !mine && !trakt) return null;
+        set = Object.assign({}, trakt, mine);
+        Object.keys(set).forEach(function (k) { var p = k.split(":"), s = +p[0], x = +p[1]; if (!(s > 0)) return; n++; if (!best || s > best[0] || (s === best[0] && x > best[1])) best = [s, x]; });
+        epCount = epCount || TV.load("epCount", {}) || {};
+        of = item.eps ? item.eps.filter(function (x) { return +x.season > 0; }).length : (epCount[item.id] || [])[0] || 0;
+        if (e && e.series && e.upNext && e.isNew) return { st: "new", season: e.isNew === "season", n: n, of: of };
+        if (e && e.series && (!e.done || e.upNext)) return { st: "on", n: n, of: of, next: !!e.upNext, ep: (/^\S{1,2}\d+\s*\S{1,2}\d+/.exec(e.epLabel || "") || [""])[0] };
+        if ((e && e.series && e.done) || (of && n >= of)) { back = (TV.load("cameBack", {}) || {})[item.id]; return { st: "done", ended: !!(back && back.end), n: n, of: of }; }
+        return n ? { st: "on", n: n, of: of, ep: T("S{s} E{e}", { s: best[0], e: best[1] }) } : null;
+    }
     /* Marked by hand (OK held): watched or not, a movie, an episode, or many episodes at once */
     function markWatched(item, eps, on) {
         var r = resumes(), list = eps && eps.length ? eps : [null], keys = [];
@@ -3608,6 +3665,7 @@
         return seriesInfoOf(item).then(function (info) {
             var ss = info && info.seasons || {};
             Object.keys(ss).forEach(function (k) { (ss[k] || []).forEach(function (e) { if (e && e.id !== undefined) epNums[item.id + "|" + e.id] = [e.season, e.episode, item.id]; }); });
+            countEps(item, ss);
             return info;
         });
     }
@@ -3908,7 +3966,7 @@
             }
             return "";
         },
-        sources: sources, ownInfo: ownInfo, addSource: addSource, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
+        sources: sources, ownInfo: ownInfo, addSource: addSource, changeFile: changeFile, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
         servers: servers, serverInUse: baseOf, useServer: useServer, urlAgain: urlAgain,
         forProfile: forProfile, profileSrcs: profileSrcsHere, setProfileSrcs: setProfileSrcs,          // (2.4, #119)
         setSkip: setSkip, loadSource: loadSource, busy: function () { return busyN > 0; }, onBusy: function (fn) { busyFns.push(fn); }, finished: finished, start: start, refresh: refresh, prefold: prefold, nextChars: nextChars, perfFlush: perfFlush, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, readSaved: readSaved, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
@@ -3920,7 +3978,7 @@
         pushRecent: pushRecent, recentChannels: recentChannels,
         myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, titleRef: titleRef, fromRef: fromRef,
         titleById: titleById, posInGroup: posIn, keepAllNames: keepAllNames,          // (2.3) found again by name
-        setResume: setResume, resumeOf: resumeOf, continueWatching: continueWatching, isDone: isDone, watched: watched, markWatched: markWatched, recentlyWatched: recentlyWatched,
+        setResume: setResume, resumeOf: resumeOf, seriesState: seriesState, continueWatching: continueWatching, isDone: isDone, watched: watched, markWatched: markWatched, recentlyWatched: recentlyWatched,
         forget: forget, badges: badges, clearContinue: clearContinue, finishEpisode: finishEpisode, resumeChanged: resumeChanged, syncResumes: syncResumes, serverHas: serverHas,
         ticksChanged: function () { fire("resume"); },          // (2.0) js/trakt.js: the ticks drawn again
         versionInfo: versionInfo, newestFitting: newestFitting, rankVersions: rankVersions, versionWorked: versionWorked,      // (2.4, #143)

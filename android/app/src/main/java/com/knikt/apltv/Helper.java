@@ -72,6 +72,7 @@ final class Helper {
     private volatile boolean running = false;
 
     private final Object lock = new Object();
+    private final Map<Integer, String> parts = new HashMap<>();          // (2.5.5) a file's pieces, until the app takes them
     private String sessionToken = null; private long sessionAt = 0; private int wrong = 0;
     // the phone editor (1.0.11): what the app sent, what the phone sends back
     private String editToken = null, editData = null, editSaved = null; private long editAt = 0; private int editWrong = 0;
@@ -361,6 +362,23 @@ final class Helper {
             return;
         }
 
+        /* (2.5.5, #191) A playlist file chosen on the phone, in locked pieces (the app opens them), as service.js does: four at
+           most wait here, the phone tries again until the app has taken them */
+        if (p.equals("/submit/part") && post) {
+            JSONObject b = parse(r.body);
+            if (b == null || !sessionOk(b.optString("k", null))) { wrongCode(); json(out, r, 403, "{\"ok\":0}"); return; }
+            String box = b.optString("box", "");
+            int n = b.optInt("n", -1);
+            if (box.isEmpty() || box.length() > 900000 || n < 0 || n >= 400) { json(out, r, 400, "{\"ok\":0}"); return; }
+            boolean full;
+            synchronized (lock) {
+                full = !parts.containsKey(n) && parts.size() >= 4;
+                if (!full) { parts.put(n, box); sessionAt = System.currentTimeMillis(); }
+            }
+            json(out, r, full ? 429 : 200, full ? "{\"ok\":0}" : "{\"ok\":1}");
+            return;
+        }
+
         // the video summaries' player (Sports): YouTube's embedded player on a page with an address (service.js ytPage)
         if (p.equals("/yt")) {
             byte[] page;
@@ -514,18 +532,23 @@ final class Helper {
         if (p.equals("/session") && post) {
             JSONArray urls = new JSONArray();
             synchronized (lock) {
-                sessionToken = newToken(); sessionAt = System.currentTimeMillis(); wrong = 0; pending.clear();
+                sessionToken = newToken(); sessionAt = System.currentTimeMillis(); wrong = 0; pending.clear(); parts.clear();
                 for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/?k=" + sessionToken);
-                json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"sealed\":1,\"urls\":" + urls + "}");   // sealed: the phone's page locks what it sends (2.0)
+                json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"sealed\":1,\"files\":1,\"urls\":" + urls + "}");   // sealed: the phone's page locks what it sends (2.0)
             }
             return;
         }
-        if (p.equals("/session/close")) { synchronized (lock) { sessionToken = null; pending.clear(); } json(out, r, 200, "{\"ok\":1}"); return; }
+        if (p.equals("/session/close")) { synchronized (lock) { sessionToken = null; pending.clear(); parts.clear(); } json(out, r, 200, "{\"ok\":1}"); return; }
         if (p.equals("/pending")) {
             if (!sessionOk(r.q.get("k"))) { json(out, r, 200, "{\"items\":[],\"expired\":true}"); return; }
             JSONArray a = new JSONArray();
-            synchronized (lock) { for (JSONObject o : pending) a.put(o); pending.clear(); }
-            json(out, r, 200, "{\"items\":" + a + "}");
+            JSONObject pc = null;
+            synchronized (lock) {
+                for (JSONObject o : pending) a.put(o);
+                pending.clear();
+                if (!parts.isEmpty()) { pc = new JSONObject(); for (Map.Entry<Integer, String> e : parts.entrySet()) pc.put(String.valueOf(e.getKey()), e.getValue()); parts.clear(); }
+            }
+            json(out, r, 200, "{\"items\":" + a + (pc != null ? ",\"parts\":" + pc : "") + "}");
             return;
         }
         if (p.equals("/log") && post) {

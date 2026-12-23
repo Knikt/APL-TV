@@ -278,6 +278,9 @@
             run: function () { choose(T("Video Format"), "videoCodec", VC); } });
         // (2.2) Back sends the video into the corner instead of stopping it (js/osd.js cornerOnBack); not on a phone
         if (!TV.PHONE) rows.push(toggleRow(T("Back Keeps Playing"), "backToCorner", T("Back in the player keeps the movie or channel playing in a corner while you browse. Stop closes it. Off: Back stops it, as before.")));
+        // (2.5.5, #190) js/osd.js tickStay
+        rows.push(choiceRow(T("Clock Over the Video"), "videoClock", [["", T("Off")], ["left", T("Top Left")], ["right", T("Top Right")]],
+            T("A small dim clock that stays in a corner while a video plays full screen. It moves by a few pixels, so it never marks the screen.")));
         rows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
         // (2.3) js/idle.js: a channel left on for hours with nobody there
         rows.push(choiceRow(T("Stop Live TV When Idle"), "idleStop", [[0, T("Off")], [2, T("2 Hours")], [4, T("4 Hours")], [6, T("6 Hours")]],
@@ -1074,6 +1077,28 @@
         return { title: T("APL TV Account"), icon: "person", rows: rows, rebuild: accountPage,
             desc: T("One account for all your screens: TVs, phone, tablet, computer. Encrypted on your screen before it leaves: nobody else can read it, not even APL TV.") };
     }
+    /* (2.5.5, #192) Just signed in: "your screens are in sync" was said while the playlists stayed on the other screen
+       (Sync Playlists and Accounts is off until you turn it on) and nothing said so. The account holds playlists this
+       screen lacks: asked at once; none anywhere: where to send them from; said as it is otherwise */
+    function signedInNow(said) {
+        var w = TV.account.waiting();
+        if (!w) { TV.toast(said || T("Signed in: your screens are in sync")); return; }
+        if (w.miss) {
+            TV.alert({ title: T("Bring Your Playlists to This Screen?"), message: T("Your account holds playlists this screen does not have yet. They come with your Plex, Jellyfin and Stremio accounts and your keys, and this screen's go to your account too. To change it later: Settings > APL TV Account > Sync Playlists and Accounts."),
+                buttons: [{ label: T("Bring Them"), run: function () {
+                    TV.setPref("syncSources", true);
+                    busyToast(T("Syncing…"));
+                    TV.account.syncNow().then(function () { TV.toast(T("Your playlists are here: APL TV starts again with them.")); setTimeout(function () { global.location.reload(); }, 1200); },
+                        function (e) { TV.toast(TV.account.why(e), true); redraw(); });
+                } }, { label: T("Not Now") }] });
+            return;
+        }
+        if (!w.there && !D.sources().length) {
+            TV.alert({ title: T("Signed In"), message: T("Your history, favorites and settings are here. Your account holds no playlist: on the screen that has yours, turn on Settings > APL TV Account > Sync Playlists and Accounts, then do the same here. Or add your playlist on this screen."), buttons: [{ label: T("OK") }] });
+            return;
+        }
+        TV.toast(said || T("Signed in: history, favorites and settings are in sync. Playlists stay on each screen."));
+    }
     function accountForm(f) {
         var A = TV.account, rows = [];
         function field(label, key, opts) {
@@ -1109,13 +1134,14 @@
                 : f.mode === "password" ? A.changePassword(f.old, f.pass) : A.deleteAccount(f.old);
             job.then(function (res) {
                 if (f.mode === "new") { replaceTop(recoveryPage(res)); return; }
-                TV.toast({ "in": T("Signed in: your screens are in sync"), forgot: T("New password chosen: you are signed in"), password: T("Password changed"), "delete": T("Account deleted") }[f.mode]);
+                if (f.mode === "in" || f.mode === "forgot") signedInNow(f.mode === "forgot" ? T("New password chosen: you are signed in") : "");
+                else TV.toast({ password: T("Password changed"), "delete": T("Account deleted") }[f.mode]);
                 pop();                                     // back on the account's page, built again
             }, function (e) { TV.toast(A.why(e), true); });
         } });
         return { title: titles[f.mode], icon: f.mode === "delete" ? "trash" : "person", rows: rows, keep: true,
             desc: f.mode === "new" ? T("What is on this screen (Continue Watching, history, favorites, settings) goes into your new account. Your playlists stay on this screen.")
-                : f.mode === "in" ? T("Your account's Continue Watching, history, favorites and settings join what this screen has. Playlists stay on each screen: add yours here too.")
+                : f.mode === "in" ? T("Your account's Continue Watching, history, favorites and settings join what this screen has. If your account holds playlists, APL TV offers to bring them too.")
                 : f.mode === "delete" ? T("Your account and everything synced are deleted from APL TV's server. What is on your screens stays on them.")
                 : T("OK on a line opens the keyboard. Done to keep the text.") };
     }
@@ -1171,7 +1197,7 @@
         var job = linkJob = TV.account.startLink(function () {
             if (linkJob !== job) return;
             linkJob = null;
-            TV.toast(T("Signed in: your screens are in sync"));
+            signedInNow("");
             pop();
         }, function (e) {
             if (linkJob !== job) return;
@@ -1752,7 +1778,9 @@
             else rows.push({ label: T("Link the Screen Again"), icon: "link", acc: "chevron", desc: T("If Stremio asks for it, or to use another Stremio account."), run: function () { push(stremioPage(s.id)); } });
         } else if (s.type === "free") {
             rows.push({ label: T("Where They Come From"), value: "Wikidata", desc: T("Every movie marked public domain on Wikidata (in the United States for most of them) whose video is on the Internet Archive or Wikimedia Commons. Rights differ from one country to another: check yours before showing a movie in public.") });
-        } else rows.push({ label: T("Address"), value: s.url.replace(/^(https?:\/\/[^\/]+).*$/, "$1/…") });
+        } else if (s.file) {
+            rows.push({ label: T("File"), value: s.file, acc: "chevron", desc: T("Choose another file for this playlist: your favorites, the order and the names stay. It is kept on this screen only."), run: function () { chooseList(id); } });
+        } else rows.push({ label: T("Address"), value: String(s.url || "").replace(/^(https?:\/\/[^\/]+).*$/, "$1/…") });
         if (!ownLibrary(s) && !TV.WEB) rows.push({ label: T("TV Guide Address"), value: s.epg ? s.epg.replace(/^(https?:\/\/[^\/]+).*$/, "$1/…") : (s.type === "xtream" ? T("From the server") : T("From the playlist")), acc: "chevron",
             desc: T("An XMLTV address (.xml or .xml.gz), if your provider gives you one."),
             run: function (row) { edit(row, { value: s.epg || "", url: true, onDone: function (v) { D.updateSource(id, { epg: v }); D.rebuild(); TV.epg.loadAll(true); redraw(); } }); } });
@@ -1760,9 +1788,9 @@
         if (s.account && s.account.exp) rows.push({ label: T("Subscription Ends"), value: new Date(s.account.exp).toLocaleDateString(TV.locale) });
         // (2.4.6, Reddit) when it was read last: people refreshed by hand at each start, not knowing it was up to date
         if (s.at && s.type !== "free") rows.push({ label: T("Last Updated"), value: new Date(s.at).toLocaleString(TV.locale, { weekday: "short", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }),
-            desc: T("APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.") });
+            desc: s.file ? undefined : T("APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.") });
         // (#179) how often it is read again by itself, and what is taken from it
-        if (s.type !== "free") rows.push({ label: T("Automatic Refresh"), value: everyLabel(s.every), acc: "chevron",
+        if (s.type !== "free" && !s.file) rows.push({ label: T("Automatic Refresh"), value: everyLabel(s.every), acc: "chevron",
             desc: T("How often APL TV reads this playlist again by itself, while nothing plays. The movies and series of a very big playlist come once a day at most."),
             run: function () { TV.menu(T("Automatic Refresh"), [undefined, 1, 3, 6, 12, 24, 72, 0].map(function (h) {
                 return { label: everyLabel(h), check: s.every === h, focus: s.every === h, run: function () { s.every = h; D.updateSource(id, { every: h }); redraw(); } };
@@ -1777,7 +1805,7 @@
             desc: T("The name APL TV gives your provider's server, for its lists and its streams. Automatic: APL TV tries the names players use if the server refuses it."),
             run: function (row) { uaMenu(row, s.ua, function (v) { D.updateSource(id, { ua: v }); redraw(); }); } });
         // (2.1.3, Reddit) the provider's other addresses for the same account (js/data.js nextServer)
-        if (s.type === "xtream" || s.type === "m3u") rows.push({ label: T("Backup Servers"), value: (s.backups || []).length ? String(s.backups.length) : T("None"), acc: "chevron",
+        if (s.type === "xtream" || (s.type === "m3u" && !s.file)) rows.push({ label: T("Backup Servers"), value: (s.backups || []).length ? String(s.backups.length) : T("None"), acc: "chevron",
             desc: T("Other addresses your provider gives for the same account. When the server doesn't answer, APL TV tries them one after the other."),
             run: function () { push(backupsPage(id)); } });
         // (2.3) its guide an hour or more off (js/epg.js shiftOf); a channel can have its own (hold OK on it > TV Guide)
@@ -1791,7 +1819,7 @@
                 TV.menu(T("Guide Time Shift"), list);
             } });
         rows.push({ label: fmtCount(s), desc: s.error || "" });
-        rows.push({ label: T("Refresh Now"), icon: "refresh", run: function () {
+        if (!s.file) rows.push({ label: T("Refresh Now"), icon: "refresh", run: function () {
             // asked for here: a Jellyfin or Emby server that refused the password gets one more try (even when the
             // refusal came in the background after this page was drawn)
             if (s.type === "jellyfin" || s.type === "stremio") { s.refused = false; D.updateSource(id, { refused: false }); }
@@ -1895,12 +1923,57 @@
         var phone = { label: T("From Your Phone"), icon: "phone", acc: "chevron", desc: T("Recommended: scan a QR code, then type or paste your playlist on your phone."), run: function () { push(phonePage()); } };
         var typed = here ? { label: T("Type or Paste Your Playlist"), icon: "keyboard", acc: "chevron", desc: T("Xtream: server, username and password. M3U: one address. Stalker: the portal's address and a MAC address."), run: function () { push(formPage({ type: "xtream" })); } }
             : { label: T("With the Remote"), icon: "keyboard", acc: "chevron", desc: T("Type the address or your Xtream details with the screen's keyboard."), run: function () { push(formPage({ type: "xtream" })); } };
-        var head = !here ? [phone, typed] : TV.DESKTOP ? [typed, phone] : [typed];
+        // (2.5.5, #191) an M3U file: chosen here, or on the phone when the screen has nothing to choose a file with
+        var file = { label: T("From a File"), icon: "upload", acc: "chevron", desc: picks() ? T("An M3U playlist kept as a file (.m3u, .m3u8), on this device or a USB drive.") : T("An M3U playlist kept as a file (.m3u, .m3u8): scan a QR code, then choose the file on your phone."), run: function () { chooseList(); } };
+        var head = !here ? [phone, typed, file] : TV.DESKTOP ? [typed, phone, file] : [typed, file];
         return { title: T("Add a Playlist"), icon: "plus", desc: here ? T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex).") : T("Scan the code with your phone to type or paste your playlist there, or use the remote."), rows: head.concat([
             { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } },
             { label: T("Stremio and Nuvio Addons"), icon: "film", acc: "chevron", desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."), run: addLocalStremio },
             { label: T("Public Domain Movies"), icon: "film", acc: "chevron", desc: T("Hundreds of movies, shorts and cartoons free of rights, from the Internet Archive and Wikimedia Commons. One press."), run: addFree }
         ]) };
+    }
+    /* (2.5.5, #191) A playlist from a file. A phone, a computer, a browser, an Android TV with a file app: the system's own
+       window; another TV: the phone's page sends it. id: a playlist already there, its file changed */
+    function picks() {
+        if (TV.DESKTOP || TV.WEB || TV.IOS || (TV.ANDROID && TV.TOUCH)) return true;
+        try { return !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.filePicker && global.APLAndroid.filePicker()); } catch (e) { return false; }
+    }
+    function chooseList(id) {
+        function phone() { push(phonePage(null, null, { id: id || "" })); }
+        if (!picks()) { phone(); return; }
+        if (TV.ANDROID && !TV.TOUCH) { TV.menu(T("From a File"), [{ label: T("On This TV or a USB Drive"), icon: "upload", run: pick }, { label: T("From Your Phone"), icon: "phone", run: phone }]); return; }
+        pick();
+        function pick() {
+            var inp = document.createElement("input"), f, old = false, rd;
+            inp.type = "file";
+            // iPhone and iPad: every file, .m3u is greyed out there otherwise
+            if (!TV.IOS) inp.accept = ".m3u,.m3u8,.txt,audio/x-mpegurl,application/x-mpegurl,application/vnd.apple.mpegurl";
+            inp.onchange = function () {
+                f = inp.files && inp.files[0];
+                if (!f) return;
+                if (f.size > 100000000) { TV.toast(T("This file is too big (100 MB at most)."), true); return; }
+                rd = new FileReader();
+                rd.onerror = function () { TV.toast(T("This file could not be read."), true); };
+                rd.onload = function () {
+                    var s = String(rd.result || "");
+                    if (!old && s.indexOf("\uFFFD") >= 0) { old = true; rd.readAsText(f, "windows-1252"); return; }      // an old file, not in UTF-8
+                    takeList(id, f.name, s);
+                };
+                rd.readAsText(f);
+            };
+            inp.click();
+        }
+    }
+    function takeList(id, name, text, o) {
+        if (!/#EXTM3U|#EXTINF/i.test(String(text).slice(0, 4096))) { TV.toast(T("This file is not an M3U playlist."), true); return false; }
+        name = String(name || "playlist.m3u").slice(0, 120);
+        if (!id) { addAndLoad({ type: "m3u", name: (o && o.name) || "", epg: (o && o.epg) || "", ua: (o && o.ua) || undefined, file: name, text: text }); return true; }
+        var s = D.sources().filter(function (x) { return x.id === id; })[0];
+        if (!s) return false;
+        D.changeFile(id, name, text);
+        s.file = name;
+        loadWithProgress(s, function (ok) { if (ok) TV.toast(T("“{name}” is ready", { name: s.name })); replaceTop(sourcePage(id)); });
+        return true;
     }
     /* Stremio's addons without an account (2.0): nothing to type; already there: its page */
     /* stay: from the Addons help, whose next step is "Add an Addon in its page": that page, not Home */
@@ -2656,8 +2729,9 @@
     /* ---------- from the phone (QR code) ---------- */
     /* addonFor: a Stremio source's id, to paste an addon's link (in the phone page's M3U field) instead of a playlist */
     /* keyFor { svc, name }: a debrid service's key, pasted in the phone page's M3U field */
-    function phonePage(addonFor, keyFor) {
-        return { title: keyFor ? T("Your {name} Key", { name: keyFor.name }) : addonFor ? T("Paste an Addon's Link") : T("From Your Phone"), custom: function () { drawPhone(addonFor, keyFor); }, onLeave: stopPhone, rows: [] };
+    /* list { id }: a playlist's file, chosen on the phone (2.5.5); id: the playlist it is for, "" for a new one */
+    function phonePage(addonFor, keyFor, list) {
+        return { title: list ? T("From a File") : keyFor ? T("Your {name} Key", { name: keyFor.name }) : addonFor ? T("Paste an Addon's Link") : T("From Your Phone"), custom: function () { drawPhone(addonFor, keyFor, list); }, onLeave: stopPhone, rows: [] };
     }
     /* (2.0) A debrid service's key, typed or pasted on the phone: checked with the service, then kept */
     function takeDebridKey(svc, v, done) {
@@ -2681,7 +2755,7 @@
             TV.toast(T("TMDB key saved"));
         });
     }
-    function drawPhone(addonFor, keyFor) {
+    function drawPhone(addonFor, keyFor, list) {
         customTop();
         var qr = el("div", "qr");
         var box = el("div", "qr__box", "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;color:#888;font-size:24px'>" + esc(T("Starting…")) + "</div>");
@@ -2691,26 +2765,43 @@
         steps.innerHTML =
             "<div class='step'><b>1</b><span>" + esc(T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(T("Open the camera and point it at the code. Tap the link that appears.")) + "</span></div>" +
-            "<div class='step'><b>3</b><span>" + esc(keyFor ? T("Choose M3U, paste your {name} key in the address field, then tap Send to the screen.", { name: keyFor.name }) : addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
+            "<div class='step'><b>3</b><span>" + esc(list ? T("Tap “Or choose a file on this phone”, then Send to the screen.") : keyFor ? T("Choose M3U, paste your {name} key in the address field, then tap Send to the screen.", { name: keyFor.name }) : addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
                 : T("Type or paste your Xtream details, your M3U link, or your Jellyfin, Emby or Plex server, then tap Send to the screen.")) + "</span></div>";
-        var back = el("div", "btn", esc(addonFor || keyFor ? T("Back") : T("Use the Remote Instead")));
+        var back = el("div", "btn", esc(addonFor || keyFor || list ? T("Back") : T("Use the Remote Instead")));
         steps.appendChild(back);
         root.appendChild(qr); root.appendChild(steps);
-        nav = new TV.Nav({ onSelect: function () { stopPhone(); if (addonFor || keyFor) pop(); else replaceTop(formPage({ type: "xtream" })); } });
+        nav = new TV.Nav({ onSelect: function () { stopPhone(); if (addonFor || keyFor || list) pop(); else replaceTop(formPage({ type: "xtream" })); } });
         nav.setTiles([back]);
         if (TV.shell.focusOn() !== "view") nav.blur();
         TV.helper.session().then(function (s) {
             var link = s.urls && s.urls[0];
             if (!link) throw new Error(T("The screen is not on a network."));
+            if (list) {
+                // (2.5.5) an older helper, still running since this version arrived: its page can't send a file
+                if (!s.files) {
+                    box.innerHTML = "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-size:24px;padding:20px'>" +
+                        esc(T("Close APL TV completely and open it again: your phone can send a file then.")) + "</div>";
+                    return;
+                }
+                link = link.replace("?k=", "?m=m3u&k=");
+            }
             box.innerHTML = "";
             box.appendChild(TV.qr.canvas(link, 400));
             url.textContent = link.replace(/\?.*$/, "");
             pin.textContent = T("Code: {code}", { code: s.token });
             state.innerHTML = "<i></i>" + esc(T("Waiting for your phone…"));
             clearInterval(pollTimer);
-            pollTimer = setInterval(function () {
+            var asking = false;
+            pollTimer = setInterval(ask, 1500);
+            function ask() {
+                if (asking || !pollTimer) return;
+                asking = true;
                 TV.helper.pending(s.token, s.key).then(function (r) {
-                    if (r.expired) { stopPhone(); drawPhone(addonFor, keyFor); return; }
+                    asking = false;
+                    if (!pollTimer) return;
+                    if (r.expired) { stopPhone(); drawPhone(addonFor, keyFor, list); return; }
+                    // (2.5.5) a file on its way, in pieces: the next ones at once
+                    if (r.more && !(r.items && r.items.length)) { state.innerHTML = "<i></i>" + esc(T("Your phone is sending the file…")); setTimeout(ask, 60); return; }
                     if (!r.items || !r.items.length) return;
                     stopPhone();
                     var it = r.items[r.items.length - 1];
@@ -2718,6 +2809,13 @@
                     if (keyFor) {
                         state.innerHTML = "<i></i>" + esc(T("Received! Checking…"));
                         takeDebridKey(keyFor.svc, it.url || "", function (ok) { if (ok) pop(); else drawPhone(addonFor, keyFor); });
+                        return;
+                    }
+                    if (it.file) {
+                        if (it.tmdb) takeTmdbKey(it.tmdb);
+                        if (!it.text) { TV.toast(T("The file did not arrive whole. Try again."), true); drawPhone(addonFor, keyFor, list); return; }
+                        state.innerHTML = "<i></i>" + esc(T("Received! Loading…"));
+                        if (!takeList(list && list.id, it.file, it.text, it)) drawPhone(addonFor, keyFor, list);
                         return;
                     }
                     // the TMDB key typed on the phone, with the playlist or alone
@@ -2734,8 +2832,8 @@
                         if (x) { it.server = x.server; it.user = x.user; it.pass = x.pass; }
                     }
                     addAndLoad(it);
-                }).catch(function () {});
-            }, 1500);
+                }).catch(function () { asking = false; });
+            }
         }).catch(function (e) {
             box.innerHTML = "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-size:24px;padding:20px'>" +
                 esc(T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";

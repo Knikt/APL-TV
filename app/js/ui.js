@@ -741,6 +741,30 @@
     }
     // (2.4.7, #169) the next episode of a series you had finished: new since then, or simply next
     function upNextWord(r) { return r.isNew === "season" ? T("New Season") : r.isNew ? T("New Episode") : T("Up Next"); }
+    /* (2.0) "Watched", plain to see at the bottom of a cover. (2.5.5, #189) A series says more: Completed (it is over and you saw
+       it all), Up to Date (you saw all there is, more may come), New Season or New Episode (your playlist has it now), or the
+       episode you are at with a bar of what you watched. Settings > Display > Appearance > Watch Status turns them off */
+    function seenMark(item, r) {
+        var out = { mark: null, bar: 0, fresh: false }, st, w, bar;
+        if (TV.pref("coverMarks") === false) return out;
+        function badge(cls, icon, text) { return el("div", "card__seen" + cls, TV.icon(icon, 20) + "<span>" + esc(text) + "</span>"); }
+        if (item.kind === "movie") {
+            if (TV.data.watched(item)) out.mark = badge("", "check", T("Watched"));
+            else if (r && r.dur) out.bar = r.pos / r.dur;
+            return out;
+        }
+        st = item.kind === "series" ? TV.data.seriesState(item) : null;
+        if (!st) return out;
+        if (st.st === "new") { out.fresh = true; out.mark = badge(" card__seen--new", "star", st.season ? T("New Season") : T("New Episode")); }
+        else if (st.st === "done") out.mark = st.ended ? badge("", "check", T("Completed")) : badge(" card__seen--all", "check", T("Up to Date"));
+        else {
+            w = st.ep ? String(st.ep).replace(/\s+/, " ") : "";
+            if (w) out.mark = badge(" card__seen--ep", st.next ? "play" : "eye", w);
+            if (st.of && st.n) { bar = Math.min(1, st.n / st.of); out.bar = Math.max(0.04, bar); if (out.mark) out.mark.classList.add("is-up"); }
+        }
+        return out;
+    }
+    function barOf(p) { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(100 * p) + "%'></i>"; return b; }
     TV.card = {
         poster: function (item) {
             var c = el("div", "card card--poster"), art = el("div", "card__art");
@@ -751,14 +775,10 @@
             c.appendChild(el("div", "card__cap", esc(item.title || item.name)));
             var sub = el("div", "card__sub", item.year ? String(item.year) : "");
             c.appendChild(sub);
-            var r = TV.data.resumeOf(item.id), epAt = r && r.series && /^\S{1,2}\d+\s*\S{1,2}\d+/.exec(r.epLabel || "");
-            /* (2.0) "Watched", plain to see at the bottom of the cover: a movie seen, a series seen to its last
-               episode; a series under way shows the episode it is at */
-            if (item.kind === "movie" ? TV.data.watched(item) : (item.kind === "series" && r && r.series && r.done && !r.upNext))
-                art.appendChild(el("div", "card__seen", TV.icon("check", 20) + "<span>" + esc(T("Watched")) + "</span>"));
-            else if (item.kind === "series" && epAt) art.appendChild(el("div", "card__seen card__seen--ep", TV.icon(r.upNext ? "play" : "eye", 18) + "<span>" + esc(epAt[0].replace(/\s+/, " ")) + "</span>"));
-            else if (r && r.dur && item.kind === "movie") { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(100 * r.pos / r.dur) + "%'></i>"; art.appendChild(b); }
-            var tags = TV.card.tags(item);
+            var mk = seenMark(item, TV.data.resumeOf(item.id));
+            if (mk.bar) art.appendChild(barOf(mk.bar));
+            if (mk.mark) art.appendChild(mk.mark);
+            var tags = TV.card.tags(item, null, mk.fresh);
             if (tags) art.insertBefore(tags, rate);      // before the IMDb mark, which steps down for "New Episode" (css/tv2.css)
             // (2.2, #104) Playlist Information First: the playlist's rating with its own mark, never TMDB's as IMDb
             var ownRate = item.rating > 0 && TV.data.ownInfo && TV.data.ownInfo(item);
@@ -848,11 +868,11 @@
            (a wide picture weighs about twice a poster). */
         land: function () { return TV.pref("cardShape") === "landscape" && !TV.SMALL; },
         landscape: function (item) {
-            var r = TV.data.resumeOf(item.id), seen = item.kind === "movie" ? TV.data.watched(item) : !!(item.kind === "series" && r && r.series && r.done && !r.upNext);
-            var c = TV.card.wide(item, { sub: item.year ? String(item.year) : "", progress: !seen && item.kind === "movie" && r && r.dur ? r.pos / r.dur : 0 });
+            var mk = seenMark(item, TV.data.resumeOf(item.id));
+            var c = TV.card.wide(item, { sub: item.year ? String(item.year) : "", progress: mk.bar });
             c.classList.add("card--land");
             var art = c.querySelector(".card__art"), rate = el("div", "card__rate"), wide = c._art;
-            var tags = TV.card.tags(item, seen ? el("div", "card__seen", TV.icon("check", 20) + "<span>" + esc(T("Watched")) + "</span>") : null);
+            var tags = TV.card.tags(item, mk.mark, mk.fresh);
             if (tags) art.appendChild(tags);
             art.appendChild(rate);
             c._art = function () {
@@ -863,9 +883,10 @@
         },
         /* (2.0, n°79) top left of a cover: a new episode out these last days (js/home.js, TMDB's dates), 4K, your
            language (js/data.js badges); on a landscape card, after its Watched */
-        tags: function (item, seenEl) {
+        // (2.5.5) fresh: the cover already says its new season or episode at the bottom, the one your playlist has
+        tags: function (item, seenEl, fresh) {
             var b = TV.data.badges(item), bits = [], air = item.kind === "series" && TV.airing ? TV.airing(item.id) : null;
-            if (air && air.isNew) { var r = TV.data.resumeOf(item.id); if (!(r && r.at > air.when)) bits.push("<span class='card__tag card__tag--new'>" + esc(T("New Episode")) + "</span>"); }
+            if (air && air.isNew && !fresh) { var r = TV.data.resumeOf(item.id); if (!(r && r.at > air.when)) bits.push("<span class='card__tag card__tag--new'>" + esc(T("New Episode")) + "</span>"); }
             if (b.uhd) bits.push("<span class='card__tag'>4K</span>");
             if (b.lang) bits.push("<span class='card__tag'>" + esc(b.lang) + "</span>");
             if (!bits.length && !seenEl) return null;
@@ -879,6 +900,8 @@
            it, and under it the episode and the time left (no badge over the poster's own words) */
         resumePoster: function (x) {
             var c = TV.card.poster(x.item), r = x.resume, art = c.querySelector(".card__art"), sub = c.querySelector(".card__sub"), seen = art.querySelector(".card__seen");
+            var had = art.querySelector(".card__bar");
+            if (had && x.item.kind === "series") art.removeChild(had);                       // the episode's own bar here, not the series'
             var left = r.dur && !r.upNext ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : "", ep = x.item.kind === "series" ? String(r.epLabel || "").split(" · ")[0] : "";
             if (seen) art.removeChild(seen);
             sub.textContent = (r.upNext ? [upNextWord(r), ep] : [ep, left]).filter(Boolean).join(" · ");

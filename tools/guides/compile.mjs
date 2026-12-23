@@ -153,7 +153,8 @@ export function iptvOrgIndex(chans, logos) {
         const k = "#us:" + call[1].toLowerCase() + "." + net, o = st.get(k);
         if (!o || rank(l) > o.r) st.set(k, { u, r: rank(l) });
     }
-    if (st.size) { const m = new Map(); out.set("us", m); for (const [k, o] of st) m.set(k, o.u); }
+    // (2.5.5, #84) and by the call sign alone ("#us:ktla", for "KTLA 5 LOS ANGELES", written without its network)
+    if (st.size) { const m = new Map(); out.set("us", m); for (const [k, o] of st) { m.set(k, o.u); const c1 = k.split(".")[0]; if (!m.has(c1)) m.set(c1, o.u); } }
     for (const c of chans || []) {
         const b = best.get(c && c.id);
         if (!b || c.is_nsfw || c.closed || !c.country) continue;
@@ -162,7 +163,30 @@ export function iptvOrgIndex(chans, logos) {
         out.set(cc, m);
         for (const n of [c.name].concat(c.alt_names || [])) { const k = compact(n); if (k && !m.has(k)) m.set(k, b.u); }
     }
+    // (2.5.5) the channels closed since, which the lists still carry (ZEE ANMOL, KERRANG!): for the worldwide list alone
+    out.closed = new Map();
+    for (const c of chans || []) {
+        const b = c && c.closed && !c.is_nsfw ? best.get(c.id) : null;
+        if (b) for (const n of [c.name].concat(c.alt_names || [])) { const k = compact(n); if (k) { if (!out.closed.has(k)) out.closed.set(k, b.u); else if (out.closed.get(k) !== b.u) out.closed.set(k, ""); } }
+    }
     return out;
+}
+
+/* (2.5.5, #84) iptv-org's logos of every country in one list of their own, "zz". The United States' list was full (1.8 MB:
+   D1's limit), and iptv-org's names come last in it: Vevo's channels, TBN Inspire and 5,000 others were cut without a
+   word; and Bangladesh (T Sports) has no guide, so no list at all. The screens ask it after a channel's own countries. A
+   name that is another channel elsewhere is left out: nobody can say which one it is. Stingray's channels under their
+   short name too ("HOLIDAYSCAPES"). The folders are the sites alone here (Wikimedia has one folder a picture). */
+export function worldLogos(io) {
+    const names = new Map(), twice = new Set();
+    for (const [, l] of io) for (const [k, u] of l) {
+        const had = names.get(k);
+        if (had === undefined) names.set(k, u); else if (had !== u) twice.add(k);
+    }
+    for (const k of twice) names.delete(k);
+    for (const [k, u] of io.closed || []) if (u && !names.has(k) && !twice.has(k)) names.set(k, u);
+    for (const [k, u] of [...names]) { const s = /^stingray(.{8,})$/.exec(k); if (s && !names.has(s[1]) && !twice.has(s[1])) names.set(s[1], u); }
+    return Object.assign({ cc: "zz", at: Date.now() }, packLogos(Object.fromEntries(names), true));
 }
 
 /* A country: its guides merged (the first one's names first, as the screens asked them one after the other) */
@@ -211,13 +235,13 @@ export async function country(cc, from, to, io) {
    are all in one: the United States' 10,800 logos are 1.5 MB instead of 1.8). Kept under D1's 2 MB a row: a country
    with more keeps the names that come first in its guides. */
 const LOGO_TEXT_MAX = 1800000;
-export function packLogos(logos) {
+export function packLogos(logos, bySite) {
     const urls = [], at = new Map(), dirs = [], dirAt = new Map(), lines = [], recs = [];
     let size = 0;
     for (const k of Object.keys(logos)) {
         const u = logos[k];
         if (!at.has(u)) {
-            const cut = u.lastIndexOf("/") + 1, d = u.slice(0, cut);
+            const cut = bySite ? u.indexOf("/", 8) + 1 : u.lastIndexOf("/") + 1, d = u.slice(0, cut);
             if (!dirAt.has(d) && dirs.length >= 1296) continue;          // (2.4) the server takes 1296 folders at most (iptv-org's logos are on many sites)
             if (!dirAt.has(d)) { dirAt.set(d, dirs.length); dirs.push(d); size += d.length + 3; }
             const line = dirAt.get(d).toString(36) + " " + u.slice(cut);
@@ -309,6 +333,7 @@ if (run) {
     fs.mkdirSync(OUT, { recursive: true });
     let failed = 0;
     for (const cc of list) {
+        if (cc === "zz") continue;
         const t0 = Date.now();
         console.log(cc + ":");
         try {
@@ -327,6 +352,16 @@ if (run) {
             if (base) { const r = await upload(base, c); console.log("  sent: " + JSON.stringify(r)); }
             else fs.writeFileSync(path.join(OUT, cc + ".json"), JSON.stringify(c));
         } catch (e) { failed++; console.log("  failed: " + e.message); }
+    }
+    // (2.5.5) every country's logos in one list, after the countries (its own line in the server's table)
+    if (!args.length || args.indexOf("zz") >= 0) {
+        try {
+            const w = worldLogos(await iptvOrgLogos());
+            if (!w.logoNames) throw new Error("no logos");
+            console.log("zz: " + w.logoUrls.length + " logos for " + w.logoNames + " names, " + (logosText(w).length / 1024).toFixed(0) + " KB");
+            if (base) console.log("  sent: " + JSON.stringify(await send(base, await githubToken(), "/v1/guides/zz/" + w.at + "/logos", logosText(w), "text/plain; charset=utf-8")));
+            else fs.writeFileSync(path.join(OUT, "zz.json"), JSON.stringify(w));
+        } catch (e) { failed++; console.log("zz: failed: " + e.message); }
     }
     if (failed) { console.log(failed + " countries failed"); process.exitCode = failed === list.length ? 1 : 0; }
 }

@@ -160,6 +160,7 @@
     function stillOk() {
         if (!TV.ANDROID || !TV.SMALL || TOUCHY || !A || !A.still || !open || pip || !root) return false;
         if (root.classList.contains("is-shown") || root.classList.contains("has-list") || busy()) return false;
+        if (stay) return false;                                                   // (2.5.5) the clock is on the page: hidden, it would go too
         if (subsOn || ext || (subsBox && subsBox.textContent.trim())) return false;
         if ([stateBox, errBox, nextEl, skipEl, pauseEl, btEl].some(function (e) { return e && e.classList.contains("is-on"); })) return false;
         var toast = TV.$("toast");
@@ -212,6 +213,25 @@
     }
     global.__aplStill = function (on) { if (!on) stillEnd("key"); };
     function tickClock() { clock.textContent = TV.hhmm(new Date()); }
+    /* (2.5.5, #190) A small dim clock that stays while a video plays full screen (Settings > Playback > Clock Over the Video), top
+       left or top right. It goes while the bar shows (it has its own), and moves a few pixels every two minutes (OLED) */
+    var stay = null, stayAt = "";
+    function tickStay() {
+        var where = open && !pip ? TV.pref("videoClock") : "", now, t, step;
+        if (where !== "left" && where !== "right") where = "";
+        if (where !== stayAt) {
+            stayAt = where;
+            if (stay && stay.parentNode) stay.parentNode.removeChild(stay);
+            stay = where ? el("div", "osd__stay osd__stay--" + where) : null;
+            if (stay) root.appendChild(stay);
+        }
+        if (!stay) return;
+        if (stay.parentNode !== root) root.appendChild(stay);
+        now = new Date(); t = TV.hhmm(now); step = Math.floor(now.getTime() / 120000) % 4;
+        if (stay.textContent !== t) stay.textContent = t;
+        t = "translate(" + [0, 6, 6, 0][step] + "px," + [0, 0, 5, 5][step] + "px)";
+        if (stay.style.transform !== t) stay.style.transform = t;
+    }
 
     function openOsd(m) {
         if (!root) build();
@@ -229,9 +249,11 @@
         subsBox.innerHTML = "";
         nextEl.classList.remove("is-on");
         skipEl.classList.remove("is-on");
-        tickClock(); clearInterval(clockTimer);
+        stayAt = "";
+        tickClock(); tickStay(); clearInterval(clockTimer);
         var ticks = 0;
         clockTimer = setInterval(function () {
+            tickStay();
             if (mode === "vod" && vod && !pip) { checkNextCard(); checkSkip(); checkPause(); }
             if (pop && pop.kind === "info") refreshPop();
             watchQualities();
@@ -868,11 +890,13 @@
         }
         var as = addonStreams();
         if (as) {
-            if (items.length) items.push({ head: T("Versions") });          // alone, the pop-up's own title says it
             var cur = TV.stremio.chosen(as.url);
-            as.list.forEach(function (x, i) {
-                var on = as.from && (cur ? x.link === cur : i === 0);
-                items.push({ label: x.label, check: on, run: function () {
+            // (2.5.5, #84) under the name of the addon each came from
+            TV.stremio.byAddon(as.list).forEach(function (g) {
+                items.push({ head: g.name });
+            g.list.forEach(function (e) {
+                var x = e.x, i = e.i, on = as.from && (cur ? x.link === cur : i === 0);
+                items.push({ label: e.label, check: on, run: function () {
                     closePop();
                     if (on) return;
                     var pos = TV.player.position(), it = vod.item, ep = vod.ep;
@@ -882,6 +906,7 @@
                     finish(true);
                     setTimeout(function () { TV.detail.playVersion(it, ep, pos); }, 0);
                 } });
+            });
             });
         }
         if (!items.length) items.push({ label: T("Only one quality"), run: function () { closePop(); } });
@@ -1247,6 +1272,16 @@
     function tsAutoOn() { return TV.pref("timeshift") !== false && !!TV.pref("autoTimeshift") && !!TV.helper && !!TV.helper.tsStart && !TV.WEB && !TV.IOS && !simple(); }
     // a TV keeps it in its memory: a few minutes, not the 400 MB of a pause
     function tsAutoMax() { return TV.ANDROID || TV.DESKTOP ? 0 : (TV.SMALL ? 60 : 200) * 1024 * 1024; }
+    /* (2.5.5, crash report #367) Pause Live TV kept up to 400 MB in the memory of a Samsung or LG TV, whatever was left of it:
+       21 MB on a 2021 Samsung, which closed APL TV. At most 40 % of what the TV says is free; Android and computers write
+       on their drive */
+    function tsPauseMax() {
+        if (TV.ANDROID || TV.DESKTOP) return 0;
+        var free = 0;
+        try { if (TV.TIZEN && global.tizen.systeminfo.getAvailableMemory) free = +global.tizen.systeminfo.getAvailableMemory() || 0; } catch (e) {}
+        if (free > 0) return Math.max(20 * 1048576, Math.min(400 * 1048576, Math.round(free * 0.4)));
+        return TV.SMALL ? 100 * 1048576 : 0;
+    }
     function tsAutoCan(c) {
         if (!c || c.own || !tsAutoOn() || tsNot[c.id] || (TV.multiview && TV.multiview.isOpen()) || (TV.party && TV.party.active())) return false;
         var s = D.sourceOf(c);
@@ -1350,7 +1385,7 @@
             my.id = info.id; my.from = info.from || t0;
             tsPlayFrom(t0, true);                          // the first moment kept, paused
         }
-        TV.helper.tsStart(url).then(started, function (e) {
+        TV.helper.tsStart(url, tsPauseMax()).then(started, function (e) {
             if (tsh !== my) return;
             if (e.old) {
                 tsh = null; TV.player.resume(); drawLive();
@@ -1362,7 +1397,7 @@
             TV.player.stop();
             setTimeout(function () {
                 if (tsh !== my) return;
-                TV.helper.tsStart(url).then(started, function (e2) {
+                TV.helper.tsStart(url, tsPauseMax()).then(started, function (e2) {
                     if (tsh !== my) return;
                     TV.log("timeshift: " + e2.message);
                     tsh = null; TV.toast(T("Pause is not available for this channel."));

@@ -1443,6 +1443,14 @@
         });
         return out;
     }
+    /* (2.5.5, #185) The network named for a match whose channels are not looked for yet (more than 17 days ahead: the calendar
+       went back to the one where you live from there on): that of the countries put first, when your lists have it */
+    function firstNet(m) {
+        var cat = D.catalog(), idx = bcIdx && cat && bcIdx.cat === cat ? bcIdx : null, l = firstCcs(), i, hit;
+        function mine(cc, r) { return !idx || r.pats.some(function (p) { return bcFind(idx, p).some(function (ch) { return bcCcs(idx, ch).indexOf(cc) >= 0 && !ownOther(ch, m); }); }); }
+        for (i = 0; i < l.length; i++) { hit = rightsIn(l[i], m).filter(mine.bind(null, l[i]))[0]; if (hit) return hit; }
+        return null;
+    }
     function tvPat(p) { var star = p.slice(-1) === "*"; return { key: tvKey(star ? p.slice(0, -1) : p), star: star }; }
     var HOW = { guide: 3, tv: 3, name: 2, team: 1.5, rights: 1 };
 
@@ -1456,7 +1464,7 @@
         var cat = D.catalog(), tok = ++findTok;
         var seenIds = {}, pool = matches.concat(mine, ovPool, calPool, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
-            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m) || hasLikely(m)) && m.start < Date.now() + 17 * 86400000) ||
+            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m) || hasLikely(m)) && (m.start < Date.now() + 17 * 86400000 || (sheet.open && sheet.m && sheet.m.id === m.id))) ||
                    (sheet.open && sheet.m && sheet.m.id === m.id && m.start < Date.now() + AHEAD_MS)) && Date.now() - m.start < 5 * 3600000;
         });
         /* (2.1.3) Light Mode: the channels of the matches in play or starting within 3 hours, and the match whose page is
@@ -4264,6 +4272,7 @@
         var w = where[m.id], l = chansOf(m), r;
         if (l.length && !w.guess) return l[0].cname || l[0].name;
         if (w && w.net) return w.net;
+        if ((r = firstNet(m))) return r.net;
         r = tvOf(m)[0];
         return r || ((r = tvRights(m)) ? r.net : l.length ? l[0].cname || l[0].name : "");
     }

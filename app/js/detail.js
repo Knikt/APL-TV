@@ -865,20 +865,16 @@
             } });
         }
         if (!st.length && !others.length && !fromPl) { if (!pending) TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
-        if (st.length || others.length) items.push({ header: "Stremio" });
-        if (st.length) {
-            var cur = TV.stremio.chosen(sUrl);
-            st.forEach(function (x, i) {
-                var on = pref && (cur ? x.link === cur : i === 0);
-                items.push({ label: x.label, check: on, focus: on, run: function () {
-                    TV.stremio.choose(sUrl, x);
-                    if (fromPl) setSeriesPrefers(it, true);
-                    TV.toast(T("Version changed: {name}", { name: x.label }));
-                    draw();
-                } });
-            });
-        }
-        items = items.concat(othersItems(others));
+        var cur = st.length ? TV.stremio.chosen(sUrl) : null;
+        addonItems(items, st, others, function (x, i) {
+            var on = pref && (cur ? x.link === cur : i === 0);
+            return { label: x.label, check: on, focus: on, run: function () {
+                TV.stremio.choose(sUrl, x);
+                if (fromPl) setSeriesPrefers(it, true);
+                TV.toast(T("Version changed: {name}", { name: x.label }));
+                draw();
+            } };
+        });
         if (pending) items.push({ header: T("Other addons are still searching…") });
         // (2.1.1, #84) the addons asked again: their links age
         else if (again) items.push({ label: T("Search Your Addons Again"), icon: "refresh", run: function () { TV.stremio.uncache(sUrl); setTimeout(again, 0); } });
@@ -946,6 +942,16 @@
             } };
         });
     }
+    /* (2.5.5, #84) each addon's versions under its own name, what this screen can't play by itself at the end of its addon's */
+    function addonItems(items, st, others, make) {
+        var rest = TV.stremio.byAddon(others);
+        TV.stremio.byAddon(st).forEach(function (g) {
+            items.push({ header: g.name });
+            g.list.forEach(function (e) { var o = make(e.x, e.i); o.label = e.label; o._key = g.name + "\n" + e.x.label; items.push(o); });
+            rest = rest.filter(function (r) { if (r.name !== g.name) return true; othersItems(r.list.map(function (e) { return { label: e.label, why: e.x.why }; })).forEach(function (o) { items.push(o); }); return false; });
+        });
+        rest.forEach(function (r) { items.push({ header: r.name }); othersItems(r.list.map(function (e) { return { label: e.label, why: e.x.why }; })).forEach(function (o) { items.push(o); }); });
+    }
     function versionsMenu(it, pl, st, others) {
         others = others || [];
         var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url);
@@ -970,19 +976,15 @@
                 } });
             });
         });
-        if (st.length || others.length) items.push({ header: "Stremio" });
-        if (st.length) {
-            st.forEach(function (x, i) {
-                var on = pref ? TV.stremio.isPick(url, x) : !pl.length && i === 0;
-                items.push({ label: x.label, check: on, focus: on, run: function () {
-                    // chosen, not played: Play then plays it (and next time too)
-                    TV.stremio.choose(url, x);
-                    TV.toast(T("Version changed: {name}", { name: x.label }));
-                    draw();
-                } });
-            });
-        }
-        items = items.concat(othersItems(others));
+        addonItems(items, st, others, function (x, i) {
+            var on = pref ? TV.stremio.isPick(url, x) : !pl.length && i === 0;
+            return { label: x.label, check: on, focus: on, run: function () {
+                // chosen, not played: Play then plays it (and next time too)
+                TV.stremio.choose(url, x);
+                TV.toast(T("Version changed: {name}", { name: x.label }));
+                draw();
+            } };
+        });
         // (2.0, n°25) what your stream filters left out: there all the same, to play one anyway
         var hid = it._hidden || [];
         if (hid.length && url) items.push({ label: T("Left Out by Your Filters ({n})", { n: hid.length }), icon: "eyeOff", run: function () {

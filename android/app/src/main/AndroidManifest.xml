@@ -51,6 +51,12 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
+        <!-- (2.5.5, #191) a playlist from a file: whether a TV has an app to choose one with (MainActivity filePicker) -->
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="*/*" />
+        </intent>
         <!-- (2.4.2, #150) Search's microphone: the device's speech recognition (MainActivity voiceSearch) -->
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />

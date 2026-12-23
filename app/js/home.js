@@ -947,7 +947,8 @@
         if (x.id === undefined) return String(x.name || "");
         if (x.kind !== "movie" && x.kind !== "series") return String(x.id);
         var r = D.resumeOf(x.id);
-        return x.id + (r ? "@" + Math.round((r.pos || 0) / 60) + (r.done ? "d" : "") + (r.epLabel || "") : "") + (D.watched(x) ? "w" : "");
+        var st = x.kind === "series" && D.seriesState ? D.seriesState(x) : null;
+        return x.id + (st ? "#" + st.st + st.n + "/" + st.of + (st.ended ? "e" : "") : "") + (r ? "@" + Math.round((r.pos || 0) / 60) + (r.done ? "d" : "") + (r.epLabel || "") : "") + (D.watched(x) ? "w" : "");
     }
     function rowSig(title, items, kind) { return homeGen + "|" + kind + (TV.pref("cardShape") === "landscape" ? "L" : "") + "|" + title + "|" + items.map(stateOf).join(","); }
     function nextRow() {

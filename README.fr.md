@@ -94,7 +94,7 @@ La même app sur chaque écran : même look, mêmes fonctions, mêmes mises à j
 
 ### Tes sources
 
-- **Playlists M3U et comptes Xtream.** Un lien M3U qui est en fait un compte Xtream est lu comme Xtream, avec les affiches, les résumés et le guide. **Serveurs de secours** : quand le serveur de ton fournisseur ne répond pas, les autres adresses qu'il t'a données prennent le relais.
+- **Playlists M3U et comptes Xtream.** Un lien, ou un fichier M3U : sur l'appareil, sur une clé USB, ou envoyé à la télé depuis ton téléphone. Un lien M3U qui est en fait un compte Xtream est lu comme Xtream, avec les affiches, les résumés et le guide. **Serveurs de secours** : quand le serveur de ton fournisseur ne répond pas, les autres adresses qu'il t'a données prennent le relais.
 - **Chaque playlist a ses règles.** Tous les combien elle s'actualise, et ce qu'il faut en charger : la TV en direct, les films, les séries, ou seulement ce que tu utilises.
 - **Portails Stalker (MAG / Ministra).** L'adresse du portail et une adresse MAC : les chaînes et les nouveautés en quelques secondes, le reste en arrière-plan. Les portails qui n'acceptent qu'un boîtier MAG se lisent par le helper d'APL TV.
 - **Ton serveur multimédia.** Jellyfin et Emby (l'endroit où tu t'es arrêté se synchronise dans les deux sens, et Jellyfin se connecte avec Quick Connect) et Plex (un code sur plex.tv/link), chacun avec son propre onglet.
@@ -308,7 +308,7 @@ cd desktop; npm install; npm start   # Windows, Mac, Linux (Electron)
 
 ## Ajouter ta playlist
 
-**Sur une TV :** APL TV › Réglages › Playlists › Ajouter une playlist › **Depuis ton téléphone** : scanne le QR code avec ton téléphone (sur le même Wi-Fi), tape ou colle ton lien M3U, ton serveur Xtream, ton identifiant et ton mot de passe, ton portail Stalker et ton adresse MAC, ou ton serveur Jellyfin ou Emby, puis touche Envoyer à l'écran. **Sur un téléphone ou un ordinateur :** tape-la ou colle-la directement dans APL TV. Pour Plex, choisis **Ton serveur multimédia** › Plex et tape le code sur plex.tv/link. Tu peux ajouter plusieurs playlists.
+**Sur une TV :** APL TV › Réglages › Playlists › Ajouter une playlist › **Depuis ton téléphone** : scanne le QR code avec ton téléphone (sur le même Wi-Fi), tape ou colle ton lien M3U (ou choisis un fichier), ton serveur Xtream, ton identifiant et ton mot de passe, ton portail Stalker et ton adresse MAC, ou ton serveur Jellyfin ou Emby, puis touche Envoyer à l'écran. **Sur un téléphone ou un ordinateur :** tape-la ou colle-la directement dans APL TV. Pour Plex, choisis **Ton serveur multimédia** › Plex et tape le code sur plex.tv/link. Tu peux ajouter plusieurs playlists.
 
 Facultatif, mais conseillé sur une TV : ta propre [clé API TMDB](https://www.themoviedb.org/settings/api), gratuite (APL TV › Réglages › Clé TMDB). Sans elle, APL TV affiche quand même les affiches et les résumés grâce à son propre serveur de données.
 

@@ -209,7 +209,7 @@
         function s(v, n) { return String(v == null ? "" : v).slice(0, n); }
         var ty = b.type, item = { type: ty === "m3u" || ty === "stalker" || ty === "jellyfin" || ty === "plex" || ty === "key" ? ty : "xtream", name: s(b.name, 80), epg: s(b.epg, 2000) };
         if (b.tmdb) item.tmdb = String(b.tmdb).replace(/\s+/g, "").slice(0, 400);
-        if (item.type === "m3u") item.url = s(b.url, 4000);
+        if (item.type === "m3u") { item.url = s(b.url, 4000); if (b.file && b.parts > 0 && b.parts < 400) { item.file = s(b.file, 120); item.parts = Math.floor(b.parts); } }
         else if (item.type === "stalker") {
             item.portal = s(b.portal, 400); item.mac = s(b.mac, 40);
             ["sn", "id1", "id2"].forEach(function (k) { if (b[k]) item[k] = s(b[k], 200); });
@@ -221,6 +221,7 @@
         if (b.ua && (item.type === "xtream" || item.type === "m3u")) item.ua = s(b.ua, 200).replace(/[\r\n]+/g, " ").trim();
         return item;
     }
+    var fileOf = "", filePart = {};
     function withKey(s, key) {
         s.key = key;
         if (s.urls) s.urls = s.urls.map(function (u) { return u + "#" + key; });
@@ -760,7 +761,7 @@
         /* The phone page's code: { token, urls, key }. A helper that seals (2.0) gets the key in the QR code's address; an
            older one (an Android package before 2.0) serves its own page, which sends in clear: no key then. */
         session: function () {
-            return call("/session", { method: "POST", body: "{\"seal\":1}" }).then(json).then(function (s) { return s && s.sealed ? withKey(s, box.newKey()) : s; });
+            return call("/session", { method: "POST", body: "{\"seal\":1,\"files\":1}" }).then(json).then(function (s) { return s && s.sealed ? withKey(s, box.newKey()) : s; });
         },
         /* Stremio's torrent engine started by the service (Samsung): { ok, base } (an older service: not known) */
         stremioEngine: function () {
@@ -822,6 +823,16 @@
         pending: function (token, key) {
             return call("/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json).then(function (r) {
                 if (r && r.items) r.items = r.items.map(function (it) { return phoneItem(it, key); }).filter(Boolean);
+                // (2.5.5, #191) the pieces of a file, opened one by one; the whole text goes with the item that names it
+                if (token !== fileOf) { fileOf = token; filePart = {}; }
+                if (r && r.parts) { Object.keys(r.parts).forEach(function (n) { var t = box.open(key, "part " + n, r.parts[n]); if (t !== null) filePart[n] = t; }); r.more = true; }
+                if (r && r.items) r.items.forEach(function (it) {
+                    if (!it.file) return;
+                    var l = [], i;
+                    for (i = 0; i < it.parts; i++) l.push(filePart[i]);
+                    it.text = l.some(function (x) { return x === undefined; }) ? "" : l.join("");
+                    delete it.parts; filePart = {};
+                });
                 return r;
             });
         },

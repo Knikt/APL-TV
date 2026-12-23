@@ -915,7 +915,7 @@
             if (!s || (s.v !== 1 && s.v !== 2) || !s.m || !s.d) return;
             // (2.5.2, #84) those found before it (American channels had a British one), or with other logo packs (added on another
             // screen): found again as the cards are drawn
-            if (s.nv !== 4 || (s.p || "") !== packIds()) return;
+            if (s.nv !== 5 || (s.p || "") !== packIds()) return;
             Object.keys(s.m).forEach(function (id) {
                 var e = s.m[id];
                 if (!e || glogo[id] !== undefined) return;
@@ -954,7 +954,7 @@
             if (at[d] === undefined) { at[d] = dirs.length; dirs.push(d); }
             m[id] = [gDay[id], at[d], u.slice(k)];
         });
-        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 4, p: packIds(), d: dirs, m: m });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 5, p: packIds(), d: dirs, m: m });
     }
     function packIds() { return TV.logoPacks ? TV.logoPacks.list().map(function (p) { return p.url; }).join(" ") : ""; }
     // (2.5.2) a logo pack added, read again or taken out: every logo found for a channel without one is looked for again
@@ -986,8 +986,21 @@
         if (m && m !== s) { s = m; add(); }
         m = /^([a-z]{2,3})[\s|:\-]+(\S.*)$/i.exec(s);
         if (m && codes.indexOf(LEAD_CC[m[1].toLowerCase()] || "-") >= 0) { s = m[2]; add(); }
+        /* (2.5.5, #84) and another country's mark ("CA STINGRAY HIP HOP" in an English category), the season's ("XMAS VEVO HIP
+           HOP"), the language of its sound ("STAR SPORTS 1 HINDI"), "MH 1" for MH ONE */
+        m = /^(?:usa?|uk|gb|can?|aus?|nz|ie|pk)[\s|:\-]+(\S.{6,})$/i.exec(s);
+        if (m) { s = m[1]; add(); }
+        m = /^(?:xmas|christmas)[\s|:\-]+(\S.{4,})$/i.exec(s);
+        if (m) { s = m[1]; add(); }
         m = /^(.*\S)[\s|\-]+([a-z]{2,9})$/i.exec(s);
         if (m && codes.indexOf(END_CC[m[2].toLowerCase()] || "-") >= 0) { s = m[1]; add(); }
+        m = /^(.*\S)[\s\-(]+(?:hindi|punjabi|tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|bangla|bhojpuri|urdu)\)?$/i.exec(s);
+        if (m && compact(m[1]).length >= 5) { s = m[1]; add(); }
+        // its number in the provider's own list ("FOX CRICKET 501")
+        m = /^(.*\S)\s+\d{3}$/.exec(s);
+        if (m && compact(m[1]).length >= 6) { s = m[1]; add(); }
+        m = s.replace(/(^|\D)1(?=\D|$)/, "$1one");
+        if (m !== s) { var s0 = s; s = m; add(); s = s0; }
         m = /^(.*\S)[\s\-]+(?:east|west|eastern|western|pacific)(?:\s+coast)?$/i.exec(s);
         if (m && (codes.indexOf("us") >= 0 || codes.indexOf("ca") >= 0)) { s = m[1]; add(); }
         return out;
@@ -1001,14 +1014,49 @@
         ion: "2/28/Ion_logo.svg", telemundo: "6/68/Telemundo_logo_2018.svg", univision: "a/af/Logo_Univision_2019.svg", unimas: "3/34/Logo_UniM%C3%A1s_2021.svg", mynetworktv: "3/38/MyNetworkTV_2D_Logo.svg" };
     function netLogo(net) { var f = US_NET[net]; return f ? WIKI + f + "/960px-" + f.split("/").pop() + ".png" : ""; }
     var NO_CALL = /^(kids?|kids|kidz|kick|king|kino|know|west|wild|wwe|war|wars|wave|way|web|week|west|wine|wins?|with|wolf|wood|word|work|wrap|womens?|kill|kung|kite)$/i;
-    function station(name) {
+    /* (2.5.5, #84) Most of them are written with the city and nothing else: "ABC COLUMBUS", "PBSCOLUMBUS", "CW33 LAS VEGAS",
+       "MY 48 GREENSBORO". The cities of the American television markets; in a category of local channels (local), what
+       follows the network is a city even when it is misspelt, unless it is one of the network's other channels */
+    var US_CITY = null, US_CITIES = "abilene akron albany albanyga albuquerque alexandria alpena altoona amarillo anchorage asheville atlanta augusta austin bakersfield baltimore bangor batonrouge bayarea beaumont bend billings " +
+        "biloxi binghamton birmingham bloomington bluefield boise boston bowlinggreen bozeman bristol brownsville buffalo burlington butte casper cedarrapids charleston charlotte charlottesville " +
+        "chattanooga cheyenne chicago chico cincinnati clarksburg cleveland colombus coloradosprings columbia columbus columbusga corpuschristi dallas davenport dayton denver desmoines detroit dothan " +
+        "duluth durham eauclaire elkhart elmira elpaso erie eugene evansville fairbanks fargo fayetteville flint florence fortlauderdale fortmyers fortsmith fortwayne fortworth fresno ftlauderdale " +
+        "ftmyers ftwayne ftworth gainesville glendive grandjunction grandrapids greatfalls greenbay greensboro greenville gulfport hannibal harlingen harrisburg hartford hattiesburg helena honolulu " +
+        "houston huntington huntsville idahofalls indianapolis jackson jacksonmi jacksonms jacksonville johnsoncity johnstown jonesboro joplin juneau kalamazoo kansascity klamath knoxville lacrosse " +
+        "lafayette lafayettein lancaster lansing laredo lasvegas laurel lexington lima lincoln littlerock longview losangeles louisville lubbock lynchburg macon madison mankato marquette mcallen " +
+        "medford memphis meridian miami milwaukee minneapolis missoula mobile moline monroe monterey montgomery myrtlebeach naples nashville newengland newhaven neworleans newyork norfolk northplatte " +
+        "oakland oklahomacity omaha orlando ottumwa paducah palmsprings panamacity pensacola peoria philadelphia phoenix pittsburgh plattsburgh pocatello portland portlandauburn presque providence " +
+        "pueblo puertorico quincy raleigh rapidcity redding reno rhinelander richmond roanoke rochester rockford sacramento saginaw saintlouis salinas saltlake sanantonio sandiego sanfrancisco sanjose " +
+        "santabarbara santafe savannah schenectady scottsbluff scranton seattle sioux siouxfalls southbend southflorida spartanburg spokane springfield springfieldmo stlouis stockton stpaul stpete " +
+        "syracuse tacoma tallahassee tampa tampabay temple terrehaute thomasville toledo topeka traversecity tricities tucson tulsa twinfalls tyler utica waco washington waterloo watertown wausau " +
+        "westpalm wichita wichitafalls wilkesbarre wilmington winstonsalem yakima youngstown yuma zanesville";
+    var NOT_LOCAL = /^(news|sports?|deportes|business|kids|golf|plus|myster|reality|weather|nature|movies?|soul|famil|entertain|network|create|world|encore|live|univers|now|gold|classic|comed|drama|crime|life|spark|cinema|music|hits)/;
+    function usCity(text) {
+        var c = String(text || "").toLowerCase().replace(/[^a-z]/g, ""), n;
+        if (!US_CITY) { US_CITY = {}; US_CITIES.split(" ").forEach(function (x) { US_CITY[x] = 1; }); }
+        for (n = Math.min(c.length, 16); n >= 4; n--) if (US_CITY[c.slice(0, n)] === 1) return true;
+        return false;
+    }
+    function isLocal(ct) { return /\blocals?\b/i.test((ct && (ct.raw || ct.name)) || ""); }
+    function station(name, local) {
         var s = String(name || "").replace(/^[\s|\-:]*(?:usa?|en|english)[\s|:\-]+/i, ""), m, call = "", net = "";
         function sign(x) { return x && !NO_CALL.test(x) ? x.toUpperCase() : ""; }
         m = /^\W*(?:the\s+)?(abc|cbs|nbc|fox|cw|pbs|ion|telemundo|univision|unimas|metv|my\s?network\s?tv|mytv)[\s\-|:(]+(?:(\d{1,3}(?:[\/.]\d{1,3})?)(?![a-z0-9]))?[\s\-|:()]*(?:([kw][a-z]{2,3})(?![a-z]))?/i.exec(s);
         if (m && (m[2] || sign(m[3]))) { net = m[1]; call = sign(m[3]); }
         else if ((m = /^\W*([kw][a-z]{2,3})(?:-?(?:tv|dt|ld|cd|cw)\d?)?(?![a-z])[\s\-|:()]+(?:\d{1,3}[\s\-|:()]+)?(abc|cbs|nbc|fox|cw|pbs|ion|telemundo|univision|unimas|metv)(?![a-z])/i.exec(s)) && sign(m[1])) { net = m[2]; call = sign(m[1]); }
+        // (2.5.5) its network and its city, its number stuck to it or not
+        var city = false, rest, num;
+        if (!net && (m = /^\W*(?:the\s+)?(abc|cbs|nbc|fox|cw|pbs|ion|telemundo|univision|unimas|metv|my\s?network\s?tv|my\s?net|mytv|my)(.+)$/i.exec(s))) {
+            num = /^[\s\-|:(]*\d{1,3}(?!\d)/.exec(m[2]);
+            rest = (num ? m[2].slice(num[0].length) : m[2]).replace(/^[^a-z]+/i, "");
+            city = usCity(rest);
+            if (city || (local && rest && !NOT_LOCAL.test(rest.toLowerCase()) && (num || (/^[^a-z]/i.test(m[2]) && !/^my$/i.test(m[1]))))) net = m[1]; else city = false;
+        }
+        // its call sign and its number, without its network ("WJXT 4 JACKSONVILLE"; the network of the best known ones)
+        if (!net && (m = /^\W*([kw][a-z]{2,3})(?:-?(?:tv|dt|ld|cd))?[\s\-|:(]+\d{1,3}(?!\d)(.*)$/i.exec(s)) && sign(m[1]) && (local || usCity(m[2]))) return { net: /^(ktla|wpix|wgn)$/i.test(m[1]) ? "cw" : "", call: sign(m[1]), key: "#us:" + m[1].toLowerCase(), city: true };
         net = net.toLowerCase().replace(/\s/g, "");
-        return net ? { net: net === "mytv" ? "mynetworktv" : net, call: call, key: call ? "#us:" + call.toLowerCase() + "." + net : "" } : null;
+        if (/^my(net)?$/.test(net)) net = "mytv";
+        return net ? { net: net === "mytv" ? "mynetworktv" : net, call: call, key: call ? "#us:" + call.toLowerCase() + "." + net : "", city: city || !!local } : null;
     }
     /* (2.4.8, #84) A name that ends with a country ("STAR BHARAT USA", "UTSAV PLUS UK" in a Hindi category): that country,
        and the name before it. Never for a name that is only that, or a single word before it of 2 letters */
@@ -1142,6 +1190,14 @@
     }
     // long enough to be that channel wherever it is found
     function sureKey(k) { return k.length >= 5; }
+    /* (2.5.5, #84) A channel of a family none of the lists has (TBN SMILE, STINGRAY 80S): the family's logo, as an American
+       station takes its network's */
+    var FAMILY = [[/^tbn(?![a-z0-9])/, "https://i.imgur.com/9A0AYyq.png"], [/(^|[^a-z])stingray(?![a-z])/, WIKI + "5/5b/Stingray_Music_logo.svg/960px-Stingray_Music_logo.svg.png"]];
+    function familyLogo(c) {
+        var s = String(c.cname || c.name || "").toLowerCase().trim(), i;
+        for (i = 0; i < FAMILY.length; i++) if (FAMILY[i][0].test(s)) return FAMILY[i][1];
+        return "";
+    }
     function askWider(list, codesOf) {
         var found = {}, i = 0;
         function part() {
@@ -1149,10 +1205,11 @@
             i += WIDE_BATCH;
             if (!some.length) return Promise.resolve(found);
             var wide = [];
-            function cc(l, c) { if (c && l.indexOf(c) < 0 && l.length < 12) l.push(c); }
+            function cc(l, c) { if (c && l.indexOf(c) < 0 && l.length < 11) l.push(c); }
             some.forEach(function (c) { (codesOf[c.id] || []).forEach(function (x) { cc(wide, x); }); });
             cc(wide, homeCountry()); cc(wide, LANG_COUNTRY[TV.lang]);
             WIDE_CC.forEach(function (x) { cc(wide, x); });
+            wide.push("zz");                       // (2.5.5) the public list of every country, last
             some.forEach(function (c) {
                 var ks = wideKeys(c);
                 if (!ks.length) return;
@@ -1177,7 +1234,8 @@
                     delete found[c.id];
                     sure = ks.filter(sureKey);
                     if (sure.length && far.some(function (x) { var u = at(x, sure); if (u) { found[c.id] = u; vote(c, x); } return !!u; })) return;
-                    var has = far.filter(function (x) { return !!at(x, ks); });
+                    var has = far.filter(function (x) { return x !== "zz" && !!at(x, ks); });
+                    if (!has.length && at("zz", ks)) has = ["zz"];
                     if (has.length === 1) { found[c.id] = at(has[0], ks); vote(c, has[0]); } else if (has.length) unsure.push([c, has, ks]);
                 });
                 // in several countries: the one its category's other channels were found in
@@ -1202,26 +1260,29 @@
                 var c = gQueue.shift();
                 if (!gWait[c.id]) continue;
                 if (glogo[c.id] !== undefined) { settle(c, glogo[c.id], false); continue; }
-                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct), st = station(c.cname || c.name);
-                if (st && st.call && !ct.adult && codes.indexOf("us") < 0) codes = codes.concat("us");
+                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct), st = station(c.cname || c.name, isLocal(ct));
+                if (st && (st.call || st.city) && !ct.adult && codes.indexOf("us") < 0) codes = codes.concat("us");
                 // (2.5.2, #84) your logo packs first: the channel's name, or the station's call sign
                 var own = pack ? pack(logoKeys(c).filter(function (k) { return k.indexOf("#id:") !== 0; }), st && st.call, codes) : "";
                 if (own) { settle(c, own, true, codes.join(",")); continue; }
-                // nothing to ask (no country, the server not there): its name, this time only
-                if (!codes.length || gNoServer || !TV.cloud || !TV.cloud.ok()) { settle(c, st && codes.indexOf("us") >= 0 ? netLogo(st.net) : "", false); continue; }
+                // nothing to ask (an adult channel, the server not there): its name, this time only. (2.5.5, #84) A category that
+                // names no country ("SPORTS| CRICKET") was never looked for: it goes straight to the search further (askWider)
+                if (ct.adult || gNoServer || !TV.cloud || !TV.cloud.ok()) { settle(c, st && codes.indexOf("us") >= 0 ? netLogo(st.net) : "", false); continue; }
                 // (2.4.2) the server had none in these same countries lately: its name, without asking
                 if (gNeg[c.id] === codes.join(",")) { glogo[c.id] = ""; settle(c, "", false); continue; }
                 codesOf[c.id] = codes;
                 logoKeys(c).forEach(function (k) { codes.forEach(function (code) { var l = q[code] = q[code] || {}; if (!l[k]) { l[k] = 1; n++; } }); });
-                if (st && st.key) { q.us = q.us || {}; if (!q.us[st.key]) { q.us[st.key] = 1; n++; } }
+                // (2.5.5) the United States' list is full: the worldwide one ("zz") has the stations too
+                if (st && st.key) ["us", "zz"].forEach(function (x) { q[x] = q[x] || {}; if (!q[x][st.key]) { q[x][st.key] = 1; n++; } });
                 batch.push(c);
             }
             if (!batch.length) return;
             // (2.4.3) none has a name to look for (only signs, an empty name): the server answered 400
-            if (!n) { batch.forEach(function (c) { settle(c, "", false); }); return; }
+            var bare = !n && batch.some(function (c) { return wideKeys(c).length; });
+            if (!n && !bare) { batch.forEach(function (c) { settle(c, "", false); }); return; }
             var body = {};
             Object.keys(q).forEach(function (code) { body[code] = Object.keys(q[code]); });
-            return TV.cloud.post("/v1/logos", { q: body }, 20000).then(function (j) {
+            return (bare ? Promise.resolve(null) : TV.cloud.post("/v1/logos", { q: body }, 20000)).then(function (j) {
                 var logos = (j && j.logos) || {}, got = 0, left = [], more = 0;
                 batch.forEach(function (c) {
                     var codes = codesOf[c.id], keys = logoKeys(c), url = "", known = false;
@@ -1231,14 +1292,14 @@
                         known = true;
                         for (var k = 0; k < keys.length && !url; k++) url = l[keys[k]] || "";
                     }
-                    var st = !url && codes.indexOf("us") >= 0 ? station(c.cname || c.name) : null;
-                    if (st) url = st.key && logos.us && logos.us[st.key] || netLogo(st.net);
+                    var st = !url && codes.indexOf("us") >= 0 ? station(c.cname || c.name, isLocal(TV.data && TV.data.catOf ? TV.data.catOf(c) : null)) : null;
+                    if (st) url = st.key && (logos.us && logos.us[st.key] || logos.zz && logos.zz[st.key]) || netLogo(st.net);
                     if (url) got++; else if (wideKeys(c).length) { left.push(c); return; }
                     // kept only when the server has logos for its country (a country it has none for yet: asked another day)
                     settle(c, url, known, codes.join(","));
                 });
                 return (left.length ? askWider(left, codesOf) : Promise.resolve({ found: {}, ok: true })).then(function (far) {
-                    left.forEach(function (c) { var u = far.found[c.id] || ""; if (u) more++; settle(c, u, !!u || far.ok, codesOf[c.id].join(",")); });
+                    left.forEach(function (c) { var u = far.found[c.id] || familyLogo(c); if (u) more++; settle(c, u, !!u || far.ok, codesOf[c.id].join(",")); });
                     got += more; gAsked += batch.length; gFound += got;
                     if (gSaid++ < 3) TV.log("guide logos (APL TV's server): " + got + " of " + batch.length + " channels, " + n + " names asked in " + Object.keys(body).join(" ") + (more ? ", " + more + " found further" : "") + (gAsked > batch.length ? " (" + gFound + " of " + gAsked + " in all)" : ""));
                 });

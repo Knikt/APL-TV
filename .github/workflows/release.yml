@@ -265,6 +265,9 @@ jobs:
           ls -l
       - uses: softprops/action-gh-release@v2
         with:
+          # (2.5.4) not the latest yet: its iPhone file comes from another build, some minutes or an hour later, and
+          # .../releases/latest/download/apl-tv-ios.ipa answered 404 until then. gh release edit <tag> --latest, once it is there.
+          make_latest: "false"
           files: |
             dist/apl-tv.wgt
             dist/apl-tv-v*.wgt

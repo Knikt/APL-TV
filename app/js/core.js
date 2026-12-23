@@ -396,7 +396,7 @@
                      homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1, platformMore: 1,   // (2.4, #137) its own Home: rows, order, services
                      picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1,                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
                      learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js
-                     cardShape: 1, cwCards: 1, cardEdge: 1, watchLog: 1,
+                     cardShape: 1, cwCards: 1, cardEdge: 1, coverMarks: 1, watchLog: 1,
                      sportsChannels: 1, sportsLang: 1, sportsCcs: 1 };            // (#119) its own sports channels                    // (2.4.9, #172) its cards: a child's choice stays on its profile
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }

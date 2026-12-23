@@ -201,6 +201,11 @@
         if (ep) { var x = s.s && s.s[id]; return !!(x && x[ep.season + ":" + ep.episode]); }
         return !isSeries(item) && !!(s.m && s.m[id]);
     }
+    // (2.5.5, #189) the episodes of a series watched on Trakt, { "season:episode": 1 }, or null
+    function seenEps(item) {
+        var s = item && opt("ticks") ? TV.load("traktSeen", null) : null, id = s && s.s ? tmdbNow(item) : null, x = id ? s.s[id] : null;
+        return x && Object.keys(x).length ? x : null;
+    }
     function seenSet(w, on) {
         var s = TV.load("traktSeen", null) || { m: {}, s: {} };
         if (w.movie) { if (on) s.m[w.movie.ids.tmdb] = 1; else delete s.m[w.movie.ids.tmdb]; }
@@ -501,7 +506,7 @@
     TV.trakt = {
         linked: linked, opt: opt, setOpt: setOpt, user: function () { var s = state(); return (s && s.user) || null; },
         startLink: startLink, unlink: unlink, syncNow: function () { dirty = true; return run(); },
-        watch: watch, seen: seen, mark: mark,
+        watch: watch, seen: seen, seenEps: seenEps, mark: mark,
         // (2.3, #123) Home's "Recommended by Trakt", Series > Calendar, Because You Watched and Top Picks (js/home.js, js/vod.js)
         titles: titles, list: listOf,
         // (2.5) js/passport.js: all you watched, [movies, series], with their year and country

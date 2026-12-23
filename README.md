@@ -94,7 +94,7 @@ The same app on every screen: same look, same features, same updates.
 
 ### Your sources
 
-- **M3U playlists and Xtream accounts.** An M3U link that is really an Xtream one is read as Xtream, with covers, plots and the guide. **Backup servers**: when your provider's server doesn't answer, the other addresses it gave you take over.
+- **M3U playlists and Xtream accounts.** A link, or an M3U file: on the device, on a USB drive, or sent to the TV from your phone. An M3U link that is really an Xtream one is read as Xtream, with covers, plots and the guide. **Backup servers**: when your provider's server doesn't answer, the other addresses it gave you take over.
 - **Each playlist, its own rules.** How often it refreshes, and what to load from it: live TV, movies, series, or only what you use.
 - **Stalker portals (MAG / Ministra).** The portal's address and a MAC address: channels and the newest titles in seconds, the rest in the background. Portals that only let a MAG box in play through APL TV's helper.
 - **Your media server.** Jellyfin and Emby (where you stopped syncs both ways, and Jellyfin signs in with Quick Connect) and Plex (a code on plex.tv/link), each with a tab of its own.
@@ -308,7 +308,7 @@ cd desktop; npm install; npm start   # Windows, Mac, Linux (Electron)
 
 ## Add your playlist
 
-**On a TV:** APL TV › Settings › Playlists › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi), type or paste your M3U link, your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. **On a phone or a computer:** type or paste it right in APL TV. For Plex, choose **Your Media Server** › Plex and type the code on plex.tv/link. Several playlists can be added.
+**On a TV:** APL TV › Settings › Playlists › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi), type or paste your M3U link (or choose a file), your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. **On a phone or a computer:** type or paste it right in APL TV. For Plex, choose **Your Media Server** › Plex and type the code on plex.tv/link. Several playlists can be added.
 
 Optional, but recommended on a TV: a free [TMDB API key](https://www.themoviedb.org/settings/api) of your own (APL TV › Settings › TMDB Key). Without one, APL TV still shows posters and plots through its own data server.
 

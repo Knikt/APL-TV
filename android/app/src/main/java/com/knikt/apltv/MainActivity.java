@@ -462,6 +462,17 @@ public class MainActivity extends Activity {
     }
     public class Bridge {
         @JavascriptInterface public String platform() { return "android"; }
+        /* (2.5.5, #191) js/settings.js: can this screen choose a file? Most Android TVs answer with a stand-in that only says no */
+        @JavascriptInterface public boolean filePicker() {
+            try {
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(i, 0))
+                    if (r.activityInfo != null && !r.activityInfo.packageName.contains("frameworkpackagestubs")) return true;
+            } catch (Exception e) { }
+            return false;
+        }
         /* (2.5) Downloads (js/downloads.js, Downloads.java): the files of a title of the person's own media server, kept on the phone */
         @JavascriptInterface public String dlStart(String json) { return Downloads.get(MainActivity.this).start(json); }
         @JavascriptInterface public void dlPause(String id) { Downloads.get(MainActivity.this).pause(id); }

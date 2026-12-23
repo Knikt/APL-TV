@@ -94,7 +94,7 @@
     var KEYS = { cardEdge: 1, theme: 1, accent: 1, focusAccent: 1, glass: 1, topBar: 1, animBg: 1, reduceMotion: 1 };
     TV.onPref(function (k) {
         // the cards: Home made again the next time it shows, Movies and Series too
-        if (k === "cardShape" || k === "cwCards") { ["home", "movies", "series"].forEach(function (v) { var x = TV.views && TV.views[v]; if (x && x.later) x.later(); else if (x && x.invalidate) x.invalidate(); }); return; }
+        if (k === "cardShape" || k === "cwCards" || k === "coverMarks") { ["home", "movies", "series"].forEach(function (v) { var x = TV.views && TV.views[v]; if (x && x.later) x.later(); else if (x && x.invalidate) x.invalidate(); }); return; }
         if (!KEYS[k]) return;
         apply();
         if (k === "topBar" && TV.shell && TV.shell.retab) TV.shell.retab();
@@ -118,7 +118,7 @@
             "<div class='lookprev__prog'><i></i></div></div>";
     }
     // own: (2.4.9, #172) a kids profile's page: only what is kept on its profile, nothing the others would see change
-    var OWN = { theme: 1, accent: 1, cardShape: 1, cwCards: 1, cardEdge: 1 };
+    var OWN = { theme: 1, accent: 1, coverMarks: 1, cardShape: 1, cwCards: 1, cardEdge: 1 };
     function page(push, choose, redraw, own) {
         function row(label, key, list, desc, def) {
             var cur = TV.pref(key) == null ? def : TV.pref(key);
@@ -133,6 +133,10 @@
               run: function () { TV.setPref("focusAccent", !TV.pref("focusAccent")); redraw(); } },
             row(T("Glass"), "glass", GLASS, T("How much of what is behind shows through the panels. Solid: no glass at all, the easiest to read."), "normal"),
             row(T("Movie and Series Cards"), "cardShape", CARDS, T("In the rows of Home, Movies and Series: the poster, or a wide picture of the movie with its title. Light Mode keeps the posters."), "poster"),
+            // (2.5.5, #189) js/ui.js seenMark
+            { key: "coverMarks", label: T("Watch Status"), value: TV.pref("coverMarks") === false ? T("Off") : T("On"),
+              desc: T("At the bottom of a cover: Watched on a movie; on a series Completed, Up to Date, New Season, New Episode, or the episode you are at with a bar of what you watched."),
+              run: function () { TV.setPref("coverMarks", TV.pref("coverMarks") === false); redraw(); } },
             row(T("Card Borders"), "cardEdge", EDGE, T("White: a white line around the card you are on, and a thin one around the others. Dark posters and logos stand out more, also from far away."), "soft"),
             row(T("Continue Watching"), "cwCards", CONT, T("In the Continue Watching row: the picture of the episode or the movie, or its poster."), "wide"),
             row(T("Top Bar"), "topBar", BAR, T("The tabs at the top in words, in icons (the name shows on the tab you are on), or both."), "words"),

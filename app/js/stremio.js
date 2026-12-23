@@ -808,6 +808,19 @@
         }
         return "";
     }
+    /* (2.5.5, #84) The versions under the name of the addon each came from, in the order the addons came: [{ name, list: [{ x, i }] }],
+       i: its place in the whole list (the first one of all is the one played when nothing was chosen) */
+    function byAddon(list) {
+        var out = [], at = {};
+        (list || []).forEach(function (x, i) {
+            var n = String(x.addon || "Stremio"), k = "a:" + n;
+            if (at[k] === undefined) { at[k] = out.length; out.push({ name: n, list: [] }); }
+            // its name is the group's: not said again on each line
+            var l = String(x.label || ""), end = " · " + n;
+            out[at[k]].list.push({ x: x, i: i, label: l.length > end.length && l.slice(-end.length) === end ? l.slice(0, -end.length) : l });
+        });
+        return out;
+    }
     var slowUntil = {};
     function streams(src, type, id, onPart) {
         // the addon of Stremio's own server ("Local Files", 127.0.0.1:11470) only when that server runs here
@@ -1253,7 +1266,7 @@
         }).catch(function (e) { libAt = Date.now() + LIB_FAIL_MS - LIB_MS; TV.log("stremio library: not read (" + ((e && e.message) || e) + ")"); return false; });
     }
 
-    TV.stremio = { libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
+    TV.stremio = { byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,
