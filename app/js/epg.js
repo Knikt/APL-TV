@@ -913,12 +913,15 @@
         if (!gLoad) gLoad = (TV.idb ? TV.idb.get("glogos") : Promise.resolve(null)).then(function (s) {
             var day = today();
             if (!s || (s.v !== 1 && s.v !== 2) || !s.m || !s.d) return;
+            // (2.5.2, #84) those found before it (American channels had a British one), or with other logo packs (added on another
+            // screen): found again as the cards are drawn
+            if (s.nv !== 4 || (s.p || "") !== packIds()) return;
             Object.keys(s.m).forEach(function (id) {
                 var e = s.m[id];
                 if (!e || glogo[id] !== undefined) return;
                 if (e.length === 3 && s.d[e[1]] !== undefined && day - e[0] < GLOGO_DAYS) { glogo[id] = s.d[e[1]] + e[2]; gDay[id] = e[0]; }
                 // (2.4.8, #84) the misses of before are asked again once: the server knows more channels now, and the names are read better
-                else if (s.v === 2 && s.nv === 3 && e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
+                else if (e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
             });
         }, function () {});
         return gLoad;
@@ -951,7 +954,16 @@
             if (at[d] === undefined) { at[d] = dirs.length; dirs.push(d); }
             m[id] = [gDay[id], at[d], u.slice(k)];
         });
-        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 3, d: dirs, m: m });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 4, p: packIds(), d: dirs, m: m });
+    }
+    function packIds() { return TV.logoPacks ? TV.logoPacks.list().map(function (p) { return p.url; }).join(" ") : ""; }
+    // (2.5.2) a logo pack added, read again or taken out: every logo found for a channel without one is looked for again
+    function logosAgain() {
+        Object.keys(glogo).forEach(function (id) { var c = TV.data && TV.data.channel ? TV.data.channel(id) : null; if (c && c.glogo) { c.logo = ""; delete c.glogo; } });
+        glogo = {}; gDay = {}; gNeg = {}; gMiss = {}; oDone = {};
+        glogoSave();
+        if (TV.live && TV.live.logosAgain) TV.live.logosAgain();
+        fire();
     }
     function logoKeys(c) {
         var out = [];
@@ -979,6 +991,24 @@
         m = /^(.*\S)[\s\-]+(?:east|west|eastern|western|pacific)(?:\s+coast)?$/i.exec(s);
         if (m && (codes.indexOf("us") >= 0 || codes.indexOf("ca") >= 0)) { s = m[1]; add(); }
         return out;
+    }
+    /* (2.5.2, #84) An American local station: "CBS 12 WDEF CHATTANOOGA", "US: ABC 7 NEW YORK", "WABC ABC 7", its network and
+       its call sign. The station's own logo when one of your logo packs or the public list has it (APL TV's server, under
+       "#us:wdef.cbs"), else its network's, from Wikimedia (the guides' ones say 4K). A network followed by neither a number nor a call sign is another channel (FOX SPORTS,
+       CBS NEWS, PBS KIDS, whose second word looks like a call sign) */
+    var WIKI = "https://upload.wikimedia.org/wikipedia/commons/thumb/", US_NET = {
+        abc: "2/2f/ABC-2021-LOGO.svg", cbs: "e/ee/CBS_logo_%282020%29.svg", nbc: "9/9f/NBC_Peacock_1986.svg", fox: "9/95/FOX_wordmark-red.svg", cw: "b/b1/The_CW_2024.svg", pbs: "8/89/PBS_logo_2019.svg",
+        ion: "2/28/Ion_logo.svg", telemundo: "6/68/Telemundo_logo_2018.svg", univision: "a/af/Logo_Univision_2019.svg", unimas: "3/34/Logo_UniM%C3%A1s_2021.svg", mynetworktv: "3/38/MyNetworkTV_2D_Logo.svg" };
+    function netLogo(net) { var f = US_NET[net]; return f ? WIKI + f + "/960px-" + f.split("/").pop() + ".png" : ""; }
+    var NO_CALL = /^(kids?|kids|kidz|kick|king|kino|know|west|wild|wwe|war|wars|wave|way|web|week|west|wine|wins?|with|wolf|wood|word|work|wrap|womens?|kill|kung|kite)$/i;
+    function station(name) {
+        var s = String(name || "").replace(/^[\s|\-:]*(?:usa?|en|english)[\s|:\-]+/i, ""), m, call = "", net = "";
+        function sign(x) { return x && !NO_CALL.test(x) ? x.toUpperCase() : ""; }
+        m = /^\W*(?:the\s+)?(abc|cbs|nbc|fox|cw|pbs|ion|telemundo|univision|unimas|metv|my\s?network\s?tv|mytv)[\s\-|:(]+(?:(\d{1,3}(?:[\/.]\d{1,3})?)(?![a-z0-9]))?[\s\-|:()]*(?:([kw][a-z]{2,3})(?![a-z]))?/i.exec(s);
+        if (m && (m[2] || sign(m[3]))) { net = m[1]; call = sign(m[3]); }
+        else if ((m = /^\W*([kw][a-z]{2,3})(?:-?(?:tv|dt|ld|cd|cw)\d?)?(?![a-z])[\s\-|:()]+(?:\d{1,3}[\s\-|:()]+)?(abc|cbs|nbc|fox|cw|pbs|ion|telemundo|univision|unimas|metv)(?![a-z])/i.exec(s)) && sign(m[1])) { net = m[2]; call = sign(m[1]); }
+        net = net.toLowerCase().replace(/\s/g, "");
+        return net ? { net: net === "mytv" ? "mynetworktv" : net, call: call, key: call ? "#us:" + call.toLowerCase() + "." + net : "" } : null;
     }
     /* (2.4.8, #84) A name that ends with a country ("STAR BHARAT USA", "UTSAV PLUS UK" in a Hindi category): that country,
        and the name before it. Never for a name that is only that, or a single word before it of 2 letters */
@@ -1009,9 +1039,10 @@
         key(base, /channel$/.test(c0) ? c0.slice(0, -7) : c0 + "channel");
         if (/^[a-z0-9]+\.[a-z]{2,3}$/.test(slug)) key(base, "#id:" + slug);           // a guide id typed as it is
         if (ch && c0 === compact(ch.cname || ch.name)) logoKeys(ch).forEach(function (k) { key(base, k); });
+        var st = station(text);
         if (!base.length) return Promise.resolve([]);
         var bare = slug.replace(/\./g, "");
-        ccs.forEach(function (c) { var l = base.slice(); if (bare) key(l, "#id:" + bare + "." + (c === "gb" ? "uk" : c)); q[c] = l; });
+        ccs.forEach(function (c) { var l = base.slice(); if (c === "us" && st && st.key) l.push(st.key); if (bare) key(l, "#id:" + bare + "." + (c === "gb" ? "uk" : c)); q[c] = l; });
         return TV.cloud.post("/v1/logos", { q: q }, 20000).then(function (j) {
             var logos = (j && j.logos) || {}, out = [], at = {};
             ccs.forEach(function (c) {
@@ -1024,6 +1055,7 @@
                     out.push({ url: u, ccs: [c] });
                 });
             });
+            if (st && netLogo(st.net)) out.push({ url: netLogo(st.net), ccs: ["us"] });
             return out;
         }, function (e) { TV.log("logo search: " + (e && e.message)); return []; });
     }
@@ -1164,19 +1196,24 @@
         if (gBusy) return;
         gBusy = true;
         var batch = [];
-        glogoLoad().then(function () {
+        glogoLoad().then(function () { return TV.logoPacks && TV.logoPacks.ready ? TV.logoPacks.ready() : null; }).then(function (pack) {
             var q = {}, codesOf = {}, n = 0;
             while (gQueue.length && batch.length < GLOGO_BATCH) {
                 var c = gQueue.shift();
                 if (!gWait[c.id]) continue;
                 if (glogo[c.id] !== undefined) { settle(c, glogo[c.id], false); continue; }
-                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct);
+                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct), st = station(c.cname || c.name);
+                if (st && st.call && !ct.adult && codes.indexOf("us") < 0) codes = codes.concat("us");
+                // (2.5.2, #84) your logo packs first: the channel's name, or the station's call sign
+                var own = pack ? pack(logoKeys(c).filter(function (k) { return k.indexOf("#id:") !== 0; }), st && st.call, codes) : "";
+                if (own) { settle(c, own, true, codes.join(",")); continue; }
                 // nothing to ask (no country, the server not there): its name, this time only
-                if (!codes.length || gNoServer || !TV.cloud || !TV.cloud.ok()) { settle(c, "", false); continue; }
+                if (!codes.length || gNoServer || !TV.cloud || !TV.cloud.ok()) { settle(c, st && codes.indexOf("us") >= 0 ? netLogo(st.net) : "", false); continue; }
                 // (2.4.2) the server had none in these same countries lately: its name, without asking
                 if (gNeg[c.id] === codes.join(",")) { glogo[c.id] = ""; settle(c, "", false); continue; }
                 codesOf[c.id] = codes;
                 logoKeys(c).forEach(function (k) { codes.forEach(function (code) { var l = q[code] = q[code] || {}; if (!l[k]) { l[k] = 1; n++; } }); });
+                if (st && st.key) { q.us = q.us || {}; if (!q.us[st.key]) { q.us[st.key] = 1; n++; } }
                 batch.push(c);
             }
             if (!batch.length) return;
@@ -1194,6 +1231,8 @@
                         known = true;
                         for (var k = 0; k < keys.length && !url; k++) url = l[keys[k]] || "";
                     }
+                    var st = !url && codes.indexOf("us") >= 0 ? station(c.cname || c.name) : null;
+                    if (st) url = st.key && logos.us && logos.us[st.key] || netLogo(st.net);
                     if (url) got++; else if (wideKeys(c).length) { left.push(c); return; }
                     // kept only when the server has logos for its country (a country it has none for yet: asked another day)
                     settle(c, url, known, codes.join(","));
@@ -1370,4 +1409,5 @@
                findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels
     TV.epg.chanCountries = logoCountries;
+    TV.epg.station = station; TV.epg.nameKey = compact; TV.epg.logosAgain = logosAgain;          // (2.5.2, #84) js/logopack.js
 })(window);

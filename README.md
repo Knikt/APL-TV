@@ -49,6 +49,7 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 
 - **The Video Store**: a 90s video store in 3D with your own movies and series on the shelves. Walk the aisles, take a box, turn it over, bring it to the counter (computers, phones and the browser; a lighter store on TVs).
 - **A new Sports calendar**: the month and the day side by side, your teams' opponents, results, channels, and one team's whole season in a press.
+- **Standings, top scorers and top assists**, a press away in Sports, and **Countries First**: the channels of the countries you choose come first on every match.
 - **Downloads**: movies and episodes of your own Jellyfin, Emby or Plex server, kept on your phone, tablet or computer to watch without a network.
 - **Your history, brought with you**: tick what you already watched on Letterboxd, Netflix or IMDb, and **send a link to the TV** from your phone.
 - **Your Channels**: your movies and series as TV channels, with something already playing.

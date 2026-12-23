@@ -247,7 +247,11 @@
         /* (2.5, #84) The country a category's name writes out, whatever its tag says ("EN| USA" -> "US", "UK SPORTS" -> "UK"):
            its code as above, "" when it names none. For the public guides and logos (js/epg.js), the right country's */
         country: function (name) {
-            var w = written(readTag(name).rest);
+            var r = readTag(name).rest, w = null;
+            // (2.5.2, #84) a language, then a country: "ENGLISH | USA LOCAL" was British, its channels' logos asked in the United Kingdom
+            var m = /^\s*(?:english|spanish|french|german|portuguese|arabic|italian|dutch)\b[\s|:\/\-]*(\S.*)$/i.exec(r);
+            if (m) w = written(m[1]);
+            w = w || written(r);
             return w ? w.code : "";
         },
 

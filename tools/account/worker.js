@@ -178,7 +178,8 @@
                                     prize, no odds. Predictions and points go 13 months later. */
 "use strict";
 
-const MAX_BLOB = 900 * 1024, LINK_MS = 10 * 60 * 1000, TRY_MAX = 10, TRY_MS = 15 * 60 * 1000;
+// MAX_BLOB: 900 KB until 2.5.2 (report #357: an account over it was refused at every sync); D1 takes 2,000,000 bytes a row
+const MAX_BLOB = 1800 * 1024, LINK_MS = 10 * 60 * 1000, TRY_MAX = 10, TRY_MS = 15 * 60 * 1000;
 const SCHEMA = [
     "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, iter INTEGER NOT NULL, auth TEXT NOT NULL, ssalt TEXT NOT NULL, wkey TEXT NOT NULL, rsalt TEXT NOT NULL, rauth TEXT NOT NULL, rssalt TEXT NOT NULL, rwkey TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'free', created INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, device TEXT, created INTEGER NOT NULL, seen INTEGER NOT NULL)",

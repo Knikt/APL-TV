@@ -1091,6 +1091,8 @@
                 }
                 inkNext();
             }
+            // (2.5.2) several cards with that logo, asked together (CBS on 40 American stations): only the first one was whitened
+            if (j && inks[j[1]] && j[0]._logoOf === j[2]) j[0].classList.add("is-ink");
             if (!j || inkSeen[j[1]] || j[0]._logoOf !== j[2] || !document.body.contains(j[0])) { inkOn = false; inkNext(); return; }
             t = setTimeout(end, 6000);
             var im = new global.Image();

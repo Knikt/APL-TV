@@ -1134,7 +1134,8 @@
         return true;
     }
     if (TV.turned) TV.turned(function () { if (visible && TV.WIDE) rectNow(); });
-    TV.live = { stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
+    TV.live = { logosAgain: function () { if (built && cards) cards.refresh(); },          // (2.5.2) js/epg.js: a logo pack came or went
+        stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
         // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
         stopped: function () { if (!TV.osd.playing()) { playing = null; markPlaying(); } },          // (2.5) js/guide.js stopped it
         release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, guideMenu: guideMenu,

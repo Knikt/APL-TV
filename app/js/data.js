@@ -754,7 +754,16 @@
         for (var i = 0; i < a.refs.length; i++) if (!a.refs[i] || a.refs[i] !== b.refs[i]) return false;
         return true;
     }
+    /* (2.5.2, report #357) Your changes sent one after the other by Edit on Your Phone: 314,888 channels were made
+       again at each one, 6 seconds every time on a TV with 31 MB free, which closed. On a big list, once they stop coming */
+    var soonT = 0;
+    function rebuildSoon() {
+        clearTimeout(soonT); soonT = 0;
+        if (!merged || merged.live.chans.length < 60000) { rebuild(); return; }
+        soonT = setTimeout(rebuild, 3000);
+    }
     function rebuild() {
+        clearTimeout(soonT); soonT = 0;
         var list = sources(), many = list.length > 1;
         // Settings > Sort the Categories / Tidy the Names (asked at the first start): off = your playlist as it is
         var tidyNames = TV.pref("tidyNames") !== false, tidyCats = TV.pref("tidyCats") !== false;
@@ -2568,7 +2577,7 @@
             Object.keys(want).forEach(function (id) { var c = channel(id); kept[id] = { t: c ? c.name + (c.q ? " " + c.q : "") : id, at: Date.now(), ids: [id] }; });
             TV.save("hiddenChans", kept); chanIdsMemo = null;
         }
-        rebuild();
+        rebuildSoon();
         return true;
     }
     /* (2.4, mail of 17/12) The phone's order holds only the categories the TV had loaded when the phone opened (a playlist

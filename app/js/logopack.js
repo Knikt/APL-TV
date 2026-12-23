@@ -7,6 +7,7 @@
      - a JSON list: [{ "name": "BBC One", "logo": "https://…" }], or { "BBC One": "https://…" }, alone or inside an object;
      - an M3U playlist (its tvg-logo), or an XMLTV guide (its channels' <icon>);
      - a plain list, one picture's address per line.
+   (2.5.2) A channel without a logo takes the one of its name by itself (ready, below).
    The packs' addresses are a setting (synced); what they hold is kept on each screen, and read again after a week.
    ============================================================ */
 (function (global) {
@@ -113,16 +114,59 @@
             return x.list;
         });
     }
+    /* (2.5.2, #84) The packs used by themselves, for the channels whose playlist gives no logo: the logo of the very same
+       name (a country at its end counts: "bbc-one-uk.png" is for a channel of the United Kingdom), or an American
+       station's by its call sign ("cbs-12-wdef-us.png" for "CBS 12 WDEF CHATTANOOGA"). A promise of
+       function (names, call sign, countries) -> address, or null without a pack */
+    var CC = { uk: "gb", gb: "gb", usa: "us", us: "us", ca: "ca", au: "au", "in": "in", ie: "ie", nz: "nz", ae: "ae", fr: "fr", de: "de", es: "es", it: "it", pt: "pt", br: "br", mx: "mx", nl: "nl", be: "be", ch: "ch", at: "at", pl: "pl", tr: "tr", ro: "ro", gr: "gr", se: "se", no: "no", dk: "dk", fi: "fi", hu: "hu", cz: "cz", za: "za", ar: "ar", cl: "cl", co: "co", pe: "pe", al: "al", rs: "rs", hr: "hr", bg: "bg" };
+    var index = null;
+    function indexOf(lists) {
+        var names = {}, calls = {};
+        lists.forEach(function (l) {
+            l.forEach(function (x) {
+                var m = /^(.*\S)\s+([a-z]{2,3})$/i.exec(x[0]), cc = m && CC[m[2].toLowerCase()] || "", k = TV.epg.nameKey(cc ? m[1] : x[0]), st, c;
+                if (k) (names[k] = names[k] || []).push([cc, x[1]]);
+                if (cc) { c = TV.epg.nameKey(x[0]); if (c && !names[c]) names[c] = [["", x[1]]]; }
+                if (cc && cc !== "us") return;
+                st = TV.epg.station(x[0]);
+                c = st && st.call || (/local/i.test(x[1]) && (/(?:^|\s)([kw][a-z]{3})(?=\s|$)/i.exec(x[0]) || [])[1]) || "";
+                c = c.toUpperCase();
+                // the plainest of a station's pictures: the shortest name
+                if (c && (!calls[c] || x[0].length < calls[c][0].length)) calls[c] = x;
+            });
+        });
+        return function (keys, call, codes) {
+            var i, j, l;
+            for (i = 0; i < keys.length; i++) {
+                l = names[keys[i]];
+                if (!l) continue;
+                for (j = 0; j < l.length; j++) if (l[j][0] && codes.indexOf(l[j][0]) >= 0) return l[j][1];
+                for (j = 0; j < l.length; j++) if (!l[j][0]) return l[j][1];
+            }
+            return call && calls[call] ? calls[call][1] : "";
+        };
+    }
+    function ready() {
+        var p = packs(), id = p.map(function (x) { return x.url + (held[x.url] ? held[x.url].at : 0); }).join("\n");
+        if (!p.length) { index = null; return Promise.resolve(null); }
+        if (index && index.id === id) return Promise.resolve(index.f);
+        return Promise.all(p.map(function (x) { return listOf(x.url).then(null, function (e) { TV.log("logo pack " + nameOf(x.url) + ": " + (e && e.message)); return []; }); })).then(function (all) {
+            index = { id: packs().map(function (x) { return x.url + (held[x.url] ? held[x.url].at : 0); }).join("\n"), f: indexOf(all) };
+            return index.f;
+        });
+    }
+    function changed() { index = null; if (TV.epg && TV.epg.logosAgain) TV.epg.logosAgain(); }
     function add(url) {
         return read(url).then(function (l) {
             if (!l.length) return 0;
             keep(url, l);
             save(packs().filter(function (p) { return p.url !== url; }).concat([{ url: url, n: l.length }]));
             TV.log("logo pack: " + l.length + " logos from " + nameOf(url));
+            changed();
             return l.length;
         });
     }
-    function remove(url) { save(packs().filter(function (p) { return p.url !== url; })); delete held[url]; if (TV.idb && TV.idb.del) TV.idb.del(key(url)); }
+    function remove(url) { save(packs().filter(function (p) { return p.url !== url; })); delete held[url]; if (TV.idb && TV.idb.del) TV.idb.del(key(url)); changed(); }
     function nameOf(url) { var g = /^https?:\/\/(?:www\.)?github\.com\/([^\/]+\/[^\/?#]+)/i.exec(url); return g ? g[1] : (/^https?:\/\/([^\/?#]+)/i.exec(url) || ["", url])[1].replace(/^www\./, ""); }
 
     /* The logos whose name has every word typed, the closest names first: [{ url, label, sub }] */
@@ -144,5 +188,5 @@
         });
     }
 
-    TV.logoPacks = { list: packs, add: add, remove: remove, find: find, nameOf: nameOf, parse: fromText, tree: fromTree, github: github, refresh: function (url) { return read(url).then(function (l) { if (l.length) keep(url, l); return l.length; }); } };
+    TV.logoPacks = { list: packs, add: add, remove: remove, find: find, nameOf: nameOf, parse: fromText, tree: fromTree, github: github, refresh: function (url) { return read(url).then(function (l) { if (l.length) { keep(url, l); changed(); } return l.length; }); }, ready: ready };
 })(window);

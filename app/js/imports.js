@@ -309,7 +309,7 @@
     var P = histParser();
 
     /* ---------- what is kept: titles by name, in the profile's own list ---------- */
-    // (synced with the account, as the other ticks: 8,000 titles are about 180 KB of the 900 KB an account may hold)
+    // (synced with the account, as the other ticks: 8,000 titles are about 180 KB of the 1,800 KB an account may hold)
     var KEY = "impSeen", MAX_TITLES = 8000;
     function h2(s) {
         var a = 2166136261, b = 5381, i, c;
@@ -425,7 +425,7 @@
     /* ---------- writing it: the ticks by name and My List, from the plan ---------- */
     function apply(p, ui) {
         var s = store() || { v: 1, m: {}, s: {} }, data = p.data, movies = (data.movies || []).slice(0, MAX_TITLES), series = (data.series || []).slice(0, MAX_TITLES), added = 0, listed = 0;
-        // two files of 8,000 titles at most: the account holds 900 KB in all (tools/account/worker.js MAX_BLOB)
+        // two files of 8,000 titles at most: the account holds 1,800 KB in all (tools/account/worker.js MAX_BLOB)
         if (Object.keys(s.m).length + Object.keys(s.s).length > MAX_TITLES * 1.5) { movies = movies.slice(0, 500); series = series.slice(0, 500); TV.log("import: the list of brought titles is nearly full"); }
         return slices(movies.length, 400, function (a, b) {
             for (var i = a; i < b; i++) {

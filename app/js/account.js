@@ -181,6 +181,7 @@
         return c === "wrong" ? T("Wrong e-mail or password.") : c === "wrong_code" ? T("Wrong e-mail or recovery code.") : c === "taken" ? T("An account already uses this e-mail address.") : c === "too_many" ? T("Too many tries: wait 15 minutes.") : c === "slow" ? T("Too many tries from this connection: wait a little, then try again.")
             : c === "email" ? T("This e-mail address does not look right.") : c === "signed_out" ? T("This screen was signed out.") : c === "no_crypto" ? T("This screen cannot encrypt your data, so it cannot use an account.")
             : /Failed to fetch|NetworkError|Load failed/i.test(String(c)) ? T("No connection to APL TV's server.")
+            : c === "too_big" ? T("Your account is full: what changes here no longer goes to your other screens. Very long lists of favorites and imported histories take the most room.")
             : c === "bad_answer" ? T("Something on the network answered instead of APL TV's server: nothing was changed, it tries again later.") : T("It did not work: {e}", { e: c });
     }
     // (2.4, #133) an answer that is not the server's (a page of the network, a proxy's): nothing is read from it
@@ -744,6 +745,7 @@
                                 sent = true; return done(w.version);
                             }, function (e) {
                                 if (e.status === 409 && ++tries < 3) return round();       // another screen wrote first: again, with its data
+                                if (e.code === "too_big" || e.status === 413) { e.code = "too_big"; isFull(merged); }
                                 throw e;
                             });
                         });
@@ -753,7 +755,7 @@
         }).then(function (version) {
             var b = acct();
             if (b) { b.version = version; b.at = Date.now(); delete b.first; delete b.fresh; delete b.aside; setAcct(b); setOwner(ownerOf(b.email)); }
-            lastErr = ""; pulledAt = Date.now();
+            lastErr = ""; pulledAt = Date.now(); if (sent) fullAt = 0;
             if (changed.length) TV.log("account: " + changed.length + " things came from another screen (" + changed.slice(0, 6).join(", ") + ")" + (sent ? ", sent" : ""));
             if (changed.some(function (k2) { return /^prefs(@|$)/.test(k2); }) && TV.onPrefsSynced) TV.onPrefsSynced();
             if (changed.some(function (k2) { return RELOAD.test(k2); })) restartWhenIdle();
@@ -770,7 +772,19 @@
         });
         return busy;
     }
+    /* (2.5.2, report #357) An account over its limit: every change read, merged and encrypted it all again for nothing, every
+       few seconds. After such a refusal, tried again with the 10-minute sync only, and what takes the room is in the log */
+    var fullAt = 0, fullSaid = false;
+    function isFull(keys) {
+        fullAt = Date.now();
+        if (fullSaid) return;
+        fullSaid = true;
+        var l = Object.keys(keys || {}).map(function (k) { return [k, (JSON.stringify(keys[k]) || "").length]; }).sort(function (a, b) { return b[1] - a[1]; });
+        TV.log("account: too big, " + Math.round(l.reduce(function (n, x) { return n + x[1]; }, 0) / 1024) + " KB: " + l.slice(0, 5).map(function (x) { return x[0].replace(/@.*/, "@…") + " " + Math.round(x[1] / 1024); }).join(", "));
+        TV.toast(why({ code: "too_big" }), true);
+    }
     function syncSoon(ms) {
+        if (fullAt && Date.now() - fullAt < 9 * 60000) return;
         clearTimeout(soon);
         soon = setTimeout(function () { syncNow().catch(function () {}); }, ms === undefined ? 4000 : ms);
     }

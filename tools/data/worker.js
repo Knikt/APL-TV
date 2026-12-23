@@ -90,7 +90,8 @@ const MAX_KEYS = 16;
 // (2.4.2) who shows each competition where (tools/data/rights.json, bundled by wrangler; local.mjs puts it in place)
 import RIGHTS from "./rights.json";
 // (2.0.1) /v1/espn-get: the addresses js/sports.js asks ESPN itself, and nothing else
-const ESPN_GET_RE = /^https:\/\/site\.api\.espn\.com\/apis\/site\/v2\/sports\/[a-z-]{2,24}\/[a-z0-9._-]{1,40}\/(scoreboard|teams|teams\/[0-9]{1,10}\/schedule|summary)(\?(dates=\d{6,8}(&limit=\d{1,3})?|event=\d{1,12}|fixture=true))?$/;
+const ESPN_GET_RE = /^https:\/\/site\.api\.espn\.com\/apis\/site\/v2\/sports\/[a-z-]{2,24}\/[a-z0-9._-]{1,40}\/(scoreboard|teams|teams\/[0-9]{1,10}\/schedule|summary|statistics)(\?(dates=\d{6,8}(&limit=\d{1,3})?|event=\d{1,12}|fixture=true))?$/;
+const ESPN_TABLE_RE = /^https:\/\/site\.api\.espn\.com\/apis\/v2\/sports\/[a-z-]{2,24}\/[a-z0-9._-]{1,40}\/standings$/;          // (2.5.2) js/sportstable.js
 const ESPN_FIND_RE = /^https:\/\/site\.web\.api\.espn\.com\/apis\/common\/v3\/search\?limit=\d{1,2}&type=team&query=[^&#\s]{1,80}$/;
 
 function json(o, status, maxAge) {
@@ -1017,7 +1018,7 @@ async function route(req, env, ctx) {
     }
     if (p === "/v1/espn-get") {
         const u = String(q.get("u") || "");
-        if (!ESPN_GET_RE.test(u) && !ESPN_FIND_RE.test(u)) return err("u");
+        if (!ESPN_GET_RE.test(u) && !ESPN_FIND_RE.test(u) && !ESPN_TABLE_RE.test(u)) return err("u");
         const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
         try {
             // (2.4.2) team search: site.web.api.espn.com answers this server 403 (see ESPN_API), the same search on site.api

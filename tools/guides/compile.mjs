@@ -143,6 +143,17 @@ export function iptvOrgIndex(chans, logos) {
         const o = best.get(l.channel);
         if (!o || rank(l) > o.r) best.set(l.channel, { u, r: rank(l) });
     }
+    /* (2.5.2, #84) The American local stations: feeds of their network there (ABC.us, feed KABCTV), each with its logo. Under
+       "#us:kabc.abc", asked by js/epg.js for "ABC 7 KABC LOS ANGELES": 400 stations or so */
+    const NETS = { "ABC.us": "abc", "CBS.us": "cbs", "NBC.us": "nbc", "Fox.us": "fox", "TheCW.us": "cw", "TheCWPlus.us": "cw", "PBS.us": "pbs", "IONTV.us": "ion", "Telemundo.us": "telemundo", "Univision.us": "univision", "UniMas.us": "unimas", "MNT.us": "mynetworktv" };
+    const st = new Map();
+    for (const l of logos || []) {
+        const net = l && l.feed && NETS[l.channel], call = net && /^([KW][A-Z]{2,3})(?:TV|DT|CD|LD|LP|CA|D|T)?\d*$/.exec(l.feed), u = call && logoUrl(String(l.url).replace(/[?&]utm_[^#]*$/, ""));
+        if (!u || /\.svg([?#]|$)/i.test(u) || /encrypted-tbn/.test(u)) continue;
+        const k = "#us:" + call[1].toLowerCase() + "." + net, o = st.get(k);
+        if (!o || rank(l) > o.r) st.set(k, { u, r: rank(l) });
+    }
+    if (st.size) { const m = new Map(); out.set("us", m); for (const [k, o] of st) m.set(k, o.u); }
     for (const c of chans || []) {
         const b = best.get(c && c.id);
         if (!b || c.is_nsfw || c.closed || !c.country) continue;

@@ -49,6 +49,7 @@ Ensuite, ajoute ta playlist : sur une TV, APL TV affiche un QR code et tu tapes 
 
 - **Le Vidéoclub** : un vidéoclub des années 90 en 3D, avec tes propres films et séries dans les rayons. Tu te promènes, tu prends un boîtier, tu le retournes, tu le portes au comptoir (ordinateurs, téléphones et navigateur ; un vidéoclub plus léger sur les TV).
 - **Un nouveau calendrier de Sports** : le mois et le jour côte à côte, les adversaires de tes équipes, les résultats, les chaînes, et toute la saison d'une équipe en un appui.
+- **Classements, buteurs et passeurs**, à un appui dans Sports, et **Pays en premier** : les chaînes des pays que tu choisis passent en premier sur chaque match.
 - **Téléchargements** : les films et les épisodes de ton propre serveur Jellyfin, Emby ou Plex, gardés sur ton téléphone, ta tablette ou ton ordinateur pour les regarder sans réseau.
 - **Ton historique vient avec toi** : coche ce que tu as déjà vu sur Letterboxd, Netflix ou IMDb, et **envoie un lien à la TV** depuis ton téléphone.
 - **Tes chaînes** : tes films et tes séries en chaînes de télé, avec toujours quelque chose en cours.

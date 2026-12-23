@@ -102,7 +102,7 @@
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
               has: ["Trailers on Home", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
             { id: "sports", label: T("Sports"), icon: "star", desc: T("Your sports channels and competitions, the scores, the reminders."),
-              has: ["Hide Scores", "Sports Channels", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match", "Stadium Mode", "Radio Commentary", "Couch Cup"] },
+              has: ["Hide Scores", "Sports Channels", "Countries First", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match", "Stadium Mode", "Radio Commentary", "Couch Cup"] },
             { id: "hidden", label: T("Hidden Content"), icon: "eyeOff", desc: T("What you hid, to bring it back: countries, categories, themes, titles, channels, adult content."),
               has: ["Adult Content", "Countries and Categories", "Hidden Themes", "Hidden Titles", "Hidden Channels"] }
         ];
@@ -365,6 +365,9 @@
         var spc = sportsChans();
         rows.push({ label: T("Sports Channels"), value: spc.length ? String(spc.length) : T("None"), acc: "chevron", icon: "tv",
             desc: T("Your channels first on every match, in your order: the first one that shows the match is the one OK plays."), run: function () { push(sportsChannelsPage()); } });
+        // (2.5.2, #185) the countries whose channels come first
+        if (TV.sports && TV.sports.countries && TV.pref("sportsTab") !== false) rows.push({ label: T("Countries First"), value: TV.sports.countriesLine(), acc: "chevron", icon: "globe",
+            desc: T("The channels of these countries come first on every match, in your order: the United Kingdom's for the Premier League, even if you live elsewhere."), run: function () { TV.sports.countries("", redraw); } });
         // (2.4.2, Reddit) the competitions Sports shows, from all of ESPN's (a country, a region, a search)
         if (TV.sports && TV.sports.competitions && TV.pref("sportsTab") !== false) {
             var spn = TV.sports.followed();
@@ -461,7 +464,7 @@
             run: function () { TV.setPref("logoLibrary", TV.pref("logoLibrary") === false); redraw(); } });
         // (2.4.7, Reddit) js/logopack.js: lists of logos of your own, for Change Logo
         if (TV.logoPacks) rows.push({ label: T("Your Logo Packs"), value: TV.logoPacks.list().length ? String(TV.logoPacks.list().length) : T("None"), acc: "chevron", icon: "grid",
-            desc: T("The address of a list of channel logos. Hold OK on a channel, then Change Logo, to search them by name."), run: function () { push(logoPacksPage()); } });
+            desc: T("The address of a list of channel logos. A channel without a logo takes its own from the list. Hold OK on a channel, then Change Logo, to choose another."), run: function () { push(logoPacksPage()); } });
         // (#179)
         if (TV.pref("tvGuide")) rows.push({ label: T("Automatic Update"), value: TV.pref("guideEvery") ? everyLabel(+TV.pref("guideEvery")) : T("Automatic"), acc: "chevron",
             desc: T("How often the programs are downloaded again while APL TV is open. Automatic: every 3 hours."),

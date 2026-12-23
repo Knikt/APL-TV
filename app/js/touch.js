@@ -289,7 +289,7 @@
     // what goes back: a page over the tabs (the top one), or Settings' own pages (a tab of its own: js/settings.js)
     function edgeLayer() {
         if (onTabsScreen()) return TV.shell.current && TV.shell.current() === "settings" && TV.shell.canBack && TV.shell.canBack() ? "settings" : null;
-        var ids = ["sheet", "person", "sfav", "match", "scal", "detail", "catalog"], best = null, bz = -1;      // (2.4.2) js/catalog.js
+        var ids = ["sheet", "person", "sfav", "match", "scal", "stab", "detail", "catalog"], best = null, bz = -1;      // (2.4.2) js/catalog.js
         for (var i = 0; i < ids.length; i++) {
             var e = document.getElementById(ids[i]), cs = e && getComputedStyle(e);
             if (!cs || cs.display === "none") continue;
