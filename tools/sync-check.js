@@ -137,6 +137,8 @@ function two() {
 function htmlPage(p, m) { return p === "/v1/sync" && m === "GET"; }
 /* (2.4) two screens with real playlists: the same two playlists, with numbers of their own on each screen (an Xtream
    account and an M3U, in another order on B); A's things, synced to B */
+function twoLists(n) { return [{ id: n + "1", type: "m3u", name: "One", url: "http://one.example/1.m3u" }, { id: n + "2", type: "m3u", name: "Two", url: "http://two.example/2.m3u" }]; }
+function listNames(scr) { return scr.TV.data.sources().map(function (x) { return x.name; }).sort().join(","); }
 function srcOf(scr, id) { return scr.TV.data.sources().filter(function (s) { return s.id === id; })[0]; }
 function real() {
     var srv = Server(), a = Screen("A", srv, signedIn("A")), b = Screen("B", srv, signedIn("B"));
@@ -364,6 +366,88 @@ var scenarios = [
                 check("screen A after a choice on C and a delete on B", { veranda: srcA.filter(function (x) { return a.TV.data.forProfile(x, pa.main); }).map(function (x) { return x.name; }).join(","), jasmine: srcA.filter(function (x) { return a.TV.data.forProfile(x, pa.p2); }).map(function (x) { return x.name; }).join(",") },
                     { veranda: "Veranda's", jasmine: "Jasmine's" });
             });
+        });
+    }],
+    /* (2.5.4, a mail of 23/12) Sync Playlists and Accounts on: a playlist deleted came back at the next sync, on that
+       screen too: its removal was noted under this screen's number, and nothing said any more which playlist that was */
+    ["a playlist deleted with Sync Playlists and Accounts on stays deleted (one screen)", function () {
+        var srv = Server(), a = Screen("A", srv, signedIn("A"));
+        a.TV.setPref("syncSources", true);
+        a.TV.save("sources", twoLists("aaaaaa"));
+        return sync(a).then(function () { a.TV.data.removeSource("aaaaaa1"); return sync(a); }).then(function () {
+            check("deleted, after one sync", listNames(a), "Two");
+            a = Screen("A", srv, a.store);                       // the app started again
+            return sync(a);
+        }).then(function () {
+            check("deleted, after a restart", listNames(a), "Two");
+            a.TV.data.addSource({ type: "m3u", name: "One again", url: "http://one.example/1.m3u" });
+            return sync(a).then(function () { return sync(a); });
+        }).then(function () { check("added again by hand", listNames(a), "One again,Two"); });
+    }],
+    ["a playlist deleted with Sync Playlists and Accounts on goes from the other screen, and only that one", function () {
+        var srv = Server(), a = Screen("A", srv, signedIn("A")), b = Screen("B", srv, signedIn("B")), c = Screen("C", srv, signedIn("C"));
+        a.TV.setPref("syncSources", true); b.TV.setPref("syncSources", true);
+        a.TV.save("sources", twoLists("aaaaaa"));
+        c.TV.save("sources", twoLists("cccccc"));                // C keeps its playlists to itself
+        return sync(a).then(function () { return sync(b); }).then(function () { return sync(c); }).then(function () {
+            check("B took both", listNames(b), "One,Two");
+            a.TV.data.removeSource("aaaaaa1");
+            return sync(b);                                      // B was open: it syncs first, and again after
+        }).then(function () { return sync(a); }).then(function () { return sync(b); }).then(function () { return sync(c); }).then(function () { return sync(a); }).then(function () {
+            check("A, B and C after a delete on A", { a: listNames(a), b: listNames(b), c: listNames(c) }, { a: "Two", b: "Two", c: "One,Two" });
+            b.TV.data.addSource({ type: "m3u", name: "Three", url: "http://three.example/3.m3u" });
+            return sync(b);
+        }).then(function () { return sync(a); }).then(function () {
+            check("one added on B since", { a: listNames(a), b: listNames(b) }, { a: "Three,Two", b: "Three,Two" });
+            b.TV.data.addSource({ type: "m3u", name: "One", url: "http://one.example/1.m3u" });
+            return sync(b);
+        }).then(function () { return sync(a); }).then(function () { return sync(b); }).then(function () {
+            check("the deleted one added again on B", { a: listNames(a), b: listNames(b) }, { a: "One,Three,Two", b: "One,Three,Two" });
+            a.TV.data.removeSource(a.TV.data.sources().filter(function (x) { return x.name === "One"; })[0].id);
+            a.TV.data.removeSource(a.TV.data.sources().filter(function (x) { return x.name === "Two"; })[0].id);
+            return sync(a);
+        }).then(function () { return sync(b); }).then(function () { return sync(a); }).then(function () {
+            check("two more deleted at once", { a: listNames(a), b: listNames(b) }, { a: "Three", b: "Three" });
+        });
+    }],
+    ["the last playlist deleted with Sync Playlists and Accounts on stays deleted", function () {
+        var srv = Server(), a = Screen("A", srv, signedIn("A")), b = Screen("B", srv, signedIn("B"));
+        a.TV.setPref("syncSources", true); b.TV.setPref("syncSources", true);
+        a.TV.save("sources", twoLists("aaaaaa").slice(0, 1));
+        return sync(a).then(function () { return sync(b); }).then(function () { a.TV.data.removeSource("aaaaaa1"); return sync(a); }).then(function () { return sync(b); }).then(function () { return sync(a); }).then(function () {
+            check("nothing left", { a: listNames(a), b: listNames(b) }, { a: "", b: "" });
+        });
+    }],
+    ["a playlist whose address changed does not leave the old one behind, and Sync turned on later takes nothing away", function () {
+        var srv = Server(), a = Screen("A", srv, signedIn("A")), b = Screen("B", srv, signedIn("B")), c = Screen("C", srv, signedIn("C"));
+        a.TV.setPref("syncSources", true); b.TV.setPref("syncSources", true);
+        a.TV.save("sources", twoLists("aaaaaa"));
+        c.TV.save("sources", twoLists("cccccc"));
+        return sync(a).then(function () { return sync(b); }).then(function () { return sync(c); }).then(function () {
+            a.TV.data.updateSource("aaaaaa1", { url: "http://new.example/1.m3u", name: "One moved" });
+            return sync(a);
+        }).then(function () { return sync(b); }).then(function () { return sync(a); }).then(function () {
+            check("a new address on A", { a: listNames(a), b: listNames(b) }, { a: "One moved,Two", b: "One moved,Two" });
+            a.TV.data.updateSource("aaaaaa2", { name: "Two renamed" });
+            return sync(a);
+        }).then(function () { return sync(b); }).then(function () {
+            check("a new name on A", { a: listNames(a), b: listNames(b) }, { a: "One moved,Two renamed", b: "One moved,Two renamed" });
+            a.TV.data.removeSource("aaaaaa2");
+            return sync(a);
+        }).then(function () { return sync(c); }).then(function () { c.TV.setPref("syncSources", true); return sync(c); }).then(function () { return sync(a); }).then(function () {
+            check("Sync turned on on C, which has the deleted one", { a: listNames(a), c: listNames(c) }, { a: "One,One moved,Two", c: "One,One moved,Two" });
+        });
+    }],
+    ["signed out, then in again: a playlist deleted elsewhere meanwhile does not come back", function () {
+        var srv = Server(), a = Screen("A", srv, signedIn("A")), b = Screen("B", srv, signedIn("B"));
+        a.TV.setPref("syncSources", true); b.TV.setPref("syncSources", true);
+        a.TV.save("sources", twoLists("aaaaaa"));
+        return sync(a).then(function () { return sync(b); }).then(function () {
+            b.store.delete("apltv.syncBase"); b.store.set("apltv.syncTimes", JSON.stringify({ sources: Date.now() - 60000 }));
+            a.TV.data.removeSource("aaaaaa1");
+            return sync(a);
+        }).then(function () { b = signIn(b); return sync(b); }).then(function () { return sync(a); }).then(function () {
+            check("B signed in again", { a: listNames(a), b: listNames(b) }, { a: "Two", b: "Two" });
         });
     }],
     /* (2.4) real playlists: numbers of 6 characters and more, made at random on each screen (the same playlist has

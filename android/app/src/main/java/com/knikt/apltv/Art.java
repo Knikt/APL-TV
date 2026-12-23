@@ -61,7 +61,7 @@ final class Art {
         }
         if (!f.isFile()) return null;
         used.add(f.getName());
-        return "content://" + ArtProvider.AUTH + "/" + f.getName();
+        return "content://" + ArtProvider.auth(c) + "/" + f.getName();
     }
 
     /* The cards no channel uses any more go */

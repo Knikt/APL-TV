@@ -18,10 +18,13 @@
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- (Google Play) ACCESS_WIFI_STATE alone makes a store ask for Wi-Fi: a TV box on a cable would not find APL TV -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
     <!-- APL Launcher: ShelfProvider checks that it is the one reading the Top Shelf -->
     <queries>
         <package android:name="com.knikt.apllauncher" />
+        <package android:name="com.aplsuite.apllauncher" />
         <!-- (2.3) the TV's Home database (HomeScreen.java): Play Next and the APL TV channel -->
         <provider android:authorities="android.media.tv" />
         <!-- (2.4, #137) the streaming services' apps, opened from their page (js/person.js) -->
@@ -94,13 +97,13 @@
         <!-- APL Launcher's Top Shelf: what you were watching and your last channel, for APL Launcher only -->
         <provider
             android:name=".ShelfProvider"
-            android:authorities="com.knikt.apltv.shelf"
+            android:authorities="${applicationId}.shelf"
             android:exported="true" />
 
         <!-- (2.3) the channel cards of the TV's Home (HomeScreen.java, ArtProvider.java): pictures only, read only -->
         <provider
             android:name=".ArtProvider"
-            android:authorities="com.knikt.apltv.art"
+            android:authorities="${applicationId}.art"
             android:exported="true" />
 
         <!-- (2.3) the phone widget: your channels and Continue Watching (HomeWidget.java), turned off on a TV -->

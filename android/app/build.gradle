@@ -19,10 +19,14 @@ android {
     compileSdk aplApi
 
     defaultConfig {
-        applicationId "com.knikt.apltv"
-        minSdk 21
+        // A store's package has the name of the site, aplsuite.com, and is another app than GitHub's for Android. GitHub's keeps
+        // its first name for good: under another one, those who have it would get no update and lose their playlists.
+        applicationId aplStore ? "com.aplsuite.apltv" : "com.knikt.apltv"
+        minSdk aplStore == "play" ? 24 : 21      // Google Play's automatic protection asks for Android 7; Android 5 and 6 keep the GitHub build
         targetSdk aplApi
-        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+        // a store refuses the same number twice: ten tries for one version there (make-android.py --store play --try 1)
+        def aplCode = parts[0] * 10000 + parts[1] * 100 + parts[2]
+        versionCode aplStore ? aplCode * 10 + ((project.findProperty("aplTry") ?: "0") as int) : aplCode
         versionName aplVersion
         resValue "string", "apl_store", aplStore
     }

@@ -371,6 +371,9 @@
     var DEFAULTS = { whoAtStart: true, guideEvery: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
+    /* a store's package: the services' logos are for those who ask for them (Settings > Streaming Services). Shown first to someone
+       who has no playlist yet, they look like an app that offers those services, which stores refuse */
+    if (TV.STORE) DEFAULTS.platformRow = false;
     // (2.3) live TV stops after this many hours without a key (js/idle.js; 0: never), the interface's margins (js/margins.js)
     DEFAULTS.idleStop = 4; DEFAULTS.screenMargin = 0;
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)

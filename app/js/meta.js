@@ -452,7 +452,23 @@
 
     /* Everything about a movie or a series (item from data.js; tmdbId when the provider gives it; (2.4.2) own: the
        playlist's TMDB id, used when the name finds nothing, by APL TV's server in the same request) */
+    /* (2.5.4) A public domain movie (js/freefilms.js) comes with its own TMDB id, from Wikidata: asked by that id first.
+       By its name, The Haunted Castle of 1896 had the plot of a musical of 1960. The name is used when TMDB doesn't know
+       the id, or when its year is another one (a film released again years later) */
+    var badId = {};
     function lookup(item, tmdbId, own) {
+        var free = item && /^free:/.test(item.url || "") && !(parseInt(tmdbId, 10) > 0) ? parseInt(item.tmdb, 10) || 0 : 0;
+        if (!free || badId[free]) return ask(item, tmdbId, own);
+        return ask(item, free).then(function (m) {
+            var y = m && parseInt(m.year, 10) || 0;
+            if (m && !(y && item.year && Math.abs(y - item.year) > 2)) return m;
+            if (!m && Date.now() < tmdbDownUntil) return m;       // no answer for now: the id may be right
+            badId[free] = 1;
+            delete memo[cacheKey(item)];
+            return ask(item, 0, own, true).then(function (byName) { return byName || m; });
+        });
+    }
+    function ask(item, tmdbId, own, again) {
         if (!on() || !item) return Promise.resolve(null);
         tmdbId = parseInt(tmdbId, 10) || 0;          // a playlist's id written as text ("603") is the same title
         var key = cacheKey(item), fly = key + (tmdbId ? "#" + tmdbId : ""), tl = askedIn(), cover = coverFile(item);
@@ -464,7 +480,7 @@
                (Reddit); one in another language is asked again. (2.5.3) tl: that language, with the country; it was in lang,
                over the title's original language, which More Like This, Top Picks and Original Version read there. One kept
                before 2.5.3 stays good where the country changes nothing and the playlist's cover is not TMDB's */
-            if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.tl === tl || (!saved.tl && saved.lang === tl && !cover))) return saved;
+            if (saved && !again && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.tl === tl || (!saved.tl && saved.lang === tl && !cover))) return saved;
             var t = S.title(item.name || item.title);
             function byHand() {
                 var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);

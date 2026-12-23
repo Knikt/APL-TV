@@ -432,7 +432,18 @@
         Object.keys(held).forEach(function (k) { if (out[k] === undefined || isObj(out[k])) out[k] = Object.assign({}, out[k], held[k]); });
         return out;
     }
+    /* (2.5.4, a mail of 23/12) The playlists by their marks, not by this screen's numbers: once a playlist is deleted, nothing
+       here says any more which one that number was. Its removal matched nothing at the next sync, was read as a loss, and
+       the playlist came back, at each try. The same for one whose address or user name was changed: the old one came back
+       beside it. MAC portals are never synced; a Plex server without its own number has no mark that lasts. */
+    function byMark(l) {
+        if (!Array.isArray(l)) return l;
+        return l.filter(function (x) { return !(isObj(x) && x.type === "stalker"); }).map(function (x) {
+            return !isObj(x) || !x.id || /^~/.test(String(x.id)) || (x.type === "plex" && !x.serverId) ? x : { id: markOf(x) };
+        });
+    }
     function shape(key, v) {
+        if (key === "sources") v = byMark(v);
         var o = { top: entries(v), sub: {} };
         if (deep(key) && isObj(v)) Object.keys(v).forEach(function (f) { if (isObj(v[f]) || Array.isArray(v[f])) o.sub[f] = entries(v[f]); });
         return o;
@@ -703,7 +714,9 @@
                             // (and left out of this screen's base: taken later, they are new here, not removed)
                             if (!syncs(k2)) { notHere[k2] = 1; if (remote[k2] !== undefined) { merged[k2] = remote[k2]; mt[k2] = rt[k2] || 1; } return; }
                             // (2.4) the tombstones of both sides, by the marks (swapGone above), as the keys came
-                            var c = { gl: gl[k2] || {}, gr: (gr && gr[k2]) || {}, old: !rg && !!r.data, newer: (rt[k2] || 0) > (t[k2] || 0), deep: deep(k2), tl: t[k2] || 0, tr: rt[k2] || 0 };
+                            var c = { gl: gl[k2] || {}, gr: (gr && gr[k2]) || {}, old: !rg && !!r.data, newer: (rt[k2] || 0) > (t[k2] || 0), deep: deep(k2),
+                                // (2.5.4) no time here: Sync Playlists and Accounts turned on just now. What this screen has is never taken for deleted
+                                tl: t[k2] || (CONN.test(k2) ? Date.now() : 0), tr: rt[k2] || 0 };
                             var v = mergeKey(b0[k2], local[k2], remote[k2], c);
                             if (c.back.length) back.push(k2 + " (" + c.back.slice(0, 3).join(", ") + (c.back.length > 3 ? "…" : "") + ")");
                             if (v === undefined) return;
@@ -730,10 +743,11 @@
                         var pushNeeded = !r.data || !rg || Object.keys(ks).some(function (k2) { return !same(merged[k2], remote[k2]); }) || !same(mg, rg);
                         var done = function (version) {
                             var nb = {}; Object.keys(merged).forEach(function (k2) { if (!notHere[k2]) nb[k2] = merged[k2]; }); setBase(nb);
-                            Object.keys(mt).forEach(function (k2) { t[k2] = mt[k2]; }); setTimes(t);
+                            Object.keys(mt).forEach(function (k2) { if (notHere[k2]) delete t[k2]; else t[k2] = mt[k2]; }); setTimes(t);
                             // (2.4) taken out here since the snapshot (a save while it was sent) stays noted for the next time;
                             // kept here with this screen's own numbers, as noteGone notes them
                             var g = gone(), mine = swapGone(mg, m.toLocal);
+                            if (mg.sources) mine.sources = Object.assign({}, mg.sources);      // (2.5.4) by their marks here too (byMark)
                             Object.keys(g).forEach(function (k2) { Object.keys(g[k2]).forEach(function (p) { if (!(gl0[k2] && gl0[k2][p] >= g[k2][p])) { mine[k2] = mine[k2] || {}; mine[k2][p] = g[k2][p]; } }); });
                             setGone(mine); writeGone();
                             return version;

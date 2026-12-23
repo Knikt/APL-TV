@@ -3227,6 +3227,8 @@
         remote: function () { view.openPage("remote"); TV.shell.go("settings", true); },
         media: function (which) { view.openPage(which || "media"); TV.shell.go("settings", true); },
         move: function () { view.openPage("move"); TV.shell.go("settings", true); },
+        // the public domain movies in one press (js/home.js empty)
+        free: function () { view.openPage("add"); TV.shell.go("settings", true); addFree(); },
         // (2.0) the Supporter screen's Sign In
         account: function () { view.openPage("account"); TV.shell.go("settings", true); },
         // (2.3) Who's Watching's Friends (js/ui.js)

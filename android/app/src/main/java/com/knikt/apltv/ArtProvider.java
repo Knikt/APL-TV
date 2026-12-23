@@ -11,9 +11,9 @@ import java.io.FileNotFoundException;
 
 /* (2.3) The channel cards of the TV's Home (Art.card, HomeScreen.java): the Home reads them from here, as it can't read
    APL TV's own files. Pictures only (a logo on a dark tile, or a channel's name), read only, nothing else.
-   content://com.knikt.apltv.art/<hash>.png */
+   content://<the app's name>.art/<hash>.png (GitHub's app and a store's have two names, android/app/build.gradle) */
 public class ArtProvider extends ContentProvider {
-    static final String AUTH = "com.knikt.apltv.art";
+    static String auth(android.content.Context c) { return c.getPackageName() + ".art"; }
 
     @Override public boolean onCreate() { return true; }
 
