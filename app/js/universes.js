@@ -504,7 +504,7 @@
                 var it = t.item;
                 function show(u) { if (tiles[i]) tiles[i].style.backgroundImage = "url('" + String(u).replace(/'/g, "%27") + "')"; }
                 function tmdb() { if (TV.meta.enabled()) TV.meta.want(it, function (m) { if (m && m.poster) show(TV.sized(m.poster, "w342")); }); }
-                var u = TV.sized(it.poster, "w342");
+                var u = TV.sized(TV.meta.cover(it), "w342");
                 if (!u) { tmdb(); return; }
                 var im = new Image();
                 im.onload = function () { if (im.naturalWidth < 60 || im.naturalHeight < 60) tmdb(); else show(u); };

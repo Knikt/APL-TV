@@ -1408,6 +1408,7 @@
                chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; },
                findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels
+    TV.epg.homeCountry = homeCountry;          // (2.5.3, #188) js/meta.js
     TV.epg.chanCountries = logoCountries;
     TV.epg.station = station; TV.epg.nameKey = compact; TV.epg.logosAgain = logosAgain;          // (2.5.2, #84) js/logopack.js
 })(window);

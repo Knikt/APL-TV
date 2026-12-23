@@ -368,7 +368,7 @@
     TV.fullKey = sk;
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
-    var DEFAULTS = { whoAtStart: true, guideEvery: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
+    var DEFAULTS = { whoAtStart: true, guideEvery: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     // (2.3) live TV stops after this many hours without a key (js/idle.js; 0: never), the interface's margins (js/margins.js)
@@ -389,7 +389,7 @@
                      startTab: 2, lastChannel: 2, startPlay: 2, moviesCat: 2, seriesCat: 2, moviesSort: 2, seriesSort: 2, moviesHideWatched: 2, seriesHideWatched: 2,
                      liveCat: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
-                     language: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
+                     language: 1, titleArt: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
                      homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1, platformMore: 1,   // (2.4, #137) its own Home: rows, order, services
                      picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1,                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
                      learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js

@@ -128,7 +128,7 @@
         bgEl.style.backgroundImage = ""; bgUrl = ""; root.style.removeProperty("--dbg");
         setBg(it.backdrop || "");
         var oldC = bgEl.querySelector("canvas"); if (oldC) bgEl.removeChild(oldC);
-        if (!it.backdrop && it.poster) posterBg(it.poster, my);
+        if (!it.backdrop && it.poster) posterBg(TV.meta.cover(it), my);
         inner.scrollTop = 0;
         draw();
         TV.pushNav(screen);

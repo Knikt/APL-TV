@@ -181,6 +181,12 @@ if (!test) {
         ok(r.status === 200 && m.length === 6 && m[0].tmdbId === 27205 && m[1].tmdbId === 1396 && m[2].tmdbId === 603 && m[3].none === 1 && m[4].tmdbId === 27205 && m[5] === null,
             "6 covers in one request: " + m.map((x) => x ? (x.none ? "none" : x.title) : "null").join(", ") + " (" + (Date.now() - t0) + " ms, " + (r.t.length / 1024).toFixed(1) + " KB)");
         ok(m[1].certs && m[1].certs._k === "tv" && !!m[1].certs.US, "a series' ratings too: " + JSON.stringify(m[1].certs));
+        // (2.5.3, #188) France's title and pictures, Quebec's in Canada, the original ones; the playlist's Quebec cover said wrong
+        const t188 = async (art) => (await call("POST", "/v1/match", JSON.stringify({ items: [{ k: "movie", t: "The Turning", y: 2020, p: "vsiBN1vhuOjp2OKFpZvnRggSzvT.jpg" }, { k: "movie", t: "Home Alone", y: 1990 }], locale: "fr-FR", lang: "fr", art, key }), { "Content-Type": "application/json" })).j.r;
+        const [fr188, ca188, or188] = await Promise.all(["FR", "CA", "orig"].map(t188));
+        ok(fr188[0].title === "The Turning" && fr188[0].bad && !/vsiBN1vh/.test(fr188[0].poster), "France: not Quebec's title nor poster, and the playlist's cover said wrong");
+        ok(/crou/.test(ca188[0].title) && !ca188[0].bad, "Canada: Quebec's title, the cover stays");
+        ok(or188[1].title === "Home Alone" && fr188[1].title !== "Home Alone", "the original titles");
         r = await call("POST", "/v1/match", JSON.stringify({ items: [{ k: "movie", t: "Inception", y: 2010 }], locale: "fr-FR", lang: "fr", key: "wrongwrongwrongwrong" }), { "Content-Type": "text/plain" });
         ok(r.status === 200 && r.j.r[0].tmdbId === 27205, "a title found before: from memory, whatever the key");
         r = await call("POST", "/v1/match", JSON.stringify({ items: [{ k: "movie", t: "Some Other Film Never Asked", y: 1999 }], locale: "fr-FR", lang: "fr", key: "wrongwrongwrongwrong" }), { "Content-Type": "text/plain" });

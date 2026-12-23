@@ -168,7 +168,7 @@
     }
     // the cover of a title: the provider's, then TMDB's (asked by the covers' own queue: js/meta.js want)
     function cover(it, size, cb) {
-        if (it.poster) cb(TV.sized(it.poster, size), function () { fromTmdb(); }); else fromTmdb();
+        if (it.poster) cb(TV.sized(TV.meta.cover(it), size), function () { fromTmdb(); }); else fromTmdb();
         function fromTmdb() {
             if (!TV.meta || !TV.meta.enabled()) { cb("", null); return; }
             var done = false;

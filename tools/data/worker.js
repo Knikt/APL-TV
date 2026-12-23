@@ -28,12 +28,12 @@
                                  TMDB key, the secret TMDB_KEY, set in Cloudflare: the Worker › Settings › Variables and
                                  Secrets: then no screen needs one; events: it has /v1/events, the screens show those
                                  sports then; (2.4.2) match, more: those requests; guides: /v1/guide's many)
-   GET /v1/title?kind=movie|tv&id=<tmdb id>&locale=fr-FR&lang=fr  (header X-TMDB-Key: the screen's own key, if it has one)
+   GET /v1/title?kind=movie|tv&id=<tmdb id>&locale=fr-FR&lang=fr&art=FR&p=<file of the playlist's cover>  (header X-TMDB-Key: the screen's own key, if it has one)
                                  A title's page: TMDB's details with cast, crew, logos, videos, keywords, and its IMDb
                                  rating (Cinemeta), made into the small object js/meta.js keeps (2 to 4 KB, where the
                                  screen downloaded 100 to 400 KB). With the server's key, or the screen's (used for that
                                  request and kept nowhere).
-   POST /v1/match {items: [{k, t, y, id, own}], locale, lang, key}
+   POST /v1/match {items: [{k, t, y, id, own, p}], locale, lang, art, key}   ((2.5.3, #188) art: artOf, p: withBad)
                                  (2.4.2) Up to 24 covers in one request: each title found by its name and year (TMDB's
                                  search, the choice js/meta.js made) and its /v1/title object, with its age ratings
                                  (certs) -> { r: [object | { none: 1 } | null] } (null: asked by the screen itself).
@@ -368,22 +368,49 @@ function events(key) {
 
 /* ---------- a title's page: TMDB's details, its logo, trailer, people, and IMDb's rating, as js/meta.js keeps them ---------- */
 function img(p, size) { return p ? IMG + (size || "w780") + p : ""; }
-function pickLogo(images, lang) {
-    const logos = (images && images.logos) || [], pref = [lang, "en", null];
-    for (const p of pref) for (const l of logos) if (l.iso_639_1 === p && !/\.svg$/i.test(l.file_path)) return img(l.file_path, "w500");
-    return "";
+/* (2.5.3, #188) TMDB marks each picture with its language and its country: France's and Quebec's were both "fr", and
+   "Le corps" came over The Body, "Les menteuses" over Pretty Little Liars. art: a country (FR, CA, ES, MX, BR, PT: the
+   one of the screen's language), "orig" (the original title and pictures), nothing from a screen before 2.5.3 (the
+   country of its locale, for French and Portuguese; its Spanish is Spain's wherever it is) */
+function artOf(lang, locale, art) {
+    if (art === "orig") return { orig: true, cc: "" };
+    return { orig: false, cc: /^[A-Z]{2}$/.test(art || "") ? art : lang === "fr" || lang === "pt" ? locale.split("-")[1] || "" : "" };
 }
-/* (2.1.3, #111) the poster in the screen's language, else English, else one without words, else the original language's:
-   TMDB's own (poster_path) goes from the screen's language straight to the original one; it stays when none comes before it */
-function posterRank(p, lang) { const l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, i = [lang, "en", null].indexOf(l); return i < 0 ? 3 : i; }
-function pickPoster(images, path, lang) {
+/* The lower, the better: the screen's language and country, that language elsewhere, English, no words, Quebec's for the
+   others who read French (but for a film made in French: a Quebec film), another language. sus: a French picture that is most likely Quebec's, put under France
+   (The Turning, whose title is the same in France, and "Le Tour d'ecrou" in Quebec): after the English one.
+   (2.1.3, #111) English before the original language's, which TMDB's own choice takes at once */
+function artRank(p, lang, A, ol, sus) {
+    const l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, c = (p && p.iso_3166_1) || "";
+    if (A.orig) return l === ol ? 0 : l === "en" ? 1 : l === null ? 2 : 3;
+    if (l === lang) return lang === "fr" && A.cc !== "CA" && c === "CA" ? (ol === "fr" ? 0.5 : 2.5) : sus ? 1.5 : !A.cc || !c || c === A.cc ? 0 : 0.5;
+    return l === "en" ? 1 : l === null ? 2 : 3;
+}
+function pickLogo(images, rank) {
+    let best = null, r = 2.4;
+    for (const l of (images && images.logos) || []) if (l && l.file_path && !/\.svg$/i.test(l.file_path) && rank(l) < r) { best = l; r = rank(l); }
+    return best ? img(best.file_path, "w500") : "";
+}
+// TMDB's own poster stays when no poster of the list comes before it
+function pickPoster(images, path, rank) {
     const ps = ((images && images.posters) || []).filter((p) => p && p.file_path && !/\.svg$/i.test(p.file_path))
-        .sort((a, b) => posterRank(a, lang) - posterRank(b, lang) || (b.vote_average || 0) - (a.vote_average || 0));
+        .sort((a, b) => rank(a) - rank(b) || (b.vote_average || 0) - (a.vote_average || 0));
     let own = 3;
-    for (const p of ps) if (p.file_path === path) own = posterRank(p, lang);
+    for (const p of ps) if (p.file_path === path) own = rank(p);
     const best = ps[0];
-    return img(best && posterRank(best, lang) < own ? best.file_path : path || (best && best.file_path), "w500");
+    return img(best && rank(best) < own ? best.file_path : path || (best && best.file_path), "w500");
 }
+/* The posters a screen may show for a title, by the name of their file (kept with the title, never sent): the playlist's
+   own cover, when it is one of TMDB's in another language (neither yours nor the title's own) or Quebec's, is said wrong (bad), and the screen shows ours */
+const ART_OK = Symbol("posters");
+function fileOf(u) { const m = /([A-Za-z0-9]+)\.(?:jpe?g|png|webp)$/i.exec(String(u || "")); return m ? m[1] : ""; }
+function withBad(out, p) {
+    const ok = out && out[ART_OK];
+    return p && ok && ok.size && ok.has(fileOf(out.poster)) && !ok.has(p) ? Object.assign({}, out, { bad: p }) : out;
+}
+const ALL_ART = "en,null,fr,es,pt,it,de,ja,ko,zh,cn,hi,ta,te,ml,ru,uk,tr,ar,fa,he,da,sv,no,nb,fi,is,nl,pl,cs,hu,ro,el,th,id,vi";
+// letters everyone who reads a Latin alphabet can read
+function latin(t) { return /[a-z]/i.test(t) && !/[^\u0000-\u024f\u1e00-\u1eff\u2000-\u206f\u2122]/.test(t); }
 async function imdbRating(kind, imdbId) {
     if (!imdbId) return 0;
     const hit = recall("imdb:" + imdbId);
@@ -414,15 +441,30 @@ function certsOf(kind, d) {
     });
     return out;
 }
-async function title(kind, id, locale, lang, key) {
-    const mk = "title:" + kind + ":" + id + ":" + locale + ":" + lang, hit = recall(mk);
+function titleKey(kind, id, locale, lang, art) { const A = artOf(lang, locale, art); return "title:" + kind + ":" + id + ":" + locale + ":" + lang + ":" + (A.orig ? "orig" : A.cc); }
+async function title(kind, id, locale, lang, key, art) {
+    const mk = titleKey(kind, id, locale, lang, art), A = artOf(lang, locale, art), hit = recall(mk);
     if (hit !== undefined) return hit;
     return once(mk, async () => {
-        const q = "api_key=" + encodeURIComponent(key) + "&language=" + locale + "&append_to_response=credits,external_ids,images,videos,keywords," + (kind === "tv" ? "content_ratings" : "release_dates") + "&include_image_language=" + lang + ",en,null&include_video_language=" + lang + ",en,null";
+        const q = "api_key=" + encodeURIComponent(key) + "&language=" + locale + "&append_to_response=credits,external_ids,images,videos,keywords," + (kind === "tv" ? "content_ratings" : "release_dates") + (A.orig || lang === "fr" || lang === "es" || lang === "pt" ? ",translations" : "") + "&include_image_language=" + (A.orig ? ALL_ART : lang + ",en,null") + "&include_video_language=" + lang + ",en,null";
         const d = await getJSON(TMDB + "/" + kind + "/" + id + "?" + q, 12000);
         if (!d.overview && lang !== "en") {
             try { const en = await getJSON(TMDB + "/" + kind + "/" + id + "?api_key=" + encodeURIComponent(key) + "&language=en-US", 10000); d.overview = en.overview; d.tagline = d.tagline || en.tagline; } catch (e) {}
         }
+        // (2.5.3, #188) its title in each country of the language
+        const ol = d.original_language || "", first = d.original_title || d.original_name || "", trs = (d.translations && d.translations.translations) || [];
+        const said = (l, c) => { const x = trs.find((y) => y.iso_639_1 === l && (!c || y.iso_3166_1 === c)); return (x && x.data) || {}; }, named = (x) => x.title || x.name || "";
+        let shown = d.title || d.name || "";
+        const quebec = lang === "fr" && !A.orig && A.cc !== "CA" ? named(said("fr", "CA")) : "", english = named(said("en", "US")) || (ol === "en" ? first : "");
+        // a title with pictures of Quebec's own was sorted by TMDB's people: those under France are France's (Inception)
+        const sorted = ["logos", "posters"].some((k) => ((d.images && d.images[k]) || []).some((p) => p && p.iso_639_1 === "fr" && p.iso_3166_1 === "CA"));
+        const sus = !sorted && !!quebec && fold(quebec) !== fold(shown) && !!english && fold(shown) === fold(english);
+        if (A.orig) { if (first && (ol === lang || latin(first))) shown = first; else if (english) shown = english; }
+        else if (A.cc && A.cc !== locale.split("-")[1]) {              // French in Canada, Spanish in Latin America, Portuguese in Portugal: theirs when TMDB has it
+            const t = said(lang, A.cc);
+            shown = named(t) || shown; d.overview = t.overview || d.overview; d.tagline = t.tagline || d.tagline;
+        }
+        const rank = (p) => artRank(p, lang, A, ol, sus);
         const imdbId = d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || "";
         const crew = (d.credits && d.credits.crew) || [];
         let directors = crew.filter((c) => c.job === "Director").slice(0, 2);
@@ -431,12 +473,12 @@ async function title(kind, id, locale, lang, key) {
         const pick = (l, type) => vids.filter((v) => v.type === type && (!l || v.iso_639_1 === l)).sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0))[0];
         const trailer = pick(lang, "Trailer") || pick(lang, "Teaser") || pick("en", "Trailer") || pick("", "Trailer") || pick("", "Teaser");
         const out = {
-            tmdbId: d.id, kind, title: d.title || d.name || "", original: d.original_title || d.original_name || "",
+            tmdbId: d.id, kind, title: shown, original: first,
             overview: d.overview || "", tagline: d.tagline || "",
             year: parseInt(String(d.release_date || d.first_air_date || "").slice(0, 4), 10) || 0,
             runtime: d.runtime || (d.episode_run_time && d.episode_run_time[0]) || 0,
             genres: (d.genres || []).map((g) => g.name).slice(0, 3),
-            backdrop: img(d.backdrop_path, "w1280"), poster: pickPoster(d.images, d.poster_path, lang), logo: pickLogo(d.images, lang),
+            backdrop: img(d.backdrop_path, "w1280"), poster: pickPoster(d.images, d.poster_path, rank), logo: pickLogo(d.images, rank),
             imdbId, imdb: await imdbRating(kind, imdbId), tmdb: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
             cast: ((d.credits && d.credits.cast) || []).slice(0, 20).map((c) => ({ id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185") })),
             director: directors.map((c) => c.name), seasons: d.number_of_seasons || 0, trailer: trailer ? trailer.key : "",
@@ -447,6 +489,8 @@ async function title(kind, id, locale, lang, key) {
             directors: directors.map((c) => ({ id: c.id, name: c.name })),
             cert: "", certs: certsOf(kind, d)
         };
+        if (sus) out.sus = 1;
+        out[ART_OK] = new Set(((d.images && d.images.posters) || []).filter((p) => p && p.file_path && ([0, 0.5, 1, 2].includes(rank(p)) || (p.iso_639_1 === ol && ol !== "fr"))).map((p) => fileOf(p.file_path)));
         remember(mk, out, 24 * 3600000);
         return out;
     });
@@ -580,7 +624,7 @@ async function getMatch(req, env) {
     if (t.length > 20000) return err("too_big", 413);
     let b;
     try { b = JSON.parse(t); } catch (e) { return err("bad_json"); }
-    const key = String((b && b.key) || env.TMDB_KEY || ""), locale = String((b && b.locale) || "en-US"), lang = String((b && b.lang) || "en");
+    const key = String((b && b.key) || env.TMDB_KEY || ""), locale = String((b && b.locale) || "en-US"), lang = String((b && b.lang) || "en"), art = ART_RE.test(String((b && b.art) || "")) ? String((b && b.art) || "") : "";
     if (!key) return err("no_tmdb_key", 503);
     const items = Array.isArray(b && b.items) ? b.items.slice(0, MATCH_MAX) : [];
     if (!items.length || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
@@ -594,8 +638,8 @@ async function getMatch(req, env) {
             let tid = id || await findId(kind, name, year, locale, key, budget);
             if (!tid && own) tid = own;
             if (!tid) { r[i] = { none: 1 }; return; }
-            if (!memo.has("title:" + kind + ":" + tid + ":" + locale + ":" + lang)) budget.n -= 3;
-            r[i] = await title(kind, tid, locale, lang, key);
+            if (!memo.has(titleKey(kind, tid, locale, lang, art))) budget.n -= 3;
+            r[i] = withBad(await title(kind, tid, locale, lang, key, art), fileOf(String(x.p || "").slice(0, 60)));
         } catch (e) {
             if (e.status === 401) refused = true;
             else if (e.status === 404) r[i] = { none: 1 };           // TMDB knows no such title: nothing, as the screen keeps it
@@ -979,7 +1023,7 @@ function tooFast(req) {
 }
 
 /* ---------- the requests ---------- */
-const LOCALE_RE = /^[a-z]{2}(-[A-Z]{2})?$/, KEY_TMDB_RE = /^[A-Za-z0-9._-]{16,400}$/;
+const ART_RE = /^(orig|[A-Z]{2})?$/, LOCALE_RE = /^[a-z]{2}(-[A-Z]{2})?$/, KEY_TMDB_RE = /^[A-Za-z0-9._-]{16,400}$/;
 async function route(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname.replace(/\/+$/, "") || "/", q = url.searchParams;
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -1045,7 +1089,8 @@ async function route(req, env, ctx) {
         const kind = q.get("kind"), id = q.get("id") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
         if ((kind !== "movie" && kind !== "tv") || !/^\d{1,9}$/.test(id) || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
-        try { return json(await title(kind, id, locale, lang, key), 200, 3600); }
+        const art = q.get("art") || "";
+        try { return json(withBad(await title(kind, id, locale, lang, key, ART_RE.test(art) ? art : ""), fileOf((q.get("p") || "").slice(0, 60))), 200, 3600); }
         catch (e) { return err(e.status === 401 ? "tmdb_key" : e.status === 404 ? "not_found" : "tmdb", e.status === 401 || e.status === 404 ? e.status : 502); }
     }
     if (p === "/v1/season") {

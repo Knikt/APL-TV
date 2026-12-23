@@ -143,27 +143,62 @@
         return "v5:" + (item.kind === "series" ? "tv" : "movie") + ":" + S.fold(t.title) + ":" + (t.year || item.year || "");
     }
 
-    function pickLogo(images) {
-        var logos = images && images.logos || [];
-        var pref = [TV.lang, "en", null];
-        for (var i = 0; i < pref.length; i++) {
-            for (var j = 0; j < logos.length; j++) if (logos[j].iso_639_1 === pref[i] && !/\.svg$/i.test(logos[j].file_path)) return img(logos[j].file_path, "w500");
-        }
-        return "";
+    /* (2.5.3, #188) Titles, logos and posters: those of your country, not Quebec's for France ("Le corps" for The Body: TMDB
+       marks each picture with its language and its country), or the original ones (Settings > Titles and Posters, each
+       profile its own). The same choice as APL TV's server (tools/data/worker.js artOf, artRank: kept alike). */
+    var ART_IN = { fr: ["FR", "CA"], es: ["ES", "MX"], pt: ["BR", "PT"] }, LATIN_AMERICA = " MX AR CO CL PE VE EC GT CU BO DO HN PY SV NI CR PA UY PR US ";
+    var ALL_ART = "en,null,fr,es,pt,it,de,ja,ko,zh,cn,hi,ta,te,ml,ru,uk,tr,ar,fa,he,da,sv,no,nb,fi,is,nl,pl,cs,hu,ro,el,th,id,vi";
+    function artHere() {
+        var c = (TV.epg && TV.epg.homeCountry ? TV.epg.homeCountry() : "").toUpperCase();
+        // Spanish on a clock of the Americas is Latin America's (Bogota, Lima, Buenos Aires, Miami)
+        if (TV.lang === "es" && c !== "ES") try { if (/^America\//.test(global.Intl.DateTimeFormat().resolvedOptions().timeZone || "")) return "MX"; } catch (e) {}
+        return TV.lang === "fr" ? (c === "CA" ? "CA" : "FR") : TV.lang === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : TV.lang === "pt" ? (/^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : "";
+    }
+    function artNow() {
+        var p = TV.pref("titleArt");
+        return p === "orig" ? "orig" : ART_IN[TV.lang] ? (ART_IN[TV.lang].indexOf(p) >= 0 ? p : artHere()) : "";
+    }
+    // what a title's page kept here was asked in: "fr:FR"
+    function askedIn() { var a = artNow(); return TV.lang + (a ? ":" + a : ""); }
+    // the lower, the better (0 to 2: a picture you can be shown); ol: the original language; sus: a French picture that is Quebec's
+    function artRank(p, ol, sus) {
+        var l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, c = (p && p.iso_3166_1) || "", a = artNow();
+        if (a === "orig") return l === ol ? 0 : l === "en" ? 1 : l === null ? 2 : 3;
+        if (l === TV.lang) return l === "fr" && a !== "CA" && c === "CA" ? (ol === "fr" ? 0.5 : 2.5) : sus ? 1.5 : !a || !c || c === a ? 0 : 0.5;
+        return l === "en" ? 1 : l === null ? 2 : 3;
+    }
+    function artOk(r) { return r <= 1 || r === 2; }
+    function pickLogo(images, ol, sus) {
+        var best = null, r = 2.4;
+        (images && images.logos || []).forEach(function (l) { var n = l && l.file_path && !/\.svg$/i.test(l.file_path) ? artRank(l, ol, sus) : 9; if (n < r) { best = l; r = n; } });
+        return best ? img(best.file_path, "w500") : "";
     }
     /* (2.1.3, #111) A title's poster in your language, else in English, else one without words, else its original
        language's: TMDB's own choice (poster_path) goes from your language straight to the original one (a Korean film
        without a French poster had its Korean one). Its choice stays when no poster of the list comes before it. */
-    function posterRank(p) { var l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, i = [TV.lang, "en", null].indexOf(l); return i < 0 ? 3 : i; }
-    function rankPosters(list) {
+    function rankPosters(list, ol, sus) {
         return (list || []).filter(function (p) { return p && p.file_path && !/\.svg$/i.test(p.file_path); })
-            .sort(function (a, b) { return posterRank(a) - posterRank(b) || (b.vote_average || 0) - (a.vote_average || 0); });
+            .sort(function (a, b) { return artRank(a, ol, sus) - artRank(b, ol, sus) || (b.vote_average || 0) - (a.vote_average || 0); });
     }
-    function pickPoster(images, path) {
-        var ps = rankPosters(images && images.posters), own = 3, best = ps[0];
-        ps.forEach(function (p) { if (p.file_path === path) own = posterRank(p); });
-        return img(best && posterRank(best) < own ? best.file_path : path || (best && best.file_path), "w500");
+    function pickPoster(images, path, ol, sus) {
+        var ps = rankPosters(images && images.posters, ol, sus), own = 3, best = ps[0];
+        ps.forEach(function (p) { if (p.file_path === path) own = artRank(p, ol, sus); });
+        return img(best && artRank(best, ol, sus) < own ? best.file_path : path || (best && best.file_path), "w500");
     }
+    /* The playlist's own cover, when it is one of TMDB's: the name of its file. "" with Playlist Information First */
+    function fileOf(u) { var m = /([A-Za-z0-9]+)\.(?:jpe?g|png|webp)$/i.exec(String(u || "")); return m ? m[1] : ""; }
+    function coverFile(item) {
+        if (!item || !/\/\/image\.tmdb\.org\/t\/p\//i.test(item.poster || "") || (TV.data && TV.data.ownInfo && TV.data.ownInfo(item))) return "";
+        return fileOf(item.poster);
+    }
+    // this title's cover in the playlist is Quebec's, or in another language, and TMDB has a right one: ours is shown (js/ui.js)
+    function wrongCover(item, m) { return !!(m && m.bad && m.poster && coverFile(item) === m.bad); }
+    // the cover to show at once
+    function cover(item) { var m = item && known(item); return m && wrongCover(item, m) ? m.poster : item && item.poster || ""; }
+    // what is known of it at once, without asking
+    function known(item) { var m = memo[cacheKey(item)]; return m && m.tl === askedIn() ? m : null; }
+    // letters everyone who reads a Latin alphabet can read
+    function latin(t) { return /[a-z]/i.test(t) && !/[^\u0000-\u024f\u1e00-\u1eff\u2000-\u206f\u2122]/.test(t); }
 
     function imdbRating(kind, imdbId) {
         if (!imdbId) return Promise.resolve(0);
@@ -253,14 +288,14 @@
     /* (2.4) a title's name in your language (js/universes.js: a universe's titles your provider names in its language) */
     function lookupTitle(kind, id) {
         if (!on() || !id) return Promise.resolve(null);
-        var key = "uname:" + kind + ":" + id + ":" + TV.lang;
+        var key = "uname:" + kind + ":" + id + ":" + askedIn();
         return TV.idb.get(key).then(function (saved) {
             if (saved && saved.t) return saved;
             return details(kind, id).then(function (d) { var r = { t: d.title || "", o: d.original || "" }; if (r.t) TV.idb.set(key, r); return r; });
         }).catch(function () { return null; });
     }
-    function details(kind, id) {
-        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang, function () { return detailsHere(kind, id); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return d; });
+    function details(kind, id, cover) {
+        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang + "&art=" + artNow() + (cover ? "&p=" + cover + ".jpg" : ""), function () { return detailsHere(kind, id, cover); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return d; });
     }
     /* (2.4.2) the age ratings the server read with the title's page (tools/data/worker.js certsOf): kept as certs() keeps
        its own, so Home's banner and the title's page don't ask them again (a server from before 2.4.2 sends none) */
@@ -282,9 +317,9 @@
     var MATCH_N = 20, matchQ = [], matchT = null, matchFly = 0, matchOff = (TV.load("matchOff", 0) || 0) > Date.now();
     // a server known to be from before 2.4.2 (/v1/info without match): not asked; not known yet: asked (405: off)
     function matchOk() { return !matchOff && !!TV.cloud && TV.cloud.ok() && on() && Date.now() >= tmdbDownUntil && serverHas("match") !== false; }
-    function matchOne(kind, t, y, id, own) {
+    function matchOne(kind, t, y, id, own, cover) {
         return new Promise(function (done) {
-            matchQ.push({ x: { k: kind, t: t, y: y || 0, id: id || 0, own: own || 0 }, done: done });
+            matchQ.push({ x: { k: kind, t: t, y: y || 0, id: id || 0, own: own || 0, p: cover ? cover + ".jpg" : undefined }, done: done });
             if (matchQ.length >= MATCH_N) sendMatch();
             else if (!matchT) matchT = setTimeout(sendMatch, 30);
         });
@@ -292,7 +327,7 @@
     function sendMatch() {
         clearTimeout(matchT); matchT = null;
         if (!matchQ.length || matchFly >= 2) return;              // two at a time: the next one when one comes back
-        var q = matchQ.splice(0, MATCH_N), body = { items: q.map(function (j) { return j.x; }), locale: TV.locale, lang: TV.lang };
+        var q = matchQ.splice(0, MATCH_N), body = { items: q.map(function (j) { return j.x; }), locale: TV.locale, lang: TV.lang, art: artNow() };
         if (KEY) body.key = KEY;                                   // this screen's own key: in the body, never in an address
         matchFly++;
         TV.cloud.post("/v1/match", body, 30000).then(function (j) {
@@ -322,12 +357,27 @@
         var t = pick(TV.lang, "Trailer") || pick(TV.lang, "Teaser") || pick("en", "Trailer") || pick("", "Trailer") || pick("", "Teaser");
         return t ? t.key : "";
     }
-    function detailsHere(kind, id) {
-        var lang = TV.locale;
-        return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords&include_image_language=" + TV.lang + ",en,null&include_video_language=" + TV.lang + ",en,null").then(function (d) {
+    function detailsHere(kind, id, cover) {
+        var lang = TV.locale, art = artNow();
+        return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords" + (art === "orig" || ART_IN[TV.lang] ? ",translations" : "") + "&include_image_language=" + (art === "orig" ? ALL_ART : TV.lang + ",en,null") + "&include_video_language=" + TV.lang + ",en,null").then(function (d) {
             var needEn = !d.overview && TV.lang !== "en";
             return (needEn ? tmdb("/" + kind + "/" + id, "language=en-US").then(function (en) { d.overview = en.overview; d.tagline = d.tagline || en.tagline; return d; }, function () { return d; }) : Promise.resolve(d));
         }).then(function (d) {
+            // (2.5.3, #188) its title in each country of the language (the same as title() of tools/data/worker.js)
+            var ol = d.original_language || "", first = d.original_title || d.original_name || "", trs = d.translations && d.translations.translations || [], shown = d.title || d.name || "";
+            function said(l, c) { for (var i = 0; i < trs.length; i++) if (trs[i].iso_639_1 === l && trs[i].iso_3166_1 === c) return trs[i].data || {}; return {}; }
+            function named(x) { return x.title || x.name || ""; }
+            var quebec = TV.lang === "fr" && art === "FR" ? named(said("fr", "CA")) : "", english = named(said("en", "US")) || (ol === "en" ? first : "");
+            // a title with pictures of Quebec's own was sorted by TMDB's people: those under France are France's (Inception)
+            var sorted = ["logos", "posters"].some(function (k) { return (d.images && d.images[k] || []).some(function (p) { return p && p.iso_639_1 === "fr" && p.iso_3166_1 === "CA"; }); });
+            var sus = !sorted && !!quebec && S.fold(quebec) !== S.fold(shown) && !!english && S.fold(shown) === S.fold(english);
+            if (art === "orig") { if (first && (ol === TV.lang || latin(first))) shown = first; else if (english) shown = english; }
+            else if (art && art !== lang.split("-")[1]) {
+                var tr = said(TV.lang, art);
+                shown = named(tr) || shown; d.overview = tr.overview || d.overview; d.tagline = tr.tagline || d.tagline;
+            }
+            var poster = pickPoster(d.images, d.poster_path, ol, sus), ok = {};
+            (d.images && d.images.posters || []).forEach(function (p) { if (p && p.file_path && (artOk(artRank(p, ol, sus)) || (p.iso_639_1 === ol && ol !== "fr"))) ok[fileOf(p.file_path)] = 1; });
             var imdbId = d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || "";
             return imdbRating(kind, imdbId).then(function (rating) {
                 var crew = d.credits && d.credits.crew || [];
@@ -335,12 +385,12 @@
                 if (!directors.length && d.created_by) directors = d.created_by.slice(0, 2);
                 var director = directors.map(function (c) { return c.name; });
                 return {
-                    tmdbId: d.id, kind: kind, title: d.title || d.name || "", original: d.original_title || d.original_name || "",
+                    tmdbId: d.id, kind: kind, title: shown, original: first, sus: sus ? 1 : undefined, bad: cover && ok[fileOf(poster)] && !ok[cover] ? cover : undefined,
                     overview: d.overview || "", tagline: d.tagline || "",
                     year: parseInt(String(d.release_date || d.first_air_date || "").slice(0, 4), 10) || 0,
                     runtime: d.runtime || (d.episode_run_time && d.episode_run_time[0]) || 0,
                     genres: (d.genres || []).map(genreName).slice(0, 3),
-                    backdrop: img(d.backdrop_path, "w1280"), poster: pickPoster(d.images, d.poster_path), logo: pickLogo(d.images),
+                    backdrop: img(d.backdrop_path, "w1280"), poster: poster, logo: pickLogo(d.images, ol, sus),
                     imdbId: imdbId, imdb: rating, tmdb: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
                     cast: (d.credits && d.credits.cast || []).slice(0, 20).map(function (c) { return { id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185") }; }),
                     director: director, seasons: d.number_of_seasons || 0, trailer: pickTrailer(d.videos && d.videos.results),
@@ -388,8 +438,8 @@
         if (altBusy >= 2 || !altQ.length) return;
         var job = altQ.pop(), m = job.m;            // the most recent first, as the covers' line
         altBusy++;
-        tmdb("/" + (m.kind === "tv" ? "tv" : "movie") + "/" + m.tmdbId + "/images", "include_image_language=" + TV.lang + ",en,null").then(function (j) {
-            m.posters = rankPosters(j && j.posters).slice(0, 4).map(function (p) { return img(p.file_path, "w500"); });
+        tmdb("/" + (m.kind === "tv" ? "tv" : "movie") + "/" + m.tmdbId + "/images", "include_image_language=" + (artNow() === "orig" && m.lang && m.lang !== "en" ? m.lang : TV.lang) + ",en,null").then(function (j) {
+            m.posters = rankPosters(j && j.posters, m.lang, m.sus).filter(function (p) { return artOk(artRank(p, m.lang, m.sus)); }).slice(0, 4).map(function (p) { return img(p.file_path, "w500"); });
             TV.idb.set("meta:" + cacheKey(job.item), m);
             return m.posters;
         }, function () { return []; }).then(function (list) {
@@ -405,30 +455,32 @@
     function lookup(item, tmdbId, own) {
         if (!on() || !item) return Promise.resolve(null);
         tmdbId = parseInt(tmdbId, 10) || 0;          // a playlist's id written as text ("603") is the same title
-        var key = cacheKey(item), fly = key + (tmdbId ? "#" + tmdbId : "");
-        if (memo[key] && (!tmdbId || memo[key].tmdbId === tmdbId) && memo[key].lang === TV.lang) return Promise.resolve(memo[key]);
+        var key = cacheKey(item), fly = key + (tmdbId ? "#" + tmdbId : ""), tl = askedIn(), cover = coverFile(item);
+        if (memo[key] && (!tmdbId || memo[key].tmdbId === tmdbId) && memo[key].tl === tl) return Promise.resolve(memo[key]);
         if (inflight[fly]) return inflight[fly];
         var kind = item.kind === "series" ? "tv" : "movie";
         var p = TV.idb.get("meta:" + key).then(function (saved) {
             /* Kept in the language it was asked in: an app in Italian showed the French descriptions it kept from before
-               (Reddit); one in another language is asked again */
-            if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.lang === TV.lang)) return saved;
+               (Reddit); one in another language is asked again. (2.5.3) tl: that language, with the country; it was in lang,
+               over the title's original language, which More Like This, Top Picks and Original Version read there. One kept
+               before 2.5.3 stays good where the country changes nothing and the playlist's cover is not TMDB's */
+            if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.tl === tl || (!saved.tl && saved.lang === tl && !cover))) return saved;
             var t = S.title(item.name || item.title);
             function byHand() {
                 var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);
                 return id.then(function (r) {
                     if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
-                    return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });
+                    return details(kind, r.id, cover).then(function (m) { if (m) m.tl = tl; TV.idb.set("meta:" + key, m); return m; });
                 });
             }
             if (!matchOk()) return byHand();
             // (2.4.2) with the other covers asked at the same time, in one request to APL TV's server (matchOne)
-            return matchOne(kind, t.title || item.title, t.year || item.year, tmdbId, own).then(function (m) {
+            return matchOne(kind, t.title || item.title, t.year || item.year, tmdbId, own, cover).then(function (m) {
                 if (m === undefined) return byHand();
                 if (own) ownTried[key + "#" + own] = 1;
                 if (m.none) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
                 keepCerts(kind, m);
-                m.at = Date.now(); m.lang = TV.lang;
+                m.at = Date.now(); m.tl = tl;
                 TV.idb.set("meta:" + key, m);
                 return m;
             });
@@ -1349,6 +1401,7 @@
     TV.meta = { episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
     // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
     TV.meta.ask = tmdb;
+    TV.meta.known = known; TV.meta.cover = cover; TV.meta.wrongCover = wrongCover; TV.meta.artIn = ART_IN; TV.meta.artHere = artHere;          // (2.5.3, #188) js/ui.js, js/settings.js
     TV.meta.seasonTrailer = seasonTrailer;
     TV.meta.listOf = listOf;          // (2.6) js/ask.js: a wish's titles, all its pages in one request
 })(window);

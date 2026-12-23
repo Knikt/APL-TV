@@ -768,19 +768,28 @@
                    not answer; (2.4.4, #149) and known so from another time: markDead), TMDB's, then TMDB's others (#111: covers stayed empty with their title, TMDB's poster
                    missing or not loading). The first picture that comes stays. */
                 var dead = isDead(item.poster), found = null, failed = !item.poster || dead, swapped = false, shown = false;
+                /* (2.5.3, #188) the playlist's cover is Quebec's, or in another language than yours: TMDB's right one, in its
+                   place at once when it is known, else over it; its own again if that one does not load */
+                var wrong = TV.meta.enabled() && TV.meta.wrongCover(item, TV.meta.known(item));
                 function keep(peek) { if (shown) return false; if (!peek) shown = true; return true; }
-                function own() { artLoader(art, item.poster, null, function () { failed = true; markDead(item.poster); fromTmdb(); }, function (p) { var k = keep(p); if (k && !p) markDead(item.poster, true); return k; })(); }
+                function own() { artLoader(art, item.poster, null, function () { failed = true; markDead(item.poster); fromTmdb(); }, function (p) { if (wrong) return false; var k = keep(p); if (k && !p) markDead(item.poster, true); return k; })(); }
                 // nothing at TMDB either: the provider's address once more, it may be back
                 function again() { if (dead && !shown) { dead = false; own(); } }
                 function fromTmdb() { if (failed && found && !swapped && !shown) { swapped = true; tmdbPoster(art, item, found, keep, again); } }
-                if (item.poster && !(dead && TV.meta.enabled())) {
+                function right(m) {
+                    wrong = true;
+                    artLoader(art, m.poster, null, function () { wrong = false; if (!shown) own(); }, function (p) { if (!p) shown = true; return true; })();
+                }
+                if (wrong) right(TV.meta.known(item));
+                else if (item.poster && !(dead && TV.meta.enabled())) {
                     dead = false;
                     own();
-                    setTimeout(function () { if (!shown && !failed && c.parentNode) { failed = true; markDead(item.poster); fromTmdb(); } }, 5000);
+                    setTimeout(function () { if (!shown && !failed && !wrong && c.parentNode) { failed = true; markDead(item.poster); fromTmdb(); } }, 5000);
                 }
                 if (TV.meta.enabled()) TV.meta.want(item, function (m) {
                     if (!m) { again(); return; }
-                    found = m; fromTmdb();
+                    found = m;
+                    if (!wrong && TV.meta.wrongCover(item, m)) right(m); else if (!wrong) fromTmdb();
                     if ((m.imdb && !ownRate) || (!item.year && m.year)) TV.later(function () {
                         if (m.imdb && !ownRate) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
                         if (!item.year && m.year && sub.className.indexOf("is-cal") < 0) sub.textContent = m.year;

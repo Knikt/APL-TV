@@ -477,6 +477,18 @@
         if (TV.pref("tvGuide") && !TV.WEB) rows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
             desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programs fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
         rows.push({ section: T("Movie and Series Information") });
+        /* (2.5.3, #188) France's titles and posters, not Quebec's; Latin America's Spanish, Portugal's Portuguese; or the
+           original ones (js/meta.js artNow) */
+        if (TV.meta.enabled()) {
+            var artName = function (c) { return c === "orig" ? T("Original Titles") : c === "MX" ? T("Latin America") : countryName(c); }, artIn = TV.meta.artIn[TV.lang] || [], artWas = TV.pref("titleArt");
+            rows.push({ label: T("Titles and Posters"), acc: "chevron", icon: "film", value: artWas === "orig" || artIn.indexOf(artWas) >= 0 ? artName(artWas) : artIn.length ? artName(TV.meta.artHere()) : T("Automatic"),
+                desc: ownDesc(T("The titles, the logos and the posters of movies and series: those of your country, or the original ones. APL TV restarts to apply it.")),
+                run: function () {
+                    choose(T("Titles and Posters"), "titleArt", [["auto", T("Automatic")]].concat(artIn.map(function (c) { return [c, artName(c)]; }), [["orig", artName("orig")]]), function () {
+                        if (TV.pref("titleArt") !== artWas) setTimeout(function () { global.location.reload(); }, 300);
+                    });
+                } });
+        }
         var src = TV.meta.keySource();
         rows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : src === "server" ? T("Not Needed") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
             // (2.0) APL TV's server has its own key: nobody needs one; a key typed here is used first
