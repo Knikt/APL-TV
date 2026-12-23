@@ -322,6 +322,161 @@
 
     /* ---------- storage ---------- */
     var PFX = "apltv.";
+    /* (2.5.6) What you change is on the disk at once. Chromium keeps localStorage in memory and writes it to the disk now
+       and then: once a minute when it changes often, much later after something big went in (10 MB an hour: a downloaded
+       update, 3 MB, holds back all that follows). An app closed for good meanwhile (Android's task list, a TV short of
+       memory, the power) came back as before: seen on Android, a playlist taken out and another one added, both undone by a
+       forced stop more than two minutes later. So each key written is noted here too, with a number, in a small IndexedDB of
+       its own (there 0.1 s after: see the black box below), and the last number goes in localStorage (MARK). At the next
+       start, when the storage is behind the notes of the session just before it, they are put back in it, and the app
+       starts again once, before anything is shown. Not in a browser (several tabs), nor on an iPhone (WebKit writes at once). */
+    TV.keeper = (function () {
+        var MARK = PFX + "saved", BIG = 400000, P = global.Storage && global.Storage.prototype, ls = null, on = false;
+        var n = 0, n0 = 0, had = false, todo = {}, db = null, timer = null, due = 0, stopped = false, whole = false, again = false;
+        var at = {}, owner = null, fails = 0;                     // when each key may be noted again; whose notes; the storage was full
+        try { ls = global.localStorage; on = !!P && !!ls && !TV.WEB && !TV.IOS && !!global.indexedDB; } catch (e) {}
+        var set = P && P.setItem, rem = P && P.removeItem, clr = P && P.clear;
+        // the black box (its own copy) and a downloaded version (asked again) are not yours; the mark is this one's
+        function mine(k) { return k.indexOf(PFX) === 0 && k !== MARK && k !== PFX + "blackbox" && k !== PFX + "bundle"; }
+        function note(k, v) {
+            if (stopped || !mine(k)) return;
+            n++;
+            try { set.call(ls, MARK, String(n)); } catch (e) {}
+            todo[k] = { n: n, v: v !== null && v.length > BIG ? undefined : v };
+            plan(Math.max(200, (at[k] || 0) - Date.now()));
+        }
+        function plan(ms) {
+            if (!db || stopped || (timer && due <= Date.now() + ms)) return;
+            clearTimeout(timer); due = Date.now() + ms;
+            timer = setTimeout(function () { timer = null; flush(); }, ms);
+        }
+        /* A change is noted at once; the same key changed again waits by its size, half a second for 1,000 characters (the
+           places in films are written every 10 s while one plays, 200,000 characters in a big library: a TV's memory wears
+           out, and 2 % of that is enough). all: whatever waits, the app leaves the screen */
+        function flush(all) {
+            var now = Date.now(), next = 0, ks = Object.keys(todo).filter(function (k) {
+                if (all === true || !(at[k] > now)) return true;
+                next = next ? Math.min(next, at[k]) : at[k];
+                return false;
+            });
+            if (!db || stopped) return;
+            if (next) plan(next - now);
+            if (!ks.length) return;
+            try {
+                var tx = db.transaction("ls", "readwrite"), st = tx.objectStore("ls"), sent = {};
+                tx.onabort = function () { full(tx.error, sent); };
+                ks.forEach(function (k) {
+                    var x = todo[k];
+                    if (x.v === undefined) st["delete"](k); else st.put(x, k);
+                    at[k] = now + Math.min(120000, (x.v || "").length / 2);
+                    sent[k] = x;
+                    delete todo[k];
+                });
+                if (tx.commit) tx.commit();
+            } catch (e) {}
+        }
+        /* The TV's storage is full: only the small ones from now on (your settings, your playlists), then none. The notes go
+           alone, without anything written with them: that would be refused too */
+        function full(e, sent) {
+            if (stopped) return;
+            fails++; BIG = 20000;
+            if (fails > 1) stopped = true;
+            TV.log("storage: the notes had no room (" + ((e && e.name) || "stopped") + "): " + (stopped ? "none until the next start" : "small ones only"));
+            try {
+                var tx = db.transaction("ls", "readwrite");
+                tx.objectStore("ls")["delete"](global.IDBKeyRange.lowerBound(PFX));       // all but whose they are ("#")
+                tx.oncomplete = function () {
+                    if (stopped) return;
+                    Object.keys(sent).forEach(function (k) { at[k] = 0; if (!todo[k] && sent[k].v !== undefined && (sent[k].v || "").length <= BIG) todo[k] = sent[k]; });
+                    flush();
+                };
+            } catch (x) {}
+        }
+        if (on) {
+            try {
+                n = n0 = +ls.getItem(MARK) || 0; had = n > 0;
+                // started again in the same process (an update, a language, the notes put back): what the storage says is
+                // its memory, maybe not on the disk yet, so the notes stay
+                again = global.sessionStorage.getItem(MARK) === "1";
+                global.sessionStorage.setItem(MARK, "1");
+                // a new install: all there is will be noted from here
+                whole = !had;
+                for (var i = 0; whole && i < ls.length; i++) if (mine(ls.key(i) || "")) whole = false;
+            } catch (e) {}
+            P.setItem = function (k, v) { set.apply(this, arguments); if (this === ls) note(String(k), String(v)); };
+            P.removeItem = function (k) { rem.apply(this, arguments); if (this === ls) note(String(k), null); };
+            P.clear = function () {
+                var ks = [], i;
+                if (this === ls) for (i = 0; i < ls.length; i++) ks.push(ls.key(i));
+                clr.apply(this, arguments);
+                ks.forEach(function (k) { note(k, null); });
+            };
+            global.addEventListener("pagehide", function () { flush(true); });
+            document.addEventListener("visibilitychange", function () { flush(true); });
+        }
+        /* box: TV.blackbox. No session came after the one of the notes (box.prev, one closed in its first 5 s left nothing
+           there), or they are let go: a storage written since by a version without them would go back in time. Answers a promise: the storage is as you left it
+           (2.5 s at most; never when the app starts again: js/crash.js must not take that session's end for this one's) */
+        function start(box, ready) {
+            if (!on) return ready;
+            return new Promise(function (resolve) {
+                var rq;
+                function skip() { resolve(); }
+                setTimeout(function () { if (!stopped) resolve(); }, 2500);
+                try { rq = global.indexedDB.open("aplsave", 1); } catch (e) { ready.then(skip, skip); return; }
+                rq.onerror = function () { ready.then(skip, skip); };
+                rq.onupgradeneeded = function () { rq.result.createObjectStore("ls"); };
+                rq.onsuccess = function () {
+                    var d = rq.result, head = null, late = [];
+                    try {
+                        var cr = d.transaction("ls", "readonly").objectStore("ls").openCursor();
+                        cr.onerror = function () { ready.then(skip, skip); };
+                        cr.onsuccess = function (e) {
+                            var c = e.target.result;
+                            if (c) {
+                                if (c.key === "#") head = c.value; else if (c.value && c.value.n > n0) late.push({ k: c.key, n: c.value.n, v: c.value.v });
+                                c["continue"]();
+                                return;
+                            }
+                            ready.then(function () { if (!read(d, head, late, box)) resolve(); });
+                        };
+                    } catch (e) { ready.then(skip, skip); }
+                };
+            });
+        }
+        function read(d, head, late, box) {
+            var prev = box.prev;
+            if (again && head) { owner = { started: box.started, whole: head.whole }; put(d, owner, false, function () { db = d; flush(); }); return false; }
+            if (head && late.length && (!prev || prev.started <= head.started) && (had || head.whole) && Date.now() - box.started < 10000 && !TV.keyAt) {
+                late.sort(function (a, b) { return a.n - b.n; });
+                stopped = true;
+                var done = 0, last = n;
+                late.forEach(function (x) {
+                    try { if (x.v === null) rem.call(ls, x.k); else set.call(ls, x.k, x.v); done++; } catch (e) {}
+                    if (x.n > last) last = x.n;
+                });
+                try { set.call(ls, MARK, String(last + 1)); } catch (e) {}
+                TV.log("storage: " + done + " changes of the last session had not reached the disk, put back: " + late.slice(0, 12).map(function (x) { return x.k.replace(PFX, "") + (x.v === null ? " (out)" : ""); }).join(", "));
+                put(d, head, false, function () { box.giveBack(function () { global.location.reload(); }); });
+                return true;
+            }
+            owner = { started: box.started, whole: whole };
+            put(d, owner, true, function () { db = d; flush(); });
+            return false;
+        }
+        // whose notes these are; fresh: the ones of the session before let go
+        function put(d, head, fresh, then) {
+            var over = false;
+            function end() { if (!over) { over = true; then(); } }
+            try {
+                var tx = d.transaction("ls", "readwrite"), st = tx.objectStore("ls");
+                if (fresh) st.clear();
+                st.put(head, "#");
+                tx.oncomplete = tx.onerror = tx.onabort = end;
+            } catch (e) { end(); }
+        }
+        return { start: start, flush: flush };
+    })();
     /* (2.0) Profiles: these are kept for each profile ("resume@p2"); the first profile ("main") keeps the names it
        always had, so nothing moves for a screen with one profile */
     var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
@@ -899,7 +1054,7 @@
        restart, the background, the TV's standby) is written too: at the next start, js/crash.js knows whether the
        previous session stopped while it was on screen, and what it was doing. */
     TV.blackbox = (function () {
-        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0, backAt = 0;
+        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0, backAt = 0, given = false;
         try { prev = JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) {}
         /* (2.0.1) read once: the same stop was reported again at the next starts (three times on a RealtekATV, crash
            report #70) when this session's first save failed (storage full) or the app stopped before it */
@@ -970,6 +1125,7 @@
         try { shell = String(global.TV_UPDATE && global.TV_UPDATE.installed || "") + (TV.ANDROID && global.APLAndroid.version ? " " + global.APLAndroid.version() : ""); } catch (e) {}
         function save(then) {
             changed = false; savedAt = Date.now();
+            if (given) { if (typeof then === "function") then(); return; }
             var o = null;
             try {
                 /* idle: how long without the remote; saver: the screen saver on; away: Android paused the app (Home, another
@@ -1001,13 +1157,20 @@
             prev: prev,                                   // the previous session's, as it was left
             ready: ready,                                 // (2.5) resolved once prev is the newer of its two notes (1.5 s at most)
             started: started,
+            // (2.5.6) the app starts again at once (TV.keeper): the session before is still the previous one for the next start
+            giveBack: function (then) {
+                given = true;
+                try { if (prev) global.localStorage.setItem(KEY, JSON.stringify(prev)); } catch (e) {}
+                keep(prev || {}, then);
+            },
             dirty: function () { changed = true; },
-            end: function (why, then) { end = why; save(then); },      // then: called once the note is on the disk
+            end: function (why, then) { end = why; TV.keeper.flush(true); save(then); },      // then: called once the note is on the disk
             // Android (MainActivity onPause / onResume): the app left the screen, or came back to it
-            away: function (on) { away = !!on; if (!on) backAt = Date.now(); save(); }
+            away: function (on) { away = !!on; if (!on) backAt = Date.now(); TV.keeper.flush(true); save(); }
         };
         return api;
     })();
+    TV.blackbox.ready = TV.keeper.start(TV.blackbox, TV.blackbox.ready);
     /* An error no code caught, or a promise refused with no one listening: written to the log (30 at most), so a report
        says what went wrong just before */
     var jsErrors = 0;

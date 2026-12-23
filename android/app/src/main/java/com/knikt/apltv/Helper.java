@@ -440,7 +440,8 @@ final class Helper {
             JSONObject b = parse(r.body);
             String u = b == null ? "" : b.optString("url", "");
             if (!u.matches("(?i)^https?://.+")) { json(out, r, 400, err("no url")); return; }
-            String e = tsStart(u);
+            String alt = b.optString("alt", "");
+            String e = tsStart(u, b.optString("ua", ""), alt.matches("(?i)^https?://.+") ? alt : "");
             if (e != null) { json(out, r, 502, err(e)); return; }
             json(out, r, 200, tsInfo());
             return;
@@ -790,6 +791,7 @@ final class Helper {
         boolean alt;                                   // (2.4) the panel refused its .ts: its HLS address
         java.io.RandomAccessFile raf; long size;       // (2.4) the HLS recorder writes at known places (a cut piece taken off)
         volatile Hls hls;
+        TsRec shift; ByteArrayOutputStream hold;       // (2.5.6) not a recording: a channel kept by the timeshift, a piece at a time
     }
     private File recDir() {
         File usb = null, own = null;
@@ -929,6 +931,11 @@ final class Helper {
                 if (job.stopped) break;
                 String why = String.valueOf(e.getMessage());
                 try { job.r.put("err", why); } catch (Exception x) {}
+                if (job.r.optString("ua").isEmpty() && job.r.optLong("bytes") == 0 && (uaRefused(why) || uaCut(why))) {      // (2.5.6) as tsOther
+                    try { job.r.put("ua", VLC_UA); } catch (Exception x) {}
+                    log("recording " + job.r.optString("id") + ": " + why + ", asked again as VLC");
+                    continue;
+                }
                 // (2.4) a panel that gives no MPEG-TS: its HLS address, when nothing was written yet and the answer said no
                 // (not a busy account: 429, 458)
                 if (!job.alt && !job.r.optString("alt").isEmpty() && job.r.optLong("bytes") == 0 && why.matches("HTTP 4\\d\\d") && !why.matches("HTTP 4(29|58)")) {
@@ -1066,10 +1073,10 @@ final class Helper {
         return p;
     }
     // the picture to record: the best up to 1080p (the smallest above when there is none), the same one at each reading
-    static HVar hlsPick(List<HVar> vars, long[] want) {
+    static HVar hlsPick(List<HVar> vars, long[] want, int most) {
         if (want != null) for (HVar v : vars) if (v.bw == want[0] && v.h == want[1]) return v;
         List<HVar> ok = new ArrayList<>();
-        for (HVar v : vars) if (v.h == 0 || v.h <= HLS_MAX_H) ok.add(v);
+        for (HVar v : vars) if (v.h == 0 || v.h <= most) ok.add(v);
         HVar best = null;
         for (HVar v : ok.isEmpty() ? vars : ok) {
             if (best == null || (!ok.isEmpty() ? v.bw > best.bw : v.h < best.h || (v.h == best.h && v.bw > best.bw))) best = v;
@@ -1190,6 +1197,7 @@ final class Helper {
     }
     private void recWrite(RecJob job, byte[] b, int off, int len) throws HlsEnd {
         if (len <= 0) return;
+        if (job.shift != null) { if (!job.stopped) { job.hold.write(b, off, len); job.size += len; } return; }
         synchronized (recLock) {
             if (job.stopped) return;
             try { job.raf.seek(job.size); job.raf.write(b, off, len); }
@@ -1245,6 +1253,7 @@ final class Helper {
     }
     // (2.4) an fMP4 recording is an .mp4: the file changes name while nothing is in it yet
     private boolean recExt(RecJob job, String ext) {
+        if (job.shift != null) return ext.equals("ts");                // the timeshift is one MPEG-TS stream
         synchronized (recLock) {
             if (job.stopped) return false;
             if (job.r.optString("ext", "ts").equals(ext)) return true;
@@ -1288,14 +1297,16 @@ final class Helper {
         synchronized (recLock) {
             if (job.stopped) return;
             if (job.hls == null) {
-                try { job.f.close(); } catch (IOException ignored) {}
-                try { job.raf = new java.io.RandomAccessFile(recFile(job.r), "rw"); job.size = job.raf.length(); }
-                catch (IOException e) { job.raf = null; }
+                if (job.shift == null) {
+                    try { job.f.close(); } catch (IOException ignored) {}
+                    try { job.raf = new java.io.RandomAccessFile(recFile(job.r), "rw"); job.size = job.raf.length(); }
+                    catch (IOException e) { job.raf = null; }
+                }
                 job.hls = new Hls();
                 log("recording " + id + ": HLS");
             }
         }
-        if (job.raf == null) { recEnd(id, "disk"); return; }
+        if (job.raf == null && job.shift == null) { recEnd(id, "disk"); return; }
         Hls h = job.hls;
         h.list = list;
         long t0 = System.currentTimeMillis();
@@ -1317,7 +1328,7 @@ final class Helper {
             text = null;
             if (p == null) { if (!hlsLater(job, h, "not a playlist")) return; continue; }
             if (p.master) {
-                HVar v = hlsPick(p.vars, h.want);
+                HVar v = hlsPick(p.vars, h.want, job.shift != null ? 2160 : HLS_MAX_H);
                 if (v == null || ++masters > 3) { masters = 0; if (!hlsLater(job, h, v == null ? "no picture in the playlist" : "a master playlist in a loop")) return; continue; }
                 if (h.want == null) log("recording " + id + ": " + p.vars.size() + " pictures, " + (v.h > 0 ? v.h + "p at " : "") + (v.bw / 1000) + " kb/s chosen");
                 h.want = new long[] { v.bw, v.h };
@@ -1333,12 +1344,12 @@ final class Helper {
             List<HSeg> segs = p.segs;
             long td = (long) (Math.max(1, Math.min(30, p.target > 0 ? p.target : 6)) * 1000);
             if (segs.isEmpty()) { if (!hlsSleep(job, td / 2)) return; continue; }
-            for (HSeg s : segs) if (s.key != null && s.key.m.equals("DRM")) { recEnd(id, "drm"); return; }
+            for (HSeg s : segs) if (s.key != null && s.key.m.equals("DRM")) { hlsStop(job, "drm"); return; }
             String kind = segs.get(segs.size() - 1).map != null ? "mp4" : "ts";
             if (!kind.equals(h.kind)) {
-                if (!recExt(job, kind)) { if (!job.stopped) recEnd(id, h.kind.isEmpty() ? "disk" : "format"); return; }
+                if (!recExt(job, kind)) { if (!job.stopped) hlsStop(job, h.kind.isEmpty() && job.shift == null ? "disk" : "format"); return; }
                 h.kind = kind; h.mapId = ""; h.mapBuf = null;
-                if (kind.equals("mp4") && h.apart) { recEnd(id, "audio"); return; }
+                if (kind.equals("mp4") && h.apart) { hlsStop(job, "audio"); return; }
             }
             int from = 0;
             long first = segs.get(0).seq, last = segs.get(segs.size() - 1).seq;
@@ -1361,13 +1372,13 @@ final class Helper {
                 Exception err = null;
                 for (int tries = 0; ; tries++) {
                     try { hlsSeg(job, h, s); err = null; break; }
-                    catch (HlsEnd e) { if (!job.stopped) recEnd(id, e.code); return; }
+                    catch (HlsEnd e) { if (!job.stopped) hlsStop(job, e.code); return; }
                     catch (Exception e) {
                         err = e;
                         if (job.stopped) return;
                         int st = e instanceof HlsHttp ? ((HlsHttp) e).status : 0;
                         // a piece that fails is asked 3 times more (1, 2, 3 s later), then left (its absence noted)
-                        if (st == 404 || st == 410 || tries >= 3) break;
+                        if (st == 404 || st == 410 || tries >= (job.shift != null && job.shift.first.getCount() > 0 ? 1 : 3)) break;
                         if (!hlsSleep(job, 1000L * (tries + 1))) return;
                     }
                 }
@@ -1381,6 +1392,8 @@ final class Helper {
                 } else { h.ok++; h.runFails = 0; try { job.r.put("err", ""); } catch (Exception ignored) {} }
             }
             if (job.stopped) return;
+            // (2.5.6) the timeshift: none of its first pieces could be read, the channel plays without it
+            if (job.shift != null && changed && job.shift.first.getCount() > 0) { job.shift.failed = job.r.optString("err", "no piece"); job.stopped = true; return; }
             // the next reading: a target duration after the last one when it brought new pieces, half of it when not (RFC 8216 6.3.4)
             long wait = p.end && !changed ? 10000 : (changed ? td : td / 2) - (System.currentTimeMillis() - t0);
             if (p.end && !changed) try { job.r.put("err", "the channel stopped"); } catch (Exception ignored) {}
@@ -1390,10 +1403,15 @@ final class Helper {
     // the playlist could not be read: again in 2, 4, 8, 16, then every 30 s, until the end
     private boolean hlsLater(RecJob job, Hls h, String why) {
         long wait = Math.min(30000, 1000L << Math.min(5, ++h.fails));
+        // (2.5.6) the timeshift: at once when nothing came yet, else after about 2 minutes without its playlist
+        if (job.shift != null && job.shift.first.getCount() > 0) { job.shift.failed = why; job.stopped = true; return false; }
+        if (job.shift != null && h.fails > 7) { tsEnd(job.shift, why); return false; }
         try { job.r.put("err", why); } catch (Exception ignored) {}
         if (h.fails == 1 || h.fails % 10 == 0) log("recording " + job.r.optString("id") + ": " + why + ", the playlist again in " + wait / 1000 + " s");
         return hlsSleep(job, wait);
     }
+    // it stops there: a recording ends, a kept channel is let go
+    private void hlsStop(RecJob job, String why) { if (job.shift != null) tsEnd(job.shift, why); else recEnd(job.r.optString("id"), why); }
     private void hlsSeg(RecJob job, Hls h, HSeg s) throws Exception {
         if (s.disc && h.ok > 0) log("recording " + job.r.optString("id") + ": HLS discontinuity at piece " + s.seq);
         // fMP4: the init piece first, once; another one later (a new format) can't follow in the same file
@@ -1508,6 +1526,12 @@ final class Helper {
                 h.probed = true;
                 byte[] pb = probe.toByteArray();
                 if (!tsHasSound(tsTypes(pb, pb.length))) throw new HlsEnd("sound apart", "audio");
+            }
+            if (job.shift != null) {                                    // a whole piece, its times going on from the last one: kept
+                byte[] b = job.hold.toByteArray();
+                job.hold.reset();
+                try { if (b.length > 0) { job.shift.live = true; job.shift.err = ""; tsWrite(job.shift, b, 0, b.length); } }
+                catch (IOException e) { throw new HlsEnd(String.valueOf(e.getMessage()), "disk: " + e.getMessage()); }
             }
             if (!ts && !Double.isNaN(h.pieceStart)) h.nextT = h.pieceStart + (s.dur > 0 ? s.dur : h.td > 0 ? h.td : 6);
             if (!ts && h.frags != null) { synchronized (recLock) { h.frags.add(new Object[] { h.pieceMoof >= 0 ? h.pieceMoof : at, h.pieceT, s.dur }); } hlsIndex(job, false); }
@@ -1634,6 +1658,7 @@ final class Helper {
         }
     }
     private void undo(RecJob job, long at) {
+        if (job.shift != null) { job.hold.reset(); job.size = at; return; }
         synchronized (recLock) {
             if (job.stopped || job.size == at || job.raf == null) return;
             try { job.raf.setLength(at); } catch (IOException ignored) {}
@@ -1703,20 +1728,52 @@ final class Helper {
     }
     /* ---------- timeshift: the live channel kept in pieces of about 4 s (60 min or 800 MB at most, in the app's
        cache), read back by the player from /ts/stream.ts?t=<time>, then followed as it comes. One channel at a time:
-       the provider sees one connection, this one. ---------- */
+       the provider sees one connection, this one.
+       (2.5.6, Reddit) "not working at all on one of my providers": asked with this app's own User-Agent (the player and the
+       recordings send the playlist's), and MPEG-TS only. An HLS channel (its address, or what it answers) is read by the
+       recorder's HLS reader (hlsRun), its pieces written here: a recording without a file (RecJob.shift). As service.js. ---------- */
     private static final long TS_SEG_MS = 4000, TS_MAX_MS = 60 * 60 * 1000L, TS_MAX_BYTES = 800L * 1024 * 1024;
     private static final class Seg { int n; long t, bytes; File file; boolean done; }
     private static final class TsRec {
         String id, url, err = ""; final ArrayList<Seg> segs = new ArrayList<>(); int next = 0, retries = 0; long total = 0, max = TS_MAX_BYTES, started = System.currentTimeMillis();
         volatile boolean stopped = false, live = false; volatile Got got;
+        String ua = "", alt = "", failed; boolean useAlt; volatile RecJob job;
+        final java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1); volatile String why;     // its first bytes kept, or why not
     }
     private volatile TsRec tsRec = null;
     private final Object tsLock = new Object();
     private File tsDir() { File d = new File(ctx.getCacheDir(), "timeshift"); if (!d.exists()) d.mkdirs(); return d; }
     private void tsStop() {
-        TsRec t;
+        final TsRec t;
         synchronized (tsLock) { t = tsRec; tsRec = null; if (t != null) { t.stopped = true; for (Seg sg : t.segs) sg.file.delete(); } tsLock.notifyAll(); }
-        if (t != null && t.got != null) t.got.close();
+        if (t == null) return;
+        RecJob j = t.job;
+        if (j != null) j.stopped = true;
+        if (t.why == null) t.why = "stopped";
+        t.first.countDown();
+        // the socket first, and apart: closing a live stream alone waits to read it to its end, and the provider still
+        // counted that connection when the next channel was asked (2.5.6)
+        for (Got g : new Got[] { t.got, j != null ? j.got : null }) try { if (g != null && g.conn != null) g.conn.disconnect(); } catch (Throwable ignored) {}
+        bg(() -> { for (Got g : new Got[] { t.got, j != null ? j.got : null }) try { if (g != null) g.close(); } catch (Throwable ignored) {} });
+    }
+    private RecJob tsJob(TsRec t) throws org.json.JSONException {
+        RecJob j = new RecJob();
+        j.shift = t; j.hold = new ByteArrayOutputStream();
+        j.r = new JSONObject().put("id", "timeshift").put("ua", t.ua);
+        t.job = j;
+        if (t.stopped) j.stopped = true;
+        return j;
+    }
+    // it can't be kept (any more): what is kept is read to its end
+    private void tsEnd(TsRec t, String why) {
+        RecJob j = t.job;
+        if (j != null) j.stopped = true;
+        t.live = false;
+        if (t.stopped) return;
+        if (t.first.getCount() > 0) { t.why = why; t.first.countDown(); return; }
+        t.err = why;
+        log("timeshift: gave up (" + why + ")");
+        synchronized (tsLock) { tsLock.notifyAll(); }
     }
     private String tsInfo() {
         TsRec t = tsRec;
@@ -1725,48 +1782,92 @@ final class Helper {
             JSONObject o = new JSONObject();
             JSONArray a = new JSONArray();
             synchronized (tsLock) { for (Seg sg : t.segs) a.put(sg.t); o.put("from", t.segs.isEmpty() ? 0 : t.segs.get(0).t); o.put("bytes", t.total); }
-            o.put("id", t.id); o.put("live", t.live); o.put("err", t.err); o.put("to", System.currentTimeMillis()); o.put("segs", a);
+            o.put("id", t.id); o.put("hls", 1); o.put("live", t.live); o.put("err", t.err); o.put("to", System.currentTimeMillis()); o.put("segs", a);
             return o.toString();
         } catch (Exception e) { return err(e.getMessage()); }
     }
     /* Starts reading the channel; null when its first bytes came, or why it could not */
-    private String tsStart(String url) {
+    private String tsStart(String url, String ua, String alt) {
         tsStop();
         File[] old = tsDir().listFiles();
         if (old != null) for (File f : old) f.delete();
         final TsRec t = new TsRec();
-        t.id = newToken(); t.url = url;
+        t.id = newToken(); t.url = url; t.ua = ua; t.alt = alt;
         t.max = Math.min(TS_MAX_BYTES, Math.max(0, tsDir().getUsableSpace() / 2));
         synchronized (tsLock) { tsRec = t; }
-        final java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
-        final String[] why = { null };
         log("timeshift: recording " + redact(url).replaceAll("^(https?://[^/]+).*$", "$1/...") + ", " + (t.max >> 20) + " MB at most");
-        bg(() -> tsRun(t, first, why));
-        try { if (!first.await(20, java.util.concurrent.TimeUnit.SECONDS)) why[0] = "timeout"; } catch (InterruptedException e) { why[0] = "stopped"; }
-        if (why[0] != null) { if (tsRec == t) tsStop(); return why[0]; }
+        bg(() -> tsRun(t));
+        String why = null;
+        try { why = t.first.await(20, java.util.concurrent.TimeUnit.SECONDS) ? t.why : "timeout"; } catch (InterruptedException e) { why = "stopped"; }
+        if (why != null) { if (tsRec == t) tsStop(); return why; }
         return null;
     }
-    private void tsRun(TsRec t, java.util.concurrent.CountDownLatch first, String[] why) {
-        byte[] buf = new byte[65536], rest = new byte[0];
+    // a name the provider doesn't let in: refused, or its connection cut
+    private static boolean uaCut(String why) { return why.matches("(?is).*(reset|end of stream|hang up|EPIPE|broken pipe).*"); }
+    private static boolean uaRefused(String why) { return why.matches("HTTP 4\\d\\d") && !why.matches("HTTP 4(29|58)"); }     // (not a busy account)
+    /* Refused before anything came: as VLC, which providers let in (no name known for that server: the player may play it
+       with another name than this app's); then, for a panel that gives no MPEG-TS, the HLS address its .ts was made from */
+    private boolean tsOther(TsRec t, String why) {
+        if (t.stopped || !(uaRefused(why) || uaCut(why))) return false;
+        if (t.ua.isEmpty()) { t.ua = VLC_UA; log("timeshift: " + why + ", asked again as VLC"); return true; }
+        if (!t.useAlt && !t.alt.isEmpty() && uaRefused(why)) { t.useAlt = true; log("timeshift: " + why + " for MPEG-TS, its HLS address tried"); return true; }
+        return false;
+    }
+    // the HLS reader stopped before its first piece: another way, or said
+    private boolean tsAgain(TsRec t) {
+        String why = t.failed;
+        t.failed = null;
+        if (why == null) return false;
+        if (tsOther(t, why)) return true;
+        tsEnd(t, why);
+        return false;
+    }
+    private void tsRun(TsRec t) {
+        byte[] buf = new byte[65536], rest;
         while (!t.stopped) {
             Got g = null;
             try {
-                g = get(t.url, 20000);
+                String target = t.useAlt ? t.alt : t.url;
+                RecJob job = tsJob(t);
+                if (hlsIs(target)) { hlsRun(job, target, null, null); if (tsAgain(t)) continue; return; }
+                g = get(target, 20000, 0, false, recHeaders(job, null));
                 t.got = g;
                 if (g.status != 200) throw new IOException("HTTP " + g.status);
+                // an address that answers an HLS playlist (said by its type, or by its first bytes): kept as HLS
+                if (g.type.toLowerCase(Locale.US).contains("mpegurl")) {
+                    String base = g.conn.getURL().toString(), text = new String(readMax(g.in, HLS_MAX_LIST, null), StandardCharsets.UTF_8);
+                    g.close(); g = null;
+                    hlsRun(job, target, text, base);
+                    if (tsAgain(t)) continue;
+                    return;
+                }
                 t.live = true; t.err = "";
-                if (first.getCount() > 0) first.countDown();
-                boolean synced = false;
+                boolean synced = false, first = true, again = false;
                 rest = new byte[0];
                 int n;
                 while (!t.stopped && (n = g.in.read(buf)) > 0) {
+                    if (first) {
+                        first = false;
+                        if (n >= 7 && new String(buf, 0, 7, StandardCharsets.ISO_8859_1).equals("#EXTM3U")) {
+                            String base = g.conn.getURL().toString(), text = new String(readMax(g.in, HLS_MAX_LIST, Arrays.copyOf(buf, n)), StandardCharsets.UTF_8);
+                            g.close(); g = null;
+                            hlsRun(job, target, text, base);
+                            again = tsAgain(t);
+                            if (again) break;
+                            return;
+                        }
+                    }
                     byte[] c = new byte[rest.length + n];
                     System.arraycopy(rest, 0, c, 0, rest.length);
                     System.arraycopy(buf, 0, c, rest.length, n);
                     int off = 0;
                     if (!synced) {                                         // start on a packet (0x47 every 188 bytes)
                         while (off + 376 < c.length && !(c[off] == 0x47 && c[off + 188] == 0x47 && c[off + 376] == 0x47)) off++;
-                        if (off + 376 >= c.length) { rest = c; continue; }
+                        if (off + 376 >= c.length) {
+                            // not a stream it can keep (a page, another format): said, not waited for
+                            if (c.length > 262144 && t.first.getCount() > 0) { tsEnd(t, "not MPEG-TS"); return; }
+                            rest = c; continue;
+                        }
                         synced = true;
                     }
                     int whole = (c.length - off) - ((c.length - off) % 188);
@@ -1774,13 +1875,19 @@ final class Helper {
                     if (whole > 0) tsWrite(t, c, off, whole);
                 }
                 if (t.stopped) break;
+                if (again) continue;
                 throw new IOException("the channel stopped");
             } catch (Exception e) {
+                String why = String.valueOf(e.getMessage());
                 t.live = false;
                 if (t.stopped) break;
-                if (first.getCount() > 0) { why[0] = String.valueOf(e.getMessage()); first.countDown(); return; }
-                if (++t.retries > 5) { t.err = String.valueOf(e.getMessage()); log("timeshift: gave up (" + t.err + ")"); synchronized (tsLock) { tsLock.notifyAll(); } return; }
-                log("timeshift: " + e.getMessage() + ", reconnecting");
+                if (t.first.getCount() > 0) {
+                    if (tsOther(t, why)) continue;
+                    tsEnd(t, why);
+                    return;
+                }
+                if (++t.retries > 5) { tsEnd(t, why); return; }
+                log("timeshift: " + why + ", reconnecting");
                 try { Thread.sleep(2000); } catch (InterruptedException x) { return; }
             } finally { if (g != null) g.close(); }
         }
@@ -1803,6 +1910,7 @@ final class Helper {
             while (t.segs.size() > 2 && (t.total > t.max || now - t.segs.get(0).t > TS_MAX_MS)) { Seg o = t.segs.remove(0); t.total -= o.bytes; o.file.delete(); }
             tsLock.notifyAll();
         }
+        t.first.countDown();                                       // kept from here: the player can read it
     }
     /* The buffer from the piece of that moment, then the channel as it comes, until the player closes */
     private void tsStream(TsRec t, OutputStream out, long at) throws IOException {

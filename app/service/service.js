@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.5") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.6") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.5.5";
+var PORT = 8765, VERSION = "2.5.6";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -2734,10 +2734,20 @@ function recOpen(job, target, hops, insecure) {
     } catch (e) { recRetry(job, e.message); }
 }
 // cut while recording: opened again until the end (every 5 s, then 30 s after 10 tries); what was written stays
+// (2.5.6) a name the provider doesn't let in: refused, or its connection cut (core.js cut)
+function uaCut(why) { return /reset|hang up|end of (stream|file)|EPIPE/i.test(why); }
+function uaRefused(why) { return /^HTTP 4\d\d$/.test(why) && !/^HTTP 4(29|58)$/.test(why); }
 function recRetry(job, why) {
     if (job.stopped) return;
+    if (job.shift) { tsFail(job.shift, why); return; }
     job.okSince = 0;
     job.r.err = why;
+    if (!job.r.bytes && !job.r.ua && (uaRefused(why) || uaCut(why))) {             // (2.5.6) as tsFail: a name the provider lets in
+        job.r.ua = VLC_UA;
+        log("recording " + job.r.id + ": " + why + ", asked again as VLC");
+        recGo(job);
+        return;
+    }
     // (2.4) a panel that gives no MPEG-TS (an Xtream link asked in .ts, made from its HLS one): its HLS address, when
     // nothing was written yet and the answer said no (not a busy account: 429, 458)
     if (!job.r.bytes && job.r.alt && !job.alt && /^HTTP 4\d\d$/.test(why) && !/^HTTP 4(29|58)$/.test(why)) {
@@ -2751,6 +2761,7 @@ function recRetry(job, why) {
     setTimeout(function () { if (!job.stopped && rec.live[job.r.id] === job) recGo(job); }, wait);
 }
 function recEnd(r, why) {
+    if (r.shift) { tsEnd(r.shift, why); return; }                 // (2.5.6) not a recording: a channel kept by the timeshift
     var job = rec.live[r.id];
     clearTimeout(rec.timers[r.id]); delete rec.timers[r.id];
     if (job) {
@@ -2905,8 +2916,8 @@ function hlsParse(text, base) {
     return p;
 }
 // the picture to record: the best up to 1080p (the smallest above when there is none), the same one at each reading
-function hlsPick(vars, want) {
-    var i, best = null, ok = vars.filter(function (v) { return !v.h || v.h <= HLS_MAX_H; });
+function hlsPick(vars, want, most) {
+    var i, best = null, ok = vars.filter(function (v) { return !v.h || v.h <= most; });
     if (want) for (i = 0; i < vars.length; i++) if (vars[i].bw === want.bw && vars[i].h === want.h) return vars[i];
     (ok.length ? ok : vars).forEach(function (v) {
         if (!best || (ok.length ? v.bw > best.bw : v.h < best.h || (v.h === best.h && v.bw > best.bw))) best = v;
@@ -3036,6 +3047,7 @@ function mp4Piece(job) {
 function recExt(job, ext) {
     var fs = require("fs"), r = job.r;
     if ((r.ext || "ts") === ext) return true;
+    if (job.shift) return false;                                   // the timeshift is one MPEG-TS stream
     if (r.bytes) return false;
     try { fs.closeSync(job.fd); } catch (e) {}
     try { fs.unlinkSync(recFile(r)); } catch (e) {}
@@ -3047,6 +3059,7 @@ function recExt(job, ext) {
 /* The HLS recorder writes at known places (r+): a piece cut on the way is taken off the file again. Windows too, where a
    file opened to append can't be cut (a piece asked again was in the file twice) */
 function recRw(job) {
+    if (job.shift) return true;
     var fs = require("fs");
     try { if (job.fd !== null) fs.closeSync(job.fd); } catch (e) {}
     job.fd = null;
@@ -3090,6 +3103,8 @@ function hlsLoad(job) {
 // the playlist could not be read: again in 2, 4, 8, 16, then every 30 s, until the end
 function hlsLater(job, why) {
     var h = job.hls, wait = Math.min(30000, 1000 * Math.pow(2, Math.min(5, ++h.fails)));
+    if (job.shift && job.shift.onFirst) { tsFail(job.shift, why); return; }
+    if (job.shift && h.fails > 7) { tsEnd(job.shift, why); return; }                              // about 2 minutes without its playlist
     job.r.err = why;
     if (h.fails === 1 || h.fails % 10 === 0) log("recording " + job.r.id + ": " + why + ", the playlist again in " + wait / 1000 + " s");
     clearTimeout(job.timer);
@@ -3099,7 +3114,7 @@ function hlsGot(job, url, text, final, t0) {
     var h = job.hls, r = job.r, p = hlsParse(text, final);
     if (!p) { hlsLater(job, "not a playlist"); return; }
     if (p.master) {
-        var v = hlsPick(p.vars, h.want);
+        var v = hlsPick(p.vars, h.want, job.shift ? 2160 : HLS_MAX_H);
         if (!v) { hlsLater(job, "no picture in the playlist"); return; }
         if (!h.want) log("recording " + r.id + ": " + p.vars.length + " pictures, " + (v.h ? v.h + "p at " : "") + Math.round(v.bw / 1000) + " kb/s chosen");
         h.want = { bw: v.bw, h: v.h };
@@ -3117,7 +3132,7 @@ function hlsGot(job, url, text, final, t0) {
     if (segs.some(function (s) { return s.key && s.key.m === "DRM"; })) { recEnd(r, "drm"); return; }
     var kind = segs[segs.length - 1].map ? "mp4" : "ts";
     if (h.kind !== kind) {
-        if (!recExt(job, kind)) { recEnd(r, h.kind ? "format" : "disk"); return; }
+        if (!recExt(job, kind)) { recEnd(r, h.kind || job.shift ? "format" : "disk"); return; }
         h.kind = kind;
         h.mapId = ""; h.mapBuf = null;
         if (kind === "mp4" && h.apart) { recEnd(r, "audio"); return; }
@@ -3137,7 +3152,11 @@ function hlsGot(job, url, text, final, t0) {
         while (from < segs.length && segs[from].seq < h.next) from++;
     }
     var todo = segs.slice(from);
-    hlsWrite(job, todo, 0, 0, function () { hlsNext(job, p, t0, todo.length > 0); });
+    hlsWrite(job, todo, 0, 0, function () {
+        // (2.5.6) the timeshift: none of its first pieces could be read, the channel plays without it
+        if (job.shift && job.shift.onFirst && todo.length) { tsFail(job.shift, job.r.err || "no piece"); return; }
+        hlsNext(job, p, t0, todo.length > 0);
+    });
 }
 // the next reading: a target duration after the last one when it brought new pieces, half of it when not (RFC 8216 6.3.4)
 function hlsNext(job, p, t0, changed) {
@@ -3156,7 +3175,7 @@ function hlsWrite(job, todo, i, tries, done) {
         if (job.stopped) return;
         if (err && err.end) { recEnd(r, err.end); return; }
         if (err && err.disk) { recEnd(r, "disk: " + err.message); return; }
-        if (err && err.status !== 404 && err.status !== 410 && tries < 3) {
+        if (err && err.status !== 404 && err.status !== 410 && tries < (job.shift && job.shift.onFirst ? 1 : 3)) {
             clearTimeout(job.timer);
             job.timer = setTimeout(function () { hlsWrite(job, todo, i, tries + 1, done); }, 1000 * (tries + 1));
             return;
@@ -3197,6 +3216,7 @@ function hlsDecrypt(key, iv, buf) {
 }
 function recWrite(job, buf) {
     if (job.stopped || !buf.length) return;
+    if (job.shift) { job.hold.push(buf); job.size += buf.length; return; }
     try { require("fs").writeSync(job.fd, buf, 0, buf.length, job.size); } catch (e) { e.disk = true; throw e; }
     job.size += buf.length; job.r.bytes = (job.r.bytes || 0) + buf.length;
 }
@@ -3273,6 +3293,7 @@ function hlsPiece(job, s, key, cb) {
     function undo() {
         h.tsMax = keep[0]; h.tsOff = keep[1]; h.pcrLast = keep[2];
         if (job.stopped || job.size === at) return;
+        if (job.shift) { job.hold = []; job.size = at; return; }
         try { require("fs").ftruncateSync(job.fd, at); } catch (e) {}
         job.r.bytes = Math.max(0, (job.r.bytes || 0) - (job.size - at)); job.size = at;
     }
@@ -3287,6 +3308,7 @@ function hlsPiece(job, s, key, cb) {
                 h.probe = true;
                 if (!tsHasSound(tsTypes(Buffer.concat(probe)))) { undo(); cb(hlsErr("sound apart", "audio")); return; }
             }
+            if (job.shift) tsPiece(job);
             if (!ts && h.pieceStart !== undefined) h.nextT = h.pieceStart + (s.dur || h.td || 6);
             if (!ts && h.frags) { h.frags.push([h.pieceMoof !== null ? h.pieceMoof : at, h.pieceT, s.dur || 0]); hlsIndex(job, false); }
             cb(null);
@@ -3392,7 +3414,12 @@ function hlsIndex(job, force) {
    The app asks for it (POST /ts/start, local only): the service then reads the channel (MPEG-TS) itself, in pieces
    of about 4 s kept in files (60 min or 400 MB at most, the oldest go first), and the player reads it back from
    here: /ts/stream.ts?t=<time> starts at the piece of that moment and follows the channel as it comes. One channel
-   at a time: the provider sees one connection, the service's. */
+   at a time: the provider sees one connection, the service's.
+   (2.5.6, Reddit) "not working at all on one of my providers": it asked with this service's own User-Agent (a provider
+   that lets in only the players it knows said no, the player and the recordings send the playlist's), and it kept
+   MPEG-TS only. An HLS channel (its address, or what it answers) is now read by the recorder's own HLS reader (hlsStart),
+   its pieces written here one after the other: r.job, a recording without a file (job.shift). fMP4, DRM and a sound
+   sent apart can't be: the channel then plays directly, as before. */
 var TS_DIR = (global.APLTV_TMP || "/tmp") + "/apltv-ts", TS_SEG_MS = 4000, TS_MAX_MS = 60 * 60 * 1000, TS_MAX_BYTES = global.APLTV_TS_MAX || 400 * 1024 * 1024;
 var tsRec = null;             // { id, url, segs: [{ n, t, bytes, file, done }], total, rq, res, err, waiters, retries, started }
 function tsFile(n) { return TS_DIR + "/s" + n + ".ts"; }
@@ -3402,7 +3429,45 @@ function tsStop() {
     if (!r) return;
     r.stopped = true;
     try { if (r.rq) r.rq.destroy(); } catch (e) {}
+    tsJobStop(r);
     r.segs.forEach(function (sg) { try { require("fs").unlinkSync(sg.file); } catch (e) {} });
+    tsWake(r);
+}
+// the HLS reader of a kept channel: let go
+function tsJobStop(r) {
+    var j = r.job;
+    r.job = null;
+    if (!j) return;
+    j.stopped = true; j.hold = [];
+    clearTimeout(j.timer);
+    try { if (j.rq) j.rq.destroy(); } catch (e) {}
+}
+function tsJob(r) {
+    tsJobStop(r);
+    var u = r.useAlt ? r.alt : r.url;
+    return r.job = { shift: r, hold: [], size: 0, stopped: false, rq: null, fd: null, r: { id: "timeshift", ch: "", url: u, ua: r.ua, bytes: 0, shift: r } };
+}
+// its address read: HLS with the recorder's reader, MPEG-TS as it comes
+function tsGo(r) {
+    var u = r.useAlt ? r.alt : r.url;
+    if (hlsIs(u)) hlsStart(tsJob(r), u, null, u); else tsOpen(r, u, 0, false);
+}
+// a whole HLS piece (its times already going on from the last one): kept
+function tsPiece(job) {
+    var b = Buffer.concat(job.hold);
+    job.hold = [];
+    if (job.stopped || !b.length) return;
+    job.shift.live = true; job.shift.err = "";
+    tsWrite(job.shift, b);
+}
+// it can't be kept (any more): what is kept is read to its end
+function tsEnd(r, why) {
+    if (r.stopped) return;
+    tsJobStop(r);
+    r.live = false;
+    if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(new Error(why)); return; }
+    r.err = why;
+    log("timeshift: gave up (" + why + ")");
     tsWake(r);
 }
 function tsWake(r) { var w = r.waiters; r.waiters = []; w.forEach(function (f) { try { f(); } catch (e) {} }); }
@@ -3410,7 +3475,7 @@ function tsOpen(r, target, hops, insecure) {
     var lib = /^https:/i.test(target) ? https : http;
     var rq;
     try {
-        rq = lib.get(reqOpts(target, { headers: { "User-Agent": UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
+        rq = lib.get(reqOpts(target, { headers: { "User-Agent": r.ua || UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
             if (!insecure) tlsVerified(target);
             if (r.stopped) { res.destroy(); return; }
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
@@ -3421,15 +3486,29 @@ function tsOpen(r, target, hops, insecure) {
                 return;
             }
             if (res.statusCode !== 200) { res.resume(); tsFail(r, "HTTP " + res.statusCode); return; }
+            // (2.5.6) an address that answers an HLS playlist (said by its type, or by its first bytes): kept as HLS
+            if (/mpegurl/i.test(String(res.headers["content-type"] || ""))) { recPlaylist(tsJob(r), res, target, null); return; }
             r.err = ""; r.live = true;
-            var rest = null, synced = false;
+            var rest = null, synced = false, first = true;
             res.on("data", function (c) {
                 if (r.stopped) return;
+                if (first) {
+                    first = false;
+                    if (c.slice(0, 7).toString("ascii") === "#EXTM3U") {
+                        ["data", "end", "error"].forEach(function (k) { res.removeAllListeners(k); });
+                        recPlaylist(tsJob(r), res, target, c);
+                        return;
+                    }
+                }
                 if (rest) { c = Buffer.concat([rest, c]); rest = null; }
                 if (!synced) {                                     // start on a packet (0x47 every 188 bytes)
                     var k = 0;
                     while (k + 376 < c.length && !(c[k] === 0x47 && c[k + 188] === 0x47 && c[k + 376] === 0x47)) k++;
-                    if (k + 376 >= c.length) { rest = c; return; }
+                    if (k + 376 >= c.length) {
+                        // not a stream it can keep (a page, another format): said, not waited for
+                        if (c.length > 262144 && r.onFirst) { tsEnd(r, "not MPEG-TS"); res.destroy(); return; }
+                        rest = c; return;
+                    }
                     c = c.slice(k); synced = true;
                 }
                 var whole = c.length - (c.length % 188);
@@ -3438,7 +3517,6 @@ function tsOpen(r, target, hops, insecure) {
             });
             res.on("end", function () { if (!r.stopped) tsFail(r, "the channel stopped"); });
             res.on("error", function (e) { if (!r.stopped) tsFail(r, e.message); });
-            if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(null); }
         });
         rq.on("error", function (e) {
             if (r.stopped) return;
@@ -3450,12 +3528,30 @@ function tsOpen(r, target, hops, insecure) {
     } catch (e) { tsFail(r, e.message); }
 }
 function tsFail(r, why) {
+    if (r.stopped) return;
+    tsJobStop(r);
     r.live = false;
+    /* (2.5.6) refused, and no name known for that server: as VLC, which providers let in (the player may play it with the
+       TV's own name, and this service's is another one). Not a busy account: 429, 458 */
+    if (r.onFirst && !r.ua && (uaRefused(why) || uaCut(why))) {
+        r.ua = VLC_UA;
+        log("timeshift: " + why + ", asked again as VLC");
+        tsGo(r);
+        return;
+    }
+    // a panel that gives no MPEG-TS: the HLS address its .ts was made from, as recRetry
+    if (r.onFirst && r.alt && !r.useAlt && uaRefused(why)) {
+        r.useAlt = true;
+        log("timeshift: " + why + " for MPEG-TS, its HLS address tried");
+        tsGo(r);
+        return;
+    }
     if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(new Error(why)); return; }
     // cut while it played: opened again (5 times at most, 2 s apart); what was kept stays
     if (++r.retries > 5) { r.err = why; log("timeshift: gave up (" + why + ")"); tsWake(r); return; }
     log("timeshift: " + why + ", reconnecting");
-    setTimeout(function () { if (tsRec === r) tsOpen(r, r.url, 0, false); }, 2000);
+    clearTimeout(r.again);
+    r.again = setTimeout(function () { if (tsRec === r) tsGo(r); }, 2000);
 }
 function tsWrite(r, buf) {
     var fs = require("fs"), now = Date.now(), cur = r.segs[r.segs.length - 1];
@@ -3474,6 +3570,8 @@ function tsWrite(r, buf) {
         try { fs.appendFileSync(cur.file, buf); } catch (e2) { tsFail(r, "disk: " + e2.message); return; }
     }
     cur.bytes += buf.length; r.total += buf.length;
+    // kept from here: the app's player can read it (2.5.6: with something in it, no longer at the server's first word)
+    if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(null); }
     if (r.retries && now - r.started > 60000) r.retries = 0;
     // the oldest pieces go: 60 min, or 400 MB
     while (r.segs.length > 2 && (r.total > r.max || now - r.segs[0].t > TS_MAX_MS)) {
@@ -3483,21 +3581,23 @@ function tsWrite(r, buf) {
     }
     tsWake(r);
 }
-/* most: (2.4.7) at most that many bytes kept (automatic timeshift keeps every channel watched: less than a pause you ask for) */
-function tsStart(url, most, cb) {
+/* most: (2.4.7) at most that many bytes kept (automatic timeshift keeps every channel watched: less than a pause you ask for)
+   (2.5.6) ua: the User-Agent the player sends that server; alt: the HLS address an Xtream .ts was made from */
+function tsStart(url, most, ua, alt, cb) {
     tsStop();
     var fs = require("fs");
     try { fs.mkdirSync(TS_DIR, { recursive: true }); } catch (e) { try { fs.mkdirSync(TS_DIR); } catch (x) {} }   // Node 8: no recursive
     try { fs.readdirSync(TS_DIR).forEach(function (f) { try { fs.unlinkSync(TS_DIR + "/" + f); } catch (e) {} }); } catch (e) {}
-    var r = tsRec = { id: newToken(), url: url, segs: [], next: 0, total: 0, max: most > 0 ? Math.min(TS_MAX_BYTES, Math.max(20 * 1024 * 1024, most)) : TS_MAX_BYTES, waiters: [], retries: 0, started: Date.now(), err: "", live: false };
+    var r = tsRec = { id: newToken(), url: url, segs: [], next: 0, total: 0, max: most > 0 ? Math.min(TS_MAX_BYTES, Math.max(20 * 1024 * 1024, most)) : TS_MAX_BYTES, waiters: [], retries: 0, started: Date.now(), err: "", live: false,
+                      ua: ua, alt: alt, useAlt: false, job: null, stopped: false };
     var done = false;
     r.onFirst = function (err) { if (done) return; done = true; clearTimeout(t); if (err) { if (tsRec === r) tsStop(); cb(err); } else cb(null, r); };
     var t = setTimeout(function () { if (r.onFirst) r.onFirst(new Error("timeout")); }, 20000);
     log("timeshift: recording " + redact(url).replace(/^(https?:\/\/[^\/]+).*$/, "$1/…"));
-    tsOpen(r, url, 0, false);
+    tsGo(r);
 }
 function tsInfo(r) {
-    return { id: r.id, live: r.live, err: r.err, max: r.max, from: r.segs.length ? r.segs[0].t : 0, to: Date.now(), bytes: r.total, segs: r.segs.map(function (sg) { return sg.t; }) };
+    return { id: r.id, hls: 1, live: r.live, err: r.err, max: r.max, from: r.segs.length ? r.segs[0].t : 0, to: Date.now(), bytes: r.total, segs: r.segs.map(function (sg) { return sg.t; }) };
 }
 /* The buffer from the piece of that moment, then the channel as it comes, until the player closes */
 function tsStream(req, res, t) {
@@ -6024,7 +6124,7 @@ function handler(req, res) {
             var b = null;
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(String(b.url || ""))) { send(res, 400, { error: "no url" }); return; }
-            tsStart(String(b.url), +b.max || 0, function (err, r) { if (err) send(res, 502, { error: err.message }); else send(res, 200, tsInfo(r)); });
+            tsStart(String(b.url), +b.max || 0, String(b.ua || "").slice(0, 200), /^https?:\/\//i.test(String(b.alt || "")) ? String(b.alt) : "", function (err, r) { if (err) send(res, 502, { error: err.message }); else send(res, 200, tsInfo(r)); });
         });
         return;
     }

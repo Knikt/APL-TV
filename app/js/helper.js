@@ -797,9 +797,10 @@
         },
         editClose: function () { return call("/edit/close", { timeout: 5000 }).catch(function () {}); },
         /* Timeshift (1.0.11): the service keeps the channel; the player reads it back from tsUrl */
-        // max: (2.4.7) at most that many bytes (automatic timeshift)
-        tsStart: function (url, max) {
-            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify(max ? { url: url, max: max } : { url: url }) }).then(function (r) {
+        // max: (2.4.7) at most that many bytes (automatic timeshift); alt: (2.5.6) the HLS address an Xtream .ts was made from
+        tsStart: function (url, max, alt) {
+            // (2.5.6) the User-Agent the player sends that server, as recordings do
+            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url, max: max || 0, ua: TV.vidUaFor(url), alt: alt || "" }) }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) { var e; try { e = new Error(JSON.parse(r.text).error); } catch (x) { e = new Error("HTTP " + r.status); } throw e; }
                 return json(r);

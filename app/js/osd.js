@@ -859,7 +859,9 @@
         qAsked = true;
         TV.player.qualities().then(function (q) {
             if (!open || TV.player.current() !== pc) return;
-            var had = hasQuality();
+            // (2.5.6) what the bar shows, not what is known now: a movie played straight from Continue Watching has its bar drawn
+            // before the addons answered, and its Versions button never came
+            var had = mode === "live" || !vb ? hasQuality() : vb.kinds.indexOf("quality") >= 0;
             streamQ = q;
             if (q) TV.log("stream qualities: " + q.list.map(function (x) { return x.h ? x.h + "p" : mbps(x.bw); }).join(", ") + (q.native ? " (player)" : ""));
             if (hasQuality() !== had) { if (mode === "live") drawLive(); else { vb = null; drawVod(); } }
@@ -1267,8 +1269,11 @@
        first second, so ◀ goes back in it without a pause. The helper reads the channel and the player reads the helper, from
        the start: one connection for the provider, as after a pause, and no cut in the picture later on. tsh is then there
        all along: tsBehind says whether you are behind live (its bar, Back to Live, the warning before it is lost).
-       A channel it can't keep, or that fails that way, plays directly, and is not tried again until APL TV restarts. */
-    var tsNot = {};
+       A channel it can't keep, or that fails that way, plays directly, and is not tried again until APL TV restarts.
+       (2.5.6, Reddit) "I have to hit pause for it to work", "not working at all on one of my providers": a provider that
+       still counted the channel before (one connection at a time) refused it once, and that channel was never kept again;
+       a portal's channels (MAG) were left out, and HLS ones, which the helper now keeps too. */
+    var tsNot = {}, TS_NEVER = /^(format|drm|audio|key|not MPEG-TS)$/, TS_BUSY = 120000;      // tsNot: until when (ms since 1970)
     function tsAutoOn() { return TV.pref("timeshift") !== false && !!TV.pref("autoTimeshift") && !!TV.helper && !!TV.helper.tsStart && !TV.WEB && !TV.IOS && !simple(); }
     // a TV keeps it in its memory: a few minutes, not the 400 MB of a pause
     function tsAutoMax() { return TV.ANDROID || TV.DESKTOP ? 0 : (TV.SMALL ? 60 : 200) * 1024 * 1024; }
@@ -1283,31 +1288,57 @@
         return TV.SMALL ? 100 * 1048576 : 0;
     }
     function tsAutoCan(c) {
-        if (!c || c.own || !tsAutoOn() || tsNot[c.id] || (TV.multiview && TV.multiview.isOpen()) || (TV.party && TV.party.active())) return false;
+        if (!c || c.own || !tsAutoOn() || tsNot[c.id] > Date.now() || (TV.multiview && TV.multiview.isOpen()) || (TV.party && TV.party.active())) return false;
         var s = D.sourceOf(c);
-        return !!s && s.type !== "stalker" && !!tsSource(c, true);
+        return !!s && !!(s.type === "stalker" ? TV.stalker : tsSource(c, true));
     }
+    // the address the helper is to read: a portal's link is asked first (each may be good for one request only)
+    function tsAsked(c) {
+        var u = tsSource(c, true);
+        if (u) return Promise.resolve(u);
+        u = D.streamUrl(c);
+        if (!/^stalker:/.test(u) || !TV.stalker) return Promise.reject(new Error("no address"));
+        return TV.stalker.resolve(u).then(function (real) { if (!/^https?:\/\//i.test(real)) throw new Error("format"); return { url: real, alt: "" }; });
+    }
+    // an older helper (a TV's, before 2.5.6) keeps MPEG-TS only: it said yes to an HLS address, and nothing came
+    function tsHelperOld(from, info) { return /\.m3u8(\?|#|$)/i.test(from.url) && !info.hls; }
     function tsAuto(c) {
         if (!open || mode !== "live" || !tsAutoCan(c)) return false;
-        var url = tsSource(c, true), max = tsAutoMax(), t0 = Date.now(), my;
+        var max = tsAutoMax(), t0 = Date.now(), my, again = false;
         if (tsh) tsLive(true);
         TV.player.stop();                                          // one connection at a time at the provider
         my = tsh = { auto: true, id: null, ch: c, at: t0, from: t0, segs: [], start: null, pos0: null, paused: false, busy: true, lag: 0, edge: true };
         stateBox.classList.add("is-on");
         function direct(why) {
-            tsNot[c.id] = 1;
+            tsNot[c.id] = Date.now() + (TS_NEVER.test(why) || why === "older helper" ? 1e12 : TS_BUSY);
             TV.log("timeshift: " + c.name + " not kept by itself (" + why + "): played directly");
             if (tsh === my) tsh = null;
             if (open && ch === c) TV.live.playChannel(c, TV.player.FULL);
         }
-        TV.helper.tsStart(url, max).then(function (info) {
-            if (tsh !== my) { if (!tsh) TV.helper.tsStop(); return; }
-            // (a TV's helper from before 2.4.7 would fill its memory: once it is updated)
-            if (max && !info.max) { TV.helper.tsStop(); direct("older helper"); return; }
-            my.id = info.id; my.from = info.from || t0;
-            TV.log("timeshift: " + c.name + " kept from its start");
-            tsPlayFrom(my.from, false);
-        }, function (e) { if (tsh === my) direct(e.message); });
+        function begin() {
+            tsAsked(c).then(function (from) {
+                if (tsh !== my) return;
+                return TV.helper.tsStart(from.url, max, from.alt).then(function (info) {
+                    if (tsh !== my) { if (!tsh) TV.helper.tsStop(); return; }
+                    // (a TV's helper from before 2.4.7 would fill its memory: once it is updated)
+                    if ((max && !info.max) || tsHelperOld(from, info)) { TV.helper.tsStop(); direct("older helper"); return; }
+                    my.id = info.id; my.from = info.from || t0;
+                    TV.log("timeshift: " + c.name + " kept from its start");
+                    tsPlayFrom(my.from, false);
+                });
+            }).catch(function (e) {
+                if (tsh !== my) return;
+                // the provider may still count the channel before: once more a second later, as a pause does
+                if (!again && !e.old && !TS_NEVER.test(e.message) && Date.now() - t0 < 8000) {
+                    again = true;
+                    TV.log("timeshift: " + e.message + ", once more in a second");
+                    setTimeout(function () { if (tsh === my) begin(); }, 1000);
+                    return;
+                }
+                direct(e.message);
+            });
+        }
+        begin();
         return true;
     }
     /* Behind live: paused, going back, or later than the few seconds the player always has (lag, measured when it starts at the edge) */
@@ -1324,12 +1355,14 @@
         tsh.edge = true;
         tsPlayFrom(Date.now(), false);
     }
+    /* { url, alt }: the address the helper is to keep, or null. fresh: the channel's own, else the one playing */
     function tsSource(c, fresh) {
-        var cur = fresh ? null : TV.player.current(), u = (cur && cur.url) || D.streamUrl(c);   // the real address (a portal's already asked)
-        if (/^https?:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(u)) return null;
-        // an Xtream channel in HLS: its MPEG-TS address (the service keeps MPEG-TS)
-        if (/\.m3u8(\?|$)/i.test(u)) { var src = D.sourceOf(c); if (src && src.type === "xtream") u = u.replace(/\.m3u8(\?|$)/i, ".ts$1"); else return null; }
-        return /^https?:\/\//i.test(u) ? u : null;
+        var HLS = /\.m3u8(\?|$)/i, cur = fresh ? null : TV.player.current(), u = (cur && cur.url) || D.streamUrl(c);   // the real address (a portal's already asked)
+        if (/^https?:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(u)) u = D.streamUrl(c);      // played through the helper: the channel's own
+        if (!/^https?:\/\//i.test(u) || /^https?:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(u)) return null;
+        // an Xtream channel in HLS: its MPEG-TS address first, the HLS one when the panel gives none. Another HLS one as it is (2.5.6)
+        var src = HLS.test(u) ? D.sourceOf(c) : null;
+        return src && src.type === "xtream" ? { url: u.replace(HLS, ".ts$1"), alt: u } : { url: u, alt: "" };
     }
     /* The moment shown (ms since 1970): where the copy started plus how far the player went in it */
     function tsNow() {
@@ -1357,6 +1390,13 @@
             drawLive(); show(0);
         }, function () { if (tsh === my) tsLost(); });
     }
+    /* this channel can't be kept (DRM, fMP4…): the provider's replay, when it has one, is the way back in it; say so
+       instead of a bare "not available" (issue #10) */
+    function tsCannot(c, why) {
+        var pn = TV.epg.now(c), arch = pn && pn.cur && TV.catchup && TV.catchup.can(c, pn.cur[0]);
+        TV.log("timeshift: not for " + c.name + " (" + (D.sourceOf(c) || {}).type + ", " + why + ")" + (arch ? ", replay offered" : ""));
+        TV.toast(arch ? T("Pause isn't possible on this channel. Its replay is: Start Over in the menu, or a past program in the TV guide.") : T("Pause is not available for this channel."), !!arch);
+    }
     function tsPause() {
         if (!tsOn() || !ch) return false;
         if (tsh) {
@@ -1366,15 +1406,8 @@
             TV.player.pause(); drawLive(); show(0);
             return true;
         }
-        var url = tsSource(ch);
-        if (!url) {
-            /* the TV can't keep this channel (an M3U's HLS stream): the provider's replay, when it has one, is the way
-               back in it; say so instead of a bare "not available" (issue #10) */
-            var pn = TV.epg.now(ch), arch = pn && pn.cur && TV.catchup && TV.catchup.can(ch, pn.cur[0]);
-            TV.log("timeshift: not for " + ch.name + " (" + (D.sourceOf(ch) || {}).type + ", " + (/\.m3u8/i.test(String((TV.player.current() || {}).url || D.streamUrl(ch))) ? "HLS" : "no address") + ")" + (arch ? ", replay offered" : ""));
-            TV.toast(arch ? T("Pause isn't possible on this channel. Its replay is: Start Over in the menu, or a past program in the TV guide.") : T("Pause is not available for this channel."), !!arch);
-            return true;
-        }
+        var from = tsSource(ch);
+        if (!from) { tsCannot(ch, "no address"); return true; }
         var c = ch, t0 = Date.now(), my;
         TV.player.pause();
         my = tsh = { id: null, ch: c, at: t0, from: t0, segs: [], start: null, pos0: null, paused: true, pausedAt: t0, busy: true };
@@ -1382,11 +1415,15 @@
         TV.log("timeshift: pause " + c.name);
         function started(info) {
             if (tsh !== my) { TV.helper.tsStop(); return; }
+            if (tsHelperOld(from, info)) { TV.helper.tsStop(); never("HLS, older helper"); return; }
             my.id = info.id; my.from = info.from || t0;
             tsPlayFrom(t0, true);                          // the first moment kept, paused
         }
-        TV.helper.tsStart(url, tsPauseMax()).then(started, function (e) {
+        // it goes on where it was, the player never let go
+        function never(why) { tsh = null; TV.player.resume(); drawLive(); tsCannot(c, why); }
+        TV.helper.tsStart(from.url, tsPauseMax(), from.alt).then(started, function (e) {
             if (tsh !== my) return;
+            if (TS_NEVER.test(e.message)) { never(e.message); return; }
             if (e.old) {
                 tsh = null; TV.player.resume(); drawLive();
                 TV.toast(TV.ANDROID ? T("Pausing live TV needs the new version of the app (.apk) once.") : T("Pausing live TV needs the new install once (APL Launcher Setup or the new package)."), true);
@@ -1397,10 +1434,10 @@
             TV.player.stop();
             setTimeout(function () {
                 if (tsh !== my) return;
-                TV.helper.tsStart(url, tsPauseMax()).then(started, function (e2) {
+                // (2.5.6) asked again: a portal's link may have been good for the player only
+                tsAsked(c).then(function (f) { if (tsh !== my) return; from = f; return TV.helper.tsStart(f.url, tsPauseMax(), f.alt).then(started); }).catch(function (e2) {
                     if (tsh !== my) return;
-                    TV.log("timeshift: " + e2.message);
-                    tsh = null; TV.toast(T("Pause is not available for this channel."));
+                    tsh = null; tsCannot(c, e2.message);
                     TV.live.playChannel(c, TV.player.FULL); drawLive();
                 });
             }, 700);
@@ -1445,7 +1482,7 @@
     function tsLost() {
         if (!tsh) return;
         if (tsh.auto && !tsBehind()) {                             // nothing of yours is lost: the channel itself, and not this way again
-            tsNot[tsh.ch.id] = 1;
+            tsNot[tsh.ch.id] = Date.now() + TS_BUSY;
             TV.log("timeshift: " + tsh.ch.name + " stopped while kept by itself: played directly");
             tsLive();
             return;
