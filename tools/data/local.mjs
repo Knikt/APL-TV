@@ -6,6 +6,7 @@
 //                            the one of app/js/keys.local.js, never printed), then the guides: GitHub's signature
 //                            checked with a key made here, the pieces cut as D1 cuts them
 import http from "node:http";
+import zlib from "node:zlib";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -161,6 +162,11 @@ if (!test) {
         ok(r.status === 200 && r.j.seasons > 5, "a series' page: " + (r.j && r.j.title) + ", " + (r.t.length / 1024).toFixed(1) + " KB");
         r = await call("GET", "/v1/season?id=1399&n=1&locale=fr-FR", undefined, { "X-TMDB-Key": key });
         ok(r.status === 200 && r.j.eps && r.j.eps[1] && r.j.eps[1].name, "a season: " + Object.keys((r.j && r.j.eps) || {}).length + " episodes, " + (r.t.length / 1024).toFixed(1) + " KB");
+        // (2.6) who plays in one episode, its guests too (js/whois.js): its size beside TMDB's own answer
+        r = await call("GET", "/v1/cast?id=1396&s=2&e=8&locale=fr-FR", undefined, { "X-TMDB-Key": key });
+        const raw = await (await fetch("https://api.themoviedb.org/3/tv/1396/season/2/episode/8/credits?language=fr-FR&api_key=" + key)).text();
+        ok(r.status === 200 && r.j.cast.some((c) => !c.guest && c.role) && r.j.cast.some((c) => c.guest && c.role), "an episode's people: " + r.j.cast.length + " (" + r.j.cast.filter((c) => c.guest).length + " guests), " + (r.t.length / 1024).toFixed(1) + " KB, " + (zlib.gzipSync(r.t).length / 1024).toFixed(1) + " KB compressed; TMDB's own " + (raw.length / 1024).toFixed(1) + " KB");
+        ok((await call("GET", "/v1/cast?id=x&s=1&e=1", undefined, { "X-TMDB-Key": key })).status === 400, "an episode that is not one: 400");
         r = await call("GET", "/v1/title?kind=movie&id=603&locale=fr-FR&lang=fr", undefined, { "X-TMDB-Key": "wrongwrongwrongwrong" });
         ok(r.status === 200, "a title already asked comes from memory");
         r = await call("GET", "/v1/title?kind=movie&id=604&locale=fr-FR&lang=fr", undefined, { "X-TMDB-Key": "wrongwrongwrongwrong" });

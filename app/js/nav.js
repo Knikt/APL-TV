@@ -87,19 +87,31 @@
     TV.later = function (fn) { laterQ.push(fn); laterKick(); };
 
     var lifted = [], liftGen = 0, liftDrop = null, LIFT_MAX = 24;
-    /* (2.4.3) A focused button grows by 8 %: a wide one ("Watch on..." and a long channel name, 750 px) grew by 30 px on each
-       side and covered the button next to it, 24 px away. A wide one grows by a few pixels on each side, whatever its
-       width, less than the space around it (css: scale(var(--grow, 1.08))); measured once per element, its text read again */
+    /* A focused button grows by 8 %, but never more than the space it really has: half of the gap to its nearest neighbour,
+       beside it or above and below it (2.5: that gap is measured. (2.4.3) took it for granted at 24 px, and on a phone,
+       where buttons sit closer, "Season 1: 0 of 3 downloaded" covered the end of "Play S1 E1"). A wide one grows by
+       11 px on each side at most (css: scale(var(--grow, 1.08))). Measured again when its text or its row changes */
+    var GROWS = /(^| )(btn|chip|tab|pv__tab|alert__btn|osd__btn|menu__item|fban__btn|rpanel__m)( |$)/;
     TV.grow = function (e) {
-        if (!e || !e.style || !e.classList) return;
-        var n = (e.textContent || "").length, w;
-        if (e._growN === n || !(w = e.offsetWidth)) return;
+        if (!e || !e.style || !e.classList || !GROWS.test(e.className)) return;
+        var up = e.parentNode, w = e.offsetWidth, h = e.offsetHeight;
+        if (!up || !w || !h) return;
+        var n = (e.textContent || "").length + "." + w + "." + up.children.length + "." + up.offsetWidth;
+        if (e._growN === n) return;
         e._growN = n;
-        // two halves of one switch (Movies | Series, a match's tabs) sit 4 px apart
-        var seg = e.parentNode && e.parentNode.classList && /(^| )(seg|catalog__seg)( |$)/.test(e.parentNode.className);
-        var side = seg ? 2 : e.classList.contains("btn") ? 11 : e.classList.contains("chip") || e.classList.contains("pv__tab") ? 6 : 0;
-        if (side && w * 0.04 > side) e.style.setProperty("--grow", (1 + 2 * side / w).toFixed(4));
-        else if (side) e.style.removeProperty("--grow");
+        var x = e.offsetLeft, y = e.offsetTop, sideX = 11, sideY = 8, l = up.children, me = -1, i;
+        for (i = 0; i < l.length; i++) if (l[i] === e) { me = i; break; }
+        // a long row: the ones around it are enough
+        for (i = Math.max(0, me - 12); i < Math.min(l.length, me + 13); i++) {
+            var o = l[i];
+            if (o === e || !o.offsetWidth || o.offsetParent !== e.offsetParent) continue;
+            var ox = o.offsetLeft, oy = o.offsetTop, ow = o.offsetWidth, oh = o.offsetHeight;
+            var dx = ox >= x ? ox - x - w : x - ox - ow, dy = oy >= y ? oy - y - h : y - oy - oh;
+            if (dy < 0 && dx >= 0) sideX = Math.min(sideX, dx / 2 - 0.5);
+            else if (dx < 0 && dy >= 0) sideY = Math.min(sideY, dy / 2 - 0.5);
+        }
+        var g = Math.max(1, Math.min(1.08, 1 + 2 * Math.max(0, sideX) / w, 1 + 2 * Math.max(0, sideY) / h));
+        if (g < 1.0799) e.style.setProperty("--grow", g.toFixed(4)); else e.style.removeProperty("--grow");
     };
     TV.lift = function () {
         liftGen++;
@@ -189,8 +201,10 @@
         var ae = document.activeElement;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;   // typing: the field has the keys
         var code = e.keyCode;
+        // Arabic: Left goes forward, Right goes back (js/rtl.js)
+        if ((code === KEY.LEFT || code === KEY.RIGHT) && TV.mirrored && TV.mirrored()) code = code === KEY.LEFT ? KEY.RIGHT : KEY.LEFT;
         if (code !== KEY.ENTER && !counts(e)) { e.preventDefault(); return; }
-        TV.keyAt = Date.now();
+        TV.keyAt = Date.now(); TV.keyCode = code;       // (2.5) the last key: js/core.js blackbox
         if (code === KEY.ENTER && swallowEnter) {
             if (Date.now() - swallowEnter < 450) { swallowEnter = Date.now(); e.preventDefault(); return; }
             swallowEnter = 0;
@@ -273,6 +287,8 @@
     Nav.prototype.neighbour = function (dir) {
         var from = this.current();
         if (!from) return -1;
+        // the places are the screen's own: forward is toward its left in Arabic
+        if ((dir === "left" || dir === "right") && TV.mirrored && TV.mirrored()) dir = dir === "left" ? "right" : "left";
         var a = box(from), best = -1, bestScore = Infinity;
         for (var i = 0; i < this.tiles.length; i++) {
             if (i === this.index) continue;

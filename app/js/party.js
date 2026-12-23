@@ -23,11 +23,20 @@
    a friend from a title's page (paused at its start until someone
    presses Play: js/friends.js), and reactions and short messages
    (js/reactions.js), brought by the same looks.
+
+   (2.5) Watch Next: a list for the evening, kept with the party. Anyone
+   in it adds movies or episodes (a title's page, the player's menu),
+   moves or removes them. When a title ends, the first one of the list
+   starts for everybody after a few seconds that anyone can stop; each
+   screen plays it from its own playlists, and a screen that has not got
+   it is told so and stays in the party. The list is not sealed, as the
+   party's title is not: the same names, nothing more. A screen of 2.4.9
+   ignores the list and is told the title that starts the old way.
    ============================================================ */
 (function (global) {
     "use strict";
 
-    var TV = global.TV, T = TV.t, D = TV.data, el = TV.el;
+    var TV = global.TV, T = TV.t, D = TV.data, el = TV.el, esc = TV.esc;
     var POLL = 2000, SLOW = 10000, DRIFT = 2, STILL = 0.7, JUMP = 4;     // seconds apart before a screen is put back in step (playing, paused)
     var P = null;                       // the party: { code, rev, title, pos, playing, at, members }
     var off = 0;                        // the server's clock minus ours (ms)
@@ -36,6 +45,7 @@
     var quietUntil = 0;                 // a change made here from the party: not told back to it
     var pending = false;                // the party's title asked: its minute applied once it plays
     var lastDrift = 0, names = null, whoEl = null;     // whoEl: the code window's "With ..." line, kept up to date
+    var Q = [], qv = -1, canQ = false, nextClose = null, nextT = null;    // (2.5) the list, its version, whether this server has it, the countdown on screen
     var lastSay = -1, sayFns = [];                      // (2.3) the last reaction or message seen (-1: not known yet, or a server before 2.3)
 
     function member() {
@@ -123,9 +133,11 @@
     }
     // the party's title: started here at its minute (a movie at once, an episode from its series' page)
     // quiet (2.3): not found, nothing said here (an invitation says it its own way, js/friends.js)
-    function open(t, quiet) {
+    // stay (2.5): the title came from the list: a screen that has not got it is told so and stays in the party
+    function open(t, quiet, stay) {
         var it = find(t);
         if (!it) {
+            if (stay) { pending = false; TV.alert({ title: T("Not in Your Playlists"), message: T("{title} is not in your playlists, so this screen cannot play it with the others. You stay in the party: the others go on.", { title: label(t) }) }); return false; }
             if (!quiet) TV.alert({ title: T("Not in Your Playlists"), message: T("{title} is not in your playlists, so this screen cannot play it with the others. The party goes on without this screen.", { title: label(t) }) });
             leave(true);
             return false;
@@ -187,6 +199,7 @@
         if (t0) off = j.now - (t0 + t1) / 2;
         memberNews(j.members);
         heard(j);
+        queued(j);
         if (j.rev <= P.rev) return;
         var before = P, changed = keyOf(j.title) !== keyOf(before.title);
         P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
@@ -198,7 +211,8 @@
         else if (j.act === "seek") TV.toast(T("{name} moved to {time}", { name: who, time: clock(j.pos) }));
         else if (j.act === "title") TV.toast(T("{name} chose {title}", { name: who, title: label(j.title) }));
         var v = now();
-        if (changed || (v && keyOf(titleOf(v)) !== keyOf(j.title))) { if (v || changed) open(j.title); return; }
+        if (changed) stopCount();
+        if (changed || (v && keyOf(titleOf(v)) !== keyOf(j.title))) { if (v || changed) open(j.title, false, j.via === "queue"); return; }
         if (v) apply(P);
     }
     function memberNews(list) {
@@ -230,7 +244,7 @@
         if (busy) { pollTimer = setTimeout(poll, POLL); return; }
         busy = true;
         var t0 = Date.now(), code = P.code;
-        api("GET", "/v1/party/" + code + "?m=" + member() + "&n=" + encodeURIComponent(myName()) + sayQ()).then(function (j) {
+        api("GET", "/v1/party/" + code + "?m=" + member() + "&n=" + encodeURIComponent(myName()) + sayQ() + "&q=" + qv).then(function (j) {
             busy = false; got(j, t0, Date.now());
         }).catch(function (e) {
             busy = false;
@@ -242,10 +256,139 @@
         poll();
     }
 
+    /* ---------- (2.5) Watch Next ---------- */
+    function resetQ() { Q = []; qv = -1; canQ = false; }
+    // the list a look of the server brought (a server before 2.5 sends no qv: nothing is offered)
+    function queued(j) {
+        if (typeof j.qv !== "number") return;
+        canQ = true;
+        if (j.queue) Q = j.queue;
+        qv = j.qv;
+        if (j.hold && nextClose) stopCount(true);                 // someone pressed Stop
+    }
+    function qcall(op, o) {
+        if (!P) return Promise.reject(new Error("no_party"));
+        var b = { member: member(), name: myName(), op: op };
+        for (var k in o) b[k] = o[k];
+        return api("POST", "/v1/party/" + P.code + "/queue", b).then(function (j) { if (j.queue) { Q = j.queue; qv = j.qv; } return j; });
+    }
+    function qTitle(item, ep) { var t = titleOf({ item: item, ep: ep }); return t; }
+    function qKey(t) { return keyOf(t); }
+    // titles: [{ item, ep }] added at the end; what is already waiting or playing is left out by the server
+    function add(list) {
+        if (!P || !canQ) return Promise.resolve(0);
+        var items = list.map(function (x) { return qTitle(x.item, x.ep); }), n0 = Q.length;
+        return qcall("add", { items: items }).then(function (j) {
+            var n = Q.length - n0;
+            TV.toast(n > 0 ? (n === 1 ? T("Added to Watch Next") : T("{n} titles added to Watch Next", { n: n })) : T("Already in Watch Next"));
+            return n;
+        }, function (e) { TV.toast(why(e)); return 0; });
+    }
+    function stopCount(told) {
+        clearInterval(nextT); nextT = null;
+        if (nextClose) { var c = nextClose; nextClose = null; try { c(); } catch (e) {} if (told) TV.toast(T("The next title was stopped")); }
+    }
+    function startNext(force) {
+        var head = Q[0];
+        if (!head || !P) return;
+        stopCount();
+        qcall("next", { key: qKey(head), force: !!force }).then(function (j) {
+            if (j.done) { got(j, 0, 0, true); open(P.title, false, true); }
+            else if (j.held) TV.toast(T("The next title was stopped"));
+        }, function () {});
+    }
+    /* The title that played here ended (js/osd.js asks): with a list, the first one starts for everybody after 8 seconds
+       that anyone can stop. Returns what to call once the player has closed, else null */
+    function endedHere() {
+        if (!P || !canQ || !Q.length || isLive(P.title)) return null;
+        var head = Q[0];
+        return function () {
+            if (!P || Q[0] !== head && (!Q[0] || qKey(Q[0]) !== qKey(head))) return;
+            var left = 8, box = el("div", "wn"), cnt = el("div", "wn__in", "");
+            box.appendChild(el("div", "wn__t", esc(label(head))));
+            if (head.by) box.appendChild(el("div", "wn__by", esc(T("Added by {name}", { name: head.by }))));
+            box.appendChild(cnt);
+            function draw() { cnt.textContent = T("Starts in {n} s", { n: left }); }
+            draw();
+            stopCount();
+            nextClose = TV.alert({ title: T("Watch Next"), node: box, buttons: [{ label: T("Play Now"), run: function () { nextClose = null; startNext(true); } },
+                { label: T("Stop"), run: function () { nextClose = null; stopCount(); qcall("stop", {}).then(function () { TV.toast(T("The next title was stopped")); }, function () {}); } }],
+                onCancel: function () { nextClose = null; stopCount(); qcall("stop", {}).then(null, function () {}); } });
+            nextT = setInterval(function () { if (--left <= 0) { startNext(false); return; } draw(); }, 1000);
+        };
+    }
+    // the episodes a press adds: after the last one of this series that waits, else after the one that plays, else from the one Play starts
+    function episodesAfter(eps, k0, start) {
+        var i = -1, k = null, j;
+        Q.forEach(function (t) { if (t.k === k0 && t.s) k = t; });
+        if (!k && P && P.title.k === k0 && P.title.s) k = P.title;
+        if (k) { for (j = 0; j < eps.length; j++) if (+eps[j].season === +k.s && +eps[j].episode === +k.e) i = j; return i >= 0 ? eps.slice(i + 1, i + 41) : []; }
+        i = start ? eps.indexOf(start) : 0;
+        return eps.slice(Math.max(0, i), Math.max(0, i) + 40);
+    }
+    // o: { item, eps (all the episodes in order), start (the one Play would start), saga: [items] }
+    function pageMenu(o) {
+        var it = o.item, items = [];
+        if (it.kind === "movie" || !o.eps) {
+            items.push({ label: T("Add This Movie"), icon: "plus", run: function () { add([{ item: it }]); } });
+            if (o.saga && o.saga.length > 1) {
+                // in the order they came out (the page's own movie is not in its saga's list: it takes its place by its year)
+                var saga = o.saga.map(function (x, i) { return { x: x, i: i, y: +x.year || 9999 }; }).sort(function (a, b) { return a.y - b.y || a.i - b.i; }).map(function (z) { return { item: z.x }; });
+                items.push({ label: T("Add the Whole Saga") + "  ·  " + saga.length, icon: "plus", run: function () { add(saga); } });
+            }
+        } else {
+            var first = episodesAfter(o.eps, D.titleRef(it).k, o.start), sn = first.length ? first[0].season : 0;
+            var ofSeason = first.filter(function (e) { return e.season === sn; });
+            function eps(l) { return l.map(function (e) { return { item: it, ep: e }; }); }
+            if (first.length) items.push({ label: T("Add the Next Episode"), icon: "plus", run: function () { add(eps(first.slice(0, 1))); } });
+            if (first.length > 1) items.push({ label: T("Add the Next {n} Episodes", { n: Math.min(5, first.length) }), icon: "plus", run: function () { add(eps(first.slice(0, 5))); } });
+            if (ofSeason.length > 5) items.push({ label: T("Add the Rest of Season {n}", { n: sn }) + "  ·  " + ofSeason.length, icon: "plus", run: function () { add(eps(ofSeason)); } });
+            if (!first.length) items.push({ label: T("No more episodes to add"), off: true, run: function () {} });
+        }
+        items.push({ label: T("Watch Next") + (Q.length ? "  ·  " + Q.length : ""), icon: "list", run: function () { listMenu(); } });
+        TV.menu(T("Watch Next"), items);
+    }
+    function entryMenu(i) {
+        var at = i, t = Q[i];
+        TV.menu(label(t), function () {
+            at = Math.max(0, Math.min(at, Q.length - 1));
+            if (!Q.length) return [];
+            return TV.moveItems(at, Q.length, function (d) {
+                var cur = Q[at];
+                return qcall("move", { i: at, to: at + d, key: qKey(cur) }).then(function () { at = Math.max(0, Math.min(Q.length - 1, at + d)); });
+            }, "list").concat([{ label: T("Remove"), icon: "trash", danger: true, run: function () { var c = Q[at]; if (c) qcall("remove", { i: at, key: qKey(c) }).then(function () { TV.toast(T("Removed from Watch Next")); }, function (e) { TV.toast(why(e)); }); } }]);
+        });
+    }
+    function myListPick() {
+        var l = [];
+        try { l = (D.itemsIn("movies", "mylist") || []).filter(function (x) { return TV.room && TV.room.mayShow(x); }).slice(0, 30); } catch (e) {}
+        if (!l.length) { TV.toast(T("Your list has no movie yet")); return; }
+        TV.menu(T("Add From My List"), l.map(function (x) { return { label: x.title || x.name, icon: "plus", run: function () { add([{ item: x }]); } }; }));
+    }
+    // the list: each title waiting, who added it; OK on one moves or removes it
+    function listMenu() {
+        if (!P || !canQ) return;
+        if (!Q.length) {
+            TV.alert({ title: T("Watch Next"), message: T("Nothing is waiting. Add movies or episodes, from a title's page, and each one starts for everybody when the one before ends."),
+                buttons: [{ label: T("Add From My List"), run: myListPick }, { label: T("OK") }] });
+            return;
+        }
+        TV.menu(T("Watch Next"), function () {
+            var l = Q.map(function (t, i) { return { label: (i + 1) + ".  " + label(t), sub: t.by ? T("Added by {name}", { name: t.by }) : "", icon: "list", run: function () { entryMenu(i); } }; });
+            l.push({ label: T("Add From My List"), icon: "plus", run: myListPick });
+            l.push({ label: T("Clear the List"), icon: "trash", danger: true, run: function () { qcall("clear", {}).then(function () { TV.toast(T("Watch Next is empty")); }, function (e) { TV.toast(why(e)); }); } });
+            return l;
+        });
+    }
+    function queueItem() {
+        if (!P || !canQ || isLive(P.title)) return null;
+        return { label: T("Watch Next") + (Q.length ? "  ·  " + Q.length : ""), icon: "list", run: listMenu };
+    }
+
     /* ---------- start, join, leave ---------- */
     function began(j, what) {
         P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
-        off = j.now - Date.now(); names = []; last = null; pending = false; lastSay = -1;
+        off = j.now - Date.now(); names = []; last = null; pending = false; lastSay = -1; resetQ(); queued(j);
         TV.save("party", { code: P.code, at: Date.now() });
         TV.log("party " + P.code + " " + (what || "started"));
         run();
@@ -298,6 +441,7 @@
             P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
             names = j.members.filter(function (m) { return !m.me; }).map(function (m) { return m.n; });
             lastSay = typeof j.sn === "number" ? j.sn : -1;
+            resetQ(); queued(j);
             TV.save("party", { code: P.code, at: Date.now() });
             TV.log("party " + P.code + " joined");
             var host = names.join(", ");
@@ -310,7 +454,7 @@
     function leave(quiet) {
         if (!P) return;
         var code = P.code;
-        P = null; names = null; pending = false; last = null; lastSay = -1;
+        P = null; names = null; pending = false; last = null; lastSay = -1; resetQ(); stopCount();
         clearTimeout(pollTimer); clearInterval(tickTimer);
         TV.save("party", null);
         api("POST", "/v1/party/" + code + "/leave", { member: member() }).catch(function () {});
@@ -339,6 +483,7 @@
             P = { code: j.code, rev: j.rev, title: j.title, pos: j.pos, playing: j.playing, at: j.at, members: j.members };
             lastSay = typeof j.sn === "number" ? j.sn : -1;
             names = j.members.filter(function (m) { return !m.me; }).map(function (m) { return m.n; });
+            resetQ(); queued(j);
             TV.log("party " + P.code + " again after a restart");
             run();
         }).catch(function () { TV.save("party", null); });
@@ -351,10 +496,14 @@
     TV.party = {
         active: function () { return !!P; }, code: function () { return P ? P.code : ""; }, title: function () { return P ? label(P.title) : ""; },
         members: function () { return P ? (P.members || []).map(function (m) { return m.n + (m.me ? " (" + T("this screen") + ")" : ""); }) : []; },
+        names: function () { return P && names ? names.slice() : []; },         // (2.6) js/showtime.js: who else is there
         // the player closed here meanwhile: the party's title again, at its minute
         playing: function () { var v = now(), c = chanNow(); return !!(P && (isLive(P.title) ? c && chanKey(c) === P.title.n : v && keyOf(titleOf(v)) === keyOf(P.title))); },
         back: function () { if (P) open(P.title); },
         start: start, join: join, leave: leave, show: showCode, ask: askCode, menuItem: menuItem, norm: norm,
+        // (2.5) Watch Next: js/osd.js (the menu, the end of a title), js/detail.js (a title's page), js/settings.js
+        canQueue: function () { return !!P && canQ && !isLive(P.title); }, hasQueue: function () { return !!P && canQ && Q.length > 0; }, queueItem: queueItem, queueMenu: listMenu, pageMenu: pageMenu,
+        endedHere: endedHere, queueSize: function () { return Q.length; }, queue: function () { return Q.slice(); }, add: add,
         // (2.3) js/friends.js and js/reactions.js
         startFor: startFor, startLive: startLive, label: label, titleOf: titleOf, has: function (t) { return !!find(t); }, liveTitle: liveTitle, titleNow: function () { return P ? P.title : null; },
         canSay: function () { return !!P && lastSay >= 0; }, say: say, onSay: function (f) { sayFns.push(f); }, name: myName,

@@ -215,7 +215,9 @@
         var server = TV.cloud && TV.cloud.ok();
         if (espnRefused && server) return viaServer().then(null, function () { return TV.fetchJSON(url, opts); });
         return TV.fetchJSON(url, opts).then(null, function (e) {
-            if (!e || e.status !== 403 || !server) throw e;
+            // (2.5) or no answer at all: refused, then asked again through a helper that does not answer, the refusal itself is lost
+            if (!e || (e.status && e.status !== 403) || !server) throw e;
+            if (!e.status) return viaServer().then(null, function () { throw e; });
             if (!espnRefused) TV.log("sports: ESPN refuses this screen's address: its pages through APL TV's server");
             espnRefused = true;
             return viaServer().then(null, function () { throw e; });
@@ -704,21 +706,6 @@
             });
             return out;
         });
-    }
-    /* A league's calendar (the days it plays, ESPN's "day" list), kept 12 h: what comes next asks only those days */
-    var cals = {};
-    function calendar(sp, lg) {
-        var k = sp.id + "/" + lg[0], c = cals[k];
-        if (is365(lg) || sp.ev) return Promise.resolve({ at: Date.now(), days: null });
-        if (c && Date.now() - c.at < 12 * 3600000) return Promise.resolve(c);
-        return limited(function () { return espnJSON(API + sp.id + "/" + lg[0] + "/scoreboard", { timeout: 15000 }); }).then(function (j) {
-            var l0 = j && j.leagues && j.leagues[0], cal = (l0 && l0.calendar) || [], days = null;
-            if (l0 && l0.calendarType === "day" && cal.length && typeof cal[0] === "string") {
-                days = {};
-                cal.forEach(function (s) { days[String(s).slice(0, 10).replace(/-/g, "")] = 1; });
-            }
-            return (cals[k] = { at: Date.now(), days: days });
-        }, function () { return { at: 0, days: null }; });
     }
     /* Your teams' schedules, both ways (what comes, what was played), read once: they say where your teams play */
     function warmSchedules() {
@@ -1462,9 +1449,10 @@
     function guideEnd() { return Date.now() + 25 * 3600000; }         // the guide is read up to 26 h ahead (epg.js)
     /* The channels for every match still to come or in play, in small steps (the remote keeps answering) */
     var namedMemo = null, findDone = false;
+    var calPool = [];                                                  // (2.5) the matches js/sportscal.js shows: their channels too, their score in play
     function findAll() {
         var cat = D.catalog(), tok = ++findTok;
-        var seenIds = {}, pool = matches.concat(mine, ovPool, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
+        var seenIds = {}, pool = matches.concat(mine, ovPool, calPool, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
             return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m) || hasLikely(m)) && m.start < Date.now() + 17 * 86400000) ||
                    (sheet.open && sheet.m && sheet.m.id === m.id && m.start < Date.now() + AHEAD_MS)) && Date.now() - m.start < 5 * 3600000;
@@ -1596,9 +1584,20 @@
             }
         }
         function full(h) { for (var id in h) if (h[id].side === 3) return true; return false; }
+        /* (2.5, seen on a real playlist) an event channel of the right network, named after another match: "ESPN+ 140 : Georgia
+           Southern @ Toledo" was offered for Toronto - Detroit, ESPN+ having the NHL. Today's matches first, then any
+           "A @ B", "A vs B" in the name where neither team of this match is */
+        var names = {}, EVENT = /\S{2,}\s+(?:@|vs?\.?|versus)\s+\S{2,}/i;
+        function elsewhere(ch, m) {
+            var n = names[ch.id];
+            if (!n) { n = names[ch.id] = { h: hits(chanFold(ch), idx) || null, ev: EVENT.test(ch.raw || ch.name || "") }; n.full = !!n.h && full(n.h); }
+            var mine = n.h && n.h[m.id];                          // (one side only: "New York" of another match)
+            return !(mine && mine.side === 3) && (n.full || (n.ev && !mine));
+        }
         function publish(last) {
             if (tok !== findTok) return;
             ms.forEach(function (m) {
+                found[m.id] = found[m.id].filter(function (x) { return (x.how !== "rights" && x.how !== "tv") || !elsewhere(x.ch, m); });
                 var l = found[m.id], sure = l.some(function (x) { return x.how === "guide" || x.how === "tv"; });
                 // a step that found nothing yet for a match keeps what an earlier search had found for it
                 if (!last && !l.length && where[m.id] && where[m.id].n) return;
@@ -1671,7 +1670,12 @@
         var c = D.catOf(ch), t = String((c && (c.name || c.raw)) || "");
         return /\b(4K|UHD|2160P?)\b/i.test(t) ? "4K" : /\b(FHD|1080P?)\b/i.test(t) ? "FHD" : /\b(HD|720P?)\b/i.test(t) ? "HD" : "";
     }
-    function qRank(ch) { var q = qOf(ch); return q ? S.qualityRank(q) : 1.5; }     // (2.4, #117) a copy without a mark: before its SD one
+    /* (2.4, #117) a copy without a mark: before its SD one. (2.5) What the player measured on that channel before the name's
+       word (js/quality.js), and 50 or 60 frames a second a little ahead of 25 or 30 in the same quality (the name says
+       "50 fps", or a stream measured it): a tenth of a step, never over a better quality */
+    function qRank(ch) { var q = qOf(ch), i = TV.quality.chanInfo(ch, q); return (i.tier || (q ? S.qualityRank(q) : 1.5)) + (i.hfr ? 0.25 : 0); }
+    // (2.5) the tier a channel is filtered by (Where to Watch of a match with more than six channels): 4K, 1080p, HD (720p and the unmarked), SD
+    function qTier(ch) { var q = qOf(ch), i = TV.quality.chanInfo(ch, q); return i.tier || (q ? S.qualityRank(q) : 2); }
     /* One line per channel and quality, grouped by language, yours first */
     function arrange(list) {
         var byKey = {}, langs = {}, order = [], n = 0, now = Date.now();
@@ -2239,7 +2243,7 @@
         function btn(html, run, cls) { var b = el("div", "btn " + cls, html); box.appendChild(b); tiles.push(b); self.acts.push(run); }
         // one capsule (watch it, else its page) and, next to "Watch", a round glass button for the page
         if (list.length && soon) {
-            btn(TV.icon("play", 28) + esc(T("Watch on {name}", { name: list[0].ch.name })), function () { var chs = list.map(function (x) { return x.ch; }); behindTake(); TV.live.play(chs[0], chs); }, "btn--primary");
+            btn(TV.icon("play", 28) + "<span class='btn__t'>" + esc(T("Watch on {name}", { name: list[0].ch.name })) + "</span>", function () { var chs = list.map(function (x) { return x.ch; }); behindTake(); TV.live.play(chs[0], chs); }, "btn--primary");
             btn(TV.icon("info", 30), function () { openMatch(m); }, "btn--round sh__round");
         } else btn(TV.icon("info", 28) + esc(T("Match Details")), function () { openMatch(m); }, "btn--primary");
         this.nav.setTiles(tiles, Math.min(keepBtn, tiles.length - 1));
@@ -2430,6 +2434,7 @@
     function refreshShown() {
         if (visible) strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); });
         if (sheet.open) sheet.draw();
+        if (calPool.length) TV.sportsCal.fresh();
     }
     function active() { return visible && TV.shell && TV.shell.focusOn() === "view" && TV.shell.current() === "sports" && TV.topNav() === TV.shell.screen; }
     function paint(on) {
@@ -2589,7 +2594,7 @@
        searching the channels each time froze the M8 for 2.7 s every 30 s. */
     function refreshLive() {
         var now = Date.now(), ask = {}, jobs = [];
-        matches.concat(mine).forEach(function (m) {
+        matches.concat(mine, calPool).forEach(function (m) {
             if (!(isLive(m) || (m.state === "pre" && m.start - now < 15 * 60000 && now - m.start < 3 * 3600000))) return;
             var sp = sportOf(m.sport), k = m.lkey + "|" + espnDay(m.start);
             if (!sp || ask[k]) return;
@@ -3163,7 +3168,7 @@
         if (!r) return;
         ytDrop();
         if (behind.ch && behind.m && behind.m.id === m.id) behindTake(true);     // (2.3) its page: the match behind the banner with its sound
-        sheet.m = m; sheet.lang = null; sheet.zone = "btns"; sheet.open = true; sheet.el = r; sheet.tab = ""; sheet.tabIndex = 0; sheet.t0 = Date.now(); sheet.told = {};
+        sheet.m = m; sheet.lang = null; sheet.qf = ""; sheet.zone = "btns"; sheet.open = true; sheet.el = r; sheet.tab = ""; sheet.tabIndex = 0; sheet.t0 = Date.now(); sheet.told = {};
         r.innerHTML = "";
         r.classList.add("is-open");
         TV.pushNav(sheetScreen);
@@ -3197,6 +3202,10 @@
         // (2.4.3, #155) every language's channels together at first, yours before; Versions shows one language only
         if (w && (sheet.lang === null || !langList(w, sheet.lang).length)) sheet.lang = w.order.length > 1 ? "*" : w.order.length ? w.order[0] : null;
         var list = langList(w, sheet.lang);
+        // (2.5) more than six channels: a Quality button to keep the 4K ones, the 1080p ones, the HD ones; fewer: no filter at all
+        sheet.qAll = list;
+        if (list.length > 6 && sheet.qf) { var kept = list.filter(function (x) { return qBand(qTier(x.ch)) === sheet.qf; }); if (kept.length) list = kept; else sheet.qf = ""; }
+        else if (list.length <= 6) sheet.qf = "";
         sheet.list = list;
         // (2.1.3) a phone: the page drawn again (a score, the summary found) stays where the finger left it
         var oldIn = TV.NATIVE && !first ? r.querySelector(".match__in") : null, keepTop = oldIn ? oldIn.scrollTop : 0;
@@ -3255,6 +3264,7 @@
         if (list.length) {
             btn(TV.icon("play", 28) + "<span class='btn__t'>" + esc(T("Watch on {name}", { name: list[0].ch.name })) + "</span>", function () { play(0); }, true);
             btn(TV.icon("speaker", 28) + esc(T("Versions") + " · " + langName(sheet.lang)), versions);
+            if (sheet.qAll && sheet.qAll.length > 6) btn(TV.icon("quality", 28) + esc(T("Quality") + " · " + (sheet.qf ? qBandName(sheet.qf) : T("All"))), qualityFilter);
             if (isLive(m) && liveWithTv().some(function (x) { return x.id !== m.id; })) { var mi = mvItem(m); btn(TV.icon("grid", 28) + esc(mi.label), mi.run); }
         }
         // (2.4, #141) its competition's Konferenz, when a channel shows it
@@ -3264,6 +3274,7 @@
         if (video && !sheet.told.video) { sheet.told.video = 1; TV.log("sports: summary button " + (Date.now() - sheet.t0) + " ms after opening"); }
         sheet.videoAt = -1;
         if (video) { sheet.videoAt = tiles.length; btn(TV.icon("play", 28) + esc(T("Video Summary") + " · " + video.channel), function () { openVideo(video); }, !list.length); }
+        if (TV.league) TV.league.button(m, btn);                   // (2.5) Couch Cup: your prediction, your friends'
         // (2.0) Hide Scores: the score of this match only, when you ask
         if (TV.pref("spoilerFree") && m.state !== "pre" && !revealed[m.id]) btn(TV.icon("eye", 28) + esc(T("Show the Score")), function () { revealed[m.id] = 1; sheet.el && sheet.el.classList.add("is-revealed"); TV.sound.select(); sheet.draw(); });
         if (!list.length && !st.done) bc.slice(0, 2).forEach(function (b) { btn(TV.icon("search", 28) + esc(T("Search “{name}”", { name: b })), function () { closeMatch(); TV.shell.go("search", true); TV.search.ask(b); }); });
@@ -3368,6 +3379,13 @@
                 sheet.strip = new TV.Strip({ title: allGuess ? (w.here ? w.net : T("Likely on {net}", { net: w.net })) : langName(sheet.lang), sub: list.length > 1 ? T("{n} channels", { n: list.length }) : T("1 channel"),
                     items: list.map(function (x) { return x.ch; }), kind: "channel", height: 270, make: function (ch) {
                         var c = TV.card.channel(ch), cap = likely[ch.id] && !allGuess && c.querySelector(".card__cap");
+                        // (2.5) the quality this channel has (measured, else its name's), a quiet mark beside "Live": the other
+                        // corner is the channel's own logo's, on a picture of the programme
+                        var qi = TV.quality.chanInfo(ch, qOf(ch)), qa = c.querySelector(".card__art"), ql = c.querySelector(".card__live");
+                        if (qa && qi.label) {
+                            if (!ql) { ql = el("div", "card__live"); qa.appendChild(ql); }
+                            ql.appendChild(el("span", "card__q", esc(qi.label + (qi.hfr && /p$/.test(qi.label) ? qi.hfr : ""))));
+                        }
                         if (cap) cap.textContent = T("Likely") + " · " + ch.name;
                         // (2.4.3, #155) all the languages together: each channel's own under it
                         else if (sheet.lang === "*" && (cap = c.querySelector(".card__cap"))) {
@@ -3387,7 +3405,7 @@
                 !w ? (m.start >= guideEnd() ? reach : T("Looking in your TV guide…")) : farAhead(m) ? reach : T("No channel of your lists shows this match, according to your provider's TV guide.")) + "</div>" +
                 (listFresh() ? "<div class='match__note match__note--fresh'>" + esc(listFresh()) + "</div>" : "");
         } else if (t === "summary") {
-            var ball = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (SPORT_ICONS[m.sport] || SPORT_ICONS.soccer) + "</svg>";
+            var ball = sportIcon(m.sport).replace('width="64" height="64"', 'width="26" height="26"');
             // one line a moment: the home team's on the left, the visitors' on the right, the minute between
             h = "<div class='mev'>" + d.events.map(function (e) {
                 if (e.k === "ht") return "<div class='mev__sep'>" + esc(T("Halftime")) + "</div>";
@@ -3553,11 +3571,24 @@
         // (2.0, n°10) recorded to the drive, on its first channel
         var rec = TV.rec && chans.length && m.state !== "post" ? TV.rec.matchItem(chans[0], mvLabel(m), m.start) : null;
         if (rec) items.push(rec);
-        TV.menu(mvLabel(m) || T("Sports"), items);
+        TV.menu(mvLabel(m) || T("Sports"), items.concat(TV.sportsCal.remind(m)));
     }
     function play(i) {
         var list = sheet.list.map(function (x) { return x.ch; });
         if (list[i]) { behindTake(); TV.live.play(list[i], list); }
+    }
+    // (2.5) the bands of the filter: 4K, 1080p, HD (720p, and a channel with no mark), SD
+    function qBand(t) { return t >= 4 ? "4K" : t >= 3 ? "FHD" : t >= 2 ? "HD" : "SD"; }
+    function qBandName(b) { return b === "4K" ? "4K" : b === "FHD" ? "1080p" : b; }
+    function qualityFilter() {
+        var all = sheet.qAll || [], n = {};
+        all.forEach(function (x) { var b = qBand(qTier(x.ch)); n[b] = (n[b] || 0) + 1; });
+        var items = [{ label: T("All") + " · " + T("{n} channels", { n: all.length }), check: !sheet.qf, focus: !sheet.qf, run: function () { sheet.qf = ""; sheet.zone = "btns"; sheet.draw(); } }];
+        ["4K", "FHD", "HD", "SD"].forEach(function (b) {
+            if (!n[b]) return;
+            items.push({ label: qBandName(b) + " · " + (n[b] > 1 ? T("{n} channels", { n: n[b] }) : T("1 channel")), check: sheet.qf === b, focus: sheet.qf === b, run: function () { sheet.qf = b; sheet.zone = "btns"; sheet.draw(); } });
+        });
+        TV.menu(T("Quality"), items);
     }
     function versions() {
         var w = where[sheet.m.id];
@@ -3764,26 +3795,27 @@
         SPORTS.forEach(function (sp) { sp.leagues.forEach(function (lg) { if (want.indexOf(lg[0]) >= 0 || (kind(lg, "n") && newHere(sp, lg))) leagues.push(sp.id + "/" + lg[0]); }); });
         return { sports: ["soccer", "rugby", "basketball"].concat(US ? ["football", "hockey"] : []), types: { men: 1, women: 0, friendly: 1 }, leagues: leagues, teams: [] };
     }
+    /* (2.5) One drawing per sport, all of the same hand: Google's Material Symbols, rounded and solid (Apache License 2.0,
+       https://github.com/google/material-design-icons), their paths as they are, on their 960-point square. The first ones, drawn
+       here line by line, did not look alike and some could not be recognized (MMA, wrestling, handball). */
     var SPORT_ICONS = {
-        soccer: '<circle cx="12" cy="12" r="9"/><path d="M12 7.2l3.8 2.8-1.4 4.4H9.6L8.2 10z"/><path d="M12 3v4.2M15.8 10l4.6-1.6M14.4 14.4l2.8 3.8M9.6 14.4l-2.8 3.8M8.2 10L3.6 8.4"/>',
-        rugby: '<ellipse cx="12" cy="12" rx="9.5" ry="5.6" transform="rotate(-38 12 12)"/><path d="M8.6 15.4l6.8-6.8M10.2 11.4l2.4 2.4M11.8 9.8l2.4 2.4"/>',
-        basketball: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.7 5.7c3.4 3.2 3.4 9.4 0 12.6M18.3 5.7c-3.4 3.2-3.4 9.4 0 12.6"/>',
-        football: '<ellipse cx="12" cy="12" rx="9.5" ry="5.2" transform="rotate(-38 12 12)"/><path d="M5.5 15.8l2.4 2.4M16.1 5.8l2.4 2.4M10 14l4-4M10.6 11.4l1.4 1.4M12 10l1.4 1.4"/>',
-        hockey: '<path d="M7 3l6.2 13.2h5.3"/><path d="M3.5 20h8"/><ellipse cx="17.5" cy="19.5" rx="3" ry="1.5"/>',
-        handball: '<circle cx="12" cy="12" r="9"/><path d="M12 3c-2.4 3-2.4 15 0 18M3.6 9.2c4.6 1.6 12.2 1.6 16.8 0M3.6 14.8c4.6-1.6 12.2-1.6 16.8 0"/>',
-        volleyball: '<circle cx="12" cy="12" r="9"/><path d="M12 12c0-4 2-7.4 5.2-8.2M12 12c-3.5 2-7.4 2-9.6-.4M12 12c3.5 2 5.6 5.5 4.8 8.6M7.4 4.3c1.5 3.6 1 8.1-1.6 11.4"/>',
-        // (2.3) a ball's seams, a chequered flag, a racket, a flag on its green, a glove, a bat and its ball
-        baseball: '<circle cx="12" cy="12" r="9"/><path d="M6.2 5.2c2.2 2.2 2.2 11.4 0 13.6M17.8 5.2c-2.2 2.2-2.2 11.4 0 13.6"/>',
-        racing: '<path d="M5 21V4"/><path d="M5 4h13v9H5"/><path d="M9.3 4v9M13.7 4v9M5 8.5h13"/>',
-        tennis: '<ellipse cx="10" cy="9" rx="5.6" ry="6.4" transform="rotate(-35 10 9)"/><path d="M13.4 13.8l6.4 6.4"/><circle cx="19" cy="5" r="1.8"/>',
-        golf: '<path d="M10 19V3l7 3.5-7 3.5"/><ellipse cx="10" cy="19.5" rx="6.5" ry="1.5"/>',
-        mma: '<path d="M7 10.5V7a2 2 0 0 1 2-2h6.5a2.5 2.5 0 0 1 2.5 2.5V14a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M7 11h7.5M11 5v6"/>',
-        cricket: '<path d="M14.6 3.8l5.6 5.6-8.8 8.8-5.6-5.6z"/><path d="M6.8 15.6l-3.6 3.6"/><circle cx="18" cy="18.5" r="2"/>',
-        // (2.4) a boxing glove and its cuff, a champion's belt (they showed football's ball)
-        boxing: '<path d="M8 13.5V8.5A4.5 4.5 0 0 1 12.5 4H14a4.5 4.5 0 0 1 4.5 4.5V13a4 4 0 0 1-4 4H11a3 3 0 0 1-3-3.5z"/><path d="M8 12H6.5a2 2 0 0 1 0-4H8"/><path d="M10 17v3h7v-3.6"/><path d="M11 9.5c1.5-.8 3.5-.8 5 0"/>',
-        wrestling: '<path d="M2.5 9.5h4M17.5 9.5h4M2.5 14.5h4M17.5 14.5h4"/><path d="M6.5 7.5l2-1.5h7l2 1.5v9l-2 1.5h-7l-2-1.5z"/><circle cx="12" cy="12" r="2.6"/>'
+        soccer: 'M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm200-500 54-18 16-54q-32-48-77-82.5T574-786l-54 38v56l160 112Zm-400 0 160-112v-56l-54-38q-54 17-99 51.5T210-652l16 54 54 18Zm-42 308 46-4 30-54-58-174-56-20-40 30q0 65 18 118.5T238-272Zm242 112q26 0 51-4t49-12l28-60-26-44H378l-26 44 28 60q24 8 49 12t51 4Zm-90-200h180l56-160-146-102-144 102 54 160Zm332 88q42-50 60-103.5T800-494l-40-28-56 18-58 174 30 54 46 4Z',
+        rugby: 'M306-100q-57 0-103-9t-65-29q-18-19-28-66t-10-106q0-115 40.5-220.5T252-708q71-71 177.5-111.5T654-860q57 0 103 9t65 29q18 19 28 66t10 106q0 115-40.5 220.5T708-252q-71 71-177.5 111.5T306-100ZM182-326q33-72 80-140.5T366-594q57-57 125.5-104T632-778q-91 3-178.5 37.5T310-650q-59 57-92.5 143T182-326Zm146 144q91-3 178.5-37.5T650-310q59-57 92.5-143T778-634q-33 72-80 140.5T594-366q-57 57-125.5 104T328-182Z',
+        basketball: 'M82-521q5-51 21-96.5t44-85.5q35 36 58.5 83.5T236-521H82Zm642 0q7-51 30-98t59-83q28 39 44 85t21 96H724ZM147-258q-28-39-44-84.5T82-439h154q-7 51-30.5 98T147-258Zm666 0q-36-36-59-83t-30-98h154q-5 50-21 96t-44 85ZM317-521q-8-72-39-133t-81-110q48-48 109.5-77T439-878v357H317Zm204 0v-357q71 8 132.5 37T763-764q-51 48-81.5 109.5T643-521H521ZM439-82q-72-8-133-37.5T197-197q51-48 81.5-109T317-439h122v357Zm82 0v-357h122q8 72 38.5 133.5T763-196q-48 48-109.5 77T521-82Z',
+        handball: 'm350-292-40 69q-8 14-24.5 18.5T255-208q-14-8-18.5-24.5T240-263l186-321q-38-39-57-89t-19-103q0-26 4.5-52.5T370-880q6-15 22-19.5t30 3.5q14 8 18.5 24t-.5 32q-5 15-7.5 30.5T430-778q0 53 26 99.5t74 74.5l90 52q62 36 91 103.5T740-322q0 27-5 53.5T720-217q-6 16-22 20.5t-31-3.5q-14-8-19-24t0-33q5-16 7.5-31.5T658-320q0-32-9-62t-29-56L388-39q-8 14-24.5 18.5T333-24q-14-8-18.5-24.5T318-79l100-173-68-40Zm290-308q-33 0-56.5-23.5T560-680q0-33 23.5-56.5T640-760q33 0 56.5 23.5T720-680q0 33-23.5 56.5T640-600ZM540-800q-26 0-43-18t-17-42q0-26 18-43t42-17q26 0 43 18t17 42q0 26-18 43t-42 17Z',
+        volleyball: 'M864-592 520-791v-87q123 12 216 90.5T864-592ZM270-404v-416q39-23 82-38t89-20v375l-171 99Zm-154 89q-18-38-27-79.5T80-480q0-77 28-147.5T190-754v395l-74 44Zm176 187q-42-20-76-50t-60-68l325-188 171 99-360 207Zm189 48q-23 0-47-2.5T388-91l344-198 74 41q-57 78-142.5 123T481-80Zm364-236L520-503v-197l360 209q0 46-8 90t-27 85Z',
+        football: 'M363-121q-47 5-113.5-2.5T148-148q-14-32-23.5-100T120-364l243 243Zm95-16L136-459q17-75 49.5-136.5T261-701q43-43 104.5-74.5T498-823l324 324q-16 74-47 136t-74 105q-45 44-107.5 75.5T458-137Zm-54-211 208-208q11-11 11-28t-11-28q-11-11-28-11t-28 11L348-404q-11 11-11 28t11 28q11 11 28 11t28-11Zm434-246L595-839q48-6 118 2t99 25q18 40 25 103.5t1 114.5Z',
+        hockey: 'M80-200v-80q0-17 11.5-28.5T120-320h40v160h-40q-17 0-28.5-11.5T80-200Zm120 40v-160h160l34-78 64 140-34 76q-5 11-15 16.5t-21 5.5H200Zm680-40q0 17-11.5 28.5T840-160h-40v-160h40q17 0 28.5 11.5T880-280v80Zm-120 40H572q-11 0-21-5.5T536-182L293-714q-14-30 4-58t51-28q18 0 33 9.5t23 26.5l76 172 76-172q8-17 22.5-26.5T611-800q33 0 51.5 28t4.5 58L544-446l56 126h160v160Z',
+        baseball: 'M167-231q-42-54-64.5-117.5T80-480q0-68 22.5-131.5T167-729q58 45 91 110.5T291-480q0 73-33 138.5T167-231ZM480-80q-72 0-137.5-24T223-174q69-57 108-136.5T370-480q0-90-39-169.5T223-786q54-46 119.5-70T480-880q72 0 137.5 24T737-786q-69 57-108 136.5T590-480q0 90 39 169.5T737-174q-54 46-119.5 70T480-80Zm313-151q-58-45-91-110.5T669-480q0-73 33-138.5T793-729q42 54 64.5 117.5T880-480q0 68-22.5 131.5T793-231Z',
+        racing: 'M579-182H96q-5 0-9-4t-4-9q0-47 1.5-82.5T89-341h314q69 0 117.5-49T569-510q0-51-28.5-92.5T464-664l-134-53q54-30 113.5-45.5T567-778q128 0 219 86.5T877-480q0 125-86.5 211.5T579-182ZM102-420q20-71 59-133.5T254-664l180 73q26 11 41 33t15 48q0 38-25.5 64T401-420H102Z',
+        tennis: 'M520-378q-97 0-142 11t-77 43L165-188q-11 11-27.5 11T109-188q-12-12-12-28.5t12-28.5l135-135q31-31 42.5-77.5T298-600q0-58 26-114t74-104q91-91 201-103t181 61q72 72 60 182T738-478q-48 48-104 74t-114 26ZM412-494q47 46 127 34t143-75q64-64 76.5-143.5T724-803q-48-48-125.5-36T456-763q-63 63-76.5 142.5T412-494ZM720-40q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113T720-40Z',
+        golf: 'M480-320q-117 0-198.5-81.5T200-600q0-117 81.5-198.5T480-880q117 0 198.5 81.5T760-600q0 117-81.5 198.5T480-320Zm-80-280q17 0 28.5-11.5T440-640q0-17-11.5-28.5T400-680q-17 0-28.5 11.5T360-640q0 17 11.5 28.5T400-600Zm160 0q17 0 28.5-11.5T600-640q0-17-11.5-28.5T560-680q-17 0-28.5 11.5T520-640q0 17 11.5 28.5T560-600Zm-80-80q17 0 28.5-11.5T520-720q0-17-11.5-28.5T480-760q-17 0-28.5 11.5T440-720q0 17 11.5 28.5T480-680ZM440-80v-40q0-33-23.5-56.5T360-200h-40q-17 0-28.5-11.5T280-240q0-17 11.5-28.5T320-280h320q17 0 28.5 11.5T680-240q0 17-11.5 28.5T640-200h-40q-33 0-56.5 23.5T520-120v40h-80Z',
+        mma: 'm500-480-18 362q-1 16-12.5 27T438-80q-16 0-27.5-11T398-118l-18-322-127-73-14 52 61 107q8 14 3.5 30T285-300q-14 8-30 4t-24-18l-70-121q-4-7-5-15t1-16l43-156 230-132-82-82q-11-11-11.5-27.5T348-892q11-11 28-11t28 11l119 118q14 14 11.5 33.5T515-711l-99 57 48 42 300-245q11-10 26.5-8.5T818-850q9 11 8.5 25T816-800L500-480ZM200-680q-33 0-56.5-23.5T120-760q0-33 23.5-56.5T200-840q33 0 56.5 23.5T280-760q0 33-23.5 56.5T200-680Z',
+        boxing: 'M320-120q-17 0-28.5-11.5T280-160v-120h400v120q0 17-11.5 28.5T640-120H320Zm440-520v120q0 3-2 8l-30 152q-3 18-16.5 29T680-320H280q-18 0-31.5-11T232-360l-30-152q-2-5-2-8v-240q0-33 23.5-56.5T280-840h320q33 0 56.5 23.5T680-760v120q0-17 11.5-28.5T720-680q17 0 28.5 11.5T760-640Zm-380 80h120q25 0 42.5-17.5T560-620q0-25-17.5-42.5T500-680H380q-25 0-42.5 17.5T320-620q0 25 17.5 42.5T380-560Z',
+        wrestling: 'M227-338v71q0 8-3 15.5t-9 13.5L85-108Q74-97 57-97t-28-11q-11-11-11-28t11-28l118-118-44-118q-7-18-3-41.5t23-42.5l132-132q12-12 26-18t31-6q17 0 31 6t26 18l80 78q27 27 66 42.5t84 15.5v80q-60 0-112-19t-90-57l-28-28-94 94 73 74q5 5 8 12.5t3 15.5v188q0 17-11.5 28.5T319-80q-17 0-28.5-11.5T279-120v-170l-52-48Zm452 38v180q0 17-11.5 28.5T639-80q-17 0-28.5-11.5T599-120v-223q0-8 3-15.5t9-13.5l72-68-24-140q-15 18-33 32t-39 26q-33-2-62.5-14T475-568q45-8 79.5-30.5T611-656l40-64q17-27 47-36.5t59 2.5l178 76q11 5 17.5 14.5T959-642v122q0 17-11.5 28.5T919-480q-17 0-28.5-11.5T879-520v-96l-72-28 102 515q4 19-8.5 34T867-80q-14 0-25.5-8.5T827-111l-64-269-84 80ZM459-620q-33 0-56.5-23.5T379-700q0-33 23.5-56.5T459-780q33 0 56.5 23.5T539-700q0 33-23.5 56.5T459-620Zm200-160q-33 0-56.5-23.5T579-860q0-33 23.5-56.5T659-940q33 0 56.5 23.5T739-860q0 33-23.5 56.5T659-780Z',
+        cricket: 'M600-392 488-280q-12 12-28 12t-28-12L92-620q-12-12-12-27t12-27l112-112q12-12 29-12t29 12l338 338q12 12 12 28t-12 28Zm116 284L574-250l56-56 142 142q11 11 11 28t-11 28q-11 11-28 11t-28-11Zm24-492q-58 0-99-41t-41-99q0-58 41-99t99-41q58 0 99 41t41 99q0 58-41 99t-99 41Z'
     };
-    function sportIcon(id) { return '<svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (SPORT_ICONS[id] || SPORT_ICONS.soccer) + "</svg>"; }
+    function sportIcon(id) { return '<svg width="64" height="64" viewBox="0 -960 960 960" fill="currentColor"><path d="' + (SPORT_ICONS[id] || SPORT_ICONS.soccer) + '"/></svg>'; }
 
     /* Any club or country, by name: ESPN's own search (the one of its site; no key), Israel's clubs left out */
     var FIND_URL = "https://site.web.api.espn.com/apis/common/v3/search?limit=30&type=team&query=", finds = {};
@@ -3883,11 +3915,11 @@
                       [T("Your national teams"), T("Their matches come first in My Teams too.")]];
         var FIND = ["", T("Find a competition"), T("Find a club"), T("Find a national team")];
         r.innerHTML = "";
-        var inn = el("div", "sfav__in");
+        var inn = el("div", "sfav__in" + (setup.only ? " is-only" : ""));
         r.appendChild(inn);
         var steps = el("div", "sfav__steps");
         [T("Sports"), T("Competitions"), T("Clubs"), T("National Teams")].forEach(function (s, i) {
-            steps.appendChild(el("div", "sfav__step" + (i === step ? " is-on" : i < step ? " is-done" : ""), "<b>" + (i < step ? TV.icon("check", 20) : i + 1) + "</b>" + esc(s)));
+            steps.appendChild(el("div", "sfav__step" + (i === step ? " is-on" : i < step ? " is-done" : ""), "<b>" + (i < step ? TV.icon("check", 20) : i + 1) + "</b><span>" + esc(s) + "</span>"));
         });
         if (!setup.only) inn.appendChild(steps);
         var frame = el("div", "sfav__grid" + (TV.NATIVE ? " nat-y" : "")), list = el("div", "sfav__list"), foot = el("div", "sfav__foot");
@@ -4053,9 +4085,11 @@
        layout work (each press measured 100 to 200 ms on the M8 with the screen's own search), and ▼ goes through every
        line of the grid before the buttons. */
     function layoutOf(all) {
-        var g = setup.grid, gl = setup.list.getBoundingClientRect().left, rows = [], at = [], tops = [], chips = [], cells = [], foot = [], line = null, top = null;
+        // across, from the side the page starts at (Arabic: the right)
+        function mid(r) { return TV.RTL ? global.innerWidth - r.right + r.width / 2 : r.left + r.width / 2; }
+        var g = setup.grid, lr = setup.list.getBoundingClientRect(), gl = mid(lr) - lr.width / 2, rows = [], at = [], tops = [], chips = [], cells = [], foot = [], line = null, top = null;
         all.forEach(function (t, i) { var p = t.parentNode; (p === g ? cells : p && p.classList && p.classList.contains("sfav__chips") ? chips : foot).push(i); });
-        function edge(list) { if (!list.length) return; rows.push(list.map(function (i) { var r = all[i].getBoundingClientRect(); return { i: i, x: r.left + r.width / 2 }; })); }
+        function edge(list) { if (!list.length) return; rows.push(list.map(function (i) { return { i: i, x: mid(all[i].getBoundingClientRect()) }; })); }
         edge(chips);
         cells.forEach(function (i) {
             var t = all[i];
@@ -4148,133 +4182,27 @@
         tiles: null
     };
 
-    /* ---------- the calendar: any day, as in Apple's Calendar ----------
-       A month at a time. Under a day, the logos of your competitions that play it (their ESPN calendars) and a star
-       when one of your teams plays (their schedules). ◀ ▶ a day, ▲ ▼ a week, OK shows that day's matches. */
+    /* ---------- the calendar (js/sportscal.js, made again in 2.5) ----------
+       A month beside its day; from there, a day shown whole on this page. */
     function isCalDay() { return typeof dayOff === "number" && dayOff !== 0 && dayOff !== 1; }
     function shortDay(t) { try { return new Date(t).toLocaleDateString(TV.locale, { weekday: "short", day: "numeric", month: "short" }); } catch (e) { return TV.dayName(new Date(t)); } }
     function dayKey(t) { var d = new Date(t); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
-    var cal = { open: false, el: null, at: 0, marks: {}, mine: {}, asked: 0 };
-    function openCal() {
-        if (cal.open) return;
-        if (!cal.el) { cal.el = el("section", "scal"); document.body.appendChild(cal.el); }
-        cal.open = true;
-        cal.at = typeof dayOff === "number" ? dayStart(dayOff) : dayStart(dayOff === "next" ? 2 : dayOff === "past" ? -1 : 0);
-        cal.el.classList.add("is-open");
-        TV.pushNav(calScreen);
-        drawCal();
-        if (Date.now() - cal.asked > 600000) calMarks();
-    }
-    function closeCal(show) {
-        cal.open = false;
-        cal.el.classList.remove("is-open");
-        TV.popNav(calScreen);
-        if (show) {
-            var off = Math.round((cal.at - dayStart(0)) / 86400000);
-            if (off !== dayOff) { dayOff = off; matches = []; mine = []; zone = -1; load(true); }
-            drawBar();
-        }
+    function openCal() { TV.sportsCal.open(typeof dayOff === "number" ? dayStart(dayOff) : dayStart(dayOff === "next" ? 2 : dayOff === "past" ? -1 : 0)); }
+    // "Show Everything in Sports": that day on this page
+    function showDay(t) {
+        var off = Math.round((t - dayStart(0)) / 86400000);
+        if (off !== dayOff) { dayOff = off; matches = []; mine = []; zone = -1; load(true); }
+        drawBar();
         paint();
     }
-    var calSoon = TV.debounce(function () { if (cal.open) drawCal(); }, 200);
-    function calMarks() {
-        cal.asked = Date.now(); cal.marks = {}; cal.mine = {};
-        SPORTS.forEach(function (sp) {
-            if (sp.all) return;
-            sp.leagues.forEach(function (lg) {
-                if (!follows(sp, lg)) return;
-                var key = sp.id + "/" + lg[0];
-                calendar(sp, lg).then(function (c) {
-                    if (!c.days) return;
-                    for (var d in c.days) (cal.marks[d] = cal.marks[d] || []).push(key);
-                    calSoon();
-                });
-            });
-        });
-        // your teams' matches over the season: what comes, then what was played, and those already seen on the page
-        Object.keys(store).forEach(function (k) {
-            var m = store[k], d = dayKey(m.start), l;
-            if (!isFavMatch(m)) return;
-            l = cal.mine[d] = cal.mine[d] || [];
-            if (!l.some(function (x) { return x.id === m.id; })) l.push(m);
-        });
-        // the last days: a match of last night is missing from ESPN's lists for hours (France - Italy); the
-        // scoreboards of your teams' competitions have it
-        function star(m) {
-            if (!isFavMatch(m)) return;
-            var d = dayKey(m.start), l = cal.mine[d] = cal.mine[d] || [];
-            if (!l.some(function (x) { return x.id === m.id; })) { l.push(keep(m)); calSoon(); }
-        }
-        warmSchedules().then(function () {
-            var from = dayStart(-4), to = dayStart(1), days = espnDaysIn(from, to);
-            teamLeagues().forEach(function (x) {
-                if (is365(x.lg)) { range365(x.sp, x.lg, from, to).then(function (l) { l.forEach(star); }, function () {}); return; }
-                days.forEach(function (d) { league(x.sp, x.lg, d).then(function (l) { l.forEach(star); }, function () {}); });
-            });
-        });
-        [false, true].forEach(function (past) {
-            myTeams(dayStart(-90), dayStart(366), past).then(function (list) {
-                list.forEach(function (m) {
-                    var k = dayKey(m.start), l = cal.mine[k] = cal.mine[k] || [];
-                    if (!l.some(function (x) { return x.id === m.id; })) l.push(keepSoft(m));
-                });
-                calSoon();
-            });
-        });
+    // where a match is shown, in a few letters: the channel the guide or the broadcaster names, else the network that has it where you live
+    function whereShort(m) {
+        var w = where[m.id], l = chansOf(m), r;
+        if (l.length && !w.guess) return l[0].cname || l[0].name;
+        if (w && w.net) return w.net;
+        r = tvOf(m)[0];
+        return r || ((r = tvRights(m)) ? r.net : l.length ? l[0].cname || l[0].name : "");
     }
-    function drawCal(dir) {
-        var at = new Date(cal.at), first = new Date(at.getFullYear(), at.getMonth(), 1), today0 = dayStart(0), shownT = isCalDay() || dayOff === 0 || dayOff === 1 ? dayStart(dayOff) : -1;
-        var sundayFirst = /^en-us/i.test(TV.locale || "") || US, lead = (first.getDay() + 7 - (sundayFirst ? 0 : 1)) % 7, h = "";
-        var month = first.toLocaleDateString(TV.locale, { month: "long", year: "numeric" });
-        h += "<div class='scal__top'><h1>" + esc(month.charAt(0).toUpperCase() + month.slice(1)) + "</h1><span>" + esc(T("◀ ▶ a day, ▲ ▼ a week, OK shows it")) + "</span></div><div class='scal__grid'>";
-        for (var w = 0; w < 7; w++) h += "<div class='scal__wd'>" + esc(new Date(first.getFullYear(), first.getMonth(), 1 - lead + w).toLocaleDateString(TV.locale, { weekday: "short" })) + "</div>";
-        for (var i = 0; i < 42; i++) {
-            var d = new Date(first.getFullYear(), first.getMonth(), 1 - lead + i), t = d.getTime();
-            if (i === 35 && d.getMonth() !== first.getMonth()) break;            // five weeks are enough
-            var ours = cal.mine[dayKey(t)] || [], comps = cal.marks[espnDay(t + 14 * 3600000)] || [], marks = "";
-            comps.slice(0, 3).forEach(function (k) { marks += logos[k] ? "<i style='background-image:" + esc(crestBg(logos[k], 40)) + "'></i>" : "<b></b>"; });
-            if (comps.length > 3) marks += "<em>+" + (comps.length - 3) + "</em>";
-            h += "<div data-k='" + dayKey(t) + "' class='scal__day" + (d.getMonth() !== first.getMonth() ? " is-out" : "") + (t === today0 ? " is-today" : "") + (t === shownT ? " is-shown" : "") +
-                 (t === cal.at ? " is-focused" : "") + (ours.length ? " is-ours" : "") + "'><span class='scal__n'>" + d.getDate() + "</span>" +
-                 (ours.length ? "<span class='scal__star'>" + TV.icon("star", 22) + "</span>" : "") + "<span class='scal__marks'>" + marks + "</span></div>";
-        }
-        h += "</div>";
-        h += "<div class='scal__info'>" + calInfo() + "</div>";
-        cal.el.innerHTML = "<div class='scal__in" + (dir ? " is-" + dir : "") + "'>" + h + "</div>";
-    }
-    // the day focused, said in words
-    function calInfo() {
-        var mineThat = (cal.mine[dayKey(cal.at)] || []).slice().sort(byTime), compsThat = cal.marks[espnDay(cal.at + 14 * 3600000)] || [], lines = [];
-        mineThat.slice(0, 3).forEach(function (m) { lines.push("<p class='is-ours'>" + TV.icon("star", 22) + esc(names2(m) + " · " + (m.state === "pre" ? TV.hhmm(m.start) : statusOf(m).text) + " · " + T(m.league[1])) + "</p>"); });
-        if (compsThat.length) lines.push("<p>" + esc(compsThat.map(function (k) { var sp = sportOf(k.split("/")[0]), lg = sp && sp.leagues.filter(function (x) { return sp.id + "/" + x[0] === k; })[0]; return lg ? T(lg[1]) : ""; }).filter(Boolean).join(" · ")) + "</p>");
-        if (!lines.length) lines.push("<p class='is-dim'>" + esc(T("No matches in your competitions that day.")) + "</p>");
-        return "<h2>" + esc(longDay(cal.at)) + "</h2>" + lines.join("");
-    }
-    var calScreen = {
-        key: function (code) {
-            var K = TV.KEY;
-            if (TV.isBack(code)) { TV.sound.tick(); closeCal(false); return; }
-            var step = code === K.LEFT ? -1 : code === K.RIGHT ? 1 : code === K.UP ? -7 : code === K.DOWN ? 7 : 0;
-            if (!step) return;
-            var d = new Date(cal.at);
-            d.setDate(d.getDate() + step);
-            if (d.getTime() < dayStart(-90) || d.getTime() > dayStart(366)) { TV.sound.edge(); return; }
-            var was = new Date(cal.at), sameMonth = was.getMonth() === d.getMonth() && was.getFullYear() === d.getFullYear();
-            cal.at = d.getTime();
-            TV.sound.tick();
-            var old = cal.el.querySelector(".scal__day.is-focused"), now = cal.el.querySelector(".scal__day[data-k='" + dayKey(cal.at) + "']");
-            if (sameMonth && now) {
-                if (old) old.classList.remove("is-focused");
-                now.classList.add("is-focused");
-                var info = cal.el.querySelector(".scal__info");
-                if (info) info.innerHTML = calInfo();
-                return;
-            }
-            drawCal(step > 0 ? "next" : "prev");
-        },
-        ok: function () { TV.sound.select(); closeCal(true); },
-        tiles: null
-    };
 
     /* ---------- (2.3) the scores over a video (js/scores.js asks) ----------
        While a video plays full screen: the matches you follow in play, and your teams' matches about to start. One
@@ -4294,14 +4222,15 @@
         });
         return out;
     }
-    function pulse() {
+    // fast: (2.5) Stadium Mode (js/stadium.js) waits for a goal over the channel you watch: every 25 s
+    function pulse(fast) {
         if (!pulseOn()) { ovPool = []; return Promise.resolve({ live: [], soon: [] }); }
         // whether the data server has its sports: this minute's request
         if (evOk === null || (evOk === false && Date.now() - evAt > 30 * 60000)) return evCheck().then(pulseRead, pulseRead);
         var now = Date.now(), days = espnDaysIn(now - 3 * 3600000, now + 30 * 60000), hotJobs = [], coldJobs = [], f = chosen(), seen = {};
         function sort(c, job) {
             if (!c) { coldJobs.push(job); return; }
-            if (now - c.at > 45000 && c.list.some(function (m) { return followed(m) && (isLive(m) || (m.state === "pre" && m.start - now < 20 * 60000 && now - m.start < 3 * 3600000)); })) {
+            if (now - c.at > (fast ? 24500 : 45000) && c.list.some(function (m) { return followed(m) && (isLive(m) || (m.state === "pre" && m.start - now < 20 * 60000 && now - m.start < 3 * 3600000)); })) {
                 // your teams' boards first, then the one read longest ago
                 job.mine = c.list.some(function (m) { return isFavMatch(m) && (isLive(m) || m.state === "pre"); }) ? 0 : 1; job.at = c.at;
                 hotJobs.push(job);
@@ -4355,7 +4284,41 @@
         var two = sides(m), st = statusOf(m), big = evBig(m);
         return { m: m, id: m.id, sport: m.sport, live: isLive(m), start: m.start, fav: isFavMatch(m), st: st.text, ev: big, league: T(m.league[1]),
                  a: big ? m.ev.short : shown(two[0], false), b: big ? evTitle(m) : shown(two[1], false), sa: big ? "" : String(two[0].score || (m.sport === "cricket" ? "" : "0")), sb: big ? "" : String(two[1].score || (m.sport === "cricket" ? "" : "0")),
+                 fa: !big && favTeam(two[0], m.sport), fb: !big && favTeam(two[1], m.sport),           // (2.5) your team's side (js/stadium.js: the lights)
                  la: crestBg(big ? logos[m.lkey] || "" : crest(two[0], m.sport), 60), lb: big ? "" : crestBg(crest(two[1], m.sport), 60), line: big ? evLine(m) : "" };
+    }
+    /* (2.5) js/stadium.js: when each goal of a match really happened (ESPN's page of the match says it to the second):
+       [{ t, h: the home side's }], [] for a match or a sport without */
+    function goalTimes(m) {
+        if (!m || m.src === "365" || m.ev) return Promise.resolve([]);
+        return espnJSON(API + m.lkey + "/summary?event=" + encodeURIComponent(eventId(m)), { timeout: 15000 }).then(function (j) {
+            var out = [], seen = {};
+            [j.keyEvents, j.scoringPlays, j.plays].forEach(function (l) {
+                (l || []).forEach(function (e) {
+                    var t = e && e.scoringPlay !== false && (e.scoringPlay || l === j.scoringPlays) && Date.parse(e.wallclock || "");
+                    if (!t || seen[t]) return;
+                    seen[t] = 1;
+                    out.push({ t: t, h: !!e.team && String(e.team.id) === String(m.home.id) });
+                });
+            });
+            return out.sort(function (a, b) { return a.t - b.t; });
+        }, function () { return []; });
+    }
+    // the matches in play this channel shows, of those already found in your lists
+    function liveOn(ch) {
+        var seen = {};
+        return ch ? matches.concat(ovPool).filter(function (m) { if (seen[m.id] || !isLive(m)) return false; seen[m.id] = 1; return chansOf(m).some(function (c) { return c.id === ch.id || c.key === ch.key; }); }) : [];
+    }
+    // js/league.js: the next matches of what you follow, in the three days to come (what Sports has read)
+    function coming() {
+        var now = Date.now();
+        return Object.keys(store).map(function (k) { return store[k]; }).filter(function (m) { return m.state === "pre" && m.start > now && m.start - now < 3 * 86400000 && followed(m); }).sort(function (a, b) { return (isFavMatch(b) ? 1 : 0) - (isFavMatch(a) ? 1 : 0) || byTime(a, b); });
+    }
+    // js/league.js: a match as its pages show it (its two sides in their order, their names, crests and colours)
+    function look2(m) {
+        var two = sides(m), cs = colours(two[0], two[1]);
+        return { flip: awayFirst(m), names: [shown(two[0], true), shown(two[1], true)], shorts: [shown(two[0], false), shown(two[1], false)], crests: [crestBg(crest(two[0], m.sport), 160), crestBg(crest(two[1], m.sport), 160)],
+                 colors: cs, scores: [two[0].score, two[1].score], st: statusOf(m), league: T(m.league[1]), label: names2(m) };
     }
     // a match's channels: the ones found, else looked for now (20 s at most)
     function channelsOf(m) {
@@ -4443,6 +4406,7 @@
             TV.setPref("sportsNoBehind", !TV.pref("sportsNoBehind"));
             if (TV.pref("sportsNoBehind")) behindStop(); else { behind.off = false; behindCheck(300); }
         }));
+        if (TV.league && TV.league.shown()) items.unshift({ label: TV.league.NAME, sub: T("Predict the scores with your friends"), icon: "friends", focus: at === "l", run: function () { TV.league.open(); } });       // (2.5)
         // (2.4, #141) the Konferenz cards and the button of its matches
         items.push(sw(T("Offer the Konferenz"), confOn(), "k", function () { TV.setPref("sportsConf", !confOn()); if (visible) drawRows(); }));
         items.push(sw(T("Hide Scores"), !!TV.pref("spoilerFree"), "h", function () {
@@ -4515,10 +4479,21 @@
 
     TV.views = TV.views || {};
     TV.views.sports = view;
-    TV.sports = { open: openMatch, matches: function () { return matches; }, where: function (id) { return where[id]; }, channelKey: tvKey,
+    TV.sports = { find: findTeams,
+                  // (2.6) js/ask.js: a team found by its name, followed as from Sports' own page
+                  follow: function (t) { var d = draftOf(); if (!d.teams.some(function (x) { return x.s === t.s && String(x.id) === String(t.id); })) d.teams.push({ s: t.s, l: t.l, id: t.id, n: t.name, logo: t.logo, nat: t.nat ? 1 : 0 }); if (d.sports.indexOf(t.s) < 0) d.sports.push(t.s); TV.setPref("sportsFav", d); mine = []; matches = []; },
+                  open: openMatch, matches: function () { return matches; }, where: function (id) { return where[id]; }, channelKey: tvKey,
                   // (2.3) js/scores.js: the matches you follow in play and about to start, their channels; the switch of Settings
                   // (2.4.2) Settings > Sports Competitions: the competitions you follow, how many
                   competitions: function () { openSetup(true); }, followed: function () { var f = chosen(); return f ? f.leagues.length : 0; },
+                  goalTimes: goalTimes, liveOn: liveOn, look: look2, get: function (id) { return store[id] || null; }, kit: kit, coming: coming, fresh: function () { if (sheet.open) sheet.draw(); },     // (2.5) js/stadium.js, js/league.js
+                  // (2.5) js/sportscal.js
+                  cal: { sports: SPORTS, chosen: chosen, follows: follows, shownSport: shownSport, sportOf: sportOf, evCheck: evCheck, teamLeagues: teamLeagues, evLeagues: evLeagues, schedule: schedule, month: month, league: league,
+                         range365: range365, is365: is365, known: function () { return Object.keys(store).map(function (k) { return store[k]; }); }, keep: keep, keepSoft: keepSoft, wants: followed, mine: isFavMatch, fav: favTeam, stale: stale, alertable: alertable,
+                         twin: function (m, l) { var x = espnTwin(m, [l]); if (x) twinFav[x.id] = 1; return x; }, rank: leagueRank, byTime: byTime, sides: sides, shown: shown, crest: crest, bg: crestBg, logo: function (k) { return logos[k] || ""; },
+                         status: statusOf, title: evTitle, big: evBig, label: names2, kit: function (t) { var k = kit(t); return lum(rgbOf(k[0])) < 30 && k[1] ? k[1] : k[0]; }, rgba: rgba, dayStart: dayStart, dayKey: dayKey, days: espnDaysIn, longDay: longDay, dayLabel: dayLabel,
+                         chans: chansOf, tv: whereShort, prog: function (m) { var w = where[m.id], x = w && w.n ? w.langs[w.order[0]][0] : null; return x && x.prog; }, menu: matchMenu, setup: openSetup, back: function () { paint(); }, show: showDay, watch: function (m) { var l = chansOf(m); behindTake(); TV.live.play(l[0], l); },
+                         find: function (l) { var had = {}, more; calPool.forEach(function (m) { had[m.id] = 1; }); more = l.some(function (m) { return !had[m.id] && m.state !== "post" && m.start < Date.now() + 17 * 86400000; }); calPool = l; if (more) { officialTv(l); findSoon(300); } } },
                   pulse: pulse, channels: channelsOf, behindOk: behindOk, behindOff: function () { if (TV.pref("sportsNoBehind")) behindStop(); else { behind.off = false; behindCheck(300); } } };
     /* Development builds: the test bench (other favourites, another country, a tab by name), nothing saved */
     if (TV.DEV) {
@@ -4554,6 +4529,6 @@
         // (2.4, #141) the Konferenz slots and their channels
         TV.sports.confs = function () { return confNow.map(function (sl) { var w = confWhere[sl.id]; return { id: sl.id, n: sl.ms.length, live: sl.ms.filter(isLive).length, chans: confChans(sl).map(function (c) { return c.name + (c.q ? " " + c.q : ""); }), guess: !!(w && w.guess) }; }); };
         TV.sports.confMenu = function (i) { var sl = confNow.filter(function (x) { return confChans(x).length; })[i || 0]; if (sl) confMenu(sl); return sl ? sl.id : "none"; };
-        TV.sports.close = function () { if (sheet.open) closeMatch(); if (cal.open) closeCal(); return "ok"; };
+        TV.sports.close = function () { if (sheet.open) closeMatch(); TV.sportsCal.close(); return "ok"; };
     }
 })(window);

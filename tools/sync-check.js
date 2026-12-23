@@ -241,6 +241,20 @@ var scenarios = [
             });
         });
     }],
+    // (2.6) js/showtime.js: the album of cinema tickets
+    ["cinema tickets: one more on each screen, one removed", function () {
+        return two().then(function (w) {
+            function T(id, t) { return { id: id, t: t, at: 1, n: 1, seat: "A1" }; }
+            w.a.TV.save("tickets", [T("t1", "Heat"), T("t2", "Alien")]);
+            return sync(w.a).then(function () { return sync(w.b); }).then(function () {
+                w.a.TV.save("tickets", [T("t2", "Alien"), T("t3", "Dune")]);                 // t1 removed, t3 earned on A
+                w.b.TV.save("tickets", [T("t1", "Heat"), T("t2", "Alien"), T("t4", "Up")]);  // t4 earned on B
+                return sync(w.a);
+            }).then(function () { return sync(w.b); }).then(function () { return sync(w.a); }).then(function () {
+                [w.a, w.b].forEach(function (s, i) { check("tickets: screen " + "AB"[i], { tickets: (s.get("tickets") || []).map(function (t) { return t.id; }).sort().join(",") }, { tickets: "t2,t3,t4" }); });
+            });
+        });
+    }],
     ["the favorites' order changed on one screen", function () {
         return two().then(function (w) {
             w.b.TV.save("favs", ["s1:13", "s1:10", "s1:11", "s1:12"]);

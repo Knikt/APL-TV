@@ -23,7 +23,15 @@
         if (!TV.PORTRAIT) return FULL;
         // (2.1) under the page's top (Channels | Guide | Sports and your picture: js/app.js paintHead)
         var top = TV.safe.top + (TV.headRoom ? TV.headRoom() : 0);
-        if (TV.WIDE) { var vw = Math.round((TV.PW - TV.safe.left - TV.safe.right) * 0.56); return [TV.safe.left, top, vw, Math.round(vw * 9 / 16)]; }
+        if (TV.WIDE) {
+            /* (2.5) and no taller than what leaves the programme's name and its times above the tab bar (on a phone they were
+               under it); its text too when there is room (css html.lv-short) */
+            var free = (FULL[3] || 1080) - top - TV.barRoom() - 104, vw = Math.round((TV.PW - TV.safe.left - TV.safe.right) * 0.56), root = document.documentElement;
+            vw = Math.max(360, Math.min(vw, Math.round(free * 16 / 9)));
+            root.style.setProperty("--lvw", vw + "px");
+            root.classList.toggle("lv-short", free - vw * 9 / 16 < 74);
+            return [TV.safe.left, top, vw, Math.round(vw * 9 / 16)];
+        }
         return [0, top, TV.PW, Math.round(TV.PW * 9 / 16)];
     }
     var root, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0, lens = false, lensEl = null;
@@ -81,6 +89,8 @@
         pins.forEach(function (id) { if (byId[id]) list.push(byId[id]); });
         shown.forEach(function (c) { if (pins.indexOf(c.id) < 0) list.push(c); });
         // first: every category in a list (a big account has hundreds: too many to scroll through here)
+        // (Supporter) Your Channels: movies and series as channels (js/ownchannels.js), after your own groups
+        if (TV.own && TV.own.show()) list.splice(3 + D.chanGroups().length, 0, { id: "own", name: T("Your Channels"), count: TV.own.count(), own: true });
         list.unshift({ id: "pick", name: T("Categories"), count: 0 });
         return list;
     }
@@ -141,7 +151,7 @@
         chipStrip.appendChild(lensEl);
         lens = false;
         chipEls = cats.map(function (c) {
-            var icon = c.id === "fav" ? TV.icon("star", 22) + "&nbsp;&nbsp;" : c.id === "pick" ? TV.icon("list", 22) + "&nbsp;&nbsp;" : c.mine ? TV.icon("tv", 22) + "&nbsp;&nbsp;" :
+            var icon = c.id === "fav" ? TV.icon("star", 22) + "&nbsp;&nbsp;" : c.id === "pick" ? TV.icon("list", 22) + "&nbsp;&nbsp;" : c.mine || c.own ? TV.icon("tv", 22) + "&nbsp;&nbsp;" :
                        isPinned(c) ? TV.icon("pin", 22) + "&nbsp;&nbsp;" : "";
             var e = el("div", "chip", icon + (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name) + (c.count ? "<span class='chip__n'>" + c.count + "</span>" : ""));
             chipStrip.appendChild(e);
@@ -162,7 +172,7 @@
             var x = c.offsetLeft, w = c.offsetWidth;
             if (x - chipScroll + w > 1650) chipScroll = x + w - 1650;
             if (x - chipScroll < 0) chipScroll = Math.max(0, x - 30);
-            chipStrip.style.transform = "translateX(" + (-chipScroll) + "px)";
+            chipStrip.style.transform = TV.tx(-chipScroll, chipStrip);
         }
     }
     function loadCategory(keepId) {
@@ -179,7 +189,7 @@
         cards.setActive(zone === "cards" && TV.shell.focusOn() === "view");
         var old = cardsBox.querySelector(".lv__empty");
         if (old) old.parentNode.removeChild(old);
-        if (!items.length) cardsBox.appendChild(el("div", "lv__empty", esc(c.id === "fav" ? T("No favorites yet: hold OK on a channel to add it.") : T("No channels here."))));
+        if (!items.length) cardsBox.appendChild(el("div", "lv__empty", esc(c.id === "fav" ? T("No favorites yet: hold OK on a channel to add it.") : c.id === "own" ? T("Your Channels are made from your movies and series.") : T("No channels here."))));
         TV.epg.ensure(items.slice(Math.max(0, idx - 3), idx + 8));
         showInfo(cards.current());
         infoFor = cards.current();          // so the header follows when the guide arrives after (view.refresh)
@@ -204,6 +214,8 @@
         c.appendChild(el("div", "lcard__t", esc(ch.name)));
         var p = el("div", "lcard__p", cur ? esc(cur[2]) : "&nbsp;");
         c.appendChild(p);
+        // (22/12) a phone's list: the number and the quality at the end of the line, never over its small logo (css .is-down)
+        c.appendChild(el("div", "lcard__side", (ch.q && ch.q !== "SD" ? "<b>" + esc(ch.q) + "</b>" : "") + "<span>" + esc(String(ch.num)) + "</span>"));
         c._pt = cur ? cur[2] : "";
         c._item = ch;                                 // (2.5, #129) its channel, for "Select <name>" (js/voice.js)
         // New guide data or a minute later: only the programme line and its bar change, the card stays
@@ -229,6 +241,17 @@
     }
 
     /* ---------- the programme, at the top left ---------- */
+    /* (2.5) the logo's box as wide as the logo: a square one left a hole of 140 px before LIVE */
+    var logoW = {};
+    function logoFits(box) {
+        var m = /^url\("?(.+?)"?\)$/.exec(box.style.backgroundImage || ""), u = m && m[1], im;
+        function set() { var h = TV.PORTRAIT ? 54 : 76; box.style.width = Math.ceil(Math.min(TV.PORTRAIT ? 200 : 220, h * logoW[u])) + "px"; }
+        if (!u) return;
+        if (logoW[u]) { set(); return; }
+        im = new Image();
+        im.onload = function () { if (im.naturalHeight > 0) { if (Object.keys(logoW).length > 500) logoW = {}; logoW[u] = im.naturalWidth / im.naturalHeight; set(); } };
+        im.src = u;
+    }
     function showInfo(ch) {
         if (TV.mark) TV.mark("info");
         if (!ch) { hero.innerHTML = ""; nextBox.innerHTML = ""; return; }
@@ -245,6 +268,7 @@
         }
         var brand = el("div", "lv__brand");
         brand.appendChild(logo);
+        logoFits(logo);
         brand.appendChild(el("span", "badge badge--live", esc(T("LIVE"))));
         brand.appendChild(el("span", "badge", String(ch.num)));
         if (D.isFav(ch.id)) brand.appendChild(el("span", "", "<span style='color:#ffd60a;display:flex'>" + TV.icon("star", 28) + "</span>"));
@@ -342,6 +366,7 @@
     var quiet = null;
     function playChannel(ch, rect, url, more) {
         if (!built) build();
+        if (TV.audiofx) TV.audiofx.channel(ch);                       // (2.5) this channel's kept volume, before its sound starts
         if (playing && playing.id !== ch.id && TV.player.state() === "PLAYING") TV.shots.take(playing);
         playing = ch;
         markPlaying();
@@ -349,12 +374,15 @@
         more = more || {};
         // (2.3) a channel playing without sound behind Sports' banner (more.quiet): in your recent channels once you watch it
         if (more.quiet) quiet = ch; else if (!more.backup) quiet = null;
-        if (quiet !== ch) {
+        if (quiet !== ch && !ch.own) {
             D.pushRecent(ch.id);
             if (!TV.privateSession) TV.setPref("lastChannel", ch.id);
         }
         if (!more.backup) backup = { tried: {} };          // (a channel chosen by you: every copy of it may take over again)
         backup.tried[ch.id] = 1;
+        // (Supporter) Your Channels: what is on now, opened at its minute (js/ownchannels.js); it asks again with more.own set
+        if (ch.own && TV.own && !more.own) { TV.own.begin(ch, rect || FULL, function (r) { if (playing !== ch) return; more.own = r; playChannel(ch, rect, r.url, more); }, function () { wait.classList.add("is-hidden"); }); return; }
+        var own = more.own || null;
         var addr = String(url || D.streamUrl(ch)), seen = false, srvTried = more.srvTried || {};
         /* (2.1.3) a playlist with backup servers: the same channel from the next one, before another copy of it */
         function fromBackup() {
@@ -391,13 +419,14 @@
         // (2.4, #139) Samsung: the cushion this channel needs, and what tells it comes unevenly (timeshift's copy aside)
         var even = TV.TIZEN && (!url || more.ts || more.srv);
         TV.player.play(addr, playOpts = { shapeKey: "live:" + ch.id,
-            live: true, rect: rect || FULL, uhd: ch.q === "4K",
+            live: !own, start: own ? own.start : 0, rect: rect || FULL, uhd: ch.q === "4K",
+            onEnded: own ? function () { TV.own.ended(ch, own); } : null,
             buf: even ? LIVE_BUF[bufLevel(ch)] : null,
             onHiccup: even ? function (why) { hiccup(ch, why, rect); } : null,
             onBuffering: function (b) { if (TV.osd.playing()) TV.osd.buffering(b); else wait.classList.toggle("is-hidden", !b); },
-            onPlaying: function () { wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); },
+            onPlaying: function () { wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); if (own && !own.said) { own.said = 1; TV.own.started(ch, own); } },
             // the picture moves: no spinner left, in Live TV or full screen
-            onTime: function (ms) { seen = true; if (!wait.classList.contains("is-hidden")) wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); if (even) hiccupFree(ch); if (more.onTime) more.onTime(ms); },
+            onTime: function (ms) { if (own) TV.own.time(ch, own); seen = true; if (!wait.classList.contains("is-hidden")) wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); if (even) hiccupFree(ch); if (more.onTime) more.onTime(ms); },
             onReconnect: function (n) {
                 if (even && seen && hiccup(ch, "reconnect", rect)) return;
                 if (n >= 2 && tryTs(true)) return;
@@ -407,6 +436,7 @@
             },
             onError: function (e) {
                 TV.log("channel " + ch.name + " failed: " + e);
+                if (own && TV.own.failed(ch, own, e)) return;
                 if (more.onError && more.onError(e) === true) return;
                 if (tryTs()) return;
                 if (!/^HTTP 401/.test(String(e)) && fromBackup()) return;
@@ -591,7 +621,9 @@
             }));
         });
     }
-    function channelMenu(ch) { TV.menu(ch.num + "  " + ch.name, function () { return channelItems(ch); }); }
+    function channelMenu(ch) {
+        if (ch.own && TV.own) { TV.own.menu(ch, { after: function () { cats = categories(); buildChips(); paintChips(); loadCategory(); }, back: function () { fullScreen(ch); } }); return; }
+        TV.menu(ch.num + "  " + ch.name, function () { return channelItems(ch); }); }
     // (2.4.9, #174) made again after each Move Up or Move Down: the menu stays open on it
     function channelItems(ch) {
         var at = -1, shown = cards.items || [];
@@ -759,6 +791,7 @@
     /* ---------- the screen ---------- */
     var view = {
         show: function () {
+            if (TV.WIDE) rectNow();                      // the picture's width for this screen (css --lvw)
             if (!built) build();
             visible = true;
             document.body.classList.add("in-live");
@@ -766,7 +799,10 @@
             buildChips();
             var want = TV.pref("liveCat");
             if (want === "fav" && !D.favIds().length) want = null;
-            catIndex = D.favIds().length ? 1 : Math.min(4, cats.length - 1);   // after Categories: Favorites, or your first category
+            /* after Categories: Favorites, or your first category. (2.5) Never Your Channels by itself: Live TV opened for the
+               first time started on a movie, not on a channel of the playlist */
+            for (catIndex = 4; cats[catIndex] && cats[catIndex].own;) catIndex++;
+            catIndex = D.favIds().length ? 1 : Math.min(catIndex, cats.length - 1);
             for (var i = 0; i < cats.length; i++) if (cats[i].id === want) { catIndex = i; break; }
             zone = "cards";
             paintChips();
@@ -843,9 +879,10 @@
             if (ch && TV.PORTRAIT && !(playing && playing.id === ch.id && TV.player.state() !== "NONE")) { clearTimeout(previewTimer); playChannel(ch, rectNow()); return; }
             if (ch) fullScreen(ch);
         },
-        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine)); },
+        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine || cats[catIndex].own)); },
         longOk: function () {
             if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
+            if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].own) { TV.own.manage(function () { afterGroups(); }); return; }
             if (zone === "chips" && !lens) {                 // OK held on a category: pin it to the front (#48), hide it, or its whole country
                 var hc = cats[catIndex];
                 TV.categoryMenu(hc, function () {
@@ -1096,8 +1133,10 @@
         fullScreen(ch);
         return true;
     }
+    if (TV.turned) TV.turned(function () { if (visible && TV.WIDE) rectNow(); });
     TV.live = { stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
         // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
+        stopped: function () { if (!TV.osd.playing()) { playing = null; markPlaying(); } },          // (2.5) js/guide.js stopped it
         release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, guideMenu: guideMenu,
         recall: recall, categories: function () { if (!built || !visible) return false; chooseCategory(); return true; }, catFavItem: catFavItem };          // (2.4) the Guide's category held: all its channels in Favorites
     // a phone turned while Live TV shows: the picture at the top (upright) or behind everything (sideways)

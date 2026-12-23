@@ -102,7 +102,7 @@ body.is-preview { cursor: default; }
 .tab { position: relative; height: 60px; padding: 0 30px; border-radius: 30px; display: flex; align-items: center; gap: 10px; font-size: 27px; font-weight: 600; color: rgba(255,255,255,0.78); transition: transform 220ms var(--spring), background 160ms ease, color 160ms ease; }
 .tab svg { display: block; }
 .tab.is-current { background: rgba(255,255,255,0.16); color: #fff; }
-.tab.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); box-shadow: 0 12px 30px rgba(0,0,0,0.35); z-index: 1; }
+.tab.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); transform: scale(var(--grow, 1.08)); box-shadow: 0 12px 30px rgba(0,0,0,0.35); z-index: 1; }
 .status { position: absolute; top: 50px; right: 42px; height: 60px; padding: 0 24px; border-radius: 30px; display: flex; align-items: center; }
 .status__clock { font-size: 26px; font-weight: 500; }
 .is-webos .status { will-change: transform; }                       /* LG: the minute changing paints only the clock, not the bar */
@@ -164,6 +164,7 @@ body.is-preview { cursor: default; }
 .hero__dots { position: absolute; right: 96px; bottom: 40px; display: flex; gap: 10px; }
 .hero__dots i { width: 10px; height: 10px; border-radius: 5px; background: rgba(255,255,255,0.35); transition: width 300ms var(--ease), background 300ms ease; }
 .hero__dots i.is-on { width: 34px; background: #fff; }
+.hero.is-checking > * { opacity: 0; }
 
 .rows { padding-bottom: 300px; }
 .row { position: relative; margin-bottom: 26px; }
@@ -485,7 +486,7 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .steps { position: absolute; left: 1000px; top: 230px; width: 780px; }
 .step { display: flex; gap: 26px; margin-bottom: 44px; font-size: 30px; line-height: 1.35; color: rgba(255,255,255,0.88); }
 .step b { flex: none; width: 56px; height: 56px; border-radius: 28px; background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; font-size: 26px; }
-.steps .btn { margin-top: 20px; }
+.steps .btn { margin-top: 20px; } .steps > .btn + .btn { margin-left: 24px; }
 /* A guide without a QR code (Stremio in APL TV): the steps across the screen, the buttons in a row */
 .steps--wide { left: 240px; top: 190px; width: 1440px; }
 .steps--wide .step { margin-bottom: 30px; font-size: 28px; }
@@ -529,7 +530,7 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .menu__head { padding: 20px 30px 8px; font-size: 21px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu__item { display: flex; align-items: center; justify-content: space-between; gap: 40px; height: 80px; padding: 0 28px 0 30px; border-radius: 20px; font-size: 30px; font-weight: 600;
     transition: background 150ms ease, color 150ms ease, transform 220ms var(--spring); }
-.menu__item.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.03); }
+.menu__item.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.03); transform: scale(var(--grow, 1.03)); }
 .menu__item.is-danger { color: #ff453a; }
 .menu__item.is-focused.is-danger { color: #ff3b30; }
 .menu__item svg { flex: none; opacity: 0.9; }
@@ -550,7 +551,7 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 /* js/crash.js: the report, as it will be sent */
 .alert__report { margin: 0 0 36px; padding: 18px 24px; max-height: 470px; overflow: hidden; text-align: left; white-space: pre; font: 19px/1.4 "SF Mono", Menlo, Consolas, monospace; color: rgba(255, 255, 255, 0.78); background: rgba(0, 0, 0, 0.32); border-radius: 18px; }
 .alert__btn.is-danger { color: #ff453a; }
-.alert__btn.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); }
+.alert__btn.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); transform: scale(var(--grow, 1.06)); }
 .alert__btn.is-focused.is-danger { color: #ff3b30; }
 
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); padding: 18px 34px; border-radius: 22px; background: var(--glass), rgba(30, 30, 36, 0.96); box-shadow: var(--glass-shadow);
@@ -712,8 +713,10 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .sfav__count { margin-left: auto; font-size: 22px; color: var(--dim); }
 /* the list slides inside its frame (tvOS): title, chips and tiles go up together, nothing is cut at the bottom */
 .sfav__grid { position: relative; flex: 1; min-height: 0; margin: 12px -40px 0; overflow: hidden; }
+/* (2.5) the list goes out softly over the buttons, instead of a title cut in two (a gradient over it: no mask to redraw) */
+.sfav__grid::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 74px; pointer-events: none; background: linear-gradient(180deg, rgba(9, 11, 18, 0) 0%, rgba(9, 11, 18, 0.7) 60%, rgba(9, 11, 18, 0.94) 100%); }
 .sfav__list { position: relative; padding: 0 40px 80px; transition: transform 420ms var(--ease); will-change: transform; }
-.sfav__tiles { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 22px; padding: 16px 12px 0; }
+.sfav__tiles { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 22px; padding: 16px 0 0; }
 /* (2.1.3) Without flex gap (Tizen 4.0 to 6.0, .no-gap): the margins generated at the end of tv2.css only space the
    items of one line, so the lines of a row that wraps touched and each new line started a gap further right. Every
    item gets the gap on its left and below instead, taken back by the row itself (it has no margins of its own). */
@@ -738,13 +741,13 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .sfav__tile.is-small { height: 170px; }
 .sfav__tile.is-text { height: 116px; }
 .sfav__tile.is-on { box-shadow: inset 0 0 0 3px var(--blue), var(--glass-shadow); }
-.sfav__tile.is-focused { background: var(--glass), rgba(255,255,255,0.3); color: #fff; transform: scale(1.08); box-shadow: inset 0 0 0 3px rgba(255,255,255,0.85), 0 16px 34px rgba(0,0,0,0.45); z-index: 2; }
+.sfav__tile.is-focused { background: var(--glass), rgba(255,255,255,0.3); color: #fff; transform: scale(1.05); box-shadow: inset 0 0 0 3px rgba(255,255,255,0.85), 0 16px 34px rgba(0,0,0,0.45); z-index: 2; }
 .sfav__tile.is-focused.is-on { box-shadow: inset 0 0 0 3px var(--blue), 0 16px 34px rgba(0,0,0,0.45); }
 .sfav__logo { flex: none; width: 84px; height: 84px; background: center / contain no-repeat; font-style: normal; }
 .sfav__logo--txt { display: flex; align-items: center; justify-content: center; border-radius: 42px; background-color: rgba(255,255,255,0.12); font-size: 30px; font-weight: 700; }
-.sfav__logo--icon { display: flex; align-items: center; justify-content: center; }
+.sfav__logo--icon { display: flex; align-items: center; justify-content: center; } .sfav__logo--icon svg { width: 72px; height: 72px; }
 .sfav__tile.is-focused .sfav__logo--txt { background-color: rgba(255,255,255,0.2); }
-.sfav__name { max-height: 52px; overflow: hidden; font-size: 22px; font-weight: 600; line-height: 1.15; }
+.sfav__name { max-width: 100%; max-height: 54px; overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto; overflow: hidden; font-size: 22px; font-weight: 600; line-height: 1.15; }
 .sfav__tile.is-text .sfav__name { max-height: 64px; font-size: 26px; }
 .sfav__check { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; background: var(--blue); color: #fff;
     opacity: 0; transform: scale(0.6); transition: opacity 160ms ease, transform 200ms var(--spring); }
@@ -772,59 +775,6 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .ytp__track { flex: 1; height: 8px; margin: 0 22px; border-radius: 4px; background: rgba(255,255,255,0.25); overflow: hidden; }
 .ytp__track i { display: block; height: 100%; width: 0; border-radius: 4px; background: #fff; transition: width 500ms linear; }
 .ytp__hint { margin-top: 16px; font-size: 22px; color: var(--dim); }
-/* Sports' calendar: a month, as in Apple's Calendar (today in red, the day shown ringed, your teams' days starred) */
-.scal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 26; display: none; background: radial-gradient(120% 100% at 85% 0%, #26304a 0%, #121622 50%, #07080d 100%); }
-.scal.is-open { display: block; animation: viewIn 260ms var(--ease); }
-.scal__in { position: absolute; left: 96px; right: 96px; top: 48px; bottom: 36px; display: flex; flex-direction: column; }
-.scal__top { display: flex; align-items: baseline; justify-content: space-between; }
-.scal__top h1 { font-size: 56px; font-weight: 700; letter-spacing: -1px; }
-.scal__top span { font-size: 22px; color: var(--dim); }
-.scal__grid { flex: 1; min-height: 0; margin-top: 14px; display: grid; grid-template-columns: repeat(7, 1fr); grid-template-rows: 40px; grid-auto-rows: minmax(0, 1fr); grid-gap: 12px; }
-.scal__wd { align-self: end; padding-left: 16px; font-size: 22px; font-weight: 600; color: var(--dim); text-transform: capitalize; }
-/* (2.1.3) Chromium 56 (Samsung TVs of 2018, Tizen 4.0) has no CSS Grid: js/core.js puts no-grid on <html> and the month is
-   laid out in wrapped rows of seven instead, the same sizes: the weekdays in their 40 px above, the weeks sharing the rest.
-   Each day a hair narrower (a width rounded up would send the 7th day to the next row), the 7th taking what is left.
-   (gap: 0, or an engine with flex gap would add grid-gap's 12 px to the margins) */
-.no-grid .scal__grid { position: relative; display: flex; flex-wrap: wrap; align-content: stretch; gap: 0; padding-top: 52px; margin-bottom: -12px; }
-.no-grid .scal__wd { position: absolute; top: 0; left: 0; width: calc((100% - 72px) / 7); height: 40px; display: flex; align-items: flex-end; }
-.no-grid .scal__wd:nth-child(2) { left: calc((100% + 12px) / 7); }
-.no-grid .scal__wd:nth-child(3) { left: calc((100% + 12px) * 2 / 7); }
-.no-grid .scal__wd:nth-child(4) { left: calc((100% + 12px) * 3 / 7); }
-.no-grid .scal__wd:nth-child(5) { left: calc((100% + 12px) * 4 / 7); }
-.no-grid .scal__wd:nth-child(6) { left: calc((100% + 12px) * 5 / 7); }
-.no-grid .scal__wd:nth-child(7) { left: calc((100% + 12px) * 6 / 7); }
-.no-grid .scal__day { flex: none; width: calc((100% - 72px) / 7 - 0.2px); margin: 0 12px 12px 0; }
-.no-grid .scal__day:nth-child(7n) { margin-right: 0; flex-grow: 1; }
-/* (2.1.3) Tizen 5.5 and 6.0 (Chromium 69 and 76) have the grid but no flex gap: .no-gap * (the end of tv2.css) took the
-   month's 12 px between the days away too, and they touched. Given back there; nothing changes where flex gap works */
-html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12px !important; }
-.scal__day { will-change: transform; position: relative; border-radius: 20px; padding: 10px 14px; background: rgba(255,255,255,0.07); transition: transform 200ms var(--spring); }
-.scal__day.is-out { opacity: 0.35; }
-.scal__day.is-ours { background: rgba(255,204,0,0.12); }
-.scal__n { display: inline-flex; align-items: center; justify-content: center; min-width: 46px; height: 46px; border-radius: 23px; font-size: 28px; font-weight: 600; }
-.scal__day.is-today .scal__n { background: #ff3b30; color: #fff; }
-.scal__day.is-shown { box-shadow: inset 0 0 0 3px var(--blue); }
-.scal__star { position: absolute; top: 14px; right: 14px; color: #ffcc00; }
-.scal__marks { position: absolute; left: 14px; right: 10px; bottom: 10px; display: flex; align-items: center; }
-.scal__marks i { flex: none; width: 34px; height: 34px; margin-right: 8px; background: center / contain no-repeat; }
-.scal__marks b { flex: none; width: 10px; height: 10px; margin-right: 8px; border-radius: 5px; background: rgba(255,255,255,0.7); }
-.scal__marks em { font-style: normal; font-size: 18px; color: var(--dim); }
-.scal__day.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); z-index: 2; box-shadow: 0 16px 34px rgba(0,0,0,0.45); }
-.scal__day.is-focused.is-shown { box-shadow: inset 0 0 0 3px var(--blue), 0 16px 34px rgba(0,0,0,0.45); }
-.scal__day.is-focused .scal__marks em { color: rgba(0,0,0,0.6); }
-.scal__day.is-focused .scal__marks b { background: rgba(0,0,0,0.6); }
-/* the leagues' logos are often white: on the white focused day, each on a dark disc */
-.scal__day.is-focused .scal__marks i { background-color: #1c1c1e; background-size: 74%; border-radius: 50%; }
-.scal__info { will-change: transform; flex: none; height: 150px; margin-top: 18px; padding: 18px 28px; border-radius: 24px; background: var(--glass), rgba(255,255,255,0.08); box-shadow: var(--glass-shadow); overflow: hidden; }
-.scal__info h2 { font-size: 30px; font-weight: 700; }
-.scal__info p { display: flex; align-items: center; margin-top: 8px; font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,0.86); }
-.scal__info p.is-ours svg { flex: none; margin-right: 10px; color: #ffcc00; }
-.scal__info p.is-dim { color: var(--dim); }
-.scal__in.is-next .scal__grid { animation: calNext 340ms var(--ease); }
-.scal__in.is-prev .scal__grid { animation: calPrev 340ms var(--ease); }
-@keyframes calNext { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
-@keyframes calPrev { from { opacity: 0; transform: translateY(-60px); } to { opacity: 1; transform: none; } }
-.scal__info h2, .scal__info p { animation: tabIn 260ms var(--ease); }
 
 /* Game tiles, Apple TV's (16:9, 410 px, four to a row): the clubs' colours split on a slant (60 % at the top, 40 % at
    the bottom), a jersey's mesh and the folds of the fabric over them, the crests in their halves at a third of the
@@ -872,7 +822,7 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 .mc__sub { height: 30px; margin-top: 4px; display: flex; align-items: center; gap: 10px; font-size: 23px; color: rgba(255,255,255,0.64); white-space: nowrap; overflow: hidden; }
 .mc__sub > span { overflow: hidden; text-overflow: ellipsis; }
 .mc__lg { flex: none; width: 28px; height: 28px; background: center / contain no-repeat; font-style: normal; }
-.mc__tv { flex: none; display: flex; align-items: center; gap: 6px; }
+.mc__tv { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .mc__tv svg { vertical-align: -3px; margin-right: 6px; }
 .mc__tv.is-on { font-weight: 600; color: rgba(255,255,255,0.88); }
 .mc__dot { flex: none; font-weight: 400; }
 
@@ -911,7 +861,7 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 /* Apple's text: the time in a capsule and the competition, a line per team with its crest, the day and the venue */
 .sh__cap { display: flex; align-items: center; gap: 14px; font-size: 25px; font-weight: 600; color: rgba(255,255,255,0.8); }
 .sh__cap .mc__lg { width: 36px; height: 36px; }
-.sh__pill { height: 40px; padding: 0 16px; border-radius: 20px; display: flex; align-items: center; font-size: 23px; font-weight: 700; color: rgba(255,255,255,0.92); background: rgba(0,0,0,0.6); font-variant-numeric: tabular-nums; }
+.sh__pill { flex: none; white-space: nowrap; height: 40px; padding: 0 16px; border-radius: 20px; display: flex; align-items: center; font-size: 23px; font-weight: 700; color: rgba(255,255,255,0.92); background: rgba(0,0,0,0.6); font-variant-numeric: tabular-nums; }
 .sh__pill.is-live { color: #fff; background: var(--live); }
 .sh__ours { display: flex; align-items: center; gap: 8px; color: #ffd60a; }
 .sh__team { display: flex; align-items: center; gap: 22px; margin-top: 14px; font-size: 64px; font-weight: 700; letter-spacing: -1.2px; line-height: 1.1; }
@@ -965,7 +915,7 @@ html.no-gap:not(.no-grid) .scal__grid { row-gap: 12px !important; column-gap: 12
 .match__tabs.seg .chip.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.06); transform: scale(var(--grow, 1.06)); box-shadow: 0 10px 24px rgba(0,0,0,0.35); }
 .match__body { width: 1500px; height: 560px; margin: 24px auto 0; overflow: hidden; text-align: left; }
 .match__body--where { width: 1920px; margin-left: 0; margin-right: 0; }
-.match__body .match__note { margin-top: 30px; text-align: center; }
+.match__body .match__note { margin-top: 30px; margin-bottom: 26px; text-align: center; }
 .mev { padding: 6px 0 40px; }
 .mev__row { display: flex; align-items: center; height: 64px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 25px; }
 .mev__l { flex: 1; display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; text-align: right; }

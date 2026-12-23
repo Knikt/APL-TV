@@ -398,12 +398,15 @@
         TV.save("mkvNo", m); noCount = Object.keys(m).length;
         TV.log("mkv: never started on this screen, noted for this version (" + m[fpOf(url)].c + ")");
     }
+    /* (#148) whatever the version: this file did not start here as it is (three versions in a row did the same) */
+    function stuckBefore(url) { var r = TV.TIZEN && url && noLoad()[fpOf(url)]; return !!(r && r.w === "start" && Date.now() - r.at < 60 * 86400000); }
     /* what the helper can give Samsung's player in another box: an H.264 or HEVC picture, with a sound it plays */
     function canBox(url) {
         var i = known[url], v = i && (i.video || [])[0];
         if (!i) return /\.mkv([?#]|$)/i.test(String(url));
         return !!v && /AVC|HEVC/.test(v.codec) && (!i.audio.length || i.audio.some(function (a) { return /^A_(AAC|AC3|EAC3)/.test(a.codec); }));
     }
-    TV.mkv = { neverStarts: neverStarts, canBox: canBox, wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; },
+    TV.mkv = { ebml: { head: head, walk: walk, uint: uint, utf8: utf8, vint: vint },      // (2.6) js/filetext.js
+               neverStarts: neverStarts, stuckBefore: stuckBefore, canBox: canBox, wanted: wanted, read: read, fill: fill, parse: parse, info: function (url) { return known[url] || null; },
                cantOf: cantOf, dtsOk: !!(TV.TIZEN && tizenVer && tizenVer < 4), anyCant: function () { return !!TV.TIZEN && (noLoad(), noCount > 0); }, describe: describe };
 })(window);

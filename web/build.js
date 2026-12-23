@@ -17,7 +17,7 @@ const RELAY = arg("relay") || "https://relay.aplsuite.com";
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "app"], { cwd: ROOT, encoding: "utf8" })
     .split("\0").filter(Boolean).map((f) => f.replace(/^app\//, ""))
     .filter((f) => fs.existsSync(path.join(SRC, f)))
-    .filter((f) => !/^(config\.xml|service\/|update\.|version\.json$)/.test(f) && !/\.local\.js$/.test(f) && !/(^|\/)\.DS_Store$/.test(f));
+    .filter((f) => !/^(config\.xml|service\/|update\.|version\.json$)/.test(f) && !/\.local\.js$/.test(f) && !/(^|\/)\.DS_Store$/.test(f) && f !== "js/downloads.js");        // (2.5) downloads: phones and computers only
 
 fs.rmSync(OUT, { recursive: true, force: true });
 for (const f of files) {
@@ -33,7 +33,11 @@ fs.writeFileSync(css, fs.readFileSync(css, "utf8").replace(/, url\("(\.\.\/)?fon
 const vendor = path.join(OUT, "vendor");
 fs.mkdirSync(vendor, { recursive: true });
 fs.copyFileSync(require.resolve("hls.js/dist/hls.min.js"), path.join(vendor, "hls.min.js"));
-fs.copyFileSync(require.resolve("mpegts.js/dist/mpegts.js"), path.join(vendor, "mpegts.js"));
+/* mpegts.js, one line changed: a channel it cannot read stops its loader, and its statistics timer went on without it
+   (an error in the browser's console twice a second until the channel changed) */
+const STATS = "_reportStatisticsInfo=function(){var e={};e.url=this._ioctl", mpegts = fs.readFileSync(require.resolve("mpegts.js/dist/mpegts.js"), "utf8");
+if (mpegts.split(STATS).length !== 2) throw new Error("mpegts.js changed: look at its _reportStatisticsInfo again");
+fs.writeFileSync(path.join(vendor, "mpegts.js"), mpegts.replace(STATS, STATS.replace("var e={};", "if(!this._ioctl)return;var e={};")));
 require("esbuild").buildSync({ entryPoints: [path.join(__dirname, "subtle.js")], bundle: true, minify: true, format: "iife", target: "es2018",
     legalComments: "eof", outfile: path.join(vendor, "subtle.js"), logLevel: "warning" });
 for (const n of ["keys", "gamepad"]) fs.copyFileSync(path.join(ROOT, "desktop", n + ".js"), path.join(OUT, "js", n + ".desktop.js"));

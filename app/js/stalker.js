@@ -405,6 +405,8 @@
        portal's movies and series are thousands of pages: read again at each refresh, they took 30 to 60 minutes on an
        LG TV, and APL TV closed in the middle */
     function load(src, progress, base, onFirst, liveOnly, prev, old) {
+        // (#179) what this playlist is not asked for: a portal's movies and series are its long part
+        var skip = src.skip || {};
         var out = base, vodCats = {}, nM = prev ? count1(prev.movies) : 0, nS = prev ? count1(prev.series) : 0;
         function count1(p) { return p.capped ? p.capped.n : p.items.length; }
         function countIn(p, id) { return p.capped && p.capped.total ? p.capped.total[id] || 0 : p.items.reduce(function (n, x) { return n + (x.cat === id ? 1 : 0); }, 0); }
@@ -438,7 +440,7 @@
            Series, in a category of the same name. Its episodes come with it when the portal lists them there, or are
            asked when its page opens (seriesInfo). */
         function addVodSeries(s, ct) {
-            if (fullS()) return;
+            if (skip.series || fullS()) return;
             nS++;
             var cid = src.id + ":v" + ct.id.split(":").pop();
             ct.hasSeries = true;                                                 // its pages are still wanted when the movies are full
@@ -500,7 +502,7 @@
             }, function () {});
         }).then(function () {
             progress(T("Loading channels…"));
-            return Promise.all([call(src, "type=itv&action=get_genres"), call(src, "type=itv&action=get_all_channels", 120000)]);
+            return skip.live ? [[], []] : Promise.all([call(src, "type=itv&action=get_genres"), call(src, "type=itv&action=get_all_channels", 120000)]);
         }).then(function (r) {
             out.live.cats = cats(r[0], src.id, "live", "");
             var list = (r[1] && r[1].data) || (Array.isArray(r[1]) ? r[1] : []), num = 0, seen = {}, guessed = 0;
@@ -554,6 +556,7 @@
             // (2.1.2) the logos asked page by page go on while the movies load; the catalog waits for them at its end
             logoJob = portalLogos(src, out.live.chans, old || prev).then(function () { logoLine(out.live.chans, sampleChan); });
             if (liveOnly) { out.keptVod = true; return; }
+            if (skip.movies) return;
             progress(T("Loading movies…"));
             return call(src, "type=vod&action=get_categories").then(function (vc) {
                 out.movies.cats = cats(vc, src.id, "movie", "");
@@ -562,7 +565,7 @@
                 return firstPages(src, out.movies.cats, movieParams, addMovies).then(function (r) { restM = r; });
             }).catch(function (e) { TV.log("stalker movies: " + e.message); out.failed.movies = e.message; });
         }).then(function () {
-            if (liveOnly) return;
+            if (liveOnly || skip.series) return;
             progress(T("Loading series…"));
             return call(src, "type=series&action=get_categories").then(function (sc) {
                 /* Only the series module's own categories are asked to it. The ones found among the movies were asked

@@ -116,6 +116,7 @@
         });
         // the whole list, else Home's (an older server, a list TMDB can't give)
         function both(kind) {
+            if (p.mine) return Promise.resolve([]);                  // (#159) a service of your playlists: their categories, below
             return D.genreItems(kind, "x:" + p.id + ":all", true).then(function (l) { return l && l.length ? l : D.genreItems(kind, "x:" + p.id, true); });
         }
         Promise.all([both("series"), both("movies")]).then(function (r) {
@@ -157,7 +158,7 @@
     var CAT_RE = { netflix: /netflix/i, prime: /\bprime\b|amazon/i, disneyplus: /disney/i, hbo: /\bhbo\b|(^|[^a-z])max([^a-z]|$)/i, appletv: /\bapple\b/i,
                    paramount: /paramount/i, canal: /canal/i };
     function playlistCats(p) {
-        var re = CAT_RE[p.id], cat = D.catalog(), adult = TV.pref("showAdult"), out = [];
+        var re = CAT_RE[p.id] || p.re, cat = D.catalog(), adult = TV.pref("showAdult"), out = [];
         if (!re || !cat) return out;
         ["series", "movies"].forEach(function (kind) {
             (cat[kind] && cat[kind].cats || []).forEach(function (c) {

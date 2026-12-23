@@ -65,7 +65,7 @@
     function wanted() {
         if (!ok() || !R.token()) return false;
         if (!PHONE) return TV.pref("phoneRemote") !== false && !away;
-        return !!ui || Date.now() - usedAt < IDLE_MS;
+        return !!ui || Date.now() - usedAt < IDLE_MS || !!(TV.family && TV.family.waits());       // (2.5) a parent's phone: a child's question (js/family.js)
     }
     function connect() {
         clearTimeout(retryT); retryT = null;
@@ -165,11 +165,13 @@
         seen[x.id] = 1; seenList.push(x.id);
         if (seenList.length > 200) delete seen[seenList.shift()];
         if (x.k === "re") { answer(x.re, x); return; }
+        if (x.k === "fam") { if (TV.family) TV.family.heard(x); return; }          // (2.5) js/family.js
         if (PHONE || TV.pref("phoneRemote") === false) return;
         if (x.k === "key") press(String(x.c || ""));
         else if (x.k === "hold") hold();
         else if (x.k === "text") { var r = typeIn(x.v, !!x.done); if (!r.ok || x.done) reply(from, x, r); }
         else if (x.k === "play") reply(from, x, playHere(x));
+        else if (x.k === "open" && TV.sendlink) TV.sendlink.openHere(x).then(function (r) { reply(from, x, r); }, function () { reply(from, x, { ok: false, why: "missing" }); });      // (2.5) js/sendlink.js
     }
     function answer(id, r) { var w = replies[id]; if (!w) return; delete replies[id]; clearTimeout(w.t); w.done(r); }
     function newId() { return TV.uid() + Math.random().toString(36).slice(2, 8); }
@@ -333,6 +335,26 @@
             });
         });
     }
+    /* (2.5, js/sendlink.js) Send It to the TV: a title's page opens on the TV (x: what the phone read in a link or a name) */
+    function sendOpen(x, label) {
+        TV.toast(T("Looking for your TV…"));
+        ready().then(function (list) {
+            if (list === null) { noLink(); return; }
+            if (!list.length) { noTv(); return; }
+            pickTv(list, T("Send to TV"), function (tv) {
+                TV.toast(T("Sending to {tv}…", { tv: tv.d }));
+                send(tv.c, x, 20000).then(function (r) {
+                    var why = r && r.why;
+                    if (r && r.ok) { TV.toast(why === "notin" ? T("{title} is not in the playlists of {tv}.", { title: label || (r.name || ""), tv: tv.d }) : T("Opened on {tv}", { tv: tv.d }), true); return; }
+                    if (why === "playing") TV.alert({ title: T("Send to TV"), message: T("{tv} is playing something. Stop it there, then try again.", { tv: tv.d }) });
+                    else if (why === "who") TV.alert({ title: T("Send to TV"), message: T("{tv} is asking who is watching. Choose a profile on it, then try again.", { tv: tv.d }) });
+                    else if (why === "loading") TV.alert({ title: T("Send to TV"), message: T("{tv} is still loading your playlists. Try again in a moment.", { tv: tv.d }) });
+                    else if (why === "missing") TV.alert({ title: T("Send to TV"), message: T("{tv} found nothing for this link. Try the title's name.", { tv: tv.d }) });
+                    else TV.alert({ title: T("Send to TV"), message: T("{tv} did not answer. Is APL TV open on it?", { tv: tv.d }) });
+                });
+            });
+        });
+    }
     // played on the TV: from the player, this phone can stop here
     function sent(tv, label, fromPlayer) {
         TV.log("remote: " + label + " plays on " + tv.d);
@@ -371,15 +393,16 @@
         root.setAttribute("data-own-touch", "");
         root.innerHTML = "<div class='rmt__top'><div class='rmt__x'>" + TV.icon("close", 34) + "</div><div class='rmt__tv'><span class='rmt__name'></span><i class='rmt__more'>" + TV.icon("down", 26) + "</i></div></div>" +
             "<div class='rmt__state'></div>" +
-            "<div class='rmt__pad'><i class='rmt__a is-up'>" + TV.icon("up", 44) + "</i><i class='rmt__a is-down'>" + TV.icon("down", 44) + "</i><i class='rmt__a is-left'>" + TV.icon("chevron", 44) + "</i><i class='rmt__a is-right'>" + TV.icon("chevron", 44) + "</i><b class='rmt__ok'>" + esc(T("OK")) + "</b></div>" +
+            "<div class='rmt__pad'><i class='rmt__a is-up'>" + TV.icon("up", 44) + "</i><i class='rmt__a is-down'>" + TV.icon("down", 44) + "</i><i class='rmt__a is-left'>" + TV.icon("right", 44) + "</i><i class='rmt__a is-right'>" + TV.icon("right", 44) + "</i><b class='rmt__ok'>" + esc(T("OK")) + "</b></div>" +
             "<div class='rmt__keys'>" + btn("back", "chevron", T("Back")) + btn("home", "home", T("Home")) + btn("pp", "playpause", T("Play/Pause")) +
             btn("guide", "calendar", T("Guide")) + btn("chup", "up", T("Channel Up")) + btn("chdown", "down", T("Channel Down")) + "</div>" +
-            "<div class='rmt__type'></div>";
+            "<div class='rmt__type'></div><div class='rmt__link'></div>";
         var tf = TV.textField({ kind: "search", icon: "keyboard", placeholder: T("Type on the TV"), enter: "send",
             onFocus: function () { textNoted = false; },
             onInput: function (v) { clearTimeout(textT); textT = setTimeout(function () { sendText(v, false); }, 300); },
             onDone: function (v) { sendText(v, true); tf.set(""); } });
         root.querySelector(".rmt__type").appendChild(tf.el);
+        if (TV.sendlink) TV.sendlink.field(root.querySelector(".rmt__link"));          // (2.5) a link or a name for the TV to open
         document.body.appendChild(root);
         var nav = { key: function (code) { if (TV.isBack(code)) closeUi(); return true; }, ok: function () {}, noBack: function () { return true; } };
         ui = { root: root, nav: nav, tf: tf, name: root.querySelector(".rmt__name"), tv: root.querySelector(".rmt__tv"), state: root.querySelector(".rmt__state"), pad: root.querySelector(".rmt__pad") };
@@ -477,9 +500,9 @@
         if (!ws) { tries = 0; connect(); }
     });
     global.addEventListener("online", function () { if (!ws) { tries = 0; connect(); } });
-    setTimeout(function () { check(false).then(function () { if (!PHONE) connect(); }); }, 5000);
+    setTimeout(function () { check(false).then(connect); }, 5000);          // (a phone: only when it is wanted)
     setInterval(function () {
-        check(false).then(function () { if (!PHONE && !ws && !retryT) connect(); });
+        check(false).then(function () { if (!ws && !retryT) connect(); });
         if (PHONE && ws && !wanted()) hangUp("idle");
     }, 60000);
 
@@ -503,10 +526,13 @@
         there: ok,                                         // the account server has it (a TV: its setting shows)
         open: openUi, close: closeUi, isOpen: function () { return !!ui; },
         canSend: function (w) { return can() && canSend(w); },
-        watchOnTv: watchOnTv,
+        watchOnTv: watchOnTv, sendOpen: sendOpen,
         // a menu's row: Watch on TV for this channel, movie or episode
         item: function (w) { return can() && canSend(w) ? { label: T("Watch on TV"), icon: "toTv", run: function () { watchOnTv(w); } } : null; },
         check: function () { return check(true); },
+        // (2.5) js/family.js: a word to every other screen of the account; the link opened again; is it open
+        tell: function (x) { ready().then(function () { peers.forEach(function (p) { send(p.c, Object.assign({}, x)); }); }); },
+        wake: function () { if (!ws && wanted()) { tries = 0; connect(); } }, live: function () { return open; },
         onChange: function (f) { listeners.push(f); },
         debug: function () { return { ok: ok(), there: there, ws: !!ws, open: open, me: me, peers: peers, tries: tries, away: away, wanted: wanted() }; }
     };

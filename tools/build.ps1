@@ -34,6 +34,8 @@ Write-Host "APL TV $version" -ForegroundColor Cyan
 if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 Copy-Item -Path (Join-Path $app "*") -Destination $work -Recurse -Force
+Remove-Item -LiteralPath (Join-Path $work "js\store3d.room.js") -Force -ErrorAction SilentlyContinue      # the Video Store in 3D: a TV shows the simple one (js/store3d.js)
+Remove-Item -LiteralPath (Join-Path $work "3d") -Recurse -Force -ErrorAction SilentlyContinue                      # its scene (13 MB)
 Get-ChildItem -LiteralPath $work -Recurse -File | Where-Object { $_.Name -like "*signature*.xml" -or $_.Name -eq ".manifest.tmp" -or $_.Extension -eq ".wgt" } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -Confirm:$false }
 if (-not $Dev) {
     Remove-Item -LiteralPath (Join-Path $work "js\dev.local.js") -Force -ErrorAction SilentlyContinue

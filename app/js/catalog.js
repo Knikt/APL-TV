@@ -25,6 +25,7 @@
        opened asks at once (again) */
     var failed = {};
     function load(p, kind, again) {
+        if (p.mine) return Promise.resolve(titles(p, kind));               // (#159) your playlists' categories only (js/home.js MORE)
         var k = p.id + ":" + kind;
         if (!again && failed[k] && Date.now() - failed[k] < 300000) return Promise.resolve(titles(p, kind) || []);
         function done() { var l = titles(p, kind); if (l) delete failed[k]; else failed[k] = Date.now(); return l || []; }
@@ -35,9 +36,9 @@
     // what is known now; null while TMDB's list is still being found
     function titles(p, kind) {
         var a = gidAll(p), h = gidHome(p);
-        if (!D.genreReady(kind, a)) return null;
-        var l = D.itemsIn(kind, "g:" + a), seen = {}, out = [];
-        if (!l.length && D.genreReady(kind, h)) l = D.itemsIn(kind, "g:" + h);
+        if (!p.mine && !D.genreReady(kind, a)) return null;
+        var l = p.mine ? [] : D.itemsIn(kind, "g:" + a), seen = {}, out = [];
+        if (!p.mine && !l.length && D.genreReady(kind, h)) l = D.itemsIn(kind, "g:" + h);
         function add(x) {
             if (!x || D.isHidden(x)) return;
             var vs = x.versions || [x];
@@ -268,7 +269,7 @@
         if (x - to < 0) to = Math.max(0, x - 40);
         if (TV.NATIVE) { if (to !== chipsEl.scrollLeft) chipsEl.scrollLeft = to; return; }
         stripX = to;
-        chipStrip.style.transform = stripX ? "translateX(" + (-stripX) + "px)" : "";
+        chipStrip.style.transform = stripX ? TV.tx(-stripX, chipStrip) : "";
     }
     // the wordmark and the controls stay until you move in the posters (as Movies' until you go down into them)
     function paintInfo() { if (showInfo) showInfo(isOpen && !untouched && TV.vodPlot.on() && zone === "grid" && TV.topNav() === screen && !!grid.current()); previewSoon(); }

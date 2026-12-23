@@ -11,15 +11,17 @@ def parts = aplVersion.tokenize(".").collect { it as int } + [0, 0, 0]
 // Stores forbid an app installing its own .apk, so that package has no install permission (src/store) and
 // Updater.java stays off; the pages still update themselves (JavaScript in the WebView, which stores allow).
 def aplStore = project.findProperty("aplStore") ?: ""
+// Google Play asks for Android 16 (API 36) from a new app since 31/08/2026; the .apk of GitHub stays as it is tested
+def aplApi = aplStore == "play" ? 36 : 35
 
 android {
     namespace "com.knikt.apltv"
-    compileSdk 35
+    compileSdk aplApi
 
     defaultConfig {
         applicationId "com.knikt.apltv"
         minSdk 21
-        targetSdk 35
+        targetSdk aplApi
         versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
         versionName aplVersion
         resValue "string", "apl_store", aplStore
@@ -71,6 +73,9 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer-hls:$media3"
     implementation "androidx.media3:media3-exoplayer-dash:$media3"
     implementation "androidx.media3:media3-ui:$media3"
+    // (2.5) the lock screen, the notification and the media keys (NowPlaying.java), Apache 2.0, same version as the others
+    implementation "androidx.media3:media3-session:$media3"
+    implementation "androidx.media:media:1.7.0"     // MediaSessionCompat.Token, for the notification (Apache 2.0)
     // (2.3) Android TV's Home: Play Next and the APL TV channel (HomeScreen.java), Apache 2.0
     implementation "androidx.tvprovider:tvprovider:1.0.0"
 }

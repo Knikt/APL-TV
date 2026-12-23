@@ -178,9 +178,9 @@
        Adventure"); the year must agree when it is known. A doubtful match is refused: no information is
        better than the wrong poster, plot and logo. */
     function words(s) { return S.fold(s).split(" ").filter(function (w) { return w.length > 1 || /\d/.test(w); }); }
-    function closeness(title, r) {
+    function closeness(title, r, extra) {
         var ft = S.fold(title), q = words(title), best = 0;
-        [r.title || r.name || "", r.original_title || r.original_name || ""].forEach(function (c) {
+        [r.title || r.name || "", r.original_title || r.original_name || ""].concat(extra || []).forEach(function (c) {
             if (!c) return;
             if (S.fold(c) === ft) { best = 1; return; }
             var cw = words(c);
@@ -192,10 +192,27 @@
         });
         return best;
     }
-    function pick(results, title, year) {
-        var best = null, bestScore = -1;
-        results.slice(0, 8).forEach(function (r, i) {
-            var c = closeness(title, r), y = parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0;
+    /* (2.5) alt: the same search asked in English. A series' name in your language ("L'Attaque des Titans") or its original
+       one ("進撃の巨人") may not be the playlist's ("Attack on Titan"), while a longer name with no vote at all ("Attack on
+       Titan - Specials") is: the names of the English answer count too, so an exact name in either language, with the
+       votes it has, wins over a longer name. alt is asked only when the answer in your language has no exact name. */
+    function exactIn(results, title) {
+        var ft = S.fold(title), i, r;
+        for (i = 0; i < results.length && i < 8; i++) {
+            r = results[i];
+            if (S.fold(r.title || r.name || "") === ft || S.fold(r.original_title || r.original_name || "") === ft) return true;
+        }
+        return false;
+    }
+    function pick(results, title, year, alt) {
+        var best = null, bestScore = -1, list = results.slice(0, 8), ex = {}, have = {};
+        list.forEach(function (r) { have[r.id] = 1; });
+        (alt || []).slice(0, 8).forEach(function (a) {
+            ex[a.id] = [a.title || a.name || "", a.original_title || a.original_name || ""];
+            if (!have[a.id] && list.length < 10) { have[a.id] = 1; list.push(a); }
+        });
+        list.forEach(function (r, i) {
+            var c = closeness(title, r, ex[r.id]), y = parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0;
             var ok = c >= 0.6 || (year && y === year && ((i <= 1 && c >= 0.3) || (i === 0 && c > 0)));   // TMDB's first answer with the same year and a word in common
             if (!ok) return;
             var s = c * 100 + Math.max(0, 8 - i * 2) + Math.min(6, Math.log(1 + (r.vote_count || 0)));
@@ -205,13 +222,17 @@
         return best;
     }
     function search(kind, title, year) {
-        var q = "query=" + encodeURIComponent(title) + "&language=" + TV.locale + "&include_adult=false";
+        var q = "query=" + encodeURIComponent(title) + "&include_adult=false";
         var y = year ? (kind === "tv" ? "&first_air_date_year=" : "&year=") + year : "";
-        return tmdb("/search/" + kind, q + y).then(function (j) {
-            var found = pick(j && j.results || [], title, year);
-            if (found || !y) return found;
-            return tmdb("/search/" + kind, q).then(function (j2) { return pick(j2 && j2.results || [], title, year); });
-        });
+        function find(withYear) {
+            var base = q + (withYear ? y : "");
+            return tmdb("/search/" + kind, base + "&language=" + TV.locale).then(function (j) {
+                var res = j && j.results || [];
+                if (/^en/i.test(TV.locale) || !res.length || exactIn(res, title)) return pick(res, title, year);
+                return tmdb("/search/" + kind, base + "&language=en-US").then(function (j2) { return pick(res, title, year, j2 && j2.results || []); }, function () { return pick(res, title, year); });
+            });
+        }
+        return find(true).then(function (found) { return found || !y ? found : find(false); });
     }
 
     /* (2.0) A title's page made by APL TV's data server (core.js TV.cloud): TMDB's details with their cast, crew, logos,
@@ -290,6 +311,17 @@
             q.forEach(function (job) { job.done(undefined); });
         }).then(function () { matchFly--; if (matchQ.length && !matchT) matchT = setTimeout(sendMatch, 0); });
     }
+    /* (2.5) TMDB leaves some of its genres in English ("Kids", "Reality") or calls them oddly in French ("Familial") */
+    var GENRE_WORDS = { fr: { 10751: "Famille", 10762: "Enfants", 10764: "T\u00e9l\u00e9r\u00e9alit\u00e9", 10763: "Actualit\u00e9s", 10767: "Talk-show", 10766: "Feuilleton", 10759: "Action et aventure", 10768: "Guerre et politique" },
+                        es: { 10762: "Infantil" }, it: { 10762: "Bambini", 10764: "Reality" }, de: { 10762: "Kinder", 10763: "Nachrichten" }, pl: { 10762: "Dla dzieci" }, pt: { 10762: "Infantil" }, tr: { 10762: "\u00c7ocuk" } };
+    function genreName(g) { var l = GENRE_WORDS[TV.lang]; return l && l[g.id] || g.name; }
+    /* The trailer in your language first, then its teaser, then the English trailer (#39) */
+    function pickTrailer(list) {
+        var vids = (list || []).filter(function (v) { return v.site === "YouTube"; });
+        function pick(lang, type) { return vids.filter(function (v) { return v.type === type && (!lang || v.iso_639_1 === lang); }).sort(function (a, b) { return (b.official ? 1 : 0) - (a.official ? 1 : 0); })[0]; }
+        var t = pick(TV.lang, "Trailer") || pick(TV.lang, "Teaser") || pick("en", "Trailer") || pick("", "Trailer") || pick("", "Teaser");
+        return t ? t.key : "";
+    }
     function detailsHere(kind, id) {
         var lang = TV.locale;
         return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords&include_image_language=" + TV.lang + ",en,null&include_video_language=" + TV.lang + ",en,null").then(function (d) {
@@ -302,22 +334,18 @@
                 var directors = crew.filter(function (c) { return c.job === "Director"; }).slice(0, 2);
                 if (!directors.length && d.created_by) directors = d.created_by.slice(0, 2);
                 var director = directors.map(function (c) { return c.name; });
-                /* The trailer in your language first, then its teaser, then the English trailer (#39) */
-                var vids = (d.videos && d.videos.results || []).filter(function (v) { return v.site === "YouTube"; });
-                var pick = function (lang, type) { return vids.filter(function (v) { return v.type === type && (!lang || v.iso_639_1 === lang); }).sort(function (a, b) { return (b.official ? 1 : 0) - (a.official ? 1 : 0); })[0]; };
-                var trailer = pick(TV.lang, "Trailer") || pick(TV.lang, "Teaser") || pick("en", "Trailer") || pick("", "Trailer") || pick("", "Teaser");
                 return {
                     tmdbId: d.id, kind: kind, title: d.title || d.name || "", original: d.original_title || d.original_name || "",
                     overview: d.overview || "", tagline: d.tagline || "",
                     year: parseInt(String(d.release_date || d.first_air_date || "").slice(0, 4), 10) || 0,
                     runtime: d.runtime || (d.episode_run_time && d.episode_run_time[0]) || 0,
-                    genres: (d.genres || []).map(function (g) { return g.name; }).slice(0, 3),
+                    genres: (d.genres || []).map(genreName).slice(0, 3),
                     backdrop: img(d.backdrop_path, "w1280"), poster: pickPoster(d.images, d.poster_path), logo: pickLogo(d.images),
                     imdbId: imdbId, imdb: rating, tmdb: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
                     cast: (d.credits && d.credits.cast || []).slice(0, 20).map(function (c) { return { id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185") }; }),
-                    director: director, seasons: d.number_of_seasons || 0, trailer: trailer ? trailer.key : "",
+                    director: director, seasons: d.number_of_seasons || 0, trailer: pickTrailer(d.videos && d.videos.results),
                     collection: d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name || "" } : null,
-                    genreIds: (d.genres || []).map(function (g) { return g.id; }), lang: d.original_language || "",
+                    genreIds: (d.genres || []).map(function (g) { return g.id; }), lang: d.original_language || "", countries: TV.watchlog ? TV.watchlog.countries(d) : undefined,
                     kw: (d.keywords && (d.keywords.keywords || d.keywords.results) || []).map(function (k) { return k.id; }),
                     companies: (d.production_companies || []).slice(0, 3).map(function (c) { return c.id; }),
                     directors: directors.map(function (c) { return { id: c.id, name: c.name }; }),
@@ -328,17 +356,19 @@
     }
 
     /* (iPhone 08/12) A title's tall picture for a phone's Home (js/home.js): its poster without words (TMDB's posters in
-       no language), the best liked; "" when it has none. Asked once, kept with the title's details */
+       no language), the best liked; "" when it has none. Asked once, kept with the title's details.
+       Only one people voted for: with no vote at all, "no language" is often only a poster nobody sorted, its own title
+       drawn on it (The General, Metropolis), and the film's logo came over it */
     function tallArt(item) {
         return lookup(item).then(function (m) {
             if (!m || !m.tmdbId) return "";
-            if (typeof m.tall === "string") return m.tall;
+            if (typeof m.bare === "string") return m.bare;
             return tmdb("/" + (m.kind === "tv" ? "tv" : "movie") + "/" + m.tmdbId + "/images", "include_image_language=null").then(function (j) {
-                var p = (j && j.posters || []).filter(function (x) { return !x.iso_639_1 || x.iso_639_1 === "xx"; })
+                var p = (j && j.posters || []).filter(function (x) { return (!x.iso_639_1 || x.iso_639_1 === "xx") && x.vote_count > 0; })
                     .sort(function (a, b) { return (b.vote_average || 0) - (a.vote_average || 0) || (b.width || 0) - (a.width || 0); })[0];
-                m.tall = p ? img(p.file_path, "w780") : "";
+                m.bare = p ? img(p.file_path, "w780") : "";
                 TV.idb.set("meta:" + cacheKey(item), m);
-                return m.tall;
+                return m.bare;
             }, function () { return ""; });
         }, function () { return ""; });
     }
@@ -509,6 +539,32 @@
         }).catch(function () { return null; });
     }
 
+    /* (2.6) Who plays in an episode, its guests after the regulars (js/whois.js): [{ id, name, role, photo, guest }], kept 30
+       days. Through the data server when it knows how (/v1/cast, 3 KB); else TMDB's own answer with this screen's key; else
+       the season's (100 to 300 KB, the only one the server's older versions let through) */
+    function episodeCast(tvId, s, e) {
+        s = +s; e = +e;
+        if (!on() || !tvId || !(s >= 0) || !(e >= 0)) return Promise.resolve(null);
+        var key = "epcast:" + tvId + ":" + s + ":" + e + ":" + TV.lang;
+        function slim(l, guest) { return (l || []).filter(function (c) { return c && c.id && c.name; }).map(function (c) { return { id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185"), guest: guest }; }); }
+        function made(cast, guests) { var seen = {}; return slim(cast, 0).slice(0, 14).concat(slim(guests, 1).slice(0, 16)).filter(function (c) { if (seen[c.id]) return false; seen[c.id] = 1; return true; }); }
+        function here() {
+            if (KEY) return tmdb("/tv/" + tvId + "/season/" + s + "/episode/" + e + "/credits", "language=" + TV.locale).then(function (j) { return made(j.cast, j.guest_stars); });
+            return tmdb("/tv/" + tvId + "/season/" + s, "language=" + TV.locale + "&append_to_response=credits").then(function (j) {
+                var ep = (j.episodes || []).filter(function (x) { return +x.episode_number === e; })[0];
+                return made(j.credits && j.credits.cast, ep && ep.guest_stars);
+            });
+        }
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && saved.l && Date.now() - saved.at < MAX_AGE) return saved.l;
+            var has = TV.cloud && TV.cloud.ok() ? TV.cloud.info().then(function (i) { return !!(i && i.cast); }, function () { return false; }) : Promise.resolve(false);
+            return has.then(function (yes) { return yes ? fromServer("/v1/cast?id=" + tvId + "&s=" + s + "&e=" + e, here).then(function (j) { return j.cast || j; }) : here(); }).then(function (l) {
+                if (l.length) TV.idb.set(key, { at: Date.now(), l: l });
+                return l;
+            });
+        }).catch(function (x) { TV.log("episode's cast: " + (x && x.message)); return null; });
+    }
+
     /* (2.0) A series' last and next episode (TMDB), for Home's "New Episodes": kept 12 hours */
     function airing(tvId) {
         if (!on() || !tvId) return Promise.resolve(null);
@@ -522,6 +578,21 @@
                 return out;
             });
         }).catch(function () { return null; });
+    }
+
+    /* (2.5, #181) The trailer of one season (TMDB keeps them apart from the series'): Season 2 of a series you go on with
+       showed Season 1's. Your language first, then English; "" when TMDB has none. Kept a week */
+    function seasonTrailer(tvId, n) {
+        if (!on() || !tvId || !(n > 0)) return Promise.resolve("");
+        var key = "strailer:" + tvId + ":" + n + ":" + TV.lang;
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && Date.now() - saved.at < 7 * 86400000) return saved.k;
+            return tmdb("/tv/" + tvId + "/season/" + n, "language=" + TV.locale + "&append_to_response=videos&include_video_language=" + TV.lang + ",en,null").then(function (s) {
+                var v = pickTrailer(s.videos && s.videos.results);
+                TV.idb.set(key, { at: Date.now(), k: v });
+                return v;
+            });
+        }).catch(function () { return ""; });
     }
 
     /* (2.0.3) A TMDB list (trending, best rated, a genre) as titles { id, t, o, y, v, n }, each once. Through APL TV's
@@ -725,7 +796,7 @@
     }
     function genres(kind) {
         if (!on()) return Promise.resolve([]);
-        var cc = watchRegion(), key = "genres3:" + kind + ":" + TV.lang + (kind === "movie" ? ":" + cc : "");
+        var cc = watchRegion(), key = "genres4:" + kind + ":" + TV.lang + (kind === "movie" ? ":" + cc : "");
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved.list;
             // the movies' platforms: only the services sold in your country (if TMDB can't say, all of them)
@@ -733,7 +804,7 @@
             return Promise.all([tmdb("/genre/" + kind + "/list", "language=" + TV.locale), services]).then(function (r) {
                 var j = r[0], names = {}, here = null;
                 if (r[1] && r[1].results) { here = {}; r[1].results.forEach(function (s) { here[s.provider_id] = 1; }); }
-                (j.genres || []).forEach(function (g) { names[g.id] = g.name; });
+                (j.genres || []).forEach(function (g) { names[g.id] = genreName(g); });
                 GENRES[kind].forEach(function (id) {
                     var sp = special(id);
                     if (!sp || !filterOf(kind, id)) return;
@@ -1212,9 +1283,12 @@
                 });
                 return worst >= 0 && worst < 10;
             });
-        }).then(function (ok) { allMemo[item.id] = ok; return ok; }, function () { return false; });
+        }).then(function (ok) { allMemo[item.id] = ok; return ok; }, function () { return null; });          // (2.5) no answer (the network): neither yes nor no
     }
-    if (TV.WEBOS) { bannerSafe = allAges; bannerMemo = allMemo; }
+    var underAdult = bannerSafe, underMemo = bannerMemo, bannerStrict = !!TV.WEBOS;
+    if (bannerStrict) { bannerSafe = allAges; bannerMemo = allMemo; }
+    /* (2.5) not even three titles for all audiences in this catalog: the other screens' rule, rather than no banner at all */
+    function bannerLoose() { bannerSafe = underAdult; bannerMemo = underMemo; bannerStrict = false; }
     function bannerKnown(item) { return item ? bannerMemo[item.id] : undefined; }
     function inScale(cc, n, kind) {
         if (cc === "FR") return n < 10 ? "TP" : n < 12 ? "10" : n < 16 ? "12" : n < 18 ? "16" : "18";
@@ -1272,7 +1346,9 @@
     function testKey(k) {
         return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
+    TV.meta = { episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
     // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
     TV.meta.ask = tmdb;
+    TV.meta.seasonTrailer = seasonTrailer;
+    TV.meta.listOf = listOf;          // (2.6) js/ask.js: a wish's titles, all its pages in one request
 })(window);

@@ -19,5 +19,23 @@ contextBridge.exposeInMainWorld("APLDesktop", {
     // (2.4, #96, #122) VLC or mpv of the computer (js/external.js): which are there, and a video handed to one
     players: () => ipcRenderer.invoke("apl:players"),
     openPlayer: (o) => ipcRenderer.send("apl:open-player", o),
+    // (#178) Windows: a new version of the app itself, looked for, downloaded, installed (js/updater.js deskUpdate)
+    update: process.platform === "win32" && ipcRenderer.sendSync("apl:update-can") ? {
+        look: (base) => ipcRenderer.invoke("apl:update-look", String(base || "")),
+        fetch: () => ipcRenderer.invoke("apl:update-fetch"),
+        install: () => ipcRenderer.invoke("apl:update-install"),
+        onProgress: (fn) => { ipcRenderer.removeAllListeners("apl:update-progress"); ipcRenderer.on("apl:update-progress", (e, p) => fn(p)); }
+    } : null,
+    // (2.5) Downloads (js/downloads.js, desktop/downloads.js): one call each, the arguments are checked on the other side
+    dl: {
+        start: (o) => ipcRenderer.invoke("apl:dl-start", o),
+        pause: (id) => ipcRenderer.invoke("apl:dl-pause", String(id)),
+        resume: (id, url) => ipcRenderer.invoke("apl:dl-resume", String(id), String(url || "")),
+        cancel: (id) => ipcRenderer.invoke("apl:dl-cancel", String(id)),
+        remove: (id) => ipcRenderer.invoke("apl:dl-remove", String(id)),
+        list: () => ipcRenderer.invoke("apl:dl-list"),
+        space: () => ipcRenderer.invoke("apl:dl-space"),
+        on: (fn) => { ipcRenderer.removeAllListeners("apl:dl"); ipcRenderer.on("apl:dl", (e, ev) => fn(ev)); }
+    },
     quit: () => ipcRenderer.send("apl:quit")
 });

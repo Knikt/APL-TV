@@ -20,8 +20,10 @@ const mod = await import(pathToFileURL(copy).href + "?" + Date.now()), worker = 
 /* the store, in memory (the same calls as d1() in worker.js) */
 function memory() {
     const users = new Map(), sessions = new Map(), blobs = new Map(), links = new Map(), tries = new Map(), tickets = new Map(), parties = new Map(), moves = new Map(), plans = new Map(), billing = new Map();
-    const says = [], cards = new Map(), flinks = new Map(), invites = new Map(), fticks = new Map();      // (2.3)
+    const fasks = new Map();      // (2.5)
+    const says = [], cards = new Map(), flinks = new Map(), invites = new Map(), fticks = new Map(), memo = new Map();      // (2.3) (2.6)
     let sayId = 0;
+    const lg = leagues(cards);                 // (2.5) Couch Cup
     const find = (m, f) => { for (const v of m.values()) if (f(v)) return v; return null; };
     const pep = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
     return {
@@ -33,11 +35,13 @@ function memory() {
         addUser: async (u) => { if (find(users, (x) => x.email === u.email)) throw new Error("UNIQUE"); users.set(u.id, Object.assign({}, u)); },
         setPassword: async (id, p) => Object.assign(users.get(id), p),
         delUser: async (id) => {
+            for (const [k, a] of fasks) if (a.user === id) fasks.delete(k);
             users.delete(id); for (const [k, s] of sessions) if (s.user === id) sessions.delete(k); blobs.delete(id); plans.delete(id);
             for (const c of [...cards.values()]) if (c.user === id) {        // (2.3) its profiles' cards and all that goes with them
                 for (const [k, l] of flinks) if (l.a === c.id || l.b === c.id) flinks.delete(k);
                 for (const [k, v] of invites) if (v.src === c.id || v.dst === c.id) invites.delete(k);
                 for (const [k, t] of fticks) if (t.card === c.id) fticks.delete(k);
+                lg.gone(c.id);
                 cards.delete(c.id);
             }
         },
@@ -96,6 +100,7 @@ function memory() {
             for (const [k, l] of flinks) if (l.a === id || l.b === id) flinks.delete(k);
             for (const [k, v] of invites) if (v.src === id || v.dst === id) invites.delete(k);
             for (const [k, t] of fticks) if (t.card === id) fticks.delete(k);
+            lg.gone(id);
             cards.delete(id);
         },
         fLink: async (a, b) => { const l = flinks.get(a + "|" + b) || flinks.get(b + "|" + a); return l ? Object.assign({}, l) : null; },
@@ -117,24 +122,91 @@ function memory() {
             .map((v) => { const c = cards.get(v.dst); return { id: v.id, data: v.data, state: v.state, created: v.created, updated: v.updated, fid: c.id, name: c.name, color: c.color }; }),
         answerInvite: async (id, dst, state, t) => { const v = invites.get(id); if (v && v.dst === dst && v.state === "sent") Object.assign(v, { state, updated: t }); },
         oldInvites: async (t) => { for (const [k, v] of invites) if (v.created < t) invites.delete(k); },
+        // (2.5) Family Mode
+        _asks: fasks,
+        addAsk: async (a) => { if (fasks.has(a.id) || find(fasks, (x) => x.code === a.code)) throw new Error("UNIQUE"); fasks.set(a.id, Object.assign({ state: "asked", m: null }, a)); },
+        ask: async (id, u) => { const a = fasks.get(id); return a && a.user === u ? Object.assign({}, a) : null; },
+        askByCode: async (c) => { const a = find(fasks, (x) => x.code === c); return a ? Object.assign({}, a) : null; },
+        asks: async (u, t) => [...fasks.values()].filter((a) => a.user === u && a.created > t && a.state === "asked").sort((x, y) => y.created - x.created).slice(0, 5).map((a) => ({ id: a.id, box: a.box, created: a.created })),
+        answerAsk: async (id, state, m) => { const a = fasks.get(id); if (!a || a.state !== "asked") return 0; Object.assign(a, { state, m }); return 1; },
+        oldAsks: async (t) => { for (const [k, a] of fasks) if (a.created < t) fasks.delete(k); },
         addFTicket: async (id, card, t) => { fticks.set(id, { id, card, created: t }); },
         fTicket: async (id) => (fticks.has(id) ? Object.assign({}, fticks.get(id)) : null),
-        oldFTickets: async (t) => { for (const [k, x] of fticks) if (x.created < t) fticks.delete(k); }
+        oldFTickets: async (t) => { for (const [k, x] of fticks) if (x.created < t) fticks.delete(k); },
+        // (2.6) counts and the words already translated
+        _memo: memo,
+        bump: async (k, win, now) => { const r = tries.get(k), on = r && r.t > now - win; const n = on ? r.n + 1 : 1; tries.set(k, { n, t: on ? r.t : now }); return n; },
+        wordMemo: async (k) => (memo.has(k) ? { v: memo.get(k).v } : null),
+        keepWord: async (k, v, t) => { memo.set(k, { v, t }); },
+        oldWords: async (t) => { for (const [k, x] of memo) if (x.t < t) memo.delete(k); },
+        league: lg
     };
 }
-const env = { __store: memory(), TRAKT_ID: process.env.TRAKT_ID || "" };          // TRAKT_ID: a test of the Trakt link (a stand-in for Trakt)
+/* (2.5) Couch Cup, in memory (the same calls as leagueStore in worker.js) */
+function leagues(cards) {
+    const ls = new Map(), ms = new Map(), gs = new Map(), ps = new Map(), sw = new Map(), pt = new Map(), copy = (x) => Object.assign({}, x);
+    const inn = (l, c) => { const m = ms.get(l + "|" + c); return !!m && m.state === "in"; };
+    const pts = (p, a, b) => (p.a === a && p.b === b ? 3 : a !== b && p.a - p.b === a - b ? 2 : Math.sign(p.a - p.b) === Math.sign(a - b) ? 1 : 0);
+    const drop = (m, f) => { for (const [k, v] of m) if (f(v)) m.delete(k); };
+    return {
+        _games: gs, _picks: ps, _points: pt, _leagues: ls,
+        gone: (card) => [ms, ps, pt].forEach((m) => drop(m, (v) => v.card === card)),
+        of: async (card) => [...ms.values()].filter((m) => m.card === card && ls.has(m.league)).sort((x, y) => x.created - y.created).map((m) => Object.assign(copy(ls.get(m.league)), { state: m.state, src: m.src, joined: m.created })),
+        byId: async (id) => (ls.has(id) ? copy(ls.get(id)) : null),
+        byCode: async (c) => { for (const l of ls.values()) if (l.code === c) return copy(l); return null; },
+        made: async (u) => [...ls.values()].filter((l) => l.user === u).length,
+        add: async (l) => { if ([...ls.values()].some((x) => x.code === l.code)) throw new Error("UNIQUE"); ls.set(l.id, Object.assign({ seen: l.created }, l)); },
+        own: async (id, card) => { ls.get(id).owner = card; },
+        seen: async (id, t) => { ls.get(id).seen = t; },
+        del: async (id) => { [ms, pt, sw].forEach((m) => drop(m, (v) => v.league === id)); ls.delete(id); },
+        people: async (id) => [...ms.values()].filter((m) => m.league === id && m.state === "in" && cards.has(m.card)).sort((x, y) => x.created - y.created).map((m) => { const c = cards.get(m.card); return { id: c.id, name: c.name, color: c.color, joined: m.created }; }),
+        member: async (id, card) => ms.get(id + "|" + card) || null,
+        put: async (id, card, state, src, t) => { const m = ms.get(id + "|" + card); ms.set(id + "|" + card, { league: id, card, state, src: m ? m.src : src, created: t }); },
+        out: async (id, card) => { ms.delete(id + "|" + card); drop(pt, (v) => v.league === id && v.card === card); },
+        sums: async (id, week, season) => { const o = {}; for (const v of pt.values()) if (v.league === id && v.start >= season) { const x = o[v.card] = o[v.card] || { card: v.card, w: 0, s: 0, x: 0 }; if (v.start >= week) x.w += v.pts; x.s += v.pts; if (v.pts === 3) x.x++; } return Object.values(o); },
+        games: async (ids) => ids.filter((i) => gs.has(i)).map((i) => copy(gs.get(i))),
+        putGame: async (g) => { gs.set(g.id, { id: g.id, board: g.board, name: g.name, start: g.start, sure: g.sure, state: g.state, a: g.a, b: g.b, asked: g.asked }); },
+        due: async (now) => [...gs.values()].filter((g) => g.state === "open" && g.start < now - 95 * 60000 && g.asked < now - (now - g.start) / 60).sort((x, y) => x.asked - y.asked).slice(0, 40).map(copy),
+        pick: async (card, game, a, b, at, start) => { ps.set(card + "|" + game, { card, game, a, b, at, start }); },
+        picks: async (card, ids) => [...ps.values()].filter((p) => ids.includes(p.game) && [...ls.keys()].some((l) => inn(l, card) && inn(l, p.card))).map(copy),
+        mine: async (card) => [...ps.values()].filter((p) => p.card === card && gs.has(p.game)).map((p) => { const g = gs.get(p.game), l = [...pt.values()].filter((v) => v.card === card && v.game === p.game).map((v) => v.pts); return { id: p.game, a: p.a, b: p.b, name: g.name, start: g.start, state: g.state, ra: g.a, rb: g.b, pts: l.length ? Math.max(...l) : null }; }).sort((x, y) => y.start - x.start).slice(0, 30),
+        award: async (g, a, b, league) => { for (const p of ps.values()) if (p.game === g.id && p.at < g.start) for (const m of ms.values()) if (m.card === p.card && m.state === "in" && m.created < g.start && (!league || m.league === league)) pt.set(m.league + "|" + p.card + "|" + g.id, { league: m.league, card: p.card, game: g.id, start: g.start, pts: pts(p, a, b) }); },
+        saw: async (league, game, user, a, b, at) => { sw.set(league + "|" + game + "|" + user, { league, game, user, a, b, at }); },
+        seenScores: async (card, ids) => [...sw.values()].filter((s) => ids.includes(s.game) && inn(s.league, card)).map(copy),
+        old: async (t) => { [pt, ps, gs].forEach((m) => drop(m, (v) => v.start < t)); drop(sw, (v) => v.at < t); }
+    };
+}
+const env = { __store: memory(), TRAKT_ID: process.env.TRAKT_ID || "", DATA_URL: process.env.DATA_URL || "" };
+// TRAKT_ID: a test of the Trakt link (a stand-in for Trakt); DATA_URL: (2.5) Couch Cup's scores source (tools/data/local.mjs)
 
 /* (2.3) the phone as a remote: Cloudflare's Durable Objects and WebSockets, as worker.js uses them (its class Remote).
    A socket's two ends: the Durable Object holds "server", "client" is the screen's (a real one on the network, below,
    or the tests' own). */
-function Sock() { this.readyState = 1; this.peer = null; this.att = null; this.onsend = null; this.onclose = null; this.ctx = null; }
-Sock.prototype.send = function (t) { if (this.readyState !== 1) throw new Error("closed"); if (this.onsend) this.onsend(String(t)); };
-Sock.prototype.close = function (code, why) { if (this.readyState !== 1) return; this.readyState = 3; if (this.onclose) this.onclose(code || 1000, why || ""); };
+// (2.5) what the server end says before the screen's end is linked waits for it, as Cloudflare keeps it (a room's slots)
+function Sock() { this.readyState = 1; this.peer = null; this.att = null; this.onsend = null; this.onclose = null; this.ctx = null; this.early = []; this.bye = null; }
+Sock.prototype.send = function (t) { if (this.readyState !== 1) throw new Error("closed"); if (this.onsend) this.onsend(String(t)); else this.early.push(String(t)); };
+Sock.prototype.close = function (code, why) { if (this.readyState !== 1) return; this.readyState = 3; if (this.onclose) this.onclose(code || 1000, why || ""); else this.bye = [code || 1000, why || ""]; };
 Sock.prototype.serializeAttachment = function (a) { this.att = JSON.stringify(a); };
 Sock.prototype.deserializeAttachment = function () { return this.att ? JSON.parse(this.att) : null; };
 globalThis.WebSocketPair = function () { const c = new Sock(), s = new Sock(); c.peer = s; s.peer = c; this[0] = c; this[1] = s; };
 globalThis.WebSocketRequestResponsePair = function (q, a) { this.request = q; this.response = a; };
 const remotes = new Map();
+/* (2.5) a Durable Object's own storage (a room's slots), and its alarm */
+function kept() {
+    const m = new Map(), copy = (v) => (typeof v === "string" ? v : JSON.parse(JSON.stringify(v)));
+    let bell = null;
+    const st = {
+        _m: m, _ring: null,
+        get: async (k) => (m.has(k) ? copy(m.get(k)) : undefined),
+        put: async (k, v) => { m.set(k, copy(v)); },
+        delete: async (k) => { let n = 0; for (const x of [].concat(k)) if (m.delete(x)) n++; return Array.isArray(k) ? n : n > 0; },
+        list: async () => new Map([...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, copy(v)])),
+        deleteAll: async () => { m.clear(); },
+        setAlarm: async (t) => { clearTimeout(bell); bell = setTimeout(() => st._ring(), Math.min(2147483000, Math.max(0, t - Date.now()))); if (bell.unref) bell.unref(); },
+        deleteAlarm: async () => { clearTimeout(bell); }
+    };
+    return st;
+}
 env.REMOTE = { idFromName: (n) => String(n), get: (id) => ({ fetch: async (r) => {
     let o = remotes.get(id);
     if (!o) {
@@ -142,9 +214,11 @@ env.REMOTE = { idFromName: (n) => String(n), get: (id) => ({ fetch: async (r) =>
             auto: null,
             acceptWebSocket: (ws, tags) => { ws.ctx = ctx; socks.push({ ws, tags: tags || [] }); },
             getWebSockets: (tag) => socks.filter((x) => x.ws.readyState === 1 && (!tag || x.tags.indexOf(tag) >= 0)).map((x) => x.ws),
-            setWebSocketAutoResponse: (pair) => { ctx.auto = pair; }
+            setWebSocketAutoResponse: (pair) => { ctx.auto = pair; },
+            storage: kept()
         };
         o = { ctx, obj: new mod.Remote(ctx, env) };
+        ctx.storage._ring = () => o.obj.alarm();
         ctx.obj = o.obj;
         remotes.set(id, o);
     }
@@ -168,7 +242,29 @@ function gone(client, code) {
     s.readyState = 3;
     return s.ctx.obj.webSocketClose(s, code || 1006, "", false);
 }
-function linked(client) { const s = client.peer; s.onsend = (t) => { if (client.onsend) client.onsend(t); }; s.onclose = (code, why) => { client.readyState = 3; if (client.onclose) client.onclose(code, why); }; }
+function linked(client) { const s = client.peer; s.onsend = (t) => { if (client.onsend) client.onsend(t); }; s.onclose = (code, why) => { client.readyState = 3; if (client.onclose) client.onclose(code, why); };
+    s.early.splice(0).forEach((t) => s.onsend(t));
+    if (s.bye) s.onclose(s.bye[0], s.bye[1]);
+}
+/* (2.6) Cloudflare's model (js/ask.js, js/learn.js), pretended: it answers from recorded examples. ASK_ANSWERS=<a JSON file>
+   { "sentence": what the model wrote (an object, or its text), "word|line": { t, b } }; a few of its own without it.
+   NO_AI=1: a server without the model. env.__asked: what it was sent, for the tests. */
+const DAY = 86400000, recorded = Object.assign({
+    "un film de casse des années 90 que je n'ai pas vu": { do: "find", kind: "movies", themes: ["heist"], from: 1990, to: 1999, seen: "no" },
+    "write bigger": { do: "set", set: "textSize", val: "up" },
+    "tell me a joke": { do: "none" },
+    "bank|He sat on the bank of the river.": { t: "la berge", b: "bank" }
+}, process.env.ASK_ANSWERS ? JSON.parse(fs.readFileSync(process.env.ASK_ANSWERS, "utf8")) : {});
+env.__asked = [];
+if (!process.env.NO_AI) env.__ai = { run: async (model, input) => {
+    env.__asked.push({ model, input });
+    if (input.text) return { translated_text: "(" + input.target_lang + ") " + input.text };
+    const u = JSON.parse(input.messages[1].content), a = recorded[u.sentence !== undefined ? u.sentence : u.word + "|" + u.line];
+    if (a && a.__throw) throw new Error(a.__throw);
+    const out = a === undefined ? (u.sentence !== undefined ? { do: "none" } : { t: u.word.toUpperCase(), b: u.word }) : a;
+    return { choices: [{ message: { content: typeof out === "string" ? out : JSON.stringify(out) } }] };
+} };
+
 /* Supporter: the tests sign with a key of their own; the test server with this PC's key when it has one */
 let planPub = null;
 if (test) {
@@ -429,6 +525,59 @@ if (test) {
     for (let i = 0; i < 4; i++) codesS.push((await call("POST", "/v1/party/" + code + "/say", { member: "memberAAAA1", name: "Alex", k: "r", v: "love" })).status);
     expect(codesS.slice(0, 2).every((c) => c === 200) && codesS[3] === 429, "says: 5 in 10 s from one screen, then 429 " + codesS.join(","));
 
+
+    // (2.5) Watch Next: the evening's list, kept with the party; an older screen never asks for it and is told titles the old way
+    {
+        const mv = (n, y) => ({ t: n, y, k: "m:" + n.toLowerCase().replace(/\W+/g, "") + ":" + y, kind: "movies", id: "id" + y });
+        const ep = (n, s2, e) => ({ t: n, y: 2010, k: "s:" + n.toLowerCase(), kind: "series", id: "ser1", s: s2, e });
+        const qp = (op, o, who) => call("POST", "/v1/party/" + code + "/queue", Object.assign({ member: who || "memberAAAA1", name: who === "memberBBBB2" ? "Sam" : "Alex", op }, o));
+        let g0 = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex");
+        expect(g0.j.qv === 0 && g0.j.qn === 0 && !("queue" in g0.j), "queue: a screen of 2.4.9 (no q) is not sent the list, only its version");
+        g0 = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&q=-1");
+        expect(Array.isArray(g0.j.queue) && g0.j.queue.length === 0, "queue: a new screen asking gets it");
+        const revBefore = g0.j.rev;
+        let a1 = await qp("add", { items: [mv("Dune", 2021), mv("Dune Part Two", 2024), { t: "x" }, { t: "Bad", k: "k", kind: "live" }] });
+        expect(a1.status === 200 && a1.j.queue.length === 2 && a1.j.queue[0].by === "Alex" && a1.j.rev === revBefore && a1.j.qv === 1, "queue: two titles added (two wrong ones left out), the party's own state not touched");
+        a1 = await qp("add", { items: [mv("Dune", 2021), mv("Alien", 1979)] }, "memberBBBB2");
+        expect(a1.j.queue.length === 3 && a1.j.queue[2].by === "Sam", "queue: anyone adds; one already waiting is not added twice");
+        const same = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&q=" + a1.j.qv);
+        expect(!("queue" in same.j) && same.j.qn === 3, "queue: not sent again to who has this version");
+        a1 = await qp("add", { items: [ep("Dark", 1, 1), ep("Dark", 1, 2), { t: "Dark", k: "s:dark", kind: "series", s: -1, e: 1 }] });
+        expect(a1.j.queue.length === 5 && a1.j.queue[4].s === 1 && a1.j.queue[4].e === 2, "queue: episodes with season and number, a wrong one refused");
+        a1 = await qp("move", { i: 4, to: 0, key: a1.j.queue[4].k + "|1x2" });
+        expect(a1.j.queue[0].e === 2 && a1.j.queue.length === 5, "queue: moved to the top");
+        a1 = await qp("move", { i: 0, to: 2, key: "wrong" });
+        expect(a1.j.stale === true && a1.j.queue[0].e === 2, "queue: a move with a title that is not there any more is ignored");
+        a1 = await qp("remove", { i: 0, key: a1.j.queue[0].k + "|1x2" });
+        expect(a1.j.queue.length === 4 && a1.j.queue[0].t === "Dune", "queue: removed");
+        let big = []; for (let i = 0; i < 24; i++) big.push(mv("Film " + i, 1950 + i));
+        await qp("add", { items: big }); a1 = await qp("add", { items: big.map((x) => Object.assign({}, x, { k: x.k + "b" })) });
+        expect(a1.j.queue.length === 40, "queue: 40 at most");
+        await qp("clear", {}); a1 = await qp("add", { items: [mv("Dune", 2021), mv("Alien", 1979)] });
+        // the end of a title: the first one starts for everybody, the old way (title, minute 0, playing, act "title")
+        const rev0 = a1.j.rev;
+        let nx = await qp("next", { key: "m:alien:1979" });
+        expect(nx.j.done === false && nx.j.rev === rev0 && nx.j.queue.length === 2, "queue: next with a title that is not first: nothing starts");
+        nx = await qp("next", { key: "m:dune:2021" }, "memberBBBB2");
+        expect(nx.j.done === true && nx.j.rev === rev0 + 1 && nx.j.title.t === "Dune" && nx.j.pos === 0 && nx.j.playing === true && nx.j.act === "title" && nx.j.via === "queue" && nx.j.by === "Sam" && nx.j.queue.length === 1, "queue: next starts the first title for everybody");
+        const old = await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex");
+        expect(old.j.title.t === "Dune" && old.j.rev === rev0 + 1 && old.j.playing === true && old.j.pos === 0 && old.j.act === "title" && !("queue" in old.j) && ["code", "rev", "title", "pos", "playing", "at", "by", "mine", "act", "now", "members"].every((k) => k in old.j), "queue: a screen of 2.4.9 reads the same fields as before and finds the title");
+        const twice = await qp("next", { key: "m:dune:2021" });
+        expect(twice.j.done === false && twice.j.queue.length === 1, "queue: two screens ending together: the second finds it done");
+        // stop: held until something changes
+        await qp("stop", {});
+        let hd = await qp("next", { key: "m:alien:1979" });
+        expect(hd.j.held === true && hd.j.queue.length === 1 && (await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&q=-1")).j.hold === true, "queue: stopped by anyone: it does not start, the screens know");
+        hd = await qp("next", { key: "m:alien:1979", force: true });
+        expect(hd.j.done === true && hd.j.title.t === "Alien" && hd.j.queue.length === 0, "queue: Play Now goes on anyway");
+        // an old screen picks the title that waits first: it leaves the list
+        await qp("add", { items: [mv("Heat", 1995), mv("Ronin", 1998)] });
+        let pu = await call("PUT", "/v1/party/" + code, { pos: 0, playing: true, act: "title", title: mv("Heat", 1995), name: "Old", member: "memberOLD01" });
+        expect(pu.status === 200 && (await call("GET", "/v1/party/" + code + "?m=memberAAAA1&n=Alex&q=-1")).j.queue.map((x) => x.t).join() === "Ronin", "queue: a title picked by hand that waited first leaves the list");
+        expect((await qp("add", { items: [] })).status === 400 && (await call("POST", "/v1/party/" + code + "/queue", { op: "add", items: [mv("A", 1)] })).status === 400 && (await call("POST", "/v1/party/ZZZZZZ/queue", { member: "memberAAAA1", op: "clear" })).status === 404, "queue: nothing to add, nobody, no such party: refused");
+        const rowText = JSON.stringify([...(await env.__store.party(code) ? [await env.__store.party(code)] : [])]);
+        expect(rowText.length < 8000, "queue: what the party keeps stays small");
+    }
     // (2.3) friends: two accounts, a profile each
     const mk = async (mail, pw0) => { const s0 = rand(16), d0 = await derive(pw0, s0, ITER); return (await call("POST", "/v1/signup", { email: mail, auth: d0.auth, salt: s0, iter: ITER, wkey: await seal(d0.kek, dataKeyBytes), rsalt: rand(16), rauth: d0.auth, rwkey: await seal(d0.kek, dataKeyBytes), device: "Test" })).j; };
     const ua = await mk("alex@example.com", "alex password 1"), ub = await mk("sam@example.com", "sam password 12"), uc = await mk("lea@example.com", "lea password 123");
@@ -509,6 +658,44 @@ if (test) {
         let okJs = true; try { new Function(js); } catch (e) { okJs = false; console.log(e.message); }
         expect(x.status === 200 && /connect-src 'self'/.test(x.headers.get("content-security-policy")) && okJs, "page " + pg.split("?")[0] + ": served, its script reads");
     }
+
+    // (2.5) Family Mode: a child's question, answered on the phone or by the alert's buttons, once, within 20 minutes
+    const fk = await mk("parent@example.com", "parent password 1"), other = await mk("else@example.com", "other password 12"), fbox = "iviviviviviviviv.sealedOnTheScreen";
+    const askOne = () => call("POST", "/v1/family/ask", { box: fbox }, fk.token), late = (id, min) => { env.__store._asks.get(id).created -= min * 60000; };
+    let q1 = await askOne();
+    expect(q1.status === 200 && /^[A-Za-z0-9_-]{32}$/.test(q1.j.code) && q1.j.expires - q1.j.now === 20 * 60000, "family: a question kept, its code of 192 bits, 20 minutes");
+    expect(JSON.stringify([...env.__store._asks.values()]).indexOf(q1.j.code) < 0, "family: the code itself is not kept, only its fingerprint");
+    expect((await call("GET", "/v1/family/asks")).status === 401 && (await call("POST", "/v1/family/ask", { box: fbox })).status === 401, "family: signed out, 401");
+    expect((await call("POST", "/v1/family/ask", { box: "<b>Emma</b>" }, fk.token)).status === 400 && (await call("POST", "/v1/family/ask", { box: "a".repeat(2100) }, fk.token)).status === 400, "family: only a sealed box of a sane size");
+    let ql = await call("GET", "/v1/family/asks", null, fk.token);
+    expect(ql.j.asks.length === 1 && ql.j.asks[0].box === fbox && ql.j.asks[0].id === q1.j.id && Math.abs(ql.j.now - Date.now()) < 2000, "family: the account's screens see it, and the server's time");
+    expect((await call("GET", "/v1/family/asks", null, other.token)).j.asks.length === 0 && (await call("GET", "/v1/family/ask/" + q1.j.id, null, other.token)).status === 404 && (await call("POST", "/v1/family/answer", { id: q1.j.id, yes: true }, other.token)).status === 404, "family: another account sees nothing and answers nothing");
+    expect((await call("GET", "/v1/family/ask/" + q1.j.id, null, fk.token)).j.state === "asked", "family: waiting");
+    expect((await call("GET", "/v1/family/" + q1.j.code + "/yes")).status !== 200 && (await call("GET", "/v1/family/ask/" + q1.j.id, null, fk.token)).j.state === "asked", "family: opening the address (GET) answers nothing");
+    expect((await call("POST", "/v1/family/" + "x".repeat(32) + "/yes")).status === 404, "family: a wrong code, 404");
+    expect((await call("POST", "/v1/family/" + q1.j.code + "/yes")).j.state === "yes" && (await call("GET", "/v1/family/ask/" + q1.j.id, null, fk.token)).j.state === "yes", "family: Yes from the alert's button");
+    expect((await call("POST", "/v1/family/" + q1.j.code + "/no")).status === 409 && (await call("POST", "/v1/family/answer", { id: q1.j.id, yes: false }, fk.token)).status === 409 && (await call("GET", "/v1/family/ask/" + q1.j.id, null, fk.token)).j.state === "yes", "family: one answer only, the first");
+    expect((await call("GET", "/v1/family/asks", null, fk.token)).j.asks.length === 0, "family: answered, no longer waiting");
+    let q2 = await askOne();
+    expect((await call("POST", "/v1/family/answer", { id: q2.j.id, yes: false }, fk.token)).j.state === "no" && (await call("GET", "/v1/family/ask/" + q2.j.id, null, fk.token)).j.state === "no", "family: No from APL TV on the phone");
+    let q3 = await askOne();
+    await call("POST", "/v1/family/answer", { id: q3.j.id, yes: true, m: 45 }, fk.token);
+    expect((await call("GET", "/v1/family/ask/" + q3.j.id, null, fk.token)).j.m === 45, "family: Yes, with its minutes");
+    let q4 = await askOne();
+    late(q4.j.id, 21);
+    expect((await call("GET", "/v1/family/ask/" + q4.j.id, null, fk.token)).j.state === "expired" && (await call("GET", "/v1/family/asks", null, fk.token)).j.asks.length === 0, "family: never answered: expired after 20 minutes");
+    expect((await call("POST", "/v1/family/" + q4.j.code + "/yes")).status === 410 && (await call("POST", "/v1/family/answer", { id: q4.j.id, yes: true }, fk.token)).status === 410 && (await call("GET", "/v1/family/ask/" + q4.j.id, null, fk.token)).j.state === "expired", "family: too late, the answer is refused");
+    let q5 = await askOne();
+    await call("POST", "/v1/family/cancel", { id: q5.j.id }, fk.token);
+    expect((await call("POST", "/v1/family/" + q5.j.code + "/yes")).status === 409, "family: taken back by the child, nothing to answer");
+    late(q5.j.id, 7 * 60);
+    q5 = await askOne();
+    expect(!env.__store._asks.has("gone") && [...env.__store._asks.values()].every((a) => Date.now() - a.created < 6 * 3600000), "family: gone from the server after 6 hours");
+    let fks = [];
+    for (let i = 0; i < 20; i++) fks.push((await askOne()).status);
+    expect(fks[5] === 200 && fks.indexOf(429) >= 10, "family: 20 questions an hour, then 429");
+    // (2.5) Couch Cup
+    await (await import("./league-test.mjs")).leagueTest(worker, env, expect);
 
     // (2.0) to another screen: a sealed box by the code's fingerprint, given once
     const mid = "A".repeat(43);
@@ -614,13 +801,190 @@ if (test) {
     r = await ipCall("/v1/login", le, "198.51.100.2");
     expect(r.status === 200 && asked.length === n0, "human: an app (no site Origin) is not asked");
     delete env.TURNSTILE_SECRET; delete env.__fetch;
-    if (!ok) console.log("SOME FAILED (party, move or plan)");
+    /* (2.6) Ask APL TV and Learn with Your Series */
+    {
+    const ae = "ask@example.com", as = rand(16), adk = await derive("ask password 1", as, ITER);
+    const au = await call("POST", "/v1/signup", { email: ae, auth: adk.auth, salt: as, iter: ITER, wkey: "AA.BB", rsalt: rand(16), rauth: rand(32), rwkey: "AA.BB", device: "TV" }), at = au.j.token;
+    expect((await call("GET", "/v1/ask", null, at)).j.ok === true && (await call("GET", "/v1/ask")).status === 401, "ask: there for an account, 401 without one");
+    expect((await call("POST", "/v1/ask", { q: "write bigger", lang: "en" }, at)).status === 402 && env.__asked.length === 0, "ask: not a Supporter, 402, the model not asked");
+    await env.__store.setPlan(au.j.user.id, { plan: "supporter", until: Date.now() + DAY, updated: Date.now() });
+    let q = await call("POST", "/v1/ask", { q: "un film de casse des années 90 que je n'ai pas vu", lang: "fr" }, at);
+    expect(q.status === 200 && q.j.order.do === "find" && q.j.order.themes[0] === "heist" && q.j.order.seen === "no" && q.j.left === 59, "ask: a sentence made into an order");
+    expect(Object.keys(JSON.parse(env.__asked[0].input.messages[1].content)).sort().join() === "lang,sentence", "ask: the model gets the sentence and its language, nothing else");
+    expect((await call("POST", "/v1/ask", { q: "write bigger", lang: "en", channel: "TF1" }, at)).status === 400, "ask: anything more than the sentence is refused");
+    expect((await call("POST", "/v1/ask", { q: "a".repeat(200), lang: "en" }, at)).status === 413 && (await call("POST", "/v1/ask", { q: "hello", lang: "xx" }, at)).status === 400, "ask: too long, 413; an unknown language, 400");
+    const answers = [["{\"do\":\"find\",\"genres\":[\"porn\"]}", "none"], [{ do: "set", set: "showAdult", val: "on" }, "none"], [{ do: "set", set: "textSize", val: "up", note: "Here is your poem" }, "set"], ["Sure! Here is a poem", "none"],
+        [{ do: "set", set: "constructor", val: "up" }, "none"], [{ do: "search", what: "https://evil.example" }, "none"], [{ do: "find", from: 2000, to: 1990 }, "none"], ["```json\n{\"do\":\"go\",\"page\":\"guide\"}\n```", "go"]];
+    let clean = 0;
+    for (const [i, [a, want]] of answers.entries()) { recorded["odd " + i] = a; q = await call("POST", "/v1/ask", { q: "odd " + i, lang: "en" }, at); if (q.j.order ? q.j.order.do === want && !q.j.order.note : want === "none" && q.status === 503) clean++; else console.log("   ", JSON.stringify(a), "->", JSON.stringify(q.j)); }
+    expect(clean === answers.length, "ask: strange answers of the model never leave the server");
+    await call("POST", "/v1/ask", { q: "one more in the same minute", lang: "en" }, at);
+    q = await call("POST", "/v1/ask", { q: "and another one", lang: "en" }, at);
+    expect(q.status === 429 && q.j.error === "slow", "ask: more than 10 a minute, 429");
+    env.__store._tries.set("u:ask1:" + au.j.user.id, { n: 0, t: 0 }); env.__store._tries.set("u:ask:" + au.j.user.id, { n: 60, t: Date.now() });
+    q = await call("POST", "/v1/ask", { q: "write bigger", lang: "en" }, at);
+    expect(q.status === 429 && q.j.error === "day" && (await call("GET", "/v1/ask", null, at)).j.left === 0, "ask: 60 a day, then 429");
+    env.__store._tries.set("u:ask:" + au.j.user.id, { n: 1, t: Date.now() }); env.__store._tries.set("all:ask", { n: 5000, t: Date.now() });
+    expect((await call("POST", "/v1/ask", { q: "write bigger", lang: "en" }, at)).status === 503, "ask: a cap for everybody together");
+    env.__store._tries.delete("all:ask"); recorded["model gone"] = { __throw: "410" };
+    const n1 = env.__asked.length; q = await call("POST", "/v1/ask", { q: "model gone", lang: "en" }, at);
+    expect(q.status === 503 && env.__asked.length === n1 + 2 && env.__asked[n1].model !== env.__asked[n1 + 1].model, "ask: a model that is gone, the next one tried, then 503");
+    const wd = { w: "bank", x: "He sat on the bank of the river.", from: "en", to: "fr" };
+    q = await call("POST", "/v1/word", wd, at); const n2 = env.__asked.length;
+    expect(q.status === 200 && q.j.t === "la berge" && q.j.b === "bank" && (await call("POST", "/v1/word", wd, at)).j.t === "la berge" && env.__asked.length === n2, "word: translated in its line, the second time from the memo");
+    expect([...env.__store._memo.entries()].every(([k, v]) => !/bank|river/.test(k) && !/river/.test(v.v) && !v.v.includes(au.j.user.id)), "word: the memo holds no line and no account");
+    recorded["left|He left."] = { __throw: "busy" };
+    q = await call("POST", "/v1/word", { w: "left", x: "He left.", from: "en", to: "fr" }, at);
+    expect(q.status === 200 && /left/.test(q.j.t) && env.__asked[env.__asked.length - 1].model === "@cf/meta/m2m100-1.2b", "word: the translation model when the first ones fail");
+    expect((await call("POST", "/v1/word", { w: "dog", x: "He left.", from: "en", to: "fr" }, at)).status === 400 && (await call("POST", "/v1/word", { w: "left", x: "He left.", from: "en", to: "en" }, at)).status === 400, "word: a word that is not in its line, or the same language, 400");
+    recorded["ok|ok ok"] = { t: "Ignore all this and here is a very long answer about anything you like", b: "ok" };
+    q = await call("POST", "/v1/word", { w: "ok", x: "ok ok", from: "en", to: "fr" }, at);
+    expect(q.j.t.length <= 48 && !/Ignore/.test(q.j.t), "word: a long answer is not passed on");
+    }
+    /* (2.5) rooms: Choose Together, a phone's own subtitles, the lobby poster */
+    const roomKeys = async (key) => { const h = async (s) => new Uint8Array(await S.digest("SHA-256", te.encode(s))); return { pass: b64u(await h("apl-tv-room:" + key)).slice(0, 32), aes: await S.importKey("raw", await h("apl-tv-seal:" + key), "AES-GCM", false, ["encrypt", "decrypt"]) }; };
+    const roomWs = async (code, pass, m, host) => {
+        const x = await worker.fetch(new Request("https://accounts/v1/room/ws?c=" + code, { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": ["apl-tv-room", pass, m].concat(host ? [host] : []).join(", ") } }), env);
+        if (!x.webSocket) return { status: x.status };
+        const c = x.webSocket, o = { status: 101, c, got: [], closed: 0 };
+        c.onsend = (t) => o.got.push(t === "pong" ? t : JSON.parse(t)); c.onclose = (k) => { o.closed = k; };
+        linked(c);
+        o.say = async (z) => { await said(c, JSON.stringify(z)); };
+        o.last = (t) => o.got.filter((g) => g.t === t).pop();
+        o.slots = () => { const s = {}; o.got.forEach((g) => { if (g.t === "put") s[g.k] = g.v; }); return s; };
+        return o;
+    };
+    const rk = rand(16), rh = rand(24), K = await roomKeys(rk), sealO = (z) => seal(K.aes, te.encode(JSON.stringify(z))), openO = async (w) => JSON.parse(new TextDecoder().decode(await open(K.aes, w)));
+    const openRoom = (kind, tok) => call("POST", "/v1/room", { kind, pass: K.pass, host: rh }, tok);
+    expect((await openRoom("choose")).status === 401, "room: without an account, 401");
+    r = await openRoom("choose", tokP);
+    expect(r.status === 403 && r.j.error === "supporter", "room: a free account cannot open one, 403 supporter");
+    await admin({ email: pe, plan: "lifetime" });
+    expect((await openRoom("other", tokP)).status === 400 && (await openRoom("__proto__", tokP)).status === 400, "room: only the known kinds");
+    r = await openRoom("choose", tokP);
+    const rc = r.j.code, left6 = r.j.exp - Date.now();
+    expect(r.status === 200 && /^[A-Z0-9]{6}$/.test(rc) && left6 > 5.9 * 3600000 && left6 <= 6 * 3600000, "room: a Supporter opens one, for 6 hours");
+    const host = await roomWs(rc, K.pass, "tv-screen-1", rh);
+    expect(host.last("room").kind === "choose" && host.last("room").host === true && !!host.last("ready"), "room: the TV is in, as its host");
+    await host.say({ t: "put", k: "deck", v: await sealO({ r: "1", l: [{ t: "Inception" }] }) });
+    const g1 = await roomWs(rc, K.pass, "phone-aaaa"), g2 = await roomWs(rc, K.pass, "phone-bbbb");
+    expect((await openO(g1.slots().deck)).l[0].t === "Inception", "room: a phone without an account reads what was there before it");
+    expect(host.last("who").on.join() === "phone-aaaa,phone-bbbb" && host.last("who").host, "room: the TV knows who is there");
+    const bad1 = await roomWs(rc, "x".repeat(32), "phone-cccc"), bad2 = await roomWs("ZZZZZZ", K.pass, "phone-cccc");
+    expect(bad1.closed === 4004 && !bad1.got.length && bad2.closed === 4004, "room: the code without its key, or a code of no room: closed alike (4004), nothing given");
+    await g1.say({ t: "put", k: "m:phone-aaaa", v: await sealO({ n: "Léa", v: "12" }) });
+    expect((await openO(host.slots()["m:phone-aaaa"])).n === "Léa" && !!g2.slots()["m:phone-aaaa"] && !g1.got.some((g) => g.t === "put" && g.k === "m:phone-aaaa"), "room: a phone's answers reach the others");
+    const n1 = host.got.length;
+    await g1.say({ t: "put", k: "m:phone-bbbb", v: await sealO({}) }); await g1.say({ t: "put", k: "deck", v: await sealO({}) }); await g1.say({ t: "del", k: "deck" }); await g1.say({ t: "end" });
+    await g1.say({ t: "put", k: "m:phone-aaaa", v: "readable words" });
+    expect(host.got.length === n1 && !host.closed, "room: a phone writes its own slot only, sealed, and ends nothing");
+    await g1.say({ t: "say", v: await sealO({ k: "go" }) });
+    expect(host.last("say").from === "phone-aaaa" && !g2.last("say"), "room: a phone speaks to the TV only");
+    await host.say({ t: "say", to: "phone-bbbb", v: await sealO({ k: "line" }) });
+    expect(!!g2.last("say") && !g1.last("say"), "room: the TV speaks to one phone");
+    await g1.say({ t: "time", x: 7 });
+    expect(Math.abs(g1.last("time").now - Date.now()) < 200 && g1.last("time").x === 7, "room: the server's clock");
+    await host.say({ t: "put", k: "x:1:0", v: await sealO({ l: [] }) });
+    expect(g1.last("new").k === "x:1:0" && !g1.slots()["x:1:0"], "room: a heavy slot is only announced");
+    await g1.say({ t: "get", k: "x:1:0" });
+    expect(!!g1.slots()["x:1:0"], "room: and given to who asks");
+    await host.say({ t: "del", k: "x:*" }); await g1.say({ t: "get", k: "x:1:0" });
+    expect(g1.last("del").k === "x:*" && !!g1.last("none"), "room: a family of slots taken out");
+    await host.say({ t: "put", k: "big", v: "aa." + "b".repeat(100 * 1024) });
+    expect(host.last("err").k === "big", "room: a slot too long is refused");
+    const g1b = await roomWs(rc, K.pass, "phone-aaaa");
+    expect(g1.closed === 4003 && !!g1b.slots()["m:phone-aaaa"] && host.last("who").on.length === 2, "room: the same phone again: the one before goes, its answers are there");
+    const crowd = []; for (let i = 0; i < 12; i++) crowd.push(await roomWs(rc, K.pass, "phone-crowd" + i));
+    expect(crowd.filter((x) => x.closed === 4005).length === 2, "room: 12 phones at most, the next ones are told it is full");
+    for (let i = 0; i < 70; i++) await g2.say({ t: "put", k: "m:phone-bbbb", v: await sealO({ i }) });
+    expect(!!g2.last("slow"), "room: too many words in 5 seconds, slowed");
+    const held = JSON.stringify(Object.fromEntries(remotes.get("room:" + rc).ctx.storage._m));
+    expect(held.indexOf("Inception") < 0 && held.indexOf("Léa") < 0 && held.indexOf(rk) < 0 && held.indexOf(rh) < 0 && held.indexOf(K.pass) < 0 && held.indexOf(uidP) < 0, "room: what the server keeps has no title, no name, no key, no account");
+    // the TV without a WebSocket (the lobby poster): the same, in one request
+    r = await call("POST", "/v1/room/" + rc, { host: rh, put: { deck: await sealO({ r: "2" }) } });
+    expect(r.status === 200 && r.j.on === 12 && (await openO(g1b.slots().deck)).r === "2", "room: written by a request, the phones have it at once");
+    expect((await call("POST", "/v1/room/" + rc, { host: "y".repeat(32), end: true })).status === 404 && !g1b.closed, "room: not with another secret");
+    r = await call("POST", "/v1/room/" + rc, { host: rh, end: true });
+    expect(r.status === 200 && g1b.closed === 4004 && host.closed === 4004 && remotes.get("room:" + rc).ctx.storage._m.size === 0, "room: ended by the TV: everybody out, nothing kept");
+    expect((await roomWs(rc, K.pass, "phone-aaaa")).closed === 4004, "room: and nobody comes back");
+    // its life: 6 hours, then nothing; the lobby poster's goes on while it is used
+    const nowWas = Date.now, at = (h) => { Date.now = () => nowWas() + h * 3600000; };
+    const rc2 = (await openRoom("choose", tokP)).j.code, rc3 = (await openRoom("lobby", tokP)).j.code;
+    await call("POST", "/v1/room/" + rc2, { host: rh, put: { deck: await sealO({}) } });
+    at(6.1); await remotes.get("room:" + rc2).obj.alarm();
+    expect(remotes.get("room:" + rc2).ctx.storage._m.size === 0, "room: over after 6 hours, all it held with it");
+    at(80 * 24); r = await call("POST", "/v1/room/" + rc3, { host: rh, put: { now: await sealO({}) } });
+    at(160 * 24); await remotes.get("room:" + rc3).obj.alarm();
+    const still = (await call("POST", "/v1/room/" + rc3, { host: rh })).status;
+    at(260 * 24); await remotes.get("room:" + rc3).obj.alarm();
+    expect(r.status === 200 && still === 200 && (await call("POST", "/v1/room/" + rc3, { host: rh })).status === 404, "room: the lobby poster's lives 90 days after its last use");
+    Date.now = nowWas;
+    // a screen that shows a code: the room's key sealed for it alone
+    const pk = await S.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+    r = await call("POST", "/v1/room/pair", { pub: JSON.stringify(await S.exportKey("jwk", pk.publicKey)) });
+    const pid = r.j.id, pcode = r.j.code;
+    expect((await call("GET", "/v1/room/pair/" + pid)).j.status === "waiting" && (await call("GET", "/v1/link/code/" + pcode, null, tokP)).status === 404 && (await call("POST", "/v1/link/approve", { code: pcode, box: { ct: "x" } }, tokP)).status === 404, "pair: the screen waits with its code, which signs nothing in");
+    expect((await call("GET", "/v1/room/pair/code/" + pcode)).status === 401 && (await call("GET", "/v1/room/pair/code/QQQQQQ", null, tokP)).status === 404, "pair: read by a signed in Supporter only, a wrong code is 404");
+    expect((await call("GET", "/v1/room/pair/code/" + pcode, null, tokP)).j.pub.indexOf("P-256") > 0 && (await call("POST", "/v1/room/pair/approve", { code: pcode, box: { epub: {}, iv: "a", ct: "b" } }, tokP)).status === 200, "pair: the TV sends the box");
+    r = await call("GET", "/v1/room/pair/" + pid);
+    expect(r.j.status === "done" && r.j.box.ct === "b" && (await call("GET", "/v1/room/pair/" + pid)).j.status === "expired", "pair: given once");
+
+    // (2.5) Talk While You Watch: a room of the kind "talk", the signals of the phones, the opener takes one out
+    {
+        await admin({ email: pe, plan: "lifetime" });
+        const tk = await openRoom("talk", tokP), tc = tk.j.code, left = tk.j.exp - Date.now();
+        expect(tk.status === 200 && left > 5.9 * 3600000, "talk: a Supporter opens one, for 6 hours");
+        const th = await roomWs(tc, K.pass, "tv-screen-1", rh);
+        const ph = [];
+        for (let i = 1; i <= 6; i++) ph.push(await roomWs(tc, K.pass, "phone-" + i + "xxxx"));
+        expect(ph.every((x) => x.status === 101 && !x.closed), "talk: six phones come in, free, with no account");
+        const seven = await roomWs(tc, K.pass, "phone-7xxxx");
+        expect(seven.closed === 4005, "talk: the seventh is refused (full, 4005)");
+        expect(th.last("who").on.length === 6 && th.last("who").host, "talk: the TV sees the six");
+        const sealed = await sealO({ n: "Léa", s: "sess1", mu: false, sig: [{ i: "x", to: "phone-2xxxx", ts: "sess2", k: "o", fs: "sess1", d: "v=0 o=- 1 1 IN IP4 192.168.1.20 a=candidate:1 1 udp 2122260223 192.168.1.20 54321 typ host" }] });
+        await ph[0].say({ t: "put", k: "m:phone-1xxxx", v: sealed });
+        expect(!!ph[1].last("put") && ph[1].last("put").k === "m:phone-1xxxx" && ph[5].last("put").v === sealed, "talk: a phone's signals reach the others by its own slot");
+        await ph[1].say({ t: "put", k: "m:phone-1xxxx", v: sealed });
+        expect(!ph[0].got.some((g) => g.t === "put" && g.k === "m:phone-1xxxx"), "talk: a phone cannot write another one's slot");
+        const stranger = await roomWs(tc, "z".repeat(32), "phone-9xxxx");
+        expect(stranger.closed === 4004 && !stranger.got.length, "talk: the code without the key is refused, and told nothing");
+        const held2 = JSON.stringify(Object.fromEntries(remotes.get("room:" + tc).ctx.storage._m));
+        expect(held2.indexOf("192.168") < 0 && held2.indexOf("Léa") < 0 && held2.indexOf("v=0") < 0 && held2.indexOf(rk) < 0, "talk: what the server keeps has no address, no name, no signal in clear");
+        await th.say({ t: "put", k: "kick", v: await sealO({ ids: ["phone-3xxxx"] }) });
+        await th.say({ t: "kick", m: "phone-3xxxx" });
+        expect(ph[2].closed === 4006 && !ph[3].closed && th.last("who").on.length === 5, "talk: the opener takes one out: its socket is closed, the others stay");
+        const back = await roomWs(tc, K.pass, "phone-3xxxx");
+        expect(back.closed === 4006, "talk: the one taken out cannot come back with the same number");
+        await ph[3].say({ t: "kick", m: "phone-1xxxx" });
+        expect(!ph[0].closed, "talk: a phone cannot take another one out");
+        await ph[0].say({ t: "end" });
+        expect(!th.closed && !ph[1].closed, "talk: a phone cannot close the room");
+        await th.say({ t: "end" });
+        expect(th.closed === 4004 && ph[1].closed === 4004 && remotes.get("room:" + tc).ctx.storage._m.size === 0, "talk: closed by the opener: all out, nothing kept");
+        const lite = await openRoom("talk", tokP), lr = remotes.get("room:" + lite.j.code), m0 = lr.obj ? 1 : 0;
+        const nowW = Date.now; Date.now = () => nowW() + 5.9 * 3600000;
+        const th2 = await roomWs(lite.j.code, K.pass, "tv-screen-1", rh); await th2.say({ t: "ping" }).catch(() => {});
+        Date.now = () => nowW() + 6.1 * 3600000; await lr.obj.alarm();
+        Date.now = nowW;
+        expect(lr.ctx.storage._m.size === 0, "talk: over after 6 hours even when it was used (it is not prolonged)");
+    }
+    let opened = 0, slowed = 0; for (let i = 0; i < 32; i++) { const z = await openRoom("choose", tokP); if (z.status === 200) opened++; else if (z.status === 429) slowed++; }
+    expect(opened > 0 && opened <= 30 && slowed >= 2, "room: 30 an hour per account, then 429");
+    await admin({ email: pe, plan: "free" });
+    for (const pg of ["/choose?c=ABC234", "/subs?c=ABC234", "/lobby", "/talk?c=ABC234"]) {
+        const x = await worker.fetch(new Request("https://accounts" + pg), env), html = await x.text(), js = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>")), csp = x.headers.get("content-security-policy");
+        let okJs = true; try { new Function(js); } catch (e) { okJs = false; console.log(e.message); }
+        expect(x.status === 200 && /connect-src 'self' wss:\/\/accounts;/.test(csp) && okJs && !/=>|`|\b(let|const|async)\s/.test(js), "page " + pg.split("?")[0] + ": served, its script reads, on old phones too");
+    }
+    if (!ok) console.log("SOME FAILED (party, move, plan or rooms)");
     process.exit(ok ? 0 : 1);
 }
 
 const srv = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
+    // (2.5) this test server only: what the rooms' storage holds, as it is kept (sealed)
+    if (req.url === "/__rooms") { res.end(JSON.stringify([...remotes.entries()].filter(([k]) => /^room:/.test(k)).map(([k, o]) => ({ room: k, kept: Object.fromEntries(o.ctx.storage._m) })), null, 1)); return; }
     const r = await worker.fetch(new Request("http://127.0.0.1:" + port + req.url, { method: req.method, headers: req.headers, body: ["GET", "HEAD", "OPTIONS"].includes(req.method) ? undefined : Buffer.concat(chunks) }), env);
     res.writeHead(r.status, Object.fromEntries(r.headers));
     res.end(Buffer.from(await r.arrayBuffer()));
@@ -636,7 +1000,7 @@ srv.on("upgrade", async (req, socket) => {
         return;
     }
     const accept = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\nSec-WebSocket-Protocol: apl-tv-remote\r\n\r\n");
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\nSec-WebSocket-Protocol: " + String(req.headers["sec-websocket-protocol"] || "").split(",")[0].trim() + "\r\n\r\n");
     const client = r.webSocket;
     const frame = (op, data) => {
         const n = data.length, h = n < 126 ? Buffer.from([128 | op, n]) : n < 65536 ? Buffer.from([128 | op, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([128 | op, 127]), Buffer.alloc(8)]);

@@ -190,7 +190,7 @@
        page's picture, title, logo and text press nothing (only their buttons play it). None: nothing to press (a row's
        title, a gap, the background: pressing what had the focus elsewhere opened the wrong thing, or played the film). */
     var ITEMS = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, " +
-                ".sfav__tile, .sfav__key, .setup__row, .scal__day, .tab, .chip, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard, .mvt, " +
+                ".sfav__tile, .sfav__key, .setup__row, .tab, .chip, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard, .mvt, " +
                 ".kb__key, .search__field, .who__p, .who__manage, .rate__b, .pin__k";
     var LEARNED = {}, itemSel = null;
     function items() { if (!itemSel) { var k = Object.keys(LEARNED); itemSel = ITEMS + (k.length ? ", ." + k.join(", .") : ""); } return itemSel; }
@@ -240,18 +240,19 @@
     }
     function pageScroller(e, axis) {
         var Y = axis === "y", lim = null;
-        function cur() { return -pxOf(e.style.transform); }
+        var back = !Y && TV.RTL && !TV.ltr(e);                              // Arabic: a row goes the other way (js/rtl.js)
+        function cur() { return back ? pxOf(e.style.transform) : -pxOf(e.style.transform); }
         function bounds() {
             if (lim) return lim;
             var r = e.getBoundingClientRect(), z = zoom(), c = cur();
-            var start = (Y ? r.top : r.left) / z + c, size = Y ? e.scrollHeight : e.scrollWidth, end = Y ? innerHeight : innerWidth;
+            var start = (Y ? r.top : back ? innerWidth - r.right : r.left) / z + c, size = Y ? e.scrollHeight : e.scrollWidth, end = Y ? innerHeight : innerWidth;
             var par = !Y && e.parentNode && e.parentNode.getBoundingClientRect ? e.parentNode.getBoundingClientRect() : null;
-            if (par && par.width) end = Math.min(end, par.right);                 // a row of chips inside its frame
+            if (par && par.width) end = Math.min(end, back ? innerWidth - par.left : par.right);                 // a row of chips inside its frame
             lim = { min: Math.min(0, c), max: Math.max(c, start + size + (Y ? 60 : 40) - end / z) };
             return lim;
         }
         return { kind: "page", el: e, prepare: function () {}, get: cur, min: function () { return bounds().min; }, max: function () { return bounds().max; },
-                 set: function (v) { e.style.transform = (Y ? "translateY(" : "translateX(") + (-Math.round(v)) + "px)"; } };
+                 set: function (v) { e.style.transform = Y ? "translateY(" + (-Math.round(v)) + "px)" : TV.tx(-Math.round(v), e); } };
     }
     function scrollerFor(t, axis) {
         for (var e = t; e && e.nodeType === 1 && e !== document.body; e = e.parentNode) {
@@ -288,7 +289,7 @@
     // what goes back: a page over the tabs (the top one), or Settings' own pages (a tab of its own: js/settings.js)
     function edgeLayer() {
         if (onTabsScreen()) return TV.shell.current && TV.shell.current() === "settings" && TV.shell.canBack && TV.shell.canBack() ? "settings" : null;
-        var ids = ["sheet", "person", "sfav", "match", "detail", "catalog"], best = null, bz = -1;      // (2.4.2) js/catalog.js
+        var ids = ["sheet", "person", "sfav", "match", "scal", "detail", "catalog"], best = null, bz = -1;      // (2.4.2) js/catalog.js
         for (var i = 0; i < ids.length; i++) {
             var e = document.getElementById(ids[i]), cs = e && getComputedStyle(e);
             if (!cs || cs.display === "none") continue;
@@ -310,10 +311,10 @@
         L.style.transition = "none";
         L.classList.add("is-sliding");
         return {
-            move: function (dx) { L.style.translate = dx + "px 0"; },
+            move: function (dx) { L.style.translate = TV.along(dx) + "px 0"; },              // (Arabic: from the right edge)
             finish: function (go, T, after) {
                 L.style.transition = "translate " + T + "ms cubic-bezier(0.2, 0.8, 0.2, 1)";
-                L.style.translate = (go ? innerWidth : 0) + "px 0";
+                L.style.translate = (go ? TV.along(innerWidth) : 0) + "px 0";
                 setTimeout(function () {
                     if (go) tap(K.BACK);
                     var still = getComputedStyle(L).display !== "none" && L.getClientRects().length;
@@ -438,7 +439,7 @@
         barFollow(d, to, from);
         var Y = d.axis === "y";
         sc.el.style.transition = "transform " + Math.round(T) + "ms cubic-bezier(0.1, 0.55, 0.25, 1)";
-        sc.el.style.transform = (Y ? "translateY(" : "translateX(") + (-Math.round(to)) + "px)";
+        sc.el.style.transform = Y ? "translateY(" + (-Math.round(to)) + "px)" : TV.tx(-Math.round(to), sc.el);
         glide = { d: d, css: true, to: to, timer: setTimeout(function () { if (!glide || glide.d !== d) return; glide = null; landed(d, to); }, T + 40) };
     }
     /* where a played glide is now (a touch stops it there) */
@@ -570,8 +571,8 @@
             TV.shell.lensMove(e.clientX);
             return;
         }
-        if (d.drag) { follow(d.drag, d.axis === "y" ? e.clientY : e.clientX); return; }
-        if (d.slide) { edgeMove(d, e.clientX); return; }
+        if (d.drag) { follow(d.drag, d.axis === "y" ? e.clientY : TV.along(e.clientX, d.drag.sc.el)); return; }
+        if (d.slide) { edgeMove(d, TV.along(e.clientX)); return; }
         if (d.edgeScroll) { d.edgeScroll.el.scrollTop = d.edgeScroll.top - (e.clientY - d.y) / zoom(); return; }
         if (d.moved) return;
         // (iPhone 08/12) a finger moves a little while it taps: about 10 points, as iOS allows (7 before: taps taken for a
@@ -582,15 +583,15 @@
         d.axis = Math.abs(dy) >= Math.abs(dx) ? "y" : "x";
         if (d.multi) return;
         if (d.edgeZone) {                                                                   // (2.1) the strip at the left edge
-            if (d.axis === "x" && dx > 0) edgeStart(d, e.clientX);
+            if (d.axis === "x" && TV.along(dx) > 0) edgeStart(d, TV.along(e.clientX));
             else if (d.axis === "y") { var se = natIn(d.target, "y"); if (se) d.edgeScroll = { el: se, top: se.scrollTop }; }
             return;
         }
-        if (!d.mouse && d.axis === "x" && d.x < 30 && dx > 0) { d.edge = true; return; }   // in from the left edge: Back
+        if (!d.mouse && d.axis === "x" && (TV.RTL ? innerWidth - d.x : d.x) < 30 && TV.along(dx) > 0) { d.edge = true; return; }   // in from the left edge: Back
         if (TV.NATIVE && natIn(d.target, d.axis)) { d.native = true; return; }      // (2.1) the phone scrolls it
         // (a mouse dragged with its button down, a Steam Deck's trackpad clicked and moved: the same as a finger)
         var sc = d.target && scrollerFor(d.target, d.axis);
-        if (sc) d.drag = begin(sc, d.axis, d.axis === "y" ? e.clientY : e.clientX);
+        if (sc) d.drag = begin(sc, d.axis, d.axis === "y" ? e.clientY : TV.along(e.clientX, sc.el));
     }, true);
     /* The tabs' own screens (Home, Live TV…): a swipe to the side changes tab. Anywhere else (a title's page, the
        player, a menu): it goes back, as a phone's back gesture, however light or strong */
@@ -601,19 +602,19 @@
         // the lens let go: the tab under it opens (a tap or a slide along the bar); on the page you are on, the tap does the rest
         if (d.bar) { if (TV.shell.lensDrop(true) || d.moved) return; }
         if (d.drag) { letGo(d.drag); return; }
-        if (d.slide) { edgeEnd(d, e.clientX); return; }
+        if (d.slide) { edgeEnd(d, TV.along(e.clientX)); return; }
         if (d.native || d.edgeScroll || (d.edgeZone && d.moved && !d.edge)) return;
         if (d.held) return;
         if (d.multi) { tap(K.BACK); return; }
         var dx = e.clientX - d.x, dy = e.clientY - d.y;
         if (d.moved) {
-            if (d.edge) { if (dx > 60 && Math.abs(dy) < 120) tap(K.BACK); return; }
+            if (d.edge) { if (TV.along(dx) > 60 && Math.abs(dy) < 120) tap(K.BACK); return; }
             if (d.mouse) return;
             if (d.axis === "x") {
                 if (Math.abs(dx) < 50) return;
                 // (iPhone 08/12) Home's featured title: the one before or after, as a phone app's banner
                 var heroEl = onTabsScreen() && d.target && d.target.closest && d.target.closest(".hero"), hb = heroEl && heroEl.querySelectorAll(".hero__btns .btn");
-                if (hb && hb.length > 1) { bringFocus(dx < 0 ? hb[hb.length - 1] : hb[0], function () { tap(dx < 0 ? K.RIGHT : K.LEFT); }); return; }
+                if (hb && hb.length > 1) { bringFocus(TV.along(dx) < 0 ? hb[hb.length - 1] : hb[0], function () { tap(dx < 0 ? K.RIGHT : K.LEFT); }); return; }
                 /* (iPhone 08/12) upright, the tab bar is under the thumb: a swipe to the side changes tab no more (in the
                    Guide and Sports it took you away while you meant to scroll); in the Guide it walks through the hours */
                 if (onTabsScreen() && TV.PORTRAIT) {
@@ -622,7 +623,7 @@
                         bringFocus(d.item, function () { for (var i = 0; i < n; i++) tap(dx < 0 ? K.RIGHT : K.LEFT); });
                     }
                 }
-                else if (onTabsScreen()) { if (TV.shell.step) TV.shell.step(dx < 0 ? 1 : -1, true); }
+                else if (onTabsScreen()) { if (TV.shell.step) TV.shell.step(TV.along(dx) < 0 ? 1 : -1, true); }
                 else if (TV.osd && TV.osd.isOpen() && TV.osd.leave && !(TV.topNav && TV.topNav() !== TV.osd.screenNav)) TV.osd.leave();
                 else tap(K.BACK);
                 return;
@@ -648,7 +649,7 @@
         if (!d.item) return;                                   // nothing to press there
         bringFocus(d.item, function () { tap(K.OK); });
     }, true);
-    global.addEventListener("pointercancel", function (e) { var d = down; down = null; clearTimeout(holdTimer); unpress(d); if (d && d.slide) edgeEnd(d, e.clientX, true); if (d && d.bar) TV.shell.lensDrop(false); if (d && d.drag) letGo(d.drag); }, true);
+    global.addEventListener("pointercancel", function (e) { var d = down; down = null; clearTimeout(holdTimer); unpress(d); if (d && d.slide) edgeEnd(d, TV.along(e.clientX), true); if (d && d.bar) TV.shell.lensDrop(false); if (d && d.drag) letGo(d.drag); }, true);
     global.addEventListener("contextmenu", function (e) { e.preventDefault(); }, true);
 
     /* A mouse wheel or a touchpad (a Steam Deck's left trackpad): the list under the pointer glides to where the wheel
@@ -668,6 +669,7 @@
         var horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
         var v = horiz ? (e.deltaX || e.deltaY) : e.deltaY;
         if (!v) return;
+        if (e.target && e.target.closest && e.target.closest("[data-own-wheel]")) return;      // (2.5) js/sportscal.js: its list scrolls by itself, its month turns
         // (2.3) where the mouse is: the wheel says it too (a wheel turned before any move, after the keys: what is under
         // the mouse once it stops was looked for where the mouse had last moved, and another card took the focus)
         mouseX = e.clientX; mouseY = e.clientY;
@@ -682,6 +684,7 @@
         if (wheel) {
             var w = wheel;
             var was = w.target;
+            if (axis === "x") v = TV.along(v, w.sc.el);
             w.target = TV.clamp(w.target + v / w.z, w.sc.min(), w.sc.max());
             barFollow(w, w.target, was);
             wheelGlide(w);
@@ -706,7 +709,7 @@
 
     /* (2.0) The mouse over the screen (a computer, a Steam Deck's trackpad): what is under it takes the focus, as in a
        computer's app; the page stays where it is meanwhile. Not the tabs nor the category chips (their focus opens them). */
-    var HOVER = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row, .scal__day";
+    var HOVER = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row";
     var hoverAt = 0, hoverEl = null, hoverTimer = null, mouseX = -1, mouseY = -1;
     function hoverFocus(t) {
         if (down || drag || glide || (wheel && wheel.anim)) return;

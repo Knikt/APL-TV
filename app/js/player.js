@@ -20,7 +20,8 @@
     var token = 0, rect = null, watchdog = null, lastTime = 0, buffering = false;
     var FULL = [0, 0, 1920, 1080];
 
-    function emit(name, a) { if (cur && cur.opts && cur.opts[name]) { try { cur.opts[name](a); } catch (e) { TV.log("player cb " + name + ": " + e.message); } } }
+    function emit(name, a) { if (name === "onPlaying" && TV.tidy && document.body.classList.contains("is-fullscreen")) TV.tidy("behind the video", 12000);          // (2.5)
+        if (cur && cur.opts && cur.opts[name]) { try { cur.opts[name](a); } catch (e) { TV.log("player cb " + name + ": " + e.message); } } }
     function setVideoState() { document.body.classList.toggle("has-video", !!cur); }
 
     /* The HTML <video>: the player on LG (webOS, whose own media pipeline reads HLS, MPEG-TS, MP4, MKV…)
@@ -214,6 +215,13 @@
         // (2.1.3, #97) a format this computer can't decode is given up at once: trying it again after the start timeout
         // only played the same refusal again, 25 s later, behind the message
         var d = desk = attach(v, url, opts, function (msg) { if (/^CODECS/.test(msg)) fail(msg); else if (!deskRescue(msg, undefined, d)) emit("onError", msg); });
+        if (TV.audiofx && TV.MSE_PLAYER) TV.audiofx.source(v, url, d && d.way);       // (2.5) Channel Volume and Night Mode (js/audiofx.js)
+    }
+    function freshVideo() {
+        var old = video;
+        try { old._token = 0; old.pause(); old.removeAttribute("src"); old.load(); if (old.parentNode) old.parentNode.removeChild(old); } catch (e) {}
+        video = null;
+        return ensureVideo();
     }
     /* What a link is, from its answer (cut off as soon as it is known): the address it ends at after its redirects and
        its type, else its first bytes. cb(way, status): "hls", "ts", "file", or "" when it does not say. */
@@ -351,6 +359,10 @@
         if (!useAv) { if (video) video.muted = muted; }
         else { try { global.APLAndroid.volume(muted ? 0 : 1); } catch (e) { return false; } }
         return true;
+    }
+    // (2.5) its level, 0 to 1, for the radio's commentary over it (js/radio.js); an iPhone keeps its own
+    function setLevel(v) {
+        try { if (!useAv) { if (video) video.volume = v; } else if (canMute()) { if (!muted) global.APLAndroid.volume(v); } } catch (e) {}
     }
     /* (2.4.9, #175) A channel or a title whose picture is squeezed or stretched (its stream says a wrong shape): 4:3, 16:9 or
        2.35:1, chosen in the player and kept for that one only (a series: all its episodes). The picture is drawn stretched
@@ -495,8 +507,10 @@
     /* (2.4.7, #148) its box: MPEG-TS (as this TV's live channels), a 4K HEVC picture described as an ordinary one ("ts":
        Green Book is 3836x1916 cut out of 3840x1920, "High tier"; another 4K film plays on the same TV), then the same
        without the notes between the pictures ("bare", 2.4.9: HDR10+, Dolby Vision; the colours stay HDR10. It replaces
-       "ts0", the film's own description, which changed nothing). The one that played is kept (a 1: 2.4.5's, in MP4) */
-    var BOXES = ["ts", "bare"];
+       "ts0", the film's own description, which changed nothing). The one that played is kept (a 1: 2.4.5's, in MP4).
+       (2.5) "bare" first, it has all that "ts" has; and for a file known not to start as it is, at once: played directly
+       first, it took the one connection of the provider, which then left the helper without an answer (report SCIJYY) */
+    var BOXES = ["bare", "ts"];
     function knownBox(url) { var b = (TV.load("mkBox", {}) || {})[fp(url)]; return b === 1 ? "mp4" : b || ""; }
     function rememberBox(url, box) { var m = TV.load("mkBox", {}) || {}, k = Object.keys(m); if (m[fp(url)] === box) return; if (k.length > 200) delete m[k[0]]; m[fp(url)] = box; TV.save("mkBox", m); }
     function forgetBox(url) { var m = TV.load("mkBox", {}) || {}; if (m[fp(url)]) { delete m[fp(url)]; TV.save("mkBox", m); } }
@@ -521,6 +535,13 @@
         }).catch(function (e) {
             if (!cur || cur.token !== mine) return;
             TV.log("through the helper: " + (e && e.message));
+            // no answer in time: the provider still counts the connection that was just closed; once more, a little later
+            if (!opts._mkWaited && /timeout|out of time/i.test(String(e && e.message))) {
+                opts._mkWaited = true;
+                TV.log("the same file through the helper again in 5 s");
+                setTimeout(function () { if (cur && cur.token === mine) { opts._mkTried = false; viaHelper(url, opts); } }, 5000);
+                return;
+            }
             // the helper can't: as before, once without the 4K mode, else the next version
             if (opts.uhd && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("same file again without the 4K mode"); open(url, opts, true); }
             else fail("timeout");
@@ -747,6 +768,23 @@
        and later); LG's and the PC's <video> are drawn on a canvas when the stream lets it be read. Samsung's AVPlay
        shows its video on a layer of its own that no app can read: nothing. A black picture is not kept. */
     var snapCbs = {}, snapId = 0;
+    /* (2.5) Not on a Realtek chip (TCL Smart TV and Smart TV Pro, KTC...): copying its video's picture closes the app.
+       Ten of the 11 native crashes of these TVs since 2.1 (#125 #150 #198 #316) come right after a channel's picture is
+       taken, 12 s after it starts (js/live.js), in 4K or not: one TV's video stopped at that very second (#198), and
+       Android's trace is in Realtek's own unpacking of a video's picture, in the thread that makes that copy (#316:
+       libEGL_realtek, decomp4::stream_unpack, RenderThread). 4K was thought to be the cause and turned off there. Nor where the app
+       crashed that way with another chip (js/crash.js, "noShots"), nor with an app too old to name its decoder. */
+    var decoder = "";
+    function realtek(name) { return /realtek|\brtk\b/i.test(name); }
+    function canCopy() { return !!decoder && !realtek(decoder) && !TV.load("noShots", 0); }
+    function onDecoder(name) {
+        decoder = String(name || "");
+        // 4K turned off by those crashes: played again, once (a crash in 4K would turn it off again)
+        if (realtek(decoder) && !TV.load("uhdBack", 0)) {
+            TV.save("uhdBack", 1);
+            if (TV.load("uhdOff", 0) === 1) { TV.uhdOn(); TV.log("4K on again: APL TV closed here because of the channels' pictures, no longer taken on this chip"); }
+        }
+    }
     function dark(c) {
         var d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, s = 0, n = 0;
         for (var i = 0; i < d.length; i += 4 * 7) { s += d[i] + d[i + 1] + d[i + 2]; n++; }
@@ -755,7 +793,7 @@
     function snapshot(cb) {
         var A = global.APLAndroid;
         if (useAv) {
-            if (!TV.ANDROID || !A || typeof A.snapshot !== "function") { cb(null); return; }
+            if (!TV.ANDROID || !A || typeof A.snapshot !== "function" || !canCopy()) { cb(null); return; }
             var id = ++snapId;
             snapCbs[id] = cb;
             setTimeout(function () { if (snapCbs[id]) { delete snapCbs[id]; cb(null); } }, 4000);
@@ -782,6 +820,7 @@
     }
     function play(url, opts) {
         opts = opts || {};
+        if (TV.audiofx && !opts.live) TV.audiofx.channel(null);          // (2.5) only a channel has its own volume
         // (2.0) a video in the corner (picture in picture, js/osd.js): another picture closes it first, its own stays there
         if (TV.osd && TV.osd.pipYield) TV.osd.pipYield(opts);
         if (speed !== 1) setSpeed(1);
@@ -824,6 +863,13 @@
         if (!opts.uhd && knownUhd(url)) opts.uhd = true;
         if (opts.uhd && TV.TIZEN && knownNoUhd(url)) { opts.uhd = false; opts._was4k = true; }
         if (TV.WEBOS && /\.ts(\?|$)/i.test(url) && knownHls(url)) { opts._hls = true; url = toHls(url); }
+        /* (2.4.5, #148) a file that only starts through the helper here, or that never started as it is: the helper at once,
+           before anything else has opened a connection to the provider (its tracks read first, then the player, then the
+           helper: three in a row, and the third had no answer, report SCIJYY) */
+        if (!opts.live && useAv && TV.TIZEN && TV.mkv && !TV.mkv.cantOf(url) && (knownBox(url) || TV.mkv.stuckBefore(url))) {
+            opts._stuck = TV.mkv.stuckBefore(url);
+            if (viaHelper(url, opts)) return;
+        }
         // A movie or an episode in .mkv: its tracks' languages and names read from the file first, the player closed
         // meanwhile, so the provider sees one connection at a time (js/mkv.js, #34)
         // (2.0) APL TV's own torrent engine: no connection limit there, so the tracks are read while the video opens
@@ -843,7 +889,6 @@
         if (useAv && bestOf[url]) { opts._best = true; opts._orig = url; open(bestOf[url], opts, false); return; }
         if (bestFirst(url, opts, false)) return;               // (2.5, #134) or seen so on this screen before
         if (mpaFirst(url, opts)) return;                       // (2.4.2, #153) its 44.1 kHz sound converted here before
-        if (!opts.live && useAv && TV.TIZEN && knownBox(url) && viaHelper(url, opts)) return;      // (2.4.5, #148) this file only starts that way
         open(url, opts, false);
     }
     /* (2.5, #148) A movie's file this screen can't play, known from the file itself (js/mkv.js cantOf): its sound only in
@@ -998,6 +1043,8 @@
         }, opts._mk ? 20000 : opts.live || in4k || (opts._try2k && !opts.live) ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
         if (!useAv) {
             var v = ensureVideo();
+            // (2.5) a file from another address in an element whose sound is already in Web Audio would go silent: a new element
+            if (TV.audiofx && TV.MSE_PLAYER && v._fx && TV.audiofx.silentFor(v, url, deskWay(url, opts))) { deskStop(); v = freshVideo(); }
             v._token = my;
             textOff();
             place(opts.rect);
@@ -1073,7 +1120,12 @@
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
                     if (started || opts.live || refusedConn(type) || opts._orig) reconnect(String(type)); else fail(String(type));
                 },
-                onevent: function (type, data) { if (type !== "PLAYER_MSG_RESOLUTION_CHANGED") TV.log("avplay event " + type + " " + (data || "")); },
+                // (2.5) PLAYER_SPARSE_TRACK_DETECT (a stream with timed notes): said once a video, it came every 5 s and filled the reports (#310)
+                onevent: function (type, data) {
+                    if (type === "PLAYER_MSG_RESOLUTION_CHANGED" || (type === "PLAYER_SPARSE_TRACK_DETECT" && cur && cur._sparse)) return;
+                    if (type === "PLAYER_SPARSE_TRACK_DETECT") { if (cur) cur._sparse = 1; data = "(timed notes in the stream)"; }
+                    TV.log("avplay event " + type + " " + (data || ""));
+                },
                 onsubtitlechange: function (dur, text) { if (cur && cur.token === my) emit("onSubtitle", { text: text, dur: +dur || 0 }); },
                 ondrmevent: function () {}
             });
@@ -1366,7 +1418,7 @@
             try { var q = video.getVideoPlaybackQuality && video.getVideoPlaybackQuality(); if (q) { s.dropped = q.droppedVideoFrames; s.frames = q.totalVideoFrames; } } catch (e) {}
             try { var b = video.buffered; if (b && b.length) s.buffered = Math.max(0, b.end(b.length - 1) - video.currentTime); } catch (e) {}
             var v = lgInfo.video, p = lgInfo.prog, vt = p && (p.videoTrackInfo || [])[0], at = p && (p.audioTrackInfo || [])[0];
-            if (v) { s.w = v.width || s.w; s.h = v.height || s.h; s.fps = v.frameRate || 0; if (v.hdrType && v.hdrType !== "NONE") s.hdr = v.hdrType; }
+            if (v) { s.w = v.width || s.w; s.h = v.height || s.h; s.fps = v.frameRate || 0; if (v.hdrType && v.hdrType !== "NONE") s.hdr = v.hdrType; else if (v.hdrType === "NONE") s.sdr = true; }
             if (vt) { s.vcodec = vt.codec || ""; s.vbitrate = vt.bitRate || 0; if (!s.fps) s.fps = vt.frameRate || 0; }
             if (at) { s.acodec = at.codec || ""; s.channels = at.channels || 0; s.rate = at.sampleRate || 0; s.abitrate = at.bitRate || 0; }
             if (!s.format && lgInfo.container) s.format = lgInfo.container;
@@ -1661,16 +1713,19 @@
 
     TV.player = {
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
+        // (2.5) js/phonesubs.js: the picture's time (ms) asked now, not the last one the player told
+        exact: function () { try { return (useAv ? av.getCurrentTime() : video && mine() ? video.currentTime * 1000 : 0) || lastTime; } catch (e) { return lastTime; } },
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, setShape: setShape, shape: function () { return shape; }, canZoom: canZoom,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, codecInfo: codecInfo, FULL: FULL, native: useAv,
         // (2.4, #139) the same stream opened again (a live channel's new cushion, js/live.js), on the screen's own player
         // (2.5, #134) a relinker's link asked again first: the address it led to carries a token that runs out in minutes
         reopen: function () { if (cur && useAv && !cur.failed) { if (cur.opts._hop) rehop(cur); else open(cur.url, cur.opts, true); } },
         backAt: function () { return backAt; },
+        texts: function () { return !useAv && video && cur ? video.textTracks : null; },          // (2.6) js/learn.js: the subtitles a page can read whole
         canSpeed: canSpeed, setSpeed: setSpeed, speed: function () { return speed; },
-        snapshot: snapshot, onSnap: gotSnap,
+        snapshot: snapshot, onSnap: gotSnap, onDecoder: onDecoder,
         streamInfo: function () { return useAv && cur ? streamInfo() : null; },
         stats: stats, qualities: qualities, setQuality: setQuality,
-        attach: attach, detach: detach, canMute: canMute, setMuted: setMuted, muted: function () { return muted; }
+        attach: attach, detach: detach, canMute: canMute, setMuted: setMuted, setLevel: setLevel, muted: function () { return muted; }
     };
 })(window);

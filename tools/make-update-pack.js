@@ -60,21 +60,27 @@ const packed = "(function (w) {\nvar K = " + js(keys) + ";\n" +
 }
 
 // ---------- the scripts ----------
-const out = {}, scripts = [];
-v.scripts.forEach((s) => {
-    if (langs.indexOf(s) >= 0) { if (s === langs[0]) { out["js/langs" + EXT] = packed; scripts.push("js/langs" + EXT); } return; }
-    if (/\.local\./.test(s)) { scripts.push(s); return; }              // only there on the maker's computer
+// (2.5) "scripts" is a TV's list, "phone_scripts" the whole one (the files only phones and computers load, tools/make-build.py PHONE_ONLY)
+const out = {}, scripts = [], phone = [], phoneAll = v.phone_scripts || v.scripts;
+const named = {};
+phoneAll.concat(v.scripts).forEach((s) => {
+    if (named[s] !== undefined) return;
+    if (langs.indexOf(s) >= 0) { out["js/langs" + EXT] = packed; named[s] = "js/langs" + EXT; return; }
+    if (/\.local\./.test(s)) { named[s] = s; return; }              // only there on the maker's computer
     const name = s.replace(/\.js$/, EXT), text = slimText(read(s), false) + "\n";
     new vm.Script(text, { filename: name });
     out[name] = text;
-    scripts.push(name);
+    named[s] = name;
 });
+const mapList = (list, into) => list.forEach((s) => { if (langs.indexOf(s) >= 0 && s !== langs[0]) return; into.push(named[s]); });
+mapList(v.scripts, scripts);
+mapList(phoneAll, phone);
 
 if (!FILES_ONLY) fs.readdirSync(path.join(APP, "js")).filter((f) => /\.min\.js$/.test(f)).forEach((f) => { if (!out["js/" + f]) fs.unlinkSync(path.join(APP, "js", f)); });
 Object.keys(out).forEach((p) => fs.writeFileSync(path.join(APP, p), out[p]));
 const sums = {};
-scripts.concat(v.styles).filter((p) => !/\.local\./.test(p)).forEach((p) => { sums[p] = sumOf(out[p] || read(p)); });
-const nv = Object.assign({}, v, { scripts, sums });
+phone.concat(scripts).concat(v.styles).filter((p) => !/\.local\./.test(p)).forEach((p) => { sums[p] = sumOf(out[p] || read(p)); });
+const nv = Object.assign({}, v, { scripts, phone_scripts: phone, sums });
 if (!FILES_ONLY) fs.writeFileSync(path.join(APP, "version.json"), JSON.stringify(nv, null, 1) + "\n");
 
 const kept = (list, slim) => { const files = {}; list.filter((p) => !/\.local\./.test(p)).forEach((p) => { const t = out[p] || read(p); files[p] = slim ? slimText(t, /\.css$/.test(p)) : t; }); return JSON.stringify({ files, body: v.body, scripts: list }).length; };

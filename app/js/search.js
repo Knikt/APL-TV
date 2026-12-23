@@ -266,14 +266,19 @@
     }
     // (2.4.3) "Find on YouTube": two lines under its magnifier in every language
     function findCard(it) { var c = recentCard(it), l = c.querySelector(".card__logo"); l.classList.remove("is-long"); l.classList.add("is-find"); return c; }
+    // (2.6) js/ask.js: a sentence rather than a title, and examples before anything is typed
+    function askRow(add, none) {
+        var a = !scope && TV.ask && TV.ask.row(query, none);
+        if (a) add(a.title, a.items, "ask", "ask");
+    }
     function run() {
         ranFor = query;
         resIn.innerHTML = ""; strips = [];
         var my = ++asked;
         function add(title, items, kind, what) {
             if (!items.length) return null;
-            var s = new TV.Strip({ title: title, items: items.slice(), kind: kind === "recent" || kind === "replay" || kind === "youtube" ? "channel" : kind, height: kind === "poster" ? 440 : 290,
-                make: function (it) { return kind === "youtube" ? (it.find ? findCard(it) : TV.ytChannels.card(it)) : kind === "poster" ? TV.card.poster(it) : kind === "replay" ? replayCard(it) : kind === "recent" ? recentCard(it) : TV.card.channel(it); } });
+            var s = new TV.Strip({ title: title, items: items.slice(), kind: kind === "recent" || kind === "ask" || kind === "replay" || kind === "youtube" ? "channel" : kind, height: kind === "poster" ? 440 : 290,
+                make: function (it) { return kind === "ask" ? TV.ask.card(it) : kind === "youtube" ? (it.find ? findCard(it) : TV.ytChannels.card(it)) : kind === "poster" ? TV.card.poster(it) : kind === "replay" ? replayCard(it) : kind === "recent" ? recentCard(it) : TV.card.channel(it); } });
             s.kindOf = kind; s.what = what;
             strips.push(s); resIn.appendChild(s.root);
             return s;
@@ -282,6 +287,7 @@
             // nothing typed yet: your last searches, then what is trending in your catalog (2.0)
             if (!query) {
                 add(T("Recent Searches"), recents.map(function (q) { return { id: "rq:" + q, name: q, logo: "" }; }), "recent", "recent");
+                askRow(add);
                 add(T("Trending Movies"), D.itemsIn("movies", "trend").slice(0, 20), "poster", "movies");
                 add(T("Trending Series"), D.itemsIn("series", "trend").slice(0, 20), "poster", "series");
                 if (!strips.length) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("Type at least two letters.")) + "</div></div>";
@@ -295,6 +301,7 @@
         if (first) rows = rows.filter(function (x) { return x[3] === first; }).concat(rows.filter(function (x) { return x[3] !== first; }));
         rows.forEach(function (x) { add(x[0], x[1], x[2], x[3]); });
         var none = !strips.length;
+        askRow(add, none);
         ytRow(add, none);
         if (none && !strips.length) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("No results for “{q}”", { q: query })) + "</div></div>";
         TV.epg.ensure(r.live.slice(0, 12));
@@ -414,7 +421,7 @@
         noneGone();
         var ns = new TV.Strip({ title: kind === "series" ? T("Series") : T("Movies"), items: fresh, kind: "poster", height: 440, make: function (it) { return TV.card.poster(it); } });
         ns.kindOf = "poster"; ns.what = kind;
-        function rank(x) { var o = { live: 0, movies: 1, series: 2, replay: 3, youtube: 4 }[x.what]; return o === undefined ? 9 : o; }
+        function rank(x) { var o = { live: 0, movies: 1, series: 2, ask: 2.5, replay: 3, youtube: 4 }[x.what]; return o === undefined ? 9 : o; }
         strips.push(ns);
         strips.sort(function (x, y) { return rank(x) - rank(y); });
         var at = strips.indexOf(ns);
@@ -517,6 +524,7 @@
             var s = strips[zone], it = s.current();
             if (!it) return;
             if (s.kindOf === "recent") { query = it.name; drawField(); run(); zone = strips.length ? 0 : "field"; paint(); return; }
+            if (s.kindOf === "ask") { TV.ask.ok(it); return; }
             addRecent(query);
             if (s.kindOf === "youtube") { if (it.find) TV.ytChannels.search(it.find); else TV.ytChannels.channel(it); return; }
             if (s.kindOf === "replay") { TV.catchup.play(it.ch, it.p); return; }
@@ -526,7 +534,7 @@
         // in the results (the tab bar hidden): the Back button shows (js/touch.js), it brings the field and the tabs
         // back; with a finger only, a tap there opened the keyboard again and the tabs never came back
         canBack: function () { return typeof zone === "number" && !TV.PHONE; },   // (2.1) a phone: its field is right there
-        canHold: function () { return (zone === "field" && !realField) || zone === "mic" || typeof zone === "number" && strips[zone] && strips[zone].kindOf !== "replay" && strips[zone].kindOf !== "youtube" && !!strips[zone].current(); },
+        canHold: function () { return (zone === "field" && !realField) || zone === "mic" || typeof zone === "number" && strips[zone] && strips[zone].kindOf !== "replay" && strips[zone].kindOf !== "ask" && strips[zone].kindOf !== "youtube" && !!strips[zone].current(); },
         // (2.4.2, #150) OK pressed on the microphone: a browser listens at once, the words heard while it is held
         onHoldStart: function () { if (zone === "mic" && micKind === "web" && !TV.mic.busy()) micListen(true); },
         longOk: function () {

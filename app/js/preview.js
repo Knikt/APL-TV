@@ -55,12 +55,22 @@
         if (!ok(w)) { if (cur === w) cur = null; return; }
         TV.meta.lookup(w.item).then(function (m) {
             if (cur !== w) return;
-            if (!m || !m.trailer || failed[m.trailer] || !ok(w)) { cur = null; return; }
-            w.yt = m.trailer;
-            // a helper's page: the helper answering first (#64: a frame on a helper that never started showed an error page)
-            if (TV.WEB || !TV.helper.ready) make(w);
-            else TV.helper.ready().then(function () { if (ok(w) && !w.f) make(w); }, function () { if (cur === w) cur = null; });
+            if (!m || !ok(w)) { cur = null; return; }
+            return trailerOf(w.item, m).then(function (yt) { if (cur === w) go(w, yt); });
         }, function () { if (cur === w) cur = null; });
+    }
+    /* (2.5, #181) a series you go on with: the trailer of the season you are at (a new Season 2 showed Season 1's), else
+       the series' own */
+    function trailerOf(item, m) {
+        var n = item.kind === "series" && m.kind !== "movie" && TV.data.seasonAt ? TV.data.seasonAt(item) : 0;
+        return n > 1 ? TV.meta.seasonTrailer(m.tmdbId, n).then(function (k) { return k && !failed[k] ? k : m.trailer; }) : Promise.resolve(m.trailer);
+    }
+    function go(w, yt) {
+        if (!yt || failed[yt] || !ok(w)) { cur = null; return; }
+        w.yt = yt;
+        // a helper's page: the helper answering first (#64: a frame on a helper that never started showed an error page)
+        if (TV.WEB || !TV.helper.ready) make(w);
+        else TV.helper.ready().then(function () { if (ok(w) && !w.f) make(w); }, function () { if (cur === w) cur = null; });
     }
     function box(w) {
         var host = w.host || TV.$("bg");

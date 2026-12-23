@@ -50,14 +50,17 @@
 
     /* ---------- the minute's scores ---------- */
     function check() {
-        if (!(wantScores() || wantAlert()) || !TV.sports || !TV.sports.pulse || !full()) { hide(); return; }
-        if (!asking && Date.now() - asked >= EVERY) ask();
+        // (2.5) js/stadium.js: the lights want the scores too, and a channel with its own delay wants them more often
+        var S = TV.stadium;
+        if (!(wantScores() || wantAlert() || (S && S.lights() && !kid())) || !TV.sports || !TV.sports.pulse || !full()) { hide(); return; }
+        if (!asking && Date.now() - asked >= (S && S.fast() ? 25000 : EVERY)) ask();
         paint();
     }
     function ask() {
         asking = true;
         asked = Date.now();
-        TV.sports.pulse().then(function (r) { asking = false; got(r || { live: [], soon: [] }); }, function (e) { asking = false; TV.log("scores: " + (e && e.message)); });
+        // (2.5) held back until the picture of this channel is there (js/stadium.js), else shown at once
+        TV.sports.pulse(!!(TV.stadium && TV.stadium.fast())).then(function (r) { asking = false; r = r || { live: [], soon: [] }; if (TV.stadium) TV.stadium.pass(r, got); else got(r); }, function (e) { asking = false; TV.log("scores: " + (e && e.message)); });
     }
     function got(r) {
         var was = last;
@@ -68,7 +71,7 @@
             var p = was[b.id];
             if (!p || b.ev || !(GOAL[b.sport] || POINTS[b.sport])) return;
             // its score went up since the last minute: a goal (the first look at it says nothing)
-            if (+b.sa > +p[0] || +b.sb > +p[1]) goal(b, +b.sa > +p[0] ? b.a : b.b);
+            if (+b.sa > +p[0] || +b.sb > +p[1]) { goal(b, +b.sa > +p[0] ? b.a : b.b); if (TV.stadium && !spoil()) TV.stadium.scored(b, +b.sa > +p[0] ? "a" : "b"); }
         });
         if (wantAlert()) r.soon.forEach(function (b) { if (!told[b.id]) { told[b.id] = 1; reminder(b); } });
         paint();
@@ -84,7 +87,8 @@
     function paint() {
         build();
         var list = wantScores() && !spoil() ? data.live : [];
-        var html = list.slice(0, ROWS).map(row).join("") + (list.length > ROWS ? "<div class='scores__more'>" + esc("+" + T("{n} more", { n: list.length - ROWS })) + "</div>" : "");
+        if (TV.league && list.length) TV.league.want(list);
+        var html = list.slice(0, ROWS).map(function (b) { return row(b) + (TV.league ? TV.league.line(b) : ""); }).join("") + (list.length > ROWS ? "<div class='scores__more'>" + esc("+" + T("{n} more", { n: list.length - ROWS }).replace(/^\+/, "")) + "</div>" : "");
         if (html !== sig) { sig = html; card.innerHTML = html; }
         /* Light Mode on an Android TV hides the page over a still video (js/osd.js stillOk): there the card shows for
            12 s when a score changes or the video starts, then goes; elsewhere it stays */
@@ -115,8 +119,11 @@
             "<div class='scores__hint'>" + esc(TV.PHONE ? T("Tap to Watch") : T("OK to Watch")) + "</div>";
         bubbleTimer = setTimeout(endBubble, 12000);
         paint();
-        // its channels looked for now: OK plays at once
-        TV.sports.channels(b.m);
+        // its channels looked for now: OK plays at once. (2.5) Already on one of them: nothing to press
+        TV.sports.channels(b.m).then(function (chs) {
+            var now = playingChannel(), h = bubble.querySelector(".scores__hint");
+            if (bubbleFor === b && h && now && chs.some(function (c) { return c.id === now.id; })) h.style.display = "none";
+        }, function () {});
     }
     function endBubble() { clearTimeout(bubbleTimer); bubbleFor = null; if (bubble) bubble.classList.remove("is-on"); }
     function goBubble() {

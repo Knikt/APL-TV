@@ -27,7 +27,7 @@
 
     /* ---------- what is synced: the person's own data, not this screen's (caches, picture mode, light mode…) ---------- */
     // (the playlists, "sources", and the keys, "debrid", "tmdbKey", "plexTv", stay on each screen)
-    var SYNC = /^(prefs|profiles|names|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick)(@[A-Za-z0-9_-]+)?$/;
+    var SYNC = /^(prefs|profiles|names|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick|learnWords|tickets|impSeen|chanVol|watchlog|family)(@[A-Za-z0-9_-]+)?$/;
     var RELOAD = /^(profiles|hidden|hiddenChans|chanGroups|sources|debrid|tmdbKey)(@|$)/;    // read at start: a restart shows them
     /* (2.1.1) Your playlists, accounts and keys, only on the screens where Sync Playlists and Accounts is on (a setting of
        each screen, off at first). A screen with it off neither sends nor takes them: what the others sent stays on the
@@ -36,7 +36,7 @@
     function connOn() { return !!(TV.pref && TV.pref("syncSources")); }
     function syncs(k) { return SYNC.test(k) || (CONN.test(k) && connOn()); }
     // a screen's own settings, kept out of what the others receive (your guides' addresses can hold a login)
-    var DEVICE_PREFS = { syncSources: 1, autoTimeshift: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1, clockShift: 1,
+    var DEVICE_PREFS = { syncSources: 1, autoTimeshift: 1, tunnel: 1, lightMode: 1, oledMode: 1, pictureMode: 1, audioDelay: 1, nightMode: 1, screenSaver: 1, autoUpdate: 1, updateChannel: 1, animBg: 1, streamNoDV: 1, kbLayout: 1, crashReports: 1, uhd: 1, myGuides: 1, epgMap: 1, guideShiftCh: 1, phoneRemote: 1, matchRate: 1, clockShift: 1,
         /* (2.4.2) the live stream format (Settings > Playback): an iPhone plays HLS itself, a Samsung TV may want MPEG-TS.
            Each screen keeps the one it had (the last one synced); a new screen starts with its own default. A playlist's
            own choice (Settings > the playlist > Live Stream Format) still goes with the playlist. */
@@ -315,10 +315,26 @@
         return 4294967296 * (2097151 & h2) + (h1 >>> 0);
     }
     function markOf(s) {
-        var where = s.type === "stremio" ? (s.local && !s.authKey ? "local" : String(s.email || s.user || "account")) : s.type === "free" ? "" :
+        /* (2.5, #182) a Plex server by its own number, not by the address that answered last: its computer off, that address was
+           emptied, the mark changed, and each sync took it for another server and added it again, without end */
+        var where = s.type === "plex" && s.serverId ? "id " + s.serverId : s.type === "stremio" ? (s.local && !s.authKey ? "local" : String(s.email || s.user || "account")) : s.type === "free" ? "" :
             String(s.server || s.url || s.portal || s.base || ""), who = String(s.user || s.userId || s.mac || "");
         return "~" + cyrb53([s.type, where.trim().toLowerCase().replace(/\/+$/, ""), who.trim().toLowerCase()].join("|")).toString(36);
     }
+    /* (2.5, #182) What another screen, or this one before 2.5, sent under a mark made the old way: under today's mark, the same
+       server only once (keys: the account's copy or this screen's base; gives the marks changed, for the tombstones) */
+    function newMarks(keys) {
+        var pairs = [], list = keys && keys.sources;
+        if (Array.isArray(list)) {
+            list.forEach(function (s) { var m = isObj(s) && s.type === "plex" && s.serverId && /^~/.test(String(s.id)) ? markOf(s) : ""; if (m && m !== s.id) pairs.push([s.id, m]); });
+            if (pairs.length) Object.keys(keys).forEach(function (k) { keys[k] = swap(keys[k], pairs); });
+            keys.sources = once(keys.sources).map(noBase);
+        }
+        return pairs;
+    }
+    // the address of a Plex server that answered last is each screen's own (it changed at every sync between two screens)
+    function noBase(x) { if (!isObj(x) || x.type !== "plex" || x.base === undefined) return x; x = Object.assign({}, x); delete x.base; return x; }
+    function once(list) { var seen = {}; return list.filter(function (x) { var id = isObj(x) ? x.id : null; if (!id) return true; if (seen[id]) return false; seen[id] = 1; return true; }); }
     function marks() {
         var toMark = [], toLocal = [];
         ((TV.data && TV.data.sources && TV.data.sources()) || []).forEach(function (s) {
@@ -371,6 +387,7 @@
                 if (key === "sources" && Array.isArray(v)) v = v.filter(function (x) { return x && x.type !== "stalker"; });
                 if (/^prefs(@|$)/.test(key) && v && typeof v === "object") { v = Object.assign({}, v); Object.keys(DEVICE_PREFS).forEach(function (p) { delete v[p]; }); }
                 out[key] = swap(v, m.toMark);
+                if (key === "sources" && Array.isArray(out[key])) out[key] = once(out[key]).map(noBase);          // (2.5, #182)
             }
         } catch (e) {}
         return out;
@@ -611,6 +628,10 @@
                 // screen's MAC portals stay
                 v = v.map(function (x) { if (isObj(x) && /^~/.test(String(x.id))) { x = Object.assign({}, x); x.id = TV.uid(); } return x; });
                 var mineS = TV.load("sources", []) || [];
+                v = v.map(function (x) {                       // (2.5, #182) noBase: this screen's own stays
+                    var y = isObj(x) && x.type === "plex" ? mineS.filter(function (z) { return z && z.id === x.id; })[0] : null;
+                    return y && y.base ? Object.assign({}, x, { base: y.base }) : x;
+                });
                 mineS.forEach(function (x) { if (x && x.type === "stalker" && !v.some(function (y) { return y && y.id === x.id; })) v.push(x); });
             }
             if (/^prefs(@|$)/.test(key) && (v === null || isObj(v))) {       // this screen's own settings stay (even when the rest goes)
@@ -666,6 +687,8 @@
                     return got.then(function () {
                         var m = marks(), here = snapshot(m), local = here, b0 = (a.version && base()) || {}, t = times(), merged = {}, mt = {}, ks = {}, notHere = {}, back = [], held = {};
                         ownOut(remote, held); ownOut(b0);
+                        var moved = newMarks(remote); newMarks(b0);          // (2.5, #182)
+                        if (moved.length && rg) rg = swapGone(rg, moved);
                         // (2.4) the tombstones by the marks, as the keys (gl0: as noted here, for what is noted while this sync runs)
                         var gl0 = JSON.parse(JSON.stringify(gone())), gl = swapGone(gl0, m.toMark), gr = rg ? swapGone(rg, m.toMark) : null;
                         if (a.fresh && !a.aside) {      // another account's history: not merged, put aside
@@ -781,7 +804,7 @@
         if (!applying && acct()) {
             if (syncs(full)) {
                 var t = times(); t[full] = Date.now(); setTimes(t); dirty = true;
-                if (!/^resume(@|$)/.test(full) || !playing()) syncSoon(3000);
+                if (!/^(resume|watchlog)(@|$)/.test(full) || !playing()) syncSoon(3000);          // (2.5) js/watchlog.js: noted every minute or so too
                 else if (Date.now() - lastPush > 120000) { lastPush = Date.now(); syncSoon(1000); }
             }
             // (2.0) a playlist added: what the account kept for it becomes its own (holdsMark, above)

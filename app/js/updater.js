@@ -24,6 +24,8 @@
     /* (2.0) The App Store's iPhone and iPad version: no update of its own, the App Store brings them (Apple's rule
        2.5.2: no code downloaded that changes what the app does). The .ipa installed by hand keeps them. */
     if (TV.IOS && global.APLiOS && global.APLiOS.store) return;
+    // Google Play's package too: Google Play brings the new versions, pages included
+    if (TV.STORE === "play") return;
 
     var busy = false;
     // (2.0.3) a downloaded version boot.js set aside: why, once in the log (and so in a crash report)
@@ -119,7 +121,7 @@
         throw new Error(T("not enough space on the screen"));
     }
     // what is fetched or worked out again by itself, the least missed first (js/core.js TV.makeRoom)
-    ["sportsLogoTint", "sportsLogoLook2", "sportsLogos", "progArt", "stremioHas", "stremioImdb"].forEach(function (k) {
+    ["logoInk", "sportsLogoTint", "sportsLogoLook2", "sportsLogos", "progArt", "stremioHas", "stremioImdb"].forEach(function (k) {
         TV.onFull(function () {
             var v = null;
             try { v = global.localStorage.getItem("apltv." + k); } catch (e) {}
@@ -144,6 +146,35 @@
         if (TV.PREVIEW && !TV.DESKTOP) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
         busy = true;
         if (manual) TV.toast(T("Checking for an update…"));
+        return deskUpdate(manual).then(function (done) { return done ? undefined : pages(manual); }).then(function () { busy = false; }, function () { busy = false; });
+    }
+    /* (#178) Windows: the app itself, its pages in it, downloaded and installed (desktop/winupdate.js). By itself, it is
+       installed when APL TV is left; asked for in Settings, at once if you want. false: nothing for the app, its pages then */
+    var deskTold = "";
+    function deskUpdate(manual) {
+        var D = global.APLDesktop && global.APLDesktop.update;
+        if (!D) return Promise.resolve(false);
+        if (!manual && TV.player.state() !== "NONE") return Promise.resolve(false);              // 120 MB: not on top of a video
+        return D.look(global.TV_UPDATE_RAW || betaRaw()).then(function (r) {
+            if (r && r.error) TV.log("app update: " + r.error);
+            if (!r || !r.version) return false;
+            var v = r.version, said = 0;
+            D.onProgress(function (p) { if (manual && p < 100 && Date.now() - said > 1500) { said = Date.now(); TV.toast(T("Downloading APL TV {v}… {p} %", { v: v, p: p })); } });
+            TV.log("app update " + v + ": downloading");
+            return D.fetch().then(function (f) {
+                if (!f || !f.version) { TV.log("app update: " + (f && f.error || "?")); return false; }
+                TV.log("app update " + v + " downloaded and checked");
+                if (!manual) {
+                    if (deskTold !== v) { deskTold = v; TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: v })); }
+                    return true;
+                }
+                TV.alert({ title: T("APL TV {v} is ready", { v: v }), message: T("APL TV closes, installs it and opens again, in less than a minute. Your playlists and settings stay."),
+                    buttons: [{ label: T("Update Now"), run: function () { D.install().then(function (ok) { if (!ok) TV.toast(T("Update failed: {error}. Try again later.", { error: "setup" })); }); } }, { label: T("When I Leave APL TV") }] });
+                return true;
+            });
+        }).catch(function (e) { TV.log("app update: " + (e && e.message)); return false; });
+    }
+    function pages(manual) {
         return getRaw("version.json").then(function (txt) {
             var v = JSON.parse(txt);
             // back from Beta: the stable version comes back, even when it is older than the beta that runs
@@ -180,7 +211,9 @@
                million characters of a text like this one, 3.8 million): "not enough space on the screen" at each check
                (crash report #306). Its new .ipa instead. */
             if (TV.IOS) { TV.log("update " + v.version + ": too big for the iPhone's page storage, its new .ipa to install"); reinstallNotice(v, manual); return; }
-            var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
+            // (2.5) a phone keeps the files only phones and computers load too (tools/make-build.py PHONE_ONLY); a TV does not
+            var list = (TV.PHONE && TV.ANDROID && !TV.IOS || TV.DESKTOP) && v.phone_scripts ? v.phone_scripts : v.scripts;
+            var paths = (list || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
             var files = {};
             return Promise.all(paths.map(function (p) { return getText(raw() + p).then(function (t) { files[p] = t; }); })).then(function () {
                 var old = v.sums ? paths.filter(function (p) { return v.sums[p] && sumOf(files[p]) !== v.sums[p]; }) : [];
@@ -190,16 +223,22 @@
                     clearTimeout(againTimer); againTimer = setTimeout(function () { check(false); }, 600000);
                     return;
                 }
-                save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now(), channel: beta() ? "beta" : "stable" });
+                save({ version: v.version, loader: loader, scripts: list, styles: v.styles, body: v.body || null, files: files, at: Date.now(), channel: beta() ? "beta" : "stable" });
                 leaving = false;
                 TV.log("update " + v.version + " downloaded");
-                TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
                 restartWhenIdle();
+                /* (#178) asked for in Settings: "it is ready" was all there was to see, the new version only started once back
+                   on Home with nothing open; now it can start at once */
+                if (manual) {
+                    TV.alert({ title: T("APL TV {v} is ready", { v: v.version }), message: v.notes || "", buttons: [{ label: T("Restart Now"), run: function () { global.location.reload(); } }, { label: T("Later") }] });
+                    return;
+                }
+                TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
             });
         }).catch(function (e) {
             TV.log("update check failed: " + (e && e.message));
             if (manual) TV.toast(T("Update failed: {error}. Try again later.", { error: (e && e.message) || T("no network") }));
-        }).then(function () { busy = false; });
+        });
     }
 
     /* An update that needs this TV's own part installed again: said once per version (and each time it is asked for) */

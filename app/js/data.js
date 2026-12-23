@@ -16,6 +16,11 @@
 
     var TV = global.TV, S = TV.smart, T = TV.t;
     var MAX_AGE = (TV.SMALL ? 24 : 6) * 3600 * 1000;    // a device with little memory: once a day (core.js TV.SMALL)
+    /* (#179) Each playlist: how often it is read again by itself (every: hours; 0 only when asked), Automatic when not
+       chosen; and what is not taken from it at all (skip: { live, movies, series }): neither asked, nor kept, nor shown */
+    function maxAge(s) { return typeof s.every === "number" ? (s.every > 0 ? s.every * 3600000 : Infinity) : MAX_AGE; }
+    function skipped(s, k) { return !!(s && s.skip && s.skip[k]); }
+    function none(k) { return k === "live" ? { cats: [], chans: [] } : { cats: [], items: [] }; }
     var CATALOG_V = 2;          // raise it when smart.js reads names differently: catalogs are then refreshed
 
     /* ---------- sources ---------- */
@@ -425,7 +430,7 @@
             var si = auth.server_info || {}, m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(si.time_now || "");
             if (m && si.timestamp_now) out.account.tzOff = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - si.timestamp_now * 1000) / 900000) * 900000;
             progress(T("Loading channels…"));
-            return Promise.all([xApi(src, "get_live_categories"), xBig(src, "get_live_streams", "live", liveHow)]);
+            return skipped(src, "live") ? [[], []] : Promise.all([xApi(src, "get_live_categories"), xBig(src, "get_live_streams", "live", liveHow)]);
         }).then(function (r) {
             out.live.cats = catList(r[0], src.id, "live");
             var num = 0;
@@ -451,6 +456,7 @@
                 keptWhy = liveHow.miss === "old" ? "its helper, from before 2.0.3, can't read big lists" : "its helper does not answer";
             }
             if (keepVod) { out.keptVod = true; TV.log("refresh of " + src.name + ": its channels only (" + (keptWhy || (TV.SMALL ? "little memory" : "a big playlist, its movies once a day")) + "), its movies and series stay"); return null; }
+            if (skipped(src, "movies")) return [[], []];
             progress(T("Loading movies…"));
             mSink = sink("movies", movieOf, movieY, "get_vod_streams");
             return Promise.all([xApi(src, "get_vod_categories"), xBig(src, "get_vod_streams", "movies", null, noPage, mSink.each, keepAsk)]).then(lists("movies")).catch(lost("movies"));
@@ -467,6 +473,7 @@
             });
         }).then(function (go) {
             if (!go) return null;
+            if (skipped(src, "series")) return [[], []];
             progress(T("Loading series…"));
             sSink = sink("series", seriesOf, seriesY, "get_series");
             return Promise.all([xApi(src, "get_series_categories"), xBig(src, "get_series", "series", null, noPage, sSink.each, keepAsk)]).then(lists("series")).catch(lost("series"));
@@ -923,11 +930,15 @@
            instead of an empty Movies tab until the next refresh, and APL TV asks again in 10 minutes. */
         var prev = cats[src.id], failed = c.failed || {}, missed = [];
         delete c.failed;
+        // (as the playlist's settings say now: src may be the one the loading began with)
+        var now = sources().filter(function (s) { return s.id === src.id; })[0] || src;
         var vodKept = !!(c.keptVod && prev);
         if (vodKept) { c.movies = prev.movies; c.series = prev.series; }      // a refresh of the channels only (liveOnly)
         delete c.keptVod;
         delete c.newOnly;
+        ["live", "movies", "series"].forEach(function (k) { if (skipped(now, k)) { c[k] = none(k); if (c.grown) delete c.grown[k]; } });
         ["movies", "series"].forEach(function (k) {
+            if (skipped(now, k)) return;
             var had = prev && prev[k] && prev[k].items && prev[k].items.length || 0;
             if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio")) {
                 missed.push(k);
@@ -1599,6 +1610,7 @@
             if (c.tail) head.tail = c.tail;                  // (2.4.8) a portal's categories read to their end (js/stalker.js tailPages)
             if (c.dropY) head.dropY = c.dropY;               // (2.4.2) the year a provider gives all its titles (loadXtream sink)
             return TV.idb.set("cat:" + id, head).then(function (r) {
+                if (TV.tidy) TV.tidy("the lists read again", 12000);
                 TV.log("catalog saved: channels " + (r !== false) + ", movies " + saved.movies + ", series " + saved.series + (keep.movies && keep.series ? " (as they were)" : keep.movies ? " (the movies as they were)" : keep.series ? " (the series as they were)" : "") + (c.unfinished ? ", unfinished" : ""));
                 return { live: r !== false, movies: saved.movies, series: saved.series };      // (2.1.3) what was saved (snap)
             });
@@ -1661,7 +1673,26 @@
             });
         });
     }
+    /* (2.5, #182) the same Plex server many times (added again at each sync while its computer was off): the first one stays,
+       what a profile kept of the others is its own */
+    function plexOnce() {
+        var first = {}, out = [], twin = {}, n = 0;
+        sources().forEach(function (s) {
+            var k = s && s.type === "plex" && s.serverId;
+            if (k && first[k]) { twin[s.id] = first[k]; n++; return; }
+            if (k) first[k] = s.id;
+            out.push(s);
+        });
+        if (!n) return;
+        TV.log("playlists: the same Plex server " + (n + 1) + " times, kept once");
+        if (TV.profiles) TV.profiles.list().forEach(function (p) {
+            if (p.srcs && p.srcs.some(function (x) { return twin[x]; })) TV.profiles.update(p.id, { srcs: p.srcs.map(function (x) { return twin[x] || x; }).filter(function (x, i, a) { return a.indexOf(x) === i; }) });
+        });
+        saveSources(out);
+        Object.keys(twin).forEach(function (id) { TV.idb.del("cat:" + id); dropVod("catm:" + id); dropVod("cats:" + id); TV.idb.del("epg:" + id); });
+    }
     function start(progress) {
+        plexOnce();
         var list = sources().filter(function (s) { return forProfile(s); }), reads = [], gaps = {}, t00 = Date.now();      // (2.4) this profile's
         /* a playlist turned off keeps its saved catalog, but is never loaded nor refreshed (#36).
            (2.4.2) Nor read: its titles were read into memory at each start all the same, never shown. Crash reports #249
@@ -1700,7 +1731,7 @@
                 }, 4000);
             }
             return Promise.race([vod.then(function () { inTime = true; }), new Promise(function (ok) { setTimeout(ok, 6000); })]).then(function () {
-                if (inTime) { gotVod(); if (reads.length) TV.log("saved catalog read" + readNote(t00)); }
+                if (inTime) { gotVod(); if (reads.length) TV.log("saved catalog read" + readNote(t00)); if (TV.tidy) TV.tidy("after the start", 35000); }
                 else {
                     TV.log("movies and series: still reading their saved copies (" + reads.length + "), the screen first");
                     list.forEach(function (s) { if (cats[s.id]) emptyVod(cats[s.id]); });
@@ -1714,14 +1745,42 @@
                 // and the ones saved unfinished (closed while a big portal was loading, or its movies did not come),
                 // once their saved movies and series are in
                 (inTime ? Promise.resolve() : vod).then(function () {
-                    var old = list.filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
-                    if (!old.length) return;
-                    var heavy = old.some(function (s) { return medium(cats[s.id]); }), mark = TV.load("bigRefresh", null);
-                    if (mark && Date.now() - mark.at < bigWait(mark)) TV.log("the last full refresh of a big playlist closed APL TV" + (mark.n > 1 ? " (" + mark.n + " times in a row)" : "") + ": its channels only, its movies and series again after " + new Date(mark.at + bigWait(mark)).toISOString().slice(0, 16).replace("T", " ") + " UTC");
-                    whenQuiet(function () { refresh(old, function () {}, function (s) { return s.type === "stalker" ? !stalkerFull(s) : TV.SMALL || (big(cats[s.id]) && !fullDue(s)); }); }, heavy);
+                    staleRefresh(list);
                 });
             });
         });
+    }
+    /* The playlists that are due, read again once nothing plays: at the start, and (#179) every so many hours while
+       APL TV stays open, for the ones you gave a delay of your own */
+    var staleWait = false;
+    function due(s) { var c = cats[s.id]; return !s.off && !!c && (c.unfinished || Date.now() - (c.at || 0) > maxAge(s) || (c.v || 1) < CATALOG_V); }
+    function staleRefresh(list) {
+        var old = list.filter(due);
+        if (!old.length || staleWait) return;
+        staleWait = true;
+        var heavy = old.some(function (s) { return medium(cats[s.id]); }), mark = TV.load("bigRefresh", null);
+        if (mark && Date.now() - mark.at < bigWait(mark)) TV.log("the last full refresh of a big playlist closed APL TV" + (mark.n > 1 ? " (" + mark.n + " times in a row)" : "") + ": its channels only, its movies and series again after " + new Date(mark.at + bigWait(mark)).toISOString().slice(0, 16).replace("T", " ") + " UTC");
+        whenQuiet(function () { staleWait = false; refresh(old, function () {}, function (s) { return s.type === "stalker" ? !stalkerFull(s) : TV.SMALL || (big(cats[s.id]) && !fullDue(s)); }); }, heavy);
+    }
+    setInterval(function () {
+        if (!merged || busyN > 0) return;
+        staleRefresh(sources().filter(function (s) { return typeof s.every === "number" && forProfile(s) && !(cats[s.id] || {}).unfinished; }));
+    }, 10 * 60000);
+    /* (#179) What a playlist brings. Taken off: gone at once, here and from the saved copy; put back: read again (true) */
+    function setSkip(id, skip) {
+        var s = sources().filter(function (x) { return x.id === id; })[0], c = cats[id], was = s && s.skip || {}, more = false, keep = {}, any = false;
+        if (!s) return Promise.resolve(false);
+        ["live", "movies", "series"].forEach(function (k) {
+            if (was[k] && !skip[k]) more = true;
+            if (skip[k]) any = true;
+            if (k !== "live") keep[k] = !skip[k];
+            if (c && skip[k]) c[k] = none(k);
+        });
+        updateSource(id, { skip: any ? { live: skip.live ? 1 : undefined, movies: skip.movies ? 1 : undefined, series: skip.series ? 1 : undefined } : undefined });
+        if (!c) return Promise.resolve(more);
+        updateSource(id, { counts: { live: c.live.chans.length, movies: nOf(c.movies), series: nOf(c.series) } });
+        rebuild();
+        return saveCatalog(c, keep).then(function () { return more; }, function () { return more; });
     }
     /* Refreshing a big account is seconds of heavy work for the TV (reading and saving 200,000 titles: up
        to 12 s on the LG G5, the first channel then took 12 s to show). It waits for a quiet moment: the
@@ -1803,6 +1862,7 @@
     /* ---------- channels: variants of one channel together ---------- */
     var groupCache = {};
     function channelsIn(catId) {
+        if (catId === "own") return TV.own ? TV.own.channels() : [];         // (Supporter) Your Channels
         if (groupCache[catId]) return groupCache[catId];
         var src;
         if (catId === "fav") src = favChannels();
@@ -2659,6 +2719,14 @@
         en = epNums[id];
         return en && (it = merged.series.byId.get(en[2])) ? aliasResume(it, { season: en[0], episode: en[1] }) : null;
     }
+    /* (2.5, #181) the season a series' resume point is in (0: none) */
+    function seasonAt(item) {
+        var e = resumeOf(item.id), m;
+        if (!e || !e.ep) return 0;
+        if (e.sn !== undefined) return +e.sn || 0;
+        m = epNums[item.id + "|" + e.ep];
+        return +(m ? m[0] : (/(\d+)\D+\d+/.exec(e.epLabel || "") || [])[1]) || 0;
+    }
     function isDone(id) { var e = resumes()[id]; return !!(e && e.done); }
     /* A movie's or an episode's tick: APL TV's own resume point when it has one, else what the media server
        said (js/media.js srvDone: the catalog and the movie's page for a movie, the series page for an episode) */
@@ -2668,8 +2736,9 @@
         // a movie watched in one of its versions (HD, FHD, 4K) is watched: Home's banner no longer offers it (#57)
         if (!ep && item.kind === "movie" && item.versions && item.versions.length > 1 &&
             item.versions.some(function (v) { if (!v || v === item) return false; var x = r[v.id]; return x ? !!x.done : !!v.srvDone; })) return true;
-        // (2.0) what your Trakt account says you watched, here or in another app (js/trakt.js); not what you unticked here
-        return !e && !!(TV.trakt && TV.trakt.seen(item, ep));
+        // (2.0) what your Trakt account says you watched, here or in another app (js/trakt.js; js/imports.js:
+        // what a file from another service said); not what you unticked here
+        return !e && !!((TV.trakt && TV.trakt.seen(item, ep)) || (TV.imports && TV.imports.seen(item, ep)));
     }
     /* Marked by hand (OK held): watched or not, a movie, an episode, or many episodes at once */
     function markWatched(item, eps, on) {
@@ -2695,6 +2764,7 @@
         if (TV.media && TV.media.played) TV.media.played(item, eps, on).then(function (ok) { if (ok && on) serverHas(keys); });
         // and on Trakt, when linked (js/trakt.js)
         if (TV.trakt) TV.trakt.mark(item, eps, on);
+        if (!on && TV.imports) TV.imports.untick(item, eps);          // (2.5) a tick brought from a file goes too
     }
     /* Your media server took these (it answered): if it drops one later (marked unwatched there), so does APL TV */
     function serverHas(keys) {
@@ -2857,7 +2927,9 @@
             if (!e || !e.item) return;
             x = by[e.item] || (by[e.item] = { id: e.item, at: 0, s: -1, e: -1 });
             if (e.at > x.at) x.at = e.at;
-            if (e.series && !e.done) { x.open = true; return; }
+            /* under way: its line is one Continue Watching shows. (2.5, #181) An episode opened for a few seconds is not one:
+               the row left it out, and the series was never looked at again (it could not come back) */
+            if (e.series && !e.done) { if (e.upNext || (e.pos >= BEGUN && !finished(e.pos, e.dur, false))) x.open = true; return; }
             if (!e.ep || !e.done) return;
             m = e.sn !== undefined ? [e.sn, e.en] : epNums[e.item + "|" + e.ep] || (m = /(\d+)\D+(\d+)/.exec(e.epLabel || "")) && [+m[1], +m[2]];
             if (m && (+m[0] > x.s || (+m[0] === x.s && +m[1] > x.e))) { x.s = +m[0]; x.e = +m[1]; }
@@ -2871,20 +2943,31 @@
     /* Its next episode, when your playlist has it now: the series is back in Continue Watching on that episode ("Up Next").
        fresh: it came out after the last one you watched (first in the row, marked new); else it takes the place it had */
     function comeBack(x, fresh) {
-        return seriesInfo(x.item).then(function (info) {
+        return comeOn(x, fresh, x.item).then(function (ok) {
+            if (ok) return true;
+            /* (2.5, #181) not in the copy you watched: the new season is often only in another category's copy of the series
+               (three others at most; not one you took out or rated down) */
+            var f = forgotten(), more = versionsOf(x.item).filter(function (v) { return v.id !== x.id && v.id !== x.item.id && !(f[v.id] >= x.at) && !(TV.likes && TV.likes.of(v.id) < 0); }).slice(0, 3);
+            return more.reduce(function (p, v) { return p.then(function (ok) { return ok || comeOn(x, fresh, v); }); }, Promise.resolve(false));
+        });
+    }
+    // it: the copy of the series asked (its own number keeps the line)
+    function comeOn(x, fresh, it) {
+        var id = it === x.item ? x.id : it.id;
+        return seriesInfo(it).then(function (info) {
             var seasons = (info && info.seasons) || {}, next = null, r;
             Object.keys(seasons).forEach(function (k) { (seasons[k] || []).forEach(function (e) {
                 var s = +e.season, n = +e.episode;
-                if (s < 1 || !(s > x.s || (s === x.s && n > x.e)) || watched(x.item, e)) return;
+                if (s < 1 || !(s > x.s || (s === x.s && n > x.e)) || watched(it, e)) return;
                 if (!next || s < +next.season || (s === +next.season && n < +next.episode)) next = e;
             }); });
             // a hole in the numbers (S1, then S4): the episodes between are not there, not the next one
             if (!next || +next.season > x.s + 1 || (+next.season === x.s + 1 && +next.episode > 1) || (+next.season === x.s && +next.episode > x.e + 1)) return false;
-            r = resumes()[x.id];
-            if (r && !(r.done || r.manual)) return false;                 // begun again meanwhile
-            setResume(x.id, { pos: 0, dur: 0, item: x.id, ep: next.id, series: true, upNext: true, isNew: fresh ? (+next.season > x.s ? "season" : "episode") : "",
+            r = resumes()[id];
+            if (r && !(r.done || r.manual) && (r.upNext || r.pos >= BEGUN)) return false;                 // begun again meanwhile
+            setResume(id, { pos: 0, dur: 0, item: id, ep: next.id, series: true, upNext: true, isNew: fresh ? (+next.season > x.s ? "season" : "episode") : "",
                               epLabel: T("S{s} E{e}", { s: next.season, e: next.episode }) + ((next._name || next.title) ? " · " + (next._name || next.title) : "") });
-            if (!fresh) { r = resumes(); if (r[x.id]) { r[x.id].at = x.at + 1; saveResume(r); } }
+            if (!fresh) { r = resumes(); if (r[id]) { r[id].at = x.at + 1; saveResume(r); } }
             return true;
         }, function () { return false; });
     }
@@ -3819,7 +3902,7 @@
         sources: sources, ownInfo: ownInfo, addSource: addSource, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
         servers: servers, serverInUse: baseOf, useServer: useServer, urlAgain: urlAgain,
         forProfile: forProfile, profileSrcs: profileSrcsHere, setProfileSrcs: setProfileSrcs,          // (2.4, #119)
-        loadSource: loadSource, busy: function () { return busyN > 0; }, onBusy: function (fn) { busyFns.push(fn); }, finished: finished, start: start, refresh: refresh, prefold: prefold, nextChars: nextChars, perfFlush: perfFlush, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, readSaved: readSaved, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
+        setSkip: setSkip, loadSource: loadSource, busy: function () { return busyN > 0; }, onBusy: function (fn) { busyFns.push(fn); }, finished: finished, start: start, refresh: refresh, prefold: prefold, nextChars: nextChars, perfFlush: perfFlush, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, readSaved: readSaved, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
         stillComing: function (id) { return !!behind[id]; },
         catalog: function () { return merged; },
         channelsIn: channelsIn, variantsOf: variantsOf, channelsNamed: channelsNamed, channel: channel, streamUrl: streamUrl, liveFormatOf: liveFormatOf, setLiveFormatAuto: setLiveFormatAuto, catOf: catOf, sourceOf: sourceOf,
@@ -3833,7 +3916,7 @@
         ticksChanged: function () { fire("resume"); },          // (2.0) js/trakt.js: the ticks drawn again
         versionInfo: versionInfo, newestFitting: newestFitting, rankVersions: rankVersions, versionWorked: versionWorked,      // (2.4, #143)
         forgetGenre: function (kind, gid) { delete genreLists[kind + ":" + gid]; delete genreLoading[kind + ":" + gid]; },
-        BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, watchedTitles: watchedTitles,
+        BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, seasonAt: seasonAt, watchedTitles: watchedTitles,
         isHidden: isHidden, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds

@@ -143,7 +143,9 @@
                 rq.onsuccess = function () {
                     var v = rq.result;
                     if (!v || !v.b) { delete info[url]; cb(null); return; }
-                    info[url][1] = Date.now(); dirty[url] = 1; saveInfo(); stats.hit++;
+                    // (2.5) let go meanwhile (trim): shown all the same (#347: "Cannot set properties of undefined", the card without its cover)
+                    if (info[url]) { info[url][1] = Date.now(); dirty[url] = 1; saveInfo(); }
+                    stats.hit++;
                     cb(remember(url, new Blob([v.b], { type: v.t || "image/jpeg" }), v.b.byteLength), true);
                 };
                 rq.onerror = function () { cb(null); };

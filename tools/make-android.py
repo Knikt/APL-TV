@@ -54,6 +54,9 @@ def skip(rel):
         return True
     if rel in ("js/keys.local.js", "js/dev.local.js", "js/keys.example.js"):
         return True
+    # (2.5) the Video Store's scene for computers: Android has the lighter one (js/store3d.js scene)
+    if rel == "3d/store.bin":
+        return True
     # SF Pro (Apple's license) and the sounds stay out; Inter Display (free, fonts/Inter-OFL.txt) goes everywhere
     if release and ((rel.startswith("fonts/") and rel.lower().endswith((".otf", ".ttf"))) or (rel.startswith("sounds/") and not rel.endswith((".css", ".md", ".txt")))):
         return True
@@ -67,6 +70,13 @@ for base, dirs, files in os.walk(A):
         dst = os.path.join(app_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
+# (2.5) a phone (and an Android TV box, which is the same app) loads the files only phones and computers have
+# (tools/make-build.py PHONE_ONLY): its list is the whole one; a TV's own update keeps the shorter list
+_bp = os.path.join(app_dir, "js", "build.js")
+_bt = open(_bp, encoding="utf-8").read()
+_bj = json.loads(_bt[_bt.index("{"):_bt.rindex("}") + 1])
+_bj["scripts"] = _bj.pop("phone_scripts", _bj["scripts"])
+open(_bp, "w", encoding="utf-8", newline="\n").write(_bt[:_bt.index("{")] + json.dumps(_bj, ensure_ascii=False) + ";\n")
 html = open(os.path.join(A, "index.html"), encoding="utf-8").read()
 html = re.sub(r'\s*<!-- Samsung API[^>]*-->\s*<script src="\$WEBAPIS/webapis/webapis\.js"></script>', "", html)
 if "$WEBAPIS" in html:
@@ -87,7 +97,7 @@ helper_dir = os.path.join(assets, "helper")
 os.makedirs(helper_dir)
 js = (
     "global.APLTV_NO_START = true; var s = require(process.argv[1]); var fs = require('fs'), path = require('path'), out = process.argv[2];"
-    "[['en', 'en-US'], ['fr', 'fr-FR'], ['pl', 'pl-PL'], ['it', 'it-IT'], ['pt', 'pt-BR'], ['de', 'de-DE'], ['tr', 'tr-TR']].forEach(function (l) {"
+    "[['en', 'en-US'], ['fr', 'fr-FR'], ['pl', 'pl-PL'], ['it', 'it-IT'], ['pt', 'pt-BR'], ['de', 'de-DE'], ['tr', 'tr-TR'], ['es', 'es-ES'], ['ar', 'ar']].forEach(function (l) {"
     " fs.writeFileSync(path.join(out, 'phone-' + l[0] + '.html'), s.phonePage(l[1], '__APLTV_TOKEN__', true, true));"
     " fs.writeFileSync(path.join(out, 'expired-' + l[0] + '.html'), s.phonePage(l[1], '', false));"
     " fs.writeFileSync(path.join(out, 'edit-' + l[0] + '.html'), s.editPage(l[1], '__APLTV_TOKEN__', true));"

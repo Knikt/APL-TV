@@ -152,6 +152,8 @@
         var asSaid = clean(text, true) || String(text || "").toLowerCase().trim();   // "Up": a title made only of small words
         var q = clean(text) || asSaid;
         kind = kind || kindOf(text);
+        // (2.6) while a movie plays, "the scene ...": js/findline.js looks for these words in its lines
+        if (TV.findLine && TV.findLine.ask(text)) return true;
         whenReady(function () {
             // "Mets M6", « la chaîne TF1 »: the channel itself, straight away (not when movies or series were asked for)
             if (kind !== "movies" && kind !== "series") {
@@ -218,7 +220,7 @@
         shown.forEach(function (s) {
             s.y = rows.indexOf(s.top);
             s.x = 0;
-            for (j = 0; j < shown.length; j++) if (shown[j].top === s.top && shown[j].left < s.left) s.x++;
+            for (j = 0; j < shown.length; j++) if (shown[j].top === s.top && TV.along(shown[j].left) < TV.along(s.left)) s.x++;
         });
         return shown;
     }

@@ -44,6 +44,10 @@ def skip(rel):
         return True
     if rel in ("js/keys.local.js", "js/dev.local.js", "js/keys.example.js"):
         return True
+    # (2.5) never on a TV: the Video Store in 3D and its scene, 3d/ (it shows the simple one, js/store3d.js), and the files only phones and
+    # computers load (tools/make-build.py PHONE_ONLY)
+    if rel in ("js/store3d.room.js", "js/downloads.js") or rel.startswith("3d/"):
+        return True
     # SF Pro (Apple's license) and the sounds stay out; Inter Display (free, fonts/Inter-OFL.txt) goes everywhere
     if release and ((rel.startswith("fonts/") and rel.lower().endswith((".otf", ".ttf"))) or (rel.startswith("sounds/") and not rel.endswith((".css", ".md", ".txt")))):
         return True

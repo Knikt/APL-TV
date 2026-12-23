@@ -11,8 +11,9 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.4.9";
-    TV.DONATE = "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
+    TV.VERSION = "2.5.0";
+    // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
+    TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
         { id: "home", sym: "home", label: T("Home") },
         { id: "live", sym: "tv", label: T("Live TV"), short: T("Live") },        // short: under its icon on a phone
@@ -59,6 +60,7 @@
             // (2.0, iPhone 08/12) a phone held upright: the tabs at the bottom, as phone apps have them, each its icon over its name
             if (TV.PORTRAIT) {
                 var pt = el("div", "tab" + (inBar(t) ? "" : " tab--off") + (t.id === "search" ? " tab--search" : ""), "<i class='tab__ic'>" + TV.icon(t.icon || t.sym || "grid", 30) + "</i><span class='tab__name'>" + esc(t.short || t.label) + "</span>");
+                pt.setAttribute("data-id", t.id);
                 (t.id === "search" ? nav : group).appendChild(pt);
                 return pt;
             }
@@ -128,7 +130,7 @@
         if (!lens.animate || TV.pref("reduceMotion")) return;
         try { lens.animate([{ scale: "1 1" }, { scale: "1.14 0.9", offset: 0.3 }, { scale: "0.97 1.03", offset: 0.65 }, { scale: "1 1" }], { duration: 520, easing: "ease-out" }); } catch (x) {}
     }
-    function lensPlace(b, lifted) { lens.style.width = b.w + "px"; lens.style.transform = "translateX(" + b.x + "px)" + (lifted ? " scale(1.08)" : ""); lens.style.opacity = "1"; }
+    function lensPlace(b, lifted) { lens.style.width = b.w + "px"; lens.style.transform = TV.tx(b.x, lens) + (lifted ? " scale(1.08)" : ""); lens.style.opacity = "1"; }
     function paintLens() {
         if (!lens || lensHeld) return;
         fitBar();
@@ -146,7 +148,7 @@
     /* (iPhone 08/12) The lens under the finger, as iOS 26's: touched anywhere on the bar it comes to the finger, a
        little bigger, and follows it the whole length of the bar; the tab it is on when the finger lets go opens
        (js/touch.js). x: the finger's clientX */
-    function lensX(x) { var nav = lens.parentNode, r = nav.getBoundingClientRect(); return (x - r.left) * (nav.offsetWidth / (r.width || 1)); }
+    function lensX(x) { var nav = lens.parentNode, r = nav.getBoundingClientRect(); return (TV.RTL ? r.right - x : x - r.left) * (nav.offsetWidth / (r.width || 1)); }
     var lensOver = null;
     function lensUnder(mid) {
         var e = tabAtX(mid);
@@ -220,6 +222,7 @@
     function paintTabs() {
         var cb = barTab(current);
         tabEls.forEach(function (e, i) {
+            if (focusOn === "tabs" && i === tabIndex && !TV.PORTRAIT) TV.grow(e);                     // no wider than the space between two tabs
             e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex && !TV.PORTRAIT);
             e.classList.toggle("is-current", TABS[i].id === cb);
         });
@@ -455,6 +458,7 @@
         "search": function () { return current === "search" ? !!(TV.search && TV.search.keyboard()) : TV.openSearch(); },
         "last-channel": function () { var ch = D.channel(TV.pref("lastChannel")); if (!ch) return false; TV.live.play(ch); return true; },
         "home": function () { go("home", true); return true; },
+        "ask": function () { if (!TV.ask || !TV.ask.can()) return false; TV.ask.open(); return true; },          // (2.6) js/ask.js
         // (2.4) PRE-CH outside the player: the channel watched before the one playing, or the last one, full screen
         // (in the player, js/osd.js recall)
         "previous-channel": function () { return !!(TV.live && TV.live.recall && TV.live.recall()); },
@@ -493,7 +497,7 @@
     TV.actionLabel = function (name) {
         var m = /^tab:(.+)$/.exec(String(name || ""));
         if (m) { var t = TABS.filter(function (x) { return x.id === m[1]; })[0]; return t ? t.label : ""; }
-        return { "search": T("Search"), "last-channel": T("Last Channel"), "previous-channel": T("Previous Channel"), "categories": T("Channel Categories"), "home": T("Home") }[name] || "";
+        return { "search": T("Search"), "last-channel": T("Last Channel"), "previous-channel": T("Previous Channel"), "categories": T("Channel Categories"), "home": T("Home"), "ask": T("Ask APL TV") }[name] || "";
     };
     TV.addHotkey(function (code) {
         var name = TV.keyMap()[code];
@@ -519,6 +523,9 @@
         // (2.0) the pointer on an item a page focuses by itself (the guide's programmes): js/touch.js
         pointAt: function (el, click) { var v = current && viewOf(current); return TV.topNav() === screen && !!(v && v.pointAt && v.pointAt(el, click)); },
         // (2.0) a tab touched or clicked (js/touch.js): straight there, into its page (arrows across the tabs opened each one)
+        // a tab by its name, and the one the bar shows (js/glass.js: an iPhone's bar drawn by iOS)
+        tapId: function (id) { var i = TABS.map(function (t) { return t.id; }).indexOf(id); return i >= 0 && !!tabEls[i] && TV.shell.tapTab(tabEls[i]); },
+        barSel: function () { return barTab(current); },
         lensGrab: lensGrab, lensMove: lensMove, lensDrop: lensDrop, barMini: barMini,
         // (2.1) a phone's top: the switch Channels | Guide | Sports, and your picture (Settings)
         openTab: function (id) {
@@ -653,6 +660,8 @@
             }
             // (2.2) Home on the remote, sent here by APL Launcher while APL TV is in front (tab=homekey): only when opened
             // again while running, never at a start (an old request read again)
+            // (2.5) shared from the Android Share menu: a link or a name, sent on to the TV
+            if (m.share && TV.sendlink) { TV.sendlink.shared(m.share); return true; }
             if (m.tab === "homekey") { if (launched) homeKey(m.back); return true; }
             if (m.tab && TV.views[m.tab]) { go(m.tab, true); return true; }
             // a function by name (see TV.actions): action=search, action=tab:movies… (Vetro, a script: any key of the remote can run it)
@@ -913,7 +922,7 @@
         var top = TV.$("top"), nav = TV.$("tabs"), st = TV.$("status");
         if (!top || !nav || !st) return;
         top.classList.remove("is-tight", "is-tighter");
-        function hits() { var a = nav.getBoundingClientRect(), b = st.getBoundingClientRect(); return a.width > 0 && b.width > 0 && a.right > b.left - 24; }
+        function hits() { var a = nav.getBoundingClientRect(), b = st.getBoundingClientRect(); return a.width > 0 && b.width > 0 && a.right > b.left - 24 && a.left < b.right + 24; }
         if (!hits()) return;
         top.classList.add("is-tight");
         if (hits()) top.classList.add("is-tighter");
@@ -983,6 +992,8 @@
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}
         /* (2.1, #84) a playlist loading at the start says so on screen: this version works (boot.js set a downloaded
            update aside after 20 s of a big portal's loading, and the version installed loaded it all again) */
+        // (2.5) js/downloads.js: no network and something downloaded: the page of Downloads first, not an error
+        if (TV.downloads) TV.downloads.atStart().then(function (yes) { if (yes) TV.downloads.open({ boot: true }); });
         D.start(function (m) { bootMsg.textContent = m; global.TV_BOOT_OK = true; }).then(warmGuide).then(function () {
             D.loadKidTitles();
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
@@ -1081,6 +1092,6 @@
             frames = slow = worst = 0; keys = []; causes = {}; slowList = []; longN = longMs = 0; longList = [];
         }, 10000);
     })();
-    global.addEventListener("error", function (e) { TV.log("JS error: " + e.message + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno); });
+    global.addEventListener("error", function (e) { if (!/^(Uncaught )?ResizeObserver loop/i.test(e.message || "")) TV.log("JS error: " + e.message + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno); });
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })(window);

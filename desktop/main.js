@@ -21,6 +21,8 @@ app.commandLine.appendSwitch("ignore-gpu-blocklist");
 app.commandLine.appendSwitch("enable-blink-features", "AudioVideoTracks");
 if (process.argv.includes("--apl-debug")) app.commandLine.appendSwitch("remote-debugging-port", "9223");
 
+// a test of the update (winupdate.js) on this PC: its own data, nothing of the APL TV installed here
+if (process.env.APLTV_UPDATE_TEST) app.setPath("userData", process.env.APLTV_UPDATE_TEST + "-data");
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 let win = null;
@@ -51,7 +53,7 @@ function linuxMenuEntry() {
 /* Windows: APL TV in the Start menu, with its icon, and its window grouped as itself on the taskbar (pinned, it stays
    APL TV). Written at each start only when missing or when the app was moved; never when run from the sources. */
 function windowsMenuEntry() {
-    if (process.platform !== "win32" || process.defaultApp) return;
+    if (process.platform !== "win32" || process.defaultApp || process.env.APLTV_UPDATE_TEST) return;
     try {
         app.setAppUserModelId("com.knikt.apltv");
         const lnk = path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "APL TV.lnk");
@@ -63,10 +65,13 @@ function windowsMenuEntry() {
     } catch (e) { console.error("start menu: " + e.message); }
 }
 
+let update = null;           // (#178) Windows: a new version of the app downloaded and installed (winupdate.js)
+let ending = false;          // Windows is shutting down or signing out: nothing installed then
 function startHelper() {
     try {
         const svc = require(path.join(WWW, "service", "service.js"));
         svc.onStart();
+        update = require("./winupdate.js")(app, svc);
     } catch (e) { console.error("helper: " + (e && e.stack || e)); }
 }
 
@@ -110,6 +115,8 @@ function createWindow() {
     Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { label: "View", submenu: [{ role: "togglefullscreen" }] }, { role: "windowMenu" }]) : null);
     win.once("ready-to-show", () => { if (st.max && !win.isFullScreen()) win.maximize(); win.show(); });
     win.on("close", saveWinState);
+    win.on("query-session-end", () => { ending = true; });
+    win.on("session-end", () => { ending = true; });
     win.loadFile(path.join(WWW, "index.html"));
     // Links meant for a browser (the Supporter page, GitHub…) open in the computer's browser, never inside APL TV
     win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: "deny" }; });
@@ -123,6 +130,8 @@ function createWindow() {
     win.on("closed", () => { win = null; });
 }
 
+// (2.5) Downloads (js/downloads.js): the files of the person's own media server kept on this computer (desktop/downloads.js)
+try { require("./downloads.js")(app, ipcMain, () => win); } catch (e) { console.error("downloads: " + (e && e.stack || e)); }
 ipcMain.on("apl:fullscreen", (e, on) => { if (win) win.setFullScreen(on === undefined ? !win.isFullScreen() : !!on); });
 ipcMain.on("apl:quit", () => app.quit());
 // Steam's own on-screen keyboard (the Steam Deck): what it types reaches the window as keys
@@ -213,6 +222,13 @@ ipcMain.on("apl:open-player", (e, o) => {
         child.unref();
     } catch (x) {}
 });
+
+/* (#178) the page asks (Settings > Check for Updates, and by itself every 6 hours when automatic updates are on) */
+ipcMain.on("apl:update-can", (e) => { e.returnValue = !!(update && update.can); });
+ipcMain.handle("apl:update-look", (e, base) => update ? update.look(base) : {});
+ipcMain.handle("apl:update-fetch", (e) => update ? update.fetchIt((p) => { if (!e.sender.isDestroyed()) e.sender.send("apl:update-progress", p); }) : {});
+ipcMain.handle("apl:update-install", () => { const ok = !!update && update.install(true); if (ok) setTimeout(() => app.quit(), 300); return ok; });
+app.on("will-quit", () => { if (update && !ending && update.waiting()) update.install(false); });
 
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {

@@ -16,7 +16,7 @@
     var bgFlip = false, bgUrl = "", bgTimer = null, bgDark = false;
     /* (2.0) A phone: the backdrop's shade is baked into its picture (one layer to draw instead of four: the screen's
        own backdrop, two pictures crossfading and the shade over them); a smaller picture, the shade hiding its detail */
-    var SHADE = "linear-gradient(90deg, rgba(6,7,11,0.92) 0%, rgba(6,7,11,0.70) 35%, rgba(6,7,11,0.15) 70%, rgba(6,7,11,0.05) 100%), " +
+    var SHADE = "linear-gradient(" + (TV.RTL ? 270 : 90) + "deg, rgba(6,7,11,0.92) 0%, rgba(6,7,11,0.70) 35%, rgba(6,7,11,0.15) 70%, rgba(6,7,11,0.05) 100%), " +
                 "linear-gradient(180deg, rgba(6,7,11,0.35) 0%, rgba(6,7,11,0) 22%, rgba(6,7,11,0) 50%, rgba(6,7,11,0.85) 78%, #06070b 100%)";
     var SHADE_DARK = "linear-gradient(180deg, rgba(10,13,20,0.55) 0%, rgba(10,13,20,0.72) 50%, rgba(10,13,20,0.86) 100%)";
     /* (iPhone 08/12) upright, the picture is a banner at the top (css/tv2.css .is-portrait .bg__img), at its own shape: the
@@ -225,7 +225,7 @@
                       function (el) { var i = self.active ? natIndex(self.cards, el) : -1; if (i < 0) return false; if (i !== self.index) self.focus(i); return true; });
         } else this.clip._tscroll = this.inner._tscroll = this.touchScroll();  // (2.0) js/touch.js
     }
-    HList.prototype.at = function (v) { return (this.vert ? "translateY(" : "translateX(") + (-v) + "px)"; };
+    HList.prototype.at = function (v) { return this.vert ? "translateY(" + (-v) + "px)" : TV.tx(-v, this.clip); };
     HList.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
@@ -279,7 +279,7 @@
         if (prune) for (var k in this.cards) { var i = +k; if (i < first || i >= last) { this.inner.removeChild(this.cards[k]); delete this.cards[k]; if (i === this.marked) this.marked = -1; } }
         for (var j = first; j < last; j++) if (!this.cards[j]) {
             var c = this.render(this.items[j], j);
-            c.style.left = this.vert ? "" : (j * this.step) + "px";
+            TV.start(c, this.vert ? "" : (j * this.step) + "px");
             c.style.top = this.vert ? (j * this.step) + "px" : "";
             this.cards[j] = c; this.inner.appendChild(c);
             if (j === this.index && this.active) { c.classList.add("is-focused"); this.marked = j; }
@@ -366,7 +366,7 @@
         this.clipEl = el("div", "row__clip");
         this.clipEl.style.setProperty("--row-h", (opts.height || 300) + "px");
         this.strip = el("div", "row__strip");
-        this.strip.style.left = this.left + "px";
+        TV.start(this.strip, this.left + "px");
         this.clipEl.appendChild(this.strip);
         this.root.appendChild(this.clipEl);
         this.cards = [];
@@ -375,7 +375,7 @@
         this.nat = !!TV.NATIVE;
         if (this.nat) {
             // (2.1) a phone: the row scrolls itself; its next cards are made as they come, and its end keeps the margin
-            this.strip.style.paddingRight = this.left + "px";
+            this.strip.style[TV.RTL ? "paddingLeft" : "paddingRight"] = this.left + "px";
             var ts = this.touchScroll();
             natScroll(this.clipEl, "x", function (x) { ts.set(x); }, function () { ts.settle(); },
                       function (el) { if (!self.active) return false; for (var i = 0; i < self.cards.length; i++) if (self.cards[i].contains(el)) { if (i !== self.index) self.focus(i); return true; } return false; });
@@ -424,7 +424,7 @@
         if (!this.nat) {                                   // (a phone: the row stays where the finger left it)
             if (x - this.scroll + w > right) this.scroll = x + w - right;
             if (x - this.scroll < 0) this.scroll = x;
-            this.strip.style.transform = "translateX(" + (-this.scroll) + "px)";
+            this.strip.style.transform = TV.tx(-this.scroll, this.strip);
         }
         this.lazy();
         if (!silent) this.onFocus(i, this.items[i], c);
@@ -461,7 +461,7 @@
                 var i = keep ? self.index : TV.clamp(self.index, Math.max(0, lo), Math.min(self.cards.length - 1, Math.max(lo, hi)));
                 self.scroll = x;
                 if (i !== self.index) self.focus(i, true);           // in sight: focus() leaves the row where it is
-                if (!self.nat) self.strip.style.transform = "translateX(" + (-x) + "px)";
+                if (!self.nat) self.strip.style.transform = TV.tx(-x, self.strip);
                 self.lazy();
             },
             prepare: function (a, b) {
@@ -568,7 +568,7 @@
             if (!c) {
                 c = this.make(this.items[i], i);
                 c.style.position = "absolute";
-                c.style.left = (i % this.cols) * this.cw + "px";
+                TV.start(c, (i % this.cols) * this.cw + "px");
                 c.style.top = Math.floor(i / this.cols) * this.ch + "px";
                 this.inner.appendChild(c);
                 if (c._art) c._art();
@@ -1009,7 +1009,11 @@
         if (u) loadLogo(u, function (a) { if (a) show(a); else fromGuide(); }); else fromGuide();
         function fromGuide() {
             if (!TV.epg || !TV.epg.guideLogo) { show(null); return; }
-            TV.epg.guideLogo(ch, function (g) { if (!g || g === u) show(null); else loadLogo(g, show); });
+            TV.epg.guideLogo(ch, function (g) {
+                if (!g) { show(null); return; }
+                // found, but a dead link: the next one its name has
+                loadLogo(g, function (a) { if (a || !TV.epg.otherLogo) show(a); else TV.epg.otherLogo(ch, g, loadLogo, show); });
+            });
         }
     }
     TV.chanLogo = chanLogo;
@@ -1034,12 +1038,12 @@
         if (!box || !TV.PHONE) return;
         requestAnimationFrame(function () {
             var kids = [].slice.call(box.children);
-            kids.forEach(function (k) { if (k.classList.contains("dot")) k.classList.remove("is-br"); else k.style.marginLeft = ""; });
+            kids.forEach(function (k) { if (k.classList.contains("dot")) k.classList.remove("is-br"); else k.style[TV.RTL ? "marginRight" : "marginLeft"] = ""; });
             if (TV.PORTRAIT) kids.forEach(function (k, i) {
                 var a = kids[i - 1], b = kids[i + 1];
                 if (!k.classList.contains("dot") || !a || !b || b.offsetTop <= a.offsetTop + 4) return;
                 k.classList.add("is-br");
-                b.style.marginLeft = "0";
+                b.style[TV.RTL ? "marginRight" : "marginLeft"] = "0";
             });
         });
     };
@@ -1052,13 +1056,64 @@
         node.textContent = "";
         node.style.backgroundImage = "";
         var u = ch.logo, mine = node._logoOf = {};
-        if (u && logoOk[u]) { node.style.backgroundImage = TV.cssUrl(realLogo(u)); return; }
+        node.classList.remove("is-ink");
+        if (u && logoOk[u]) { node.style.backgroundImage = TV.cssUrl(realLogo(u)); inkLook(node, realLogo(u)); return; }
         if (!u || logoBad[u]) node.textContent = ch.name;         // the name meanwhile (the guide's logo may follow)
         chanLogo(ch, function (a) {
             if (node._logoOf !== mine) return;                    // the box shows another channel by now
-            if (a) { node.textContent = ""; node.style.backgroundImage = TV.cssUrl(a); } else node.textContent = ch.name;
+            if (a) { node.textContent = ""; node.style.backgroundImage = TV.cssUrl(a); inkLook(node, a); } else node.textContent = ch.name;
         });
     };
+    /* (2.5) A logo drawn in black only (A&E, Adult Swim, Magnolia) could not be seen on the dark tiles: shown in white (css
+       .is-ink). Looked at once, small, when nothing moves: every lit point dark and without a colour; one light or coloured
+       point in thirty (a name written on a black square) and it stays as it is. A logo that cannot be read (its server does
+       not allow it) stays too. Only the black ones are remembered. */
+    var inks = TV.load("logoInk", {}) || {}, inkSeen = {}, inkQ = [], inkOn = false;
+    function inkLook(node, url) {
+        if (inks[url]) { node.classList.add("is-ink"); return; }
+        if (inkSeen[url] || !/^https?:/.test(url) || !global.Image) return;
+        inkQ.push([node, url, node._logoOf]);
+        if (inkQ.length > 60) inkQ.shift();
+        inkNext();
+    }
+    function inkNext() {
+        if (inkOn || !inkQ.length) return;
+        inkOn = true;
+        TV.calm(function () {
+            var j = inkQ.shift(), done = false, t;
+            function end(ink) {
+                if (done) return;
+                done = true; clearTimeout(t); inkOn = false; inkSeen[j[1]] = 1;
+                if (ink) {
+                    if (Object.keys(inks).length > 400) inks = {};
+                    inks[j[1]] = 1; TV.save("logoInk", inks);
+                    if (j[0]._logoOf === j[2]) j[0].classList.add("is-ink");
+                }
+                inkNext();
+            }
+            if (!j || inkSeen[j[1]] || j[0]._logoOf !== j[2] || !document.body.contains(j[0])) { inkOn = false; inkNext(); return; }
+            t = setTimeout(end, 6000);
+            var im = new global.Image();
+            im.crossOrigin = "anonymous";
+            im.onerror = function () { end(); };
+            im.onload = function () {
+                try {
+                    var c = document.createElement("canvas"), x, px, n = 0, other = 0, i, hi, lo;
+                    c.width = 48; c.height = 27;
+                    x = c.getContext("2d"); x.drawImage(im, 0, 0, 48, 27);
+                    px = x.getImageData(0, 0, 48, 27).data;
+                    for (i = 0; i < px.length; i += 4) {
+                        if (px[i + 3] < 140) continue;
+                        n++; hi = Math.max(px[i], px[i + 1], px[i + 2]); lo = Math.min(px[i], px[i + 1], px[i + 2]);
+                        if (hi > 84 || hi - lo > 40) other++;
+                    }
+                    // all of its square filled: a black tile, not a drawing
+                    end(n > 12 && other / n < 0.034 && n < 48 * 27 * 0.93);
+                } catch (e) { end(); }
+            };
+            im.src = j[1];
+        }, 500);
+    }
 
     /* ---------- menu (OK held) ---------- */
     /* OK held on a movie or a series: More Info, My List, watched, hide it */
@@ -1219,7 +1274,7 @@
     TV.alert = function (o) {
         var root = TV.$("alert");
         root.innerHTML = "";
-        var box = el("div", "alert__box");
+        var box = el("div", "alert__box" + (o.cls ? " " + o.cls : ""));
         box.appendChild(el("h2", "alert__title", esc(o.title || "")));
         if (o.message) box.appendChild(el("p", "alert__msg", esc(o.message)));
         if (o.node) box.appendChild(o.node);                     // a QR code, a picture…
@@ -1240,7 +1295,7 @@
     };
 
     /* ---------- (2.0) Supporter: what it adds, its price, where to take it ----------
-       APL TV stays free; Supporter adds profiles 4 to 6, kids profiles and the map of episode ratings. It is taken
+       APL TV stays free; Supporter adds what is in SUPPORTS (2.5: one place, for this window). It is taken
        on the site (its QR code on a TV), with the APL TV account of the screen: js/account.js then turns it on here by
        itself (or at once with Check Again). what: the feature that was asked for; after: called when it closes. */
     var SUPPORT_URL = "https://aplsuite.com/supporter";
@@ -1253,16 +1308,34 @@
         return false;
     }
     TV.openSite = openSite;
+    // what it adds, by the names these things have in the app; the ones this screen cannot do are left out
+    function supports() {
+        return [["film", T("Showtime")], ["grid", T("Video Store"), !TV.store3d], ["tv", T("Your Channels"), !TV.own], ["thumbUp", T("Choose Together")], ["mic", T("Talk While You Watch")], ["phone", T("Subtitles on Your Phone")],
+                ["findline", T("Find the Scene")], ["person", T("Who Is That?")], ["ask", T("Ask APL TV")], ["words", T("Learn with Your Series")], ["bell", T("Stadium Mode")], ["radio", T("Radio Commentary")], ["cup", "Couch Cup"],
+                ["globe", T("Cinema Passport")], ["moon", T("Family Mode")], ["ticket", T("Lobby Poster")], ["quality", T("Sharper Picture"), !TV.sharper], ["friends", T("Six Profiles, Kids Profiles")], ["starLine", T("Map of Episode Ratings")]
+        ].filter(function (x) { return !x[2]; });
+    }
     TV.becomeSupporter = function (what, after) {
         var A = TV.account, inn = !!(A && A.signedIn()), here = TV.DESKTOP || TV.TOUCH;
-        var msg = (what ? T("{what} comes with Supporter.", { what: what }) + "\n\n" : "") +
-            T("APL TV stays free for everyone. Supporter adds profiles 4 to 6, kids profiles and the map of episode ratings, and keeps APL TV going.") + "\n\n" +
-            T("Supporter: {month} a month or {year} a year. Lifetime: {life}, once. Plus your country's VAT.", { month: usd(2.49), year: usd(14.99), life: usd(29.99) }) + "\n\n" +
-            (inn ? T("On the site, sign in with this screen's account ({email}): Supporter then turns on here by itself.", { email: A.email() })
-                 : T("Supporter goes with an APL TV account: sign in on this screen too, with the same account as on the site."));
-        var node = el("div", "sup");
-        if (!here) node.appendChild(TV.qr.canvas(SUPPORT_URL, 240));
-        node.appendChild(el("div", "sup__url", esc(SUPPORT_URL.replace(/^https:\/\//, ""))));
+        /* a store's package (Google Play, Amazon, the App Store): what it is, and that an account which has it turns it on
+           here. No price, no address: the stores forbid sending people to buy elsewhere */
+        if (TV.STORE) {
+            TV.alert({ title: T("Supporter"), message: (what ? T("{what} comes with Supporter.", { what: what }) + "\n\n" : "") + T("Signed in with an APL TV account that has Supporter, it turns on here by itself."),
+                buttons: [inn ? { label: T("Check Again"), run: function () { A.refreshPlan(true).then(function (p) { TV.toast(p.plan === "free" ? T("This account is not a Supporter yet.") : T("Thank you! Supporter is on.")); if (after) after(); }, function (e) { TV.toast(A.why(e), true); if (after) after(); }); } }
+                              : { label: T("Sign In"), run: function () { if (TV.setup && TV.setup.account) TV.setup.account(); else if (after) after(); } },
+                          { label: T("Later"), run: function () { if (after) after(); } }], onCancel: function () { if (after) after(); } });
+            return;
+        }
+        // (2.5) what it adds, then its price and its address side by side
+        var node = el("div", "supn", "<div class='supn__l'>" + supports().map(function (x) { return "<span>" + TV.icon(x[0], 30) + "<b>" + esc(x[1]) + "</b></span>"; }).join("") + "</div>"), side = el("div", "supn__r"), words = el("div", "supn__t",
+            "<p>" + esc(T("Supporter: {month} a month or {year} a year. Lifetime: {life}, once. Plus your country's VAT.", { month: usd(2.49), year: usd(14.99), life: usd(29.99) })) + "</p><p class='is-soft'>" +
+            esc(inn ? T("On the site, sign in with this screen's account ({email}): Supporter then turns on here by itself.", { email: A.email() })
+                    : T("Supporter goes with an APL TV account: sign in on this screen too, with the same account as on the site.")) + "</p>");
+        if (!here) side.appendChild(TV.qr.canvas(SUPPORT_URL, 196));
+        words.appendChild(el("div", "sup__url", esc(SUPPORT_URL.replace(/^https:\/\//, ""))));
+        side.appendChild(words);
+        node.appendChild(side);
+        var msg = (what ? T("{what} comes with Supporter.", { what: what }) + " " : "") + T("APL TV stays free for everyone. Supporter adds all this, and keeps APL TV going.");
         function back() { if (after) after(); }
         var buttons = [];
         if (inn) buttons.push({ label: T("Check Again"), run: function () {
@@ -1275,7 +1348,7 @@
         else buttons.push({ label: T("Sign In"), run: function () { if (TV.setup && TV.setup.account) TV.setup.account(); else back(); } });
         if (here) buttons.push({ label: T("Open the Site"), run: function () { if (!openSite(SUPPORT_URL)) TV.toast(SUPPORT_URL.replace(/^https:\/\//, "")); back(); } });
         buttons.push({ label: T("Later"), run: back });
-        TV.alert({ title: T("Become a Supporter"), message: msg, node: node, buttons: buttons, onCancel: back });
+        TV.alert({ title: T("Become a Supporter"), cls: "is-sup", message: msg, node: node, buttons: buttons, onCancel: back });
     };
     // a kids profile's ages, each one asking for Supporter when it isn't on (Off always works)
     TV.kidChoices = function (cur, set, back) {
@@ -1289,10 +1362,70 @@
 
     /* ---------- (2.0) Who's Watching: the profiles in a row, as on Apple TV; a profile with a code asks it ----------
        o.onPick(profile); o.canCancel: Back closes it */
+    /* (#164) its picture: "e:" and an emoji of the screen's own, "i:" and a photo made small here (pickFace), else its
+       letter on its color */
     TV.profileBadge = function (p, size) {
-        var name = p.name || T("Me"), n = String(name).trim().charAt(0).toUpperCase() || "?";
-        return "<span class='pbadge' style='width:" + size + "px;height:" + size + "px;font-size:" + Math.round(size * 0.44) + "px;background:" + esc(p.color || "#0a84ff") + "'>" + esc(n) + "</span>";
+        var name = p.name || T("Me"), pic = String(p.pic || ""), n = String(name).trim().charAt(0).toUpperCase() || "?", cls = "pbadge", k = 0.44, bg = "";
+        if (/^i:data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(pic)) { cls += " pbadge--pic"; n = ""; bg = ";background-image:url(" + pic.slice(2) + ")"; }
+        else if (/^e:/.test(pic) && pic.length < 12) { cls += " pbadge--face"; n = pic.slice(2); k = 0.56; }
+        return "<span class='" + cls + "' style='width:" + size + "px;height:" + size + "px;font-size:" + Math.round(size * k) + "px;background-color:" + esc(p.color || "#0a84ff") + bg + "'>" + esc(n) + "</span>";
     };
+    var FACES = "🦊 🐼 🦁 🐯 🐨 🐸 🐵 🦄 🐙 🦉 🐧 🐶 🐱 🐰 🐢 🐬 👩 👨 👧 👦 👵 👴 👸 🤴 🤖 👻 👽 🎬 🎮 ⚽ 🎸 🍿".split(" ");
+    // a phone, a computer, a browser: they can give a photo (Android's app from the one that opens its gallery)
+    function canPhoto() { return !!(TV.DESKTOP || TV.WEB || TV.IOS || (TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.canPick === "function" && APLAndroid.canPick())); }
+    function takePhoto(done) {
+        var inp = document.createElement("input");
+        inp.type = "file"; inp.accept = "image/*";
+        inp.onchange = function () {
+            var f = inp.files && inp.files[0], im = new Image(), u;
+            if (!f) return;
+            u = URL.createObjectURL(f);
+            im.onload = function () {
+                // the middle square, 192 points: some 10 KB, it goes with the profiles to your other screens
+                var c = document.createElement("canvas"), s = Math.min(im.naturalWidth, im.naturalHeight), out = "";
+                c.width = c.height = 192;
+                try {
+                    c.getContext("2d").drawImage(im, (im.naturalWidth - s) / 2, (im.naturalHeight - s) / 2.4, s, s, 0, 0, 192, 192);
+                    out = c.toDataURL("image/jpeg", 0.82);
+                } catch (e) {}
+                URL.revokeObjectURL(u);
+                if (/^data:image\/jpeg/.test(out) && out.length < 40000) done("i:" + out); else TV.toast(T("This picture can't be used."), true);
+            };
+            im.onerror = function () { URL.revokeObjectURL(u); TV.toast(T("This picture can't be used."), true); };
+            im.src = u;
+        };
+        inp.click();
+    }
+    /* o: { p: the profile, photo: false for a child, onPick(pic, null: its letter), onCancel } */
+    TV.pickFace = function (o) {
+        var root = TV.$("alert"), p = o.p, tiles = [], picks = [];
+        root.innerHTML = "";
+        var box = el("div", "who faces");
+        box.appendChild(el("div", "who__title", esc(T("Profile Picture"))));
+        var grid = el("div", "faces__grid"), acts = el("div", "who__acts");
+        function tile(html, pic, into, cls) { var b = el("div", cls, html); into.appendChild(b); tiles.push(b); picks.push(pic); return b; }
+        FACES.forEach(function (f) { tile(TV.profileBadge({ name: p.name, color: p.color, pic: "e:" + f }, 116), "e:" + f, grid, "faces__p"); });
+        box.appendChild(grid);
+        tile("<span>" + esc(T("Its Letter")) + "</span>", null, acts, "who__manage");
+        if (o.photo !== false && canPhoto()) tile("<span>" + esc(T("Choose a Photo")) + "</span>", "photo", acts, "who__manage");
+        box.appendChild(acts);
+        root.appendChild(box);
+        function close() { root.classList.remove("is-open"); TV.popNav(nav); }
+        var nav = new TV.Nav({
+            onSelect: function (i) {
+                var pic = picks[i];
+                // (the photo is asked in the press itself: a browser opens its window only then)
+                if (pic === "photo") { takePhoto(function (x) { close(); o.onPick(x); }); return; }
+                close(); o.onPick(pic);
+            },
+            onBack: function () { close(); if (o.onCancel) o.onCancel(); }
+        });
+        root.classList.add("is-open");
+        TV.pushNav(nav);
+        nav.setTiles(tiles, Math.max(0, picks.indexOf(p.pic || "")));
+    };
+    // what a row says of it
+    TV.faceName = function (p) { var x = String(p.pic || ""); return /^e:/.test(x) ? x.slice(2) : /^i:/.test(x) ? T("Photo") : T("Its Letter"); };
     /* (2.0, #82) A title's menu, for a grown-up when a kids profile exists: chosen for the kids profiles, or hidden from them */
     TV.kidsItems = function (it, after) {
         if (!it || !it.kind || TV.profiles.isKid() || !TV.profiles.list().some(function (p) { return p.kid; })) return [];
@@ -1401,6 +1534,7 @@
                     TV.menu(T("Color"), TV.profiles.COLORS.map(function (c, i) { return { label: [T("Blue"), T("Pink"), T("Green"), T("Orange"), T("Purple"), T("Light Blue")][i], check: p.color === c, run: function () { upd({ color: c }); } }; }),
                         { onCancel: function () { again(p.id, true); } });
                 } },
+                { label: T("Profile Picture"), icon: "person", run: function () { TV.pickFace({ p: p, onPick: function (x) { upd({ pic: x }); }, onCancel: function () { again(p.id, true); } }); } },
                 { label: T("Kids Profile"), run: function () {
                     TV.menu(T("Kids Profile"), TV.kidChoices(p.kid || 0, function (age) { upd({ kid: age || null }); }, function () { again(p.id, true); }),
                         { onCancel: function () { again(p.id, true); } });
@@ -1449,7 +1583,7 @@
                 if (editing) { editProfile(p); return; }
                 // a code on the profile, or, leaving a kids profile for a grown-up one, the code of the Settings
                 // (2.3) as leaving a Simple TV profile for another kind of profile
-                var need = p.pin || ((TV.profiles.isKid() || TV.profiles.isSimple()) && !p.kid && !p.simple && p.id !== curId ? TV.pref("settingsPin") : "");
+                var need = p.pin || ((TV.profiles.isKid() || TV.profiles.isSimple()) && !p.kid && !p.simple && p.id !== curId ? TV.pref("settingsPin") : "") || (TV.family ? TV.family.codeFor(p) : "");      // (2.5) js/family.js
                 if (!need) { close(); o.onPick(p); return; }
                 close();
                 TV.askPin({ title: p.name || T("Me"), message: T("Type this profile's code."), check: function (c) { return TV.pinHash(c) === need; },
@@ -1506,7 +1640,7 @@
     TV.askPin = function (o) {
         var root = TV.$("alert");
         root.innerHTML = "";
-        var box = el("div", "alert__box");
+        var box = el("div", "alert__box" + (o.cls ? " " + o.cls : ""));
         box.appendChild(el("h2", "alert__title", esc(o.title || "")));
         if (o.message) box.appendChild(el("p", "alert__msg", esc(o.message)));
         var row = el("div", "pin"), cells = [], digits = [null, null, null, null], at = 0;

@@ -501,6 +501,7 @@
             return l;
         },
         inviteFor: inviteFor, inviteChannel: inviteChannel, add: addDialog,
+        list: function () { return ready() ? st.friends.slice() : []; },              // (2.5) js/league.js: friends asked to a league
         // a profile deleted (js/ui.js): its card goes from the server, and from its friends' lists
         forget: function (id) { if (TV.account && TV.account.signedIn() && avail !== false) TV.account.call("/v1/friends/forget", { body: { pid: id } }).catch(function () {}); },
         look: function () { return poll(false); },

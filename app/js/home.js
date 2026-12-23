@@ -245,18 +245,19 @@
         if (Date.now() - backAt < 6 * 3600000) return;
         if (!visible || !D.catalog() || (TV.player && TV.player.current && TV.player.current())) { backTimer = setTimeout(lookBack, 120000); return; }
         backAt = Date.now();
-        var seen = TV.load("cameBack", {}) || {}, now = Date.now(), any = 0, keep = {}, list = D.finishedSeries().slice(0, TV.SMALL ? 15 : 50);
+        var seen = TV.load("cameBack", {}) || {}, now = Date.now(), any = 0, told = 0, keep = {}, list = D.finishedSeries().slice(0, TV.SMALL ? 15 : 50);
         list.forEach(function (x) { if (seen[x.id]) keep[x.id] = seen[x.id]; });
         pool(list, 1, function (x) {
             var k = keep[x.id];
-            if (k && k.at > now - (k.end ? 14 * 86400000 : 12 * 3600000) && k.w === x.at) return;
-            function done(end) { keep[x.id] = { at: now, w: x.at, end: end ? 1 : 0 }; }
-            function ask(fresh) { return D.comeBack(x, fresh).then(function (ok) { if (ok) { any++; TV.log("continue watching: " + (x.item.title || x.item.name) + " is back, after S" + x.s + " E" + x.e + (fresh ? " (new)" : "")); } done(false); }); }
+            if (k && k.v === 2 && k.at > now - (k.end ? 14 * 86400000 : 12 * 3600000) && k.w === x.at) return;
+            function done(end) { keep[x.id] = { at: now, w: x.at, end: end ? 1 : 0, v: 2 }; }
+            function ask(fresh) { return D.comeBack(x, fresh).then(function (ok) { if (ok) { any++; TV.log("continue watching: " + (x.item.title || x.item.name) + " is back, after S" + x.s + " E" + x.e + (fresh ? " (new)" : "")); } else if (told++ < 8) TV.log("continue watching: " + (x.item.title || x.item.name) + ", nothing after S" + x.s + " E" + x.e + " in the playlist"); done(false); }); }
             var changed = x.item.added * 1000 > x.at;
             return (TV.meta.enabled() ? TV.meta.lookup(x.item).then(function (m) { return m && m.tmdbId ? TV.meta.airing(m.tmdbId) : null; }, function () { return null; }) : Promise.resolve(null)).then(function (a) {
                 var l = a && a.last;
-                if (!l || !l.s) return changed ? ask(true) : done(false);
-                if (!(l.s > x.s || (l.s === x.s && l.e > x.e))) return done(/^(ended|canceled)$/i.test(a.status || ""));
+                // (2.5, #181) TMDB behind what you watched: another series' page (FBI, FBI: International...), the playlist says it
+                if (!l || !l.s || l.s < x.s) return changed || (l && l.s) ? ask(changed) : done(false);
+                if (!(l.s > x.s || (l.s === x.s && l.e > x.e))) return changed ? ask(true) : done(/^(ended|canceled)$/i.test(a.status || ""));
                 var fresh = Date.parse(l.date + "T12:00:00") > x.at;
                 // out before you stopped there (ticked by hand, or a playlist that lacked it): only if you watched it these last two months
                 return fresh || x.at > now - 60 * 86400000 ? ask(fresh) : done(false);
@@ -385,7 +386,11 @@
        series. Until that list is known (or without a TMDB key): the new releases of your catalog. The
        label says which, so a 2015 movie is never called new. Hidden categories, themes, titles and adult
        content are left out (data.js). */
-    var why = {};
+    var why = {}, BANNER = 12;
+    /* (2.5, a mail about an LG) A title that may not be in the banner left it when its turn came, and nothing took its place: on
+       LG, where the banner only has titles for all audiences, it lost its titles one after the other, then vanished. The ones
+       behind it (reserve) now take the place, and the banner's titles are looked at ahead, one at a time, when nothing moves */
+    var reserve = [], vetting = null, vetAsked = {};
     function interleave(m, s, tag) {
         var out = [];
         for (var i = 0; i < Math.max(m.length, s.length); i++) { if (m[i]) out.push(m[i]); if (s[i] && out.length % 3 === 2) out.push(s[i]); }
@@ -401,18 +406,30 @@
         // the last ones added, called Featured. The banner was hidden and Home began with a row
         if (!out.length && !TV.SMALL) out = interleave(D.itemsIn("movies", "top").slice(0, 12), D.itemsIn("series", "top").slice(0, 8), "pick");
         if (!out.length) out = interleave(D.itemsIn("movies", "recent").slice(0, 12), D.itemsIn("series", "recent").slice(0, 8), "pick");
+        var known = TV.meta.bannerKnown || function () {};
+        [["trend", "trend"], ["new", "new"], ["top", "pick"], ["recent", "pick"]].forEach(function (g) {
+            if (TV.SMALL && g[0] !== "new" && g[0] !== "recent") return;
+            var m = D.itemsIn("movies", g[0]).slice(0, 40), s = D.itemsIn("series", g[0]).slice(0, 24), i;
+            for (i = 0; i < Math.max(m.length, s.length); i++) [m[i], s[i]].forEach(function (x) { if (x && out.indexOf(x) < 0) { out.push(x); if (!why[x.id]) why[x.id] = g[1]; } });
+        });
         // titles already known to have an adult rating stay out of the banner (see TV.meta.bannerSafe)
         // and not what you already watched or put in My List (#57): the banner is for what you haven't seen
         var fresh = out.filter(function (x) { return !D.inMyList(x.id) && !(x.kind === "movie" && D.watched(x)); });
         if (fresh.length >= 3) out = fresh;
         out = out.filter(function (x) { return !hideWatched(x, ""); });          // (2.4) Hide Watched of Movies or Series
-        return out.filter(function (x) { return !TV.meta.bannerKnown || TV.meta.bannerKnown(x) !== false; }).slice(0, 12);
+        out = out.filter(function (x) { return known(x) !== false; });
+        // on LG the ones already known to be fine come first: nothing to wait for
+        if (TV.meta.bannerStrict && TV.meta.bannerStrict()) out = out.filter(function (x) { return known(x); }).concat(out.filter(function (x) { return !known(x); }));
+        reserve = out.slice(BANNER);
+        return out.slice(0, BANNER);
     }
     /* The backdrop of a banner title, only once its rating is known to be fine; an adult-rated one leaves */
     function heroBg(item, url) {
         if (!TV.meta.bannerSafe) { if (upright()) tallPic(item, url); else if (url) TV.bg(url); return; }
         TV.meta.bannerSafe(item).then(function (ok) {
-            if (!ok) { dropFeatured(item); return; }
+            if (ok === false) { dropFeatured(item); return; }
+            if (featured[heroIndex] === item) heroEl.classList.remove("is-checking");
+            if (!ok) return;                                                             // no answer: the title stays, without its picture
             if (upright()) { if (featured[heroIndex] === item) tallPic(item, url); return; }
             if (url && visible && zone === -1 && featured[heroIndex] === item) TV.bg(url);
         });
@@ -559,13 +576,36 @@
         TV.meta.lookup(fi).then(function (m) { var u = (m && m.backdrop) || fi.backdrop; if (u && visible && featured[heroIndex] === fi) heroBg(fi, u); });
     }
     function dropFeatured(item) {
-        var i = featured.indexOf(item);
+        var i = featured.indexOf(item), next = null;
         if (i < 0) return;
         featured.splice(i, 1);
+        while (!next && reserve.length) { next = reserve.shift(); if (TV.meta.bannerKnown(next) === false) next = null; }
+        if (next) featured.push(next);
+        else if (featured.length < 3 && TV.meta.bannerStrict()) { TV.log("banner: " + featured.length + " titles for all audiences, the usual rule instead"); TV.meta.bannerLoose(); vetAsked = {}; dirty = true; if (visible) redraw(); return; }
         // (2.4.2, #126) made again where you are (render() alone made the first 3 rows: from a row further down, the top)
         if (!featured.length) { dirty = true; if (visible) redraw(); return; }
-        if (heroIndex >= featured.length) heroIndex = 0;
-        if (i === heroIndex || heroIndex >= featured.length) drawHero(featured[heroIndex]);
+        if (i < heroIndex) { heroIndex--; heroDots(); }
+        else if (i === heroIndex) { if (heroIndex >= featured.length) heroIndex = 0; drawHero(featured[heroIndex]); }
+        else heroDots();
+        vet();
+    }
+    function heroDots() {
+        var d = heroEl && heroEl.querySelector(".hero__dots");
+        if (!d) return;
+        d.innerHTML = "";
+        featured.forEach(function (f, i) { d.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
+        heroSig = heroSigOf(featured[heroIndex]);
+    }
+    // the banner's titles looked at before their turn, one at a time
+    function vet() {
+        if (vetting || TV.SMALL || !visible || !TV.meta.bannerSafe) return;
+        var x = featured.filter(function (f) { return TV.meta.bannerKnown(f) === undefined && !vetAsked[f.id]; })[0];
+        if (!x) return;
+        vetAsked[x.id] = 1;
+        vetting = TV.calm(function () {
+            function done(ok) { vetting = null; if (ok === false) dropFeatured(x); vet(); }
+            TV.meta.bannerSafe(x).then(done, done);
+        }, 350);
     }
     function kickerOf(item) {
         var s = item.kind === "series";
@@ -577,12 +617,16 @@
     var heroSig = "";
     function heroSigOf(item) { return item ? homeGen + "|" + stateOf(item) + "|" + featured.length + "|" + heroIndex + "|" + D.inMyList(item.id) : ""; }
     // (2.4.7) the banner's words come in one after the other when it turns to another title, not each time it is drawn (css/tv2.css .is-lively)
-    var turnTimer = null;
+    var turnTimer = null, checkTimer = null;
     function turning() { heroEl.classList.add("is-turning"); clearTimeout(turnTimer); turnTimer = setTimeout(function () { heroEl.classList.remove("is-turning"); }, 900); }
     function drawHero(item) {
         heroEl.innerHTML = "";
         heroSig = heroSigOf(item);
         if (!item) return;
+        // on LG, a title whose rating is not known yet: its words wait for it too (a second at most, js/meta.js)
+        clearTimeout(checkTimer);
+        heroEl.classList.toggle("is-checking", TV.meta.bannerStrict() && TV.meta.bannerKnown(item) === undefined);
+        checkTimer = setTimeout(function () { heroEl.classList.remove("is-checking"); }, 5000);
         var kicker = el("div", "hero__kicker", esc(kickerOf(item)));
         var title = el("div", "hero__title", esc(item.title || item.name));
         var meta = el("div", "hero__meta", item.year ? "<span>" + item.year + "</span>" : "");
@@ -610,7 +654,7 @@
             var bits = [];
             if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
             if (m.year || item.year) bits.push("<span>" + (m.year || item.year) + "</span>");
-            if (m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
+            if (m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(TV.comma)) + "</span>");
             if (m.runtime && item.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
             if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
             meta.innerHTML = bits.join("<span class='dot'></span>");
@@ -656,8 +700,45 @@
         { id: "paramount", name: "Paramount+", bg: "linear-gradient(135deg,#002a8a,#0064ff)", fg: "#fff" },
         { id: "canal", name: "Canal+", bg: "#000", fg: "#fff" }
     ];
+    /* (#159) The services your playlists have and APL TV did not list: found by the names of their categories ("|DE| JOYN",
+       "HULU SERIES"), each a tile like the others with those categories in it, there while your playlists have them.
+       Settings > Streaming Services hides one, or all of them. re: the category's name; mine: no list of TMDB's asked */
+    var MORE = [
+        ["hulu", "Hulu", /\bhulu\b/i, "#0b0c0f", "#1ce783"], ["peacock", "Peacock", /\bpeacock\b/i, "#000", "#fff"], ["crunchyroll", "Crunchyroll", /\bcrunchy ?roll\b/i, "#17181c", "#f47521"],
+        ["discovery", "Discovery+", /\bdiscovery ?(\+|plus)/i, "linear-gradient(135deg,#0a1a6b,#2175d9)", "#fff"], ["starzplay", "STARZPLAY", /\bstarz ?play\b/i, "#001b2b", "#fff"], ["starz", "Starz", /\bstarz\b(?! ?play)/i, "#000", "#fff"],
+        ["skyshowtime", "SkyShowtime", /\bsky ?show ?time\b/i, "linear-gradient(135deg,#1a0b2e,#5a2a9c)", "#fff"], ["showtime", "Showtime", /(^|[^y ]|[^y] )\bshowtime\b/i, "#3a0205", "#ff3b3b"], ["skygo", "Sky", /\bsky ?(go|store|cinema|atlantic|max|original)/i, "linear-gradient(135deg,#001e5a,#0a5cc8)", "#fff"],
+        ["mgm", "MGM+", /\bmgm ?(\+|plus)/i, "#0d0d0d", "#d9b45b"], ["amcplus", "AMC+", /\bamc ?(\+|plus)/i, "#0c0c0c", "#fff"], ["britbox", "BritBox", /\bbrit ?box\b/i, "#0f2c4c", "#fff"], ["mubi", "MUBI", /\bmubi\b/i, "#001489", "#fff"],
+        ["tf1plus", "TF1+", /\btf1 ?(\+|plus)/i, "linear-gradient(135deg,#0a1a8a,#d3122e)", "#fff"], ["francetv", "france.tv", /\bfrance ?\.? ?tv\b/i, "#14202e", "#fff"], ["ocs", "OCS", /\bocs\b/i, "#111", "#ff7900"],
+        ["rtlplus", "RTL+", /\brtl ?(\+|plus|now)/i, "linear-gradient(135deg,#2a0f5a,#e4003a)", "#fff"], ["joyn", "Joyn", /\bjoyn\b/i, "#0f1a3c", "#fff"], ["wow", "WOW", /(^|[|: -])wow($|[|: -])/i, "#12002f", "#ff3ea5"], ["magenta", "MagentaTV", /\bmagenta ?(tv|sport)?\b/i, "#2b0017", "#e20074"],
+        ["movistar", "Movistar Plus+", /\bmovistar\b/i, "#001a33", "#5bc5f2"], ["atres", "atresplayer", /\batres ?player\b/i, "#16110d", "#ff6a1a"], ["filmin", "Filmin", /\bfilmin\b/i, "#00211d", "#00e0b0"], ["rtveplay", "RTVE Play", /\brtve\b/i, "#1c0f00", "#ff9100"],
+        ["raiplay", "RaiPlay", /\brai ?play\b/i, "#0b1330", "#fff"], ["infinity", "Mediaset Infinity", /\b(mediaset|infinity)\b/i, "#0a0f2b", "#fff"], ["nowtv", "NOW", /\bnow ?tv\b/i, "#00140f", "#00e5a8"], ["timvision", "TIMVISION", /\btim ?vision\b/i, "#00184a", "#fff"],
+        ["viaplay", "Viaplay", /\bviaplay\b/i, "#16121c", "#ff3d5a"], ["videoland", "Videoland", /\bvideoland\b/i, "#1b0a0a", "#ff3b30"], ["streamz", "Streamz", /\bstreamz\b/i, "#13072e", "#fff"], ["ziggo", "Ziggo Go", /\bziggo ?go\b/i, "#2b1300", "#f48c00"],
+        ["globoplay", "Globoplay", /\bglobo ?play\b/i, "linear-gradient(135deg,#260a3c,#fb0234)", "#fff"], ["telecine", "Telecine", /\btelecine\b/i, "#1a0006", "#ff2d55"], ["vix", "ViX", /(^|[^a-z])vix([^a-z]|$)/i, "#1c0b00", "#ff5a1f"], ["claro", "Claro video", /\bclaro ?(video|tv)\b/i, "#2a0402", "#ff3b2f"], ["starplus", "Star+", /\bstar ?\+/i, "linear-gradient(135deg,#2a0a2f,#c8102e)", "#fff"],
+        ["exxen", "Exxen", /\bexxen\b/i, "#191400", "#ffd200"], ["gain", "GAİN", /(^|[^a-z])ga[iİ]n($|[^a-z])/i, "#17001c", "#ff4fd8"], ["blutv", "BluTV", /\bblu ?tv\b/i, "#001830", "#29b6f6"], ["tabii", "tabii", /\btabii\b/i, "#02251b", "#22e3a0"], ["todtv", "TOD", /(^|[|: -])tod($|[|: -])/i, "#120024", "#fff"], ["puhu", "puhutv", /\bpuhu ?(tv)?\b/i, "#1a1200", "#ffc107"],
+        ["shahid", "Shahid", /\bshahid\b|شاهد/i, "#031a22", "#1fd6c1"], ["osn", "OSN+", /\bosn\b/i, "#0b0b14", "#fff"], ["watchit", "WATCH IT", /\bwatch ?it\b/i, "#1b0508", "#ff3347"],
+        ["hotstar", "JioHotstar", /\bhot ?star\b/i, "linear-gradient(135deg,#0c0f3c,#7a1fa2)", "#fff"], ["sonyliv", "SonyLIV", /\bsony ?liv\b/i, "#12131a", "#fff"], ["zee5", "ZEE5", /\bzee ?5\b/i, "#1a0b2e", "#c86bff"], ["jiocinema", "JioCinema", /\bjio ?cinema\b/i, "#1c0410", "#ff2d7a"], ["aha", "aha", /(^|[|: -])aha($|[|: -])/i, "#1c0b00", "#ff6b1a"],
+        ["viki", "Viki", /\bviki\b/i, "#07172b", "#1fb6ff"], ["viu", "Viu", /(^|[^a-z])viu([^a-z]|$)/i, "#1a1400", "#ffc400"], ["iqiyi", "iQIYI", /\biqiyi\b/i, "#02200d", "#1fd15f"], ["wetv", "WeTV", /\bwe ?tv\b/i, "#1c0d00", "#ff7a1a"],
+        ["stan", "Stan", /(^|[|: -])stan($|[|: -])/i, "#001a3d", "#2f9bff"], ["binge", "BINGE", /\bbinge\b/i, "#1a0024", "#ff4fb0"], ["crave", "Crave", /\bcrave\b/i, "#00202b", "#1ec8ff"], ["rakuten", "Rakuten TV", /\brakuten\b(?! ?viki)/i, "#1c0003", "#ff2b3c"], ["pluto", "Pluto TV", /\bpluto ?tv\b/i, "#12121c", "#ffe600"], ["tubi", "Tubi", /\btubi\b/i, "#19003a", "#fcf000"],
+        ["lionsgate", "Lionsgate+", /\blionsgate\b/i, "#101010", "#fff"], ["allblk", "ALLBLK", /\ball ?blk\b/i, "#0e0e0e", "#ffb52e"], ["megogo", "MEGOGO", /\bmegogo\b/i, "#04181f", "#1fd6ff"], ["kinopoisk", "Kinopoisk", /\bkino ?poisk\b|кинопоиск/i, "#140a00", "#ff6a1a"], ["okko", "Okko", /\bokko\b/i, "#0e0626", "#a46bff"], ["player", "Player.pl", /\bplayer ?\.? ?pl\b/i, "#1a0b00", "#ff8a1f"], ["polsatbox", "Polsat Box Go", /\bpolsat ?box\b/i, "#1b1500", "#ffcc00"]
+    ].map(function (m) { return { id: m[0], name: m[1], re: m[2], bg: m[3], fg: m[4], mine: true }; });
+    var moreMemo = { cat: null, sig: "", list: [] };
+    function platformsMore() {
+        var cat = D.catalog(), sig;
+        if (!cat || TV.pref("platformMore") === false) return [];
+        sig = [cat.movies.cats.length, cat.series.cats.length, JSON.stringify(TV.pref("hiddenCats") || {}).length, (TV.pref("hiddenGroups") || []).length, !!TV.pref("showAdult")].join("|");
+        if (moreMemo.cat === cat && moreMemo.sig === sig) return moreMemo.list;
+        var n = {};
+        ["movies", "series"].forEach(function (k) { cat[k].cats.forEach(function (c) {
+            if (!c.name || c.off || c.adult || !c.count) return;
+            MORE.forEach(function (p) { if (p.re.test(c.name)) n[p.id] = (n[p.id] || 0) + c.count; });
+        }); });
+        // the ones with the most titles first; a handful of titles is a category's name that only looks like it
+        var list = MORE.filter(function (p) { return n[p.id] >= 5; }).sort(function (a, b) { return n[b.id] - n[a.id]; });
+        moreMemo = { cat: cat, sig: sig, list: list };
+        return list;
+    }
     function platformsAll() {
-        var order = TV.pref("platformOrder"), list = PLATFORMS.slice();
+        var order = TV.pref("platformOrder"), list = PLATFORMS.concat(platformsMore());
         if (Array.isArray(order)) list.sort(function (a, b) { var ia = order.indexOf(a.id), ib = order.indexOf(b.id); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
         return list;
     }
@@ -989,6 +1070,8 @@
         }
         // (2.3) Tonight (js/tonight.js): what those channels show this evening, the films first
         if (TV.tonight && !rowHidden("tonight")) addRow(TV.tonight.title(), TV.tonight.items(), "tonight", { rid: "tonight", make: TV.tonight.card });
+        // (2.6) js/learn.js: the words to review today, only when there are some
+        if (TV.learn && !rowHidden("words")) addRow(T("My Words"), TV.learn.due().slice(0, 20), "word", { rid: "words", height: 290, make: TV.learn.card });
         var ml = D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist"));
         addRow(T("My List"), ml, "poster", { rid: "mylist" });
         addRow(T("Recently Watched"), D.recentlyWatched().slice(0, 30), "poster", { rid: "watched" });
@@ -996,6 +1079,8 @@
         if (TV.rec) addRow(T("Recordings"), TV.rec.shown().slice(0, 30), "recording", { rid: "recordings", make: function (r) {
             return TV.card.wide({ id: "rec:" + r.id, title: r.title, name: r.title, kind: "recording" }, { title: r.title, sub: TV.rec.label(r) });
         } });
+        // (2.5) js/downloads.js: what is kept on this device, only when something is
+        if (TV.downloads && TV.downloads.shown()) addRow(T("Downloads"), TV.downloads.homeItems(), "download", { rid: "downloads", height: 440, make: TV.downloads.card });
         // (2.0) a kids profile: TMDB's films and series for its age that your playlists have
         if (TV.profiles.isKid()) {
             var kg = "g:x:kids" + TV.profiles.kidAge();
@@ -1130,6 +1215,7 @@
         if (featured.length) { heroEl.style.display = ""; rowsEl.style.paddingTop = "0"; if (heroSigOf(featured[heroIndex]) !== heroSig || !heroNav) drawHero(featured[heroIndex]); }
         else { heroSig = ""; heroEl.style.display = "none"; rowsEl.style.paddingTop = "170px"; heroNav = null; showPic(""); }
         buildRows();
+        vet();
         if (!featured.length && zone === -1) zone = 0;
         // (2.0) drawn again with the focus on the tabs (a playlist just added, a catalog refreshed): Home shows its top,
         // not the row you were on before (the featured card stayed hidden, the top of the screen empty)
@@ -1166,7 +1252,9 @@
         if (kind === "universe") { TV.universes.open(it.u); return; }      // (2.4) a universe's page, in story order
         if (kind === "collection") { TV.person.openCollection(it); return; }
         if (kind === "recording") { TV.rec.play(it); return; }
+        if (kind === "download") { TV.downloads.activate(it); return; }          // (2.5) js/downloads.js
         if (kind === "tonight") { TV.tonight.open(it); return; }          // (2.3) js/tonight.js
+        if (kind === "word") { TV.learn.open(it); return; }               // (2.6) js/learn.js
         if (it.item) {                                // continue watching
             if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos);
             else TV.detail.open(it.item, { resume: true });
@@ -1183,6 +1271,7 @@
             if (!strips.length) render(); else if (dirty) redraw(); else { strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); paint(); }
             TV.bg("");
             heroPicture();
+            vet();
             if (!backTimer) backTimer = setTimeout(lookBack, 40000);                    // (2.4.7, #169)
             else if (backAt) lookBack();
             // what you watched on your Jellyfin or Emby server from another device: the rows are drawn again when it comes
@@ -1353,6 +1442,8 @@
                         ["platforms", T("Streaming Services")], ["universes", T("Universes")], ["collections", T("Your Collections")], ["newmovies", T("New Movies")], ["newshows", T("New Shows")], ["topmovies", T("Top Rated Movies")],
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
             if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
+            if (TV.learn && TV.learn.count()) base.splice(3, 0, ["words", T("My Words")]);      // (2.6) once a word is kept
+            if (TV.downloads && TV.downloads.shown()) base.splice(6, 0, ["downloads", T("Downloads")]);     // (2.5) once something is downloaded
             if (TV.ytChannels && TV.ytChannels.mine().length) base.forEach(function (r, i) { if (r[0] === "platforms" && base[i + 1][0] !== "youtube") base.splice(i + 1, 0, ["youtube", T("YouTube Channels")]); });
             // (2.4.9, #172) a kids profile arranges its own Home: its two rows too, and of the grown-ups' collections and of
             // the genres only those with something for it (their names said more than a child should read)

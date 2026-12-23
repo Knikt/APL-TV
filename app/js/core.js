@@ -54,6 +54,10 @@
     /* (2.0) APL TV for iPhone and iPad (ios/): the iOS app gives the page the Android app's link (window.APLAndroid,
        so TV.ANDROID) and its own (window.APLiOS). Its App Store build has no torrents and no debrid service. */
     TV.IOS = TV.ANDROID && !!global.APLiOS;
+    /* the store this package came from: "play", "amazon", "apple", "" for ours (GitHub). A store's package shows no price nor
+       link to buy elsewhere (js/ui.js becomeSupporter, js/app.js DONATE); Google Play's and Apple's bring every update */
+    TV.STORE = "";
+    try { TV.STORE = TV.IOS ? (global.APLiOS.store ? "apple" : "") : TV.ANDROID && typeof global.APLAndroid.store === "function" ? String(global.APLAndroid.store() || "") : ""; } catch (e) {}
     if (TV.IOS) TV.PLATFORM = "ios";
     TV.NO_TORRENTS = TV.IOS && !!global.APLiOS.store;
     /* A device with little memory (a Fire TV Stick has 1 GB for everything, 0.2 free while a channel plays): the page
@@ -173,7 +177,14 @@
                window, as on a computer; the phone layout takes the window's own scale back */
             if (TV.WEB) {
                 if (!compact) fitDesk();
-                else [document.documentElement, document.body].forEach(function (n) { if (n) { n.style.zoom = ""; n.style.width = ""; n.style.height = ""; } });
+                else {
+                    [document.documentElement, document.body].forEach(function (n) { if (n) { n.style.zoom = ""; n.style.width = ""; n.style.height = ""; } });
+                    /* a video whole screen in a phone's browser that stays upright: whole screen, the browser lays the page
+                       out at the screen's own width whatever the viewport asked (seen: the player's bar twice too big and
+                       cut); the page is brought to it */
+                    var iw2 = global.innerWidth || w;
+                    if (document.fullscreenElement && iw2 < w * 0.9) { document.documentElement.style.zoom = String(iw2 / w); document.documentElement.style.width = w + "px"; }
+                }
             }
             /* (2.0, iPhone) the page under the status bar and the home bar: their room (APLAndroid.safeInsets(), "top,right,
                bottom,left" in the unit of screenSize) as --safe-top... in page pixels, for css/tv2.css .is-portrait */
@@ -295,7 +306,14 @@
     /* (2.0, iPhone 08/12) a phone's screen has 1.4 to 1.9 of its pixels for each of the page's (a TV: 1): the next size
        up, or posters and faces looked soft */
     var BIGGER = { w185: "w342", w342: "w500", w500: "w780", w780: "w1280" };
-    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w]) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
+    /* (2.5) a cover (w342) only when it would look soft: three in a row on a phone 1080 or 1206 pixels wide are 315 to 350
+       pixels wide each, its own size; w500 was twice the memory for the same picture */
+    var fine = 0;
+    function sharp() {
+        if (!fine) { var s = global.screen || {}, d = global.devicePixelRatio || 1; fine = Math.min(s.width || 0, s.height || 0) * d / 760 || 2; }
+        return fine > 1.62;
+    }
+    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */
     TV.spinner = function (size) { return "<span class='aspin' style='width:" + (size || 64) + "px;height:" + (size || 64) + "px'><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>"; };
@@ -306,7 +324,7 @@
     var PFX = "apltv.";
     /* (2.0) Profiles: these are kept for each profile ("resume@p2"); the first profile ("main") keeps the names it
        always had, so nothing moves for a screen with one profile */
-    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1 };     // (2.3) traktMore: js/trakt.js titles
+    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
     var profileId = "main";
     try { profileId = JSON.parse(global.localStorage.getItem(PFX + "profileNow")) || "main"; } catch (e) {}
     function sk(key) { return PER_KEY[key] && profileId !== "main" ? key + "@" + profileId : key; }
@@ -350,7 +368,7 @@
     TV.fullKey = sk;
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
-    var DEFAULTS = { whoAtStart: true, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
+    var DEFAULTS = { whoAtStart: true, guideEvery: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     // (2.3) live TV stops after this many hours without a key (js/idle.js; 0: never), the interface's margins (js/margins.js)
@@ -358,7 +376,9 @@
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
     DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
+    DEFAULTS.qualityMarks = true;                    // (2.5) js/quality.js: what really plays, under the title in the player's bar
     DEFAULTS.liveKeep = true;                       // (2.4.9, #177) the channel goes on behind the list of channels
+    DEFAULTS.watchLog = true;                       // (2.5) js/watchlog.js: the minutes watched, noted on the screen
     DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
     DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
     var prefs = TV.load("prefs", {}) || {};
@@ -370,9 +390,11 @@
                      liveCat: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
                      language: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
-                     homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1,   // (2.4, #137) its own Home: rows, order, services
+                     homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1, platformMore: 1,   // (2.4, #137) its own Home: rows, order, services
                      picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1,                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
-                     cardShape: 1, cwCards: 1, cardEdge: 1 };                    // (2.4.9, #172) its cards: a child's choice stays on its profile
+                     learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js
+                     cardShape: 1, cwCards: 1, cardEdge: 1, watchLog: 1,
+                     sportsChannels: 1, sportsLang: 1 };            // (#119) its own sports channels                    // (2.4.9, #172) its cards: a child's choice stays on its profile
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }
     function has(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
@@ -380,7 +402,7 @@
        and the ones pinned: the first profile's until it changes one (a copy then, so nothing moves on the others), and
        kept when it goes back to every playlist (unused then, back with its playlists) */
     var OWN_CATS = { hiddenCats: 1, hiddenGroups: 1, catOrder: 1, pinnedCats: 1 }, ownCopy = {};
-    function ownCats(k) { if (!pprefs || !OWN_CATS[k]) return false; var p = cur(); return !!(p && p.srcs && p.srcs.length); }
+    function ownCats(k) { if (!pprefs || !OWN_CATS[k]) return false; var p = cur(); return !!(p && (p.own || (p.srcs && p.srcs.length))); }
     TV.pref = function (k) {
         if (kidNow && k === "showAdult") return false;
         // (2.4, #114) a kids profile can't open Settings: its Sports tab is the grown-ups' choice, on its page (Settings >
@@ -507,6 +529,22 @@
         lowHandlers.forEach(function (fn) { try { var w = fn(+level || 0); if (w) freed.push(w); } catch (e) {} });
         TV.log("memory: " + (TV.ANDROID ? "Android" : "the TV") + " asked to free some (" + level + ")" + (freed.length ? ": " + freed.join(", ") : ""));
     };
+    /* (2.5) Android: what was left behind is given back at a calm moment (MainActivity.tidy: the page's memory cleaned, the
+       pictures nobody sees let go): once the start is over, once a list was read again, and behind a full-screen video.
+       Nobody touched the screen for 6 s, nothing being read; at most every 2 minutes. */
+    var tidyAt = 0, tidyT = null, touchedAt = Date.now();
+    TV.tidy = function (why, wait) {
+        if (!TV.ANDROID || !global.APLAndroid || typeof global.APLAndroid.tidy !== "function") return;
+        clearTimeout(tidyT);
+        tidyT = setTimeout(function look() {
+            var busy = Date.now() - touchedAt < 6000 || (TV.data && TV.data.busy && TV.data.busy());
+            if (busy && !document.hidden) { tidyT = setTimeout(look, 5000); return; }
+            if (Date.now() - tidyAt < 120000) return;
+            tidyAt = Date.now();
+            try { global.APLAndroid.tidy(); TV.log("memory: tidied (" + why + ")"); } catch (e) {}
+        }, wait || 10000);
+    };
+    if (TV.ANDROID) ["keydown", "touchstart", "touchmove", "wheel"].forEach(function (n) { document.addEventListener(n, function () { touchedAt = Date.now(); }, { capture: true, passive: true }); });
     /* (2.2.1) a Samsung TV says nothing when its memory runs short (crash reports #186 and #157: 42 and 41 MB free, then
        closed): its free memory read every 30 s, and under 90 MB each part lets go of what it can make again, as Android
        asks it (at most once in 2 minutes) */
@@ -858,11 +896,60 @@
        restart, the background, the TV's standby) is written too: at the next start, js/crash.js knows whether the
        previous session stopped while it was on screen, and what it was doing. */
     TV.blackbox = (function () {
-        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0;
+        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0, backAt = 0;
         try { prev = JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) {}
         /* (2.0.1) read once: the same stop was reported again at the next starts (three times on a RealtekATV, crash
            report #70) when this session's first save failed (storage full) or the app stopped before it */
         try { global.localStorage.removeItem(KEY); } catch (e) {}
+        /* (2.5) The same note, short (the last 40 lines), in a small IndexedDB of its own. Chromium keeps localStorage in
+           memory and writes it to the disk about once a minute: a page that wrote "left the screen" and was closed 7 s later
+           still read "on screen" at its next start (measured on 56, 69, 76 and 94; what IndexedDB got was there each time,
+           0.1 s after). So every TV, box or phone that closed APL TV in the background soon after Home made a false "Oops",
+           and the last minute of a real stop was missing from its report. At the next start the newer of the two is
+           read (ready, js/crash.js check). Its own database: a big catalog being saved in the app's holds the others up. */
+        var box = null, api;
+        function newer(o) {
+            if (!o || o.v !== 1 || !(o.at > 0) || (prev && prev.at >= o.at)) return;
+            if (prev && prev.started === o.started) {
+                var n = Math.min((o.n || 0) - (prev.n || 0), (o.lines || []).length);        // the lines written since the other note
+                o.lines = (prev.lines || []).concat(n > 0 ? o.lines.slice(-n) : []).slice(-150);
+            }
+            prev = api.prev = o;
+        }
+        var ready = new Promise(function (resolve) {
+            setTimeout(resolve, 1500);
+            try {
+                var rq = global.indexedDB.open("aplbox", 1);
+                rq.onupgradeneeded = function () { rq.result.createObjectStore("box"); };
+                rq.onerror = function () { resolve(); };
+                rq.onsuccess = function () {
+                    try {
+                        // read once here too, before this session's first note
+                        var st = rq.result.transaction("box", "readwrite").objectStore("box"), g = st.get("last");
+                        g.onsuccess = function () {
+                            try {
+                                var o = g.result || {};
+                                // the localStorage note of a session already looked at (this start's removal did not reach the disk)
+                                if (o.seen && prev && prev.started <= o.seen) prev = api.prev = null;
+                                newer(o);
+                                st.put({ seen: prev ? prev.started : o.seen || 0 }, "last");
+                            } catch (e) {}
+                            box = rq.result; resolve();
+                        };
+                        g.onerror = function () { resolve(); };
+                    } catch (e) { resolve(); }
+                };
+            } catch (e) { resolve(); }
+        });
+        function keep(o, then) {
+            if (!box) { if (then) then(); return; }
+            try {
+                var tx = box.transaction("box", "readwrite");
+                tx.objectStore("box").put(o, "last");
+                if (then) tx.oncomplete = tx.onerror = tx.onabort = function () { then(); };
+                if (tx.commit) tx.commit();
+            } catch (e) { if (then) then(); }
+        }
         function playing() {
             // (2.2.1) a stream given up (its tries all failed) plays nothing: it made a TV gone to standby a "crash" (#177)
             try { var c = TV.player && TV.player.current && TV.player.current(); return c && !c.failed ? (c.opts && c.opts.live ? "live" : "video") : ""; } catch (e) { return ""; }
@@ -875,16 +962,24 @@
             try { var pm = global.performance && performance.memory; if (pm && pm.usedJSHeapSize) out.push("page " + Math.round(pm.usedJSHeapSize / 1048576) + " of " + Math.round(pm.jsHeapSizeLimit / 1048576) + " MB"); } catch (e) {}
             return out.join(", ");
         }
-        function save() {
+        // (2.5) the app around the page (its .wgt, .ipk or .apk): another one at the next start = it was updated in between
+        var shell = "";
+        try { shell = String(global.TV_UPDATE && global.TV_UPDATE.installed || "") + (TV.ANDROID && global.APLAndroid.version ? " " + global.APLAndroid.version() : ""); } catch (e) {}
+        function save(then) {
             changed = false; savedAt = Date.now();
+            var o = null;
             try {
                 /* idle: how long without the remote; saver: the screen saver on; away: Android paused the app (Home, another
-                   app: its page may not hear it leave). A stop then is the TV's standby or Android's own, not a crash. */
+                   app: its page may not hear it leave). A stop then is the TV's standby or Android's own, not a crash.
+                   (2.5) key: the last key; back: when APL TV came back in front; n: the lines written so far; shell: above */
                 var idle = Date.now() - Math.max(TV.keyAt || 0, started), saver = !!(TV.saver && TV.saver.isShown && TV.saver.isShown());
-                global.localStorage.setItem(KEY, JSON.stringify({ v: 1, started: started, at: Date.now(), shown: !TV.pageHidden() && !away, end: end, version: TV.VERSION || "",
-                    idle: idle, saver: saver, away: away, mem: TV.ANDROID ? "" : memNow(),
-                    screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) }));
+                o = { v: 1, started: started, at: Date.now(), shown: !TV.pageHidden() && !away, end: end, version: TV.VERSION || "",
+                    idle: idle, saver: saver, away: away, mem: TV.ANDROID ? "" : memNow(), shell: shell, key: TV.keyCode || 0, back: backAt, n: TV.logTotal || 0,
+                    screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) };
+                global.localStorage.setItem(KEY, JSON.stringify(o));
             } catch (e) {}
+            if (o) { o.lines = o.lines.slice(-40); keep(o, typeof then === "function" ? then : null); }
+            else if (typeof then === "function") then();
         }
         /* (2.2.1) and once a minute even with nothing new (a film writes nothing for 2 hours): "at" is then when it
            stopped, and "idle" how long the remote had slept, for the next start to tell a TV's standby from a stop */
@@ -896,23 +991,25 @@
             if (logs.length > 40) logs.splice(0, logs.length - 40);
             return v ? v.length : 0;
         });
-        document.addEventListener("visibilitychange", save);
+        document.addEventListener("visibilitychange", function () { if (!TV.pageHidden()) backAt = Date.now(); save(); });
         // a reload (an update, a new language) or the page closed by the screen: not a stop without warning
         global.addEventListener("pagehide", function () { if (!end) end = "unload"; save(); });
-        return {
+        api = {
             prev: prev,                                   // the previous session's, as it was left
+            ready: ready,                                 // (2.5) resolved once prev is the newer of its two notes (1.5 s at most)
             started: started,
             dirty: function () { changed = true; },
-            end: function (why) { end = why; save(); },
+            end: function (why, then) { end = why; save(then); },      // then: called once the note is on the disk
             // Android (MainActivity onPause / onResume): the app left the screen, or came back to it
-            away: function (on) { away = !!on; save(); }
+            away: function (on) { away = !!on; if (!on) backAt = Date.now(); save(); }
         };
+        return api;
     })();
     /* An error no code caught, or a promise refused with no one listening: written to the log (30 at most), so a report
        says what went wrong just before */
     var jsErrors = 0;
     global.addEventListener("error", function (e) {
-        if (!e || !e.message || ++jsErrors > 30) return;
+        if (!e || !e.message || /^(Uncaught )?ResizeObserver loop/i.test(e.message) || ++jsErrors > 30) return;       // (2.5) a WebView's notice, not an error (js/boot.js)
         TV.log("script error: " + e.message + " (" + String(e.filename || "").replace(/^.*\//, "") + ":" + (e.lineno || 0) + ")");
     });
     global.addEventListener("unhandledrejection", function (e) {
@@ -1254,7 +1351,7 @@
         min = Math.round(min || 0);
         if (!min) return "";
         var h = Math.floor(min / 60), m = min % 60;
-        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : " min");
+        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "ar" ? h + " س" + (m ? " " + m + " د" : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : TV.lang === "ar" ? " د" : " min");
     };
     TV.dayName = function (d) {
         try { return d.toLocaleDateString(TV.locale, { weekday: "long" }); } catch (e) { return ""; }
@@ -1330,9 +1427,23 @@
 
     /* ---------- toast ---------- */
     var toastTimer = null;
+    // over the player's bar, never on it ("FRANCE 4 is cut: another copy takes over" was written over the channel's name)
+    TV.toastRoom = function () {
+        var o = TV.$("osd"), b = o && o.classList.contains("is-shown") && o.querySelector(".osd__bar"), t = TV.$("toast");
+        if (!t) return;
+        t.style.bottom = b && b.offsetHeight ? o.offsetHeight - b.offsetTop + 24 + "px" : "";
+        t.style.left = t.style.maxWidth = "";
+        // (2.5) a menu of the player is open (sound, subtitles...): beside it on a TV, over it on a phone, never on its lines
+        var p = b && o.querySelector(".osd__pop.is-on"), W = o ? o.offsetWidth : 0, x0, x1;
+        if (!p || !p.offsetHeight) return;
+        if (TV.PORTRAIT) { if (p.offsetTop > 260) t.style.bottom = o.offsetHeight - p.offsetTop + 20 + "px"; return; }
+        if (p.offsetLeft > W - p.offsetLeft - p.offsetWidth) { x0 = 60; x1 = p.offsetLeft - 24; } else { x0 = p.offsetLeft + p.offsetWidth + 24; x1 = W - 60; }
+        t.style.left = Math.round((x0 + x1) / 2) + "px"; t.style.maxWidth = Math.round(x1 - x0) + "px";
+    };
     TV.toast = function (msg, long) {
         var t = TV.$("toast");
         t.textContent = msg;
+        TV.toastRoom();
         t.classList.add("is-visible");
         clearTimeout(toastTimer);
         toastTimer = setTimeout(function () { t.classList.remove("is-visible"); }, long ? 5200 : 3000);
@@ -1366,6 +1477,7 @@
         cc: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17.5 10.2a2.3 2.3 0 1 0 0 3.6"/>',
         eyeCheck: '<path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7S3 14.5 2 12z"/><path d="M9 12l2 2 4-4"/>',
         chevron: '<path d="M9 5l7 7-7 7"/>',
+        right: '<path d="M9 5l7 7-7 7"/>',                                     // the remote's Right: the same in Arabic
         calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
         tv: '<rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M8 21h8"/>',
         grid: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
@@ -1414,13 +1526,27 @@
         airplay: '<path d="M6 17H4.5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H18"/><path d="M12 14.5 17 21H7z" fill="currentColor" stroke="none"/>',
         cast: '<path d="M2.5 8V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H14"/><path d="M2.5 12a8 8 0 0 1 8 8M2.5 15.5A4.5 4.5 0 0 1 7 20"/><path d="M2.5 19.5h.01"/>',
         castOn: '<path d="M2.5 8V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H14"/><path d="M2.5 12a8 8 0 0 1 8 8M2.5 15.5A4.5 4.5 0 0 1 7 20"/><path d="M2.5 19.5h.01"/><path d="M6 7.5h11.5v9H13" fill="currentColor" stroke="none" opacity=".5"/>',
+        // (2.6) js/findline.js: a line of text looked for; js/showtime.js: a cinema ticket
+        findline: '<path d="M3.5 6h17M3.5 11h6M3.5 16h4.5"/><circle cx="15" cy="14.5" r="4.2"/><path d="M18.2 17.7l2.8 2.8"/>',
+        ticket: '<path d="M3 8.5a1.5 1.5 0 0 1 1.5-1.5h15A1.5 1.5 0 0 1 21 8.5v1.8a1.8 1.8 0 0 0 0 3.4v1.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15.5v-1.8a1.8 1.8 0 0 0 0-3.4z"/><path d="M14.5 9.8v.01M14.5 12v.01M14.5 14.2v.01"/>',
         up: '<path d="M5 15l7-7 7 7"/>',
         down: '<path d="M5 9l7 7 7-7"/>',
+        // (2.5) js/league.js, js/radio.js: a cup, a radio, less (next to plus)
+        cup: '<path d="M7.5 4h9v5a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 5.5H4.2c0 3 1.2 4.8 3.6 5.2M16.5 5.5h3.3c0 3-1.2 4.8-3.6 5.2"/><path d="M12 13.5V17M8.5 20.2h7M9.8 20.2c0-1.9.9-3.2 2.2-3.2s2.2 1.3 2.2 3.2"/>',
+        radio: '<path d="M4.5 9.5h15a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19v-8a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M6 9.5 16.5 4"/><circle cx="8.2" cy="15" r="2.4"/><path d="M13.5 13.2h4.2M13.5 16.8h4.2"/>',
+        less: '<path d="M5 12h14"/>',
+        globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c3 2.8 4.4 6 4.4 9.5S15 18.7 12 21.5C9 18.7 7.6 15.5 7.6 12S9 5.3 12 2.5z"/>',
         // (2.3) js/friends.js and js/reactions.js
         friends: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19c.9-3 3.2-4.6 6-4.6s5.1 1.6 6 4.6"/><circle cx="16.6" cy="9.4" r="2.6"/><path d="M15.8 14.6c2.4 0 4.3 1.3 5.2 3.9"/>',
+        // (2.6) js/ask.js, js/learn.js
+        ask: '<path d="M10.5 4.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M18.5 3.5v4M16.5 5.5h4M18.5 16.5v4M16.5 18.5h4"/>',
+        words: '<path d="M4 5.5h10M9 3.5v2M12 5.5c-1 4-4 7-8 8.5M6.5 9c1.2 2.2 3 3.8 5.5 4.7"/><path d="M12.5 20.5l4-10 4 10M14 17h5"/>',
         smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8 14.2c1 1.5 2.4 2.3 4 2.3s3-.8 4-2.3"/><circle cx="9" cy="9.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.6" r="1.1" fill="currentColor" stroke="none"/>'
     };
-    TV.icon = function (name, size, extra) { return svg(P[name] || "", size, extra); };
+    TV.icon = function (name, size, extra) {
+        if (name === "chevron" && TV.RTL) return svg('<path d="M15 5l-7 7 7 7"/>', size, extra);       // Arabic: onward is to the left
+        return svg(P[name] || "", size, extra);
+    };
 
     /* ---------- remote keys ---------- */
     TV.registerKeys = function () {
@@ -1441,8 +1567,14 @@
     };
     TV.uid = function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); };
 
+    /* Left on purpose: no "Oops" at the next start. (2.5) The app closes once that note is on the disk (a few ms, 0.3 s at
+       most): closed at once, a TV could end the app with the note still in memory */
     TV.exit = function () {
-        if (TV.blackbox) TV.blackbox.end("quit");      // left on purpose: no "Oops" at the next start
+        var gone = false, go = function () { if (!gone) { gone = true; quit(); } };
+        setTimeout(go, 300);
+        if (TV.blackbox) TV.blackbox.end("quit", go); else go();
+    };
+    function quit() {
         if (TV.WEBOS) {
             // (2.0) a new .ipk ready: the Homebrew Channel gets the order before the app closes (js/updater.js)
             var later = !!(TV.updater && TV.updater.beforeExit && TV.updater.beforeExit());
@@ -1453,7 +1585,7 @@
         if (TV.DESKTOP) { try { global.APLDesktop.quit(); } catch (e) {} return; }          // (2.0) a computer: the app closes
         if (TV.WEB) return;                         // (2.3) a browser: its tab stays (closed by the person)
         try { global.tizen.application.getCurrentApplication().exit(); } catch (e) { TV.toast("Exit (preview)"); }
-    };
+    }
     TV.hide = function () {
         if (TV.ANDROID) { try { global.APLAndroid.background(); } catch (e) { TV.exit(); } return; }
         if (TV.DESKTOP) { try { global.APLDesktop.minimize(); } catch (e) {} return; }

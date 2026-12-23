@@ -56,7 +56,7 @@ for s in scripts:
 # ---- translations ----
 keys = []
 for s in scripts:
-    if s.endswith(("lang-fr.js", "lang-es.js", "lang-pl.js", "lang-it.js", "lang-pt.js", "lang-de.js", "lang-tr.js", "qr.js")) or "service" in s or "alexa-skill" in s:
+    if s.endswith(("lang-fr.js", "lang-es.js", "lang-pl.js", "lang-it.js", "lang-pt.js", "lang-de.js", "lang-tr.js", "lang-ar.js", "qr.js")) or "service" in s or "alexa-skill" in s:
         continue
     for m in re.finditer(r'\bT\(\s*"((?:[^"\\]|\\.)*)"', read(s)):
         if m.group(1) not in keys:
@@ -89,11 +89,14 @@ try:
     if any(x.endswith(".min.js") for x in _cur.get("scripts", [])):       # the public branch after a release: the light list
         _langs = [x for x in _mb.SCRIPTS if x.startswith("js/lang-")]
         _x = "." + re.sub(r"[^\d]+", "-", _cur["version"]) + ".min.js"
-        _want = ["js/langs" + _x] + [x if ".local." in x else x[:-3] + _x for x in _mb.SCRIPTS if x not in _langs]
-        _gone = [x for x in _want if ".local." not in x and not os.path.exists(os.path.join(APP, x))]
-        if _cur["scripts"] != _want or _gone:
+        _tvs = [x for x in _mb.SCRIPTS if x not in _mb.PHONE_ONLY]                  # (2.5) a TV's list leaves out the phones' own files
+        _want = ["js/langs" + _x] + [x if ".local." in x else x[:-3] + _x for x in _tvs if x not in _langs]
+        _wantp = ["js/langs" + _x] + [x if ".local." in x else x[:-3] + _x for x in _mb.SCRIPTS if x not in _langs]
+        _gone = [x for x in _wantp if ".local." not in x and not os.path.exists(os.path.join(APP, x))]
+        if _cur["scripts"] != _want or _cur.get("phone_scripts") != _wantp or _gone:
             errors.append("app/version.json's light files are not this version's: run python tools/make-build.py, then node tools/make-update-pack.js")
-        _cur["scripts"] = _mb.SCRIPTS
+        _cur["scripts"] = _tvs
+        _cur["phone_scripts"] = _mb.SCRIPTS
         def _sum(path):                                                    # as sumOf in js/updater.js: UTF-16 units, 32 bits
             _b = open(path, encoding="utf-8", newline="").read().encode("utf-16-le")
             _h = 0
@@ -113,6 +116,10 @@ try:
         errors.append("the generated spacing at the end of " + _mb.STYLES[-1] + " is out of date: run python tools/make-build.py")
     if _cur != _manifest or read(os.path.join(APP, "js", "build.js")) != _build_js:
         errors.append("app/version.json or app/js/build.js is out of date: run python tools/make-build.py --notes \"...\"")
+    if _mb.scenes():
+        errors.append("the sum of " + ", ".join(_mb.scenes()) + " in js/store3d.js is out of date: run python tools/make-build.py")
+    if _mb.parts():
+        errors.append("the sum of " + ", ".join(_mb.parts()) + " in the script that reads it is out of date: run python tools/make-build.py")
 except (OSError, ValueError) as e:
     errors.append("app/version.json missing or broken (" + str(e) + "): run python tools/make-build.py")
 
@@ -123,6 +130,24 @@ def _lanbox(path):
 _lb_app, _lb_svc = _lanbox(os.path.join(APP, "js", "helper.js")), _lanbox(os.path.join(APP, "service", "service.js"))
 if not _lb_app or _lb_app != _lb_svc:
     errors.append("lanBox (the phone pages' lock) differs between app/js/helper.js and app/service/service.js: copy one into the other, then run node tools/lanbox-check.js")
+
+# ---- the servers' scripts parse too (ES modules, which node --check reads only under the name .mjs) ----
+for _w in (os.path.join(ROOT, "tools", "account", "worker.js"), os.path.join(ROOT, "tools", "data", "worker.js")):
+    if os.path.exists(_w):
+        _r = subprocess.run(["node", "--input-type=module", "--check"], input=read(_w), capture_output=True, text=True, encoding="utf-8")
+        if _r.returncode != 0:
+            errors.append("syntax: %s\n%s" % (os.path.relpath(_w, ROOT), _r.stderr.strip()[:600]))
+
+# ---- nothing left by a merge: a line of seven "=" in a style sheet silently takes the next rule away ----
+for _f in sorted(glob.glob(os.path.join(APP, "js", "*.js")) + glob.glob(os.path.join(APP, "css", "*.css")) + glob.glob(os.path.join(ROOT, "tools", "*", "*.js")) + glob.glob(os.path.join(ROOT, "tools", "*", "*.mjs")) + [os.path.join(APP, "service", "service.js")]):
+    if _f.endswith(".min.js"):
+        continue
+    if re.search(r"^(<<<<<<<|=======|>>>>>>>)( |$)", read(_f), re.M):
+        errors.append("a merge's mark was left in " + os.path.relpath(_f, ROOT))
+for _f in glob.glob(os.path.join(APP, "css", "*.css")):
+    _c = re.sub(r"/\*.*?\*/", "", read(_f), flags=re.S)
+    if _c.count("{") != _c.count("}"):
+        errors.append("a brace is missing in " + os.path.relpath(_f, ROOT))
 
 # ---- no em dash in the app (its maker's rule): not in a text, not written as — or &mdash; ----
 _dash = []

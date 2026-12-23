@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
+        Downloads.get(this).sink = json -> pageEvent("dl", json);          // (2.5) js/downloads.js: a download's state and progress
         takeRequest(getIntent());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -118,6 +119,9 @@ public class MainActivity extends Activity {
 
         this.stage = stage;
         player = new Player(this, stage);
+        nowPlaying = new NowPlaying(this, (name, arg) -> runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window.TV&&TV.mediaSession&&TV.mediaSession.native&&TV.mediaSession.native(" + JSONObject.quote(name) + "," + arg + ")", null);
+        }));
         tiles = new Tiles(this, stage);
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -191,7 +195,25 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
+        /* (#164) a photo for a profile: the page's file field opens the phone's own picker; nothing is read but the picture chosen */
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, android.webkit.ValueCallback<android.net.Uri[]> cb, FileChooserParams p) {
+                if (picking != null) picking.onReceiveValue(null);
+                picking = cb;
+                try {
+                    Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    // (2.5) Bring Your History asks for .csv/.zip (several files): any type, many; a photo field stays on images
+                    boolean pics = true;
+                    String[] acc = p != null ? p.getAcceptTypes() : null;
+                    if (acc != null) for (String a : acc) if (a != null && a.length() > 0 && !a.startsWith("image/")) pics = false;
+                    i.setType(pics ? "image/*" : "*/*");
+                    if (!pics) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(Intent.createChooser(i, null), PICK);
+                    return true;
+                } catch (Exception e) { picking = null; return false; }
+            }
+        });
         if (BuildConfigDebug.on(this)) WebView.setWebContentsDebuggingEnabled(true);
         web.addJavascriptInterface(new Bridge(), "APLAndroid");
         return web;
@@ -245,6 +267,11 @@ public class MainActivity extends Activity {
         if (i == null || i.getExtras() == null) return false;
         JSONObject o = new JSONObject();
         try {
+            // (2.5) Share menu: the text of the share (a link, a name), cut short; the page reads it as "share"
+            if (Intent.ACTION_SEND.equals(i.getAction())) {
+                CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (t != null && t.length() > 0) o.put("share", t.toString().substring(0, Math.min(t.length(), 600)));
+            }
             for (String k : REQUEST_KEYS) {
                 String v = i.getStringExtra(k);
                 if (v != null && v.length() > 0 && v.length() <= 120) o.put(k, v);
@@ -435,6 +462,16 @@ public class MainActivity extends Activity {
     }
     public class Bridge {
         @JavascriptInterface public String platform() { return "android"; }
+        /* (2.5) Downloads (js/downloads.js, Downloads.java): the files of a title of the person's own media server, kept on the phone */
+        @JavascriptInterface public String dlStart(String json) { return Downloads.get(MainActivity.this).start(json); }
+        @JavascriptInterface public void dlPause(String id) { Downloads.get(MainActivity.this).pause(id); }
+        @JavascriptInterface public void dlResume(String id, String url) { Downloads.get(MainActivity.this).resume(id, url); }
+        @JavascriptInterface public void dlCancel(String id) { Downloads.get(MainActivity.this).cancel(id); }
+        @JavascriptInterface public void dlRemove(String id) { Downloads.get(MainActivity.this).remove(id); }
+        @JavascriptInterface public String dlList() { return Downloads.get(MainActivity.this).list(); }
+        @JavascriptInterface public String dlSpace() { return Downloads.get(MainActivity.this).space(); }
+        @JavascriptInterface public String dlNet() { return Downloads.get(MainActivity.this).net(); }
+        @JavascriptInterface public void dlMobile(boolean on) { Downloads.get(MainActivity.this).mobile(on); }
         /* (2.0) a phone or a tablet: a touch screen and not a TV (js/touch.js) */
         @JavascriptInterface public boolean touchScreen() { return isTouchDevice(); }
         /* "Sony BRAVIA XR A80L": for js/saver.js, which recognises OLED TV sets by their name */
@@ -605,6 +642,8 @@ public class MainActivity extends Activity {
         // The player (Player.java): the same calls as Samsung's AVPlay, through js/android.js
         @JavascriptInterface public void open(String url) { player.open(url); }
         @JavascriptInterface public void prepare() { player.prepare(); }
+        // (2.5) what plays, for the lock screen, the notification and the media keys (js/mediasession.js, NowPlaying.java)
+        @JavascriptInterface public void nowPlaying(String json) { final NowPlaying n = nowPlaying; if (n != null) runOnUiThread(() -> n.update(json)); }
         @JavascriptInterface public void play() { player.play(); }
         @JavascriptInterface public void pause() { player.pause(); }
         @JavascriptInterface public void stop() { player.stop(); }
@@ -614,6 +653,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public double position() { return player.position(); }
         @JavascriptInterface public void rect(double x, double y, double w, double h) { player.rect(x, y, w, h); }
         @JavascriptInterface public void method(String m) { player.method(m); }
+        @JavascriptInterface public boolean canPick() { return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN); }      // (#164)
         @JavascriptInterface public String tracks() { return player.tracksJson(); }
         @JavascriptInterface public String current() { return player.currentJson(); }
         @JavascriptInterface public void select(String type, int index) { player.select(type, index); }
@@ -638,6 +678,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void selectVideo(int index) { player.selectVideo(index); }
         /* AV Sync, in milliseconds: + the sound later, - earlier (Settings > Playback) */
         @JavascriptInterface public void audioDelay(int ms) { Player.audioOffsetUs = Math.max(-2000, Math.min(2000, ms)) * 1000L; }
+        /* (2.5) Channel Volume and Night Mode (js/audiofx.js): the gain in hundredths of a dB, and 0 off, 1 Night Mode, 2 Clearer Voices;
+           audioFxPcm: false while Dolby or DTS goes through to the TV as it is (nothing can change its level here) */
+        @JavascriptInterface public void audioFx(int centiDb, int mode) { com.knikt.apltv.fx.FxProcessor.centiDb = Math.max(-1200, Math.min(600, centiDb)); com.knikt.apltv.fx.FxProcessor.mode = mode; }
+        @JavascriptInterface public boolean audioFxPcm() { return com.knikt.apltv.fx.FxProcessor.pcm; }
         @JavascriptInterface public void suspend() { player.suspend(); }
         /* (2.0.1) Tunneled playback (Settings > Playback): whether a decoder here can, and on or off */
         @JavascriptInterface public boolean canTunnel() { return Player.canTunnel(); }
@@ -652,6 +696,8 @@ public class MainActivity extends Activity {
         /* js/crash.js: what Android knows about the last stop without warning, then "answered" */
         /* js/core.js TV.SMALL: { total, free (MB), small, heap } */
         @JavascriptInterface public String memory() { return Crash.memoryJson(MainActivity.this); }
+        /* (2.5) js/core.js TV.tidy */
+        @JavascriptInterface public void tidy() { runOnUiThread(MainActivity.this::tidy); }
         /* Light Mode as the page decided it (Automatic, On or Off in Settings) */
         @JavascriptInterface public void light(boolean on) { Crash.forced = on; }
         @JavascriptInterface public String crashReport() { return Crash.report(MainActivity.this); }
@@ -740,8 +786,22 @@ public class MainActivity extends Activity {
         if (prompt != null && !prompt.isEmpty()) i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, prompt);
         return i;
     }
+    private static final int PICK = 7164;
+    private android.webkit.ValueCallback<android.net.Uri[]> picking = null;
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PICK) {
+            android.net.Uri u = res == RESULT_OK && data != null ? data.getData() : null;
+            android.net.Uri[] many = null;
+            if (res == RESULT_OK && data != null && data.getClipData() != null) {
+                android.content.ClipData cd = data.getClipData();
+                many = new android.net.Uri[cd.getItemCount()];
+                for (int n = 0; n < many.length; n++) many[n] = cd.getItemAt(n).getUri();
+            }
+            if (picking != null) picking.onReceiveValue(many != null ? many : (u == null ? null : new android.net.Uri[]{u}));
+            picking = null;
+            return;
+        }
         if (req == REQ_VOICE) {
             java.util.ArrayList<String> said = data != null ? data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null;
             String t = said != null && !said.isEmpty() && said.get(0) != null ? said.get(0) : "";
@@ -764,8 +824,19 @@ public class MainActivity extends Activity {
         pageEvent("external", "{\"pos\":" + pos + ",\"dur\":" + dur + ",\"ended\":" + ended + "}");
     }
     @Override protected void onResume() { super.onResume(); away = false; Crash.onScreen(this, true); if (web != null) { web.onResume(); web.evaluateJavascript("window.TV&&TV.blackbox&&TV.blackbox.away&&TV.blackbox.away(false)", null); } }
-    @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }
-    @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); if (tiles != null) tiles.restore(); }
+    private NowPlaying nowPlaying;
+    /* (2.5) What a start, a list read again or a page of covers left behind, given back at a calm moment (js/core.js TV.tidy)
+       and a minute after APL TV was left. WebView listens to Android's "memory is short" through the application: told so,
+       it cleans its page's memory and lets go of the pictures nobody sees. On an S7 edge with 243,000 titles: 440 MB to
+       240 for the page, 100 to 50 for this side. */
+    private final android.os.Handler tidyLater = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable leftAMinute = () -> { if (!visible) { onTrimMemory(TRIM_MEMORY_BACKGROUND); tidy(); } };
+    private void tidy() {
+        try { getApplication().onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL); } catch (Throwable t) { }
+        new Thread(() -> { System.gc(); System.runFinalization(); System.gc(); }, "tidy").start();
+    }
+    @Override protected void onStop() { super.onStop(); visible = false; tidyLater.postDelayed(leftAMinute, 60000); if (nowPlaying != null) nowPlaying.visible(false); if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }
+    @Override protected void onStart() { super.onStart(); visible = true; tidyLater.removeCallbacks(leftAMinute); if (nowPlaying != null) nowPlaying.visible(true); if (pageWanted) newPage(); if (player != null) player.restore(); if (tiles != null) tiles.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
@@ -777,7 +848,9 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        tidyLater.removeCallbacks(leftAMinute);
         if (helper != null) helper.stop();
+        if (nowPlaying != null) { nowPlaying.release(); nowPlaying = null; }
         if (player != null) player.release();
         if (tiles != null) tiles.releaseNow();
         if (web != null) { web.removeJavascriptInterface("APLAndroid"); web.destroy(); }

@@ -88,17 +88,95 @@ of 15 minutes that says for which profile), the other one accepts, and they see 
 colour, whether it is on APL TV now, and the title it is watching only if it turned on Show What I Watch to Friends
 (off at first). Never an address. An invitation to watch together points to a Watch Together party and lasts 15
 minutes; reactions and short messages during a party go through the party (`/v1/party/<code>/say`), and the phone's
-`/party` page sends them too. A screen asks for news every minute or two while it has friends, every few minutes
+`/party` page sends them too. The `/ticket` page draws a cinema ticket of Showtime on the phone: what it says is in the
+address after the `#`, which a browser never sends, so nothing of it reaches this Worker. A screen asks for news every minute or two while it has friends, every few minutes
 otherwise, and not at all for a profile that never opened Friends.
 
 The tables (`friend_cards`, `friend_links`, `invites`, `friend_tickets`, `party_says`) are made at the first request
 after the new worker.js is deployed, like the others: nothing to type. Limits: 20 codes tried an hour per account, 60
 invitations an hour, 200 friends a profile, 5 reactions in 10 seconds per screen and 15 per party.
 
+### Ask APL TV, Learn with Your Series (2.6)
+
+`/v1/ask` turns one sentence said to APL TV into one order of a closed list, `/v1/word` translates one word of a subtitle
+in its line, both for a Supporter's account, with Cloudflare's own small model (Workers AI). They need the binding `AI`
+in the worker's `wrangler.jsonc`:
+
+```jsonc
+"ai": { "binding": "AI" }
+```
+
+(or, on the dashboard: the Worker › Settings › Bindings › Add › Workers AI, variable name `AI`). Without it both answer
+404 `no_ai`; the sentences APL TV reads on the screen itself go on working. The table `word_memo` is made at the first
+request, like the others.
+
+- **The model**: `@cf/google/gemma-4-26b-a4b-it` (0.10 $ a million tokens read, 0.30 $ written), then
+  `@cf/meta/llama-3.3-70b-instruct-fp8-fast` when it is busy or gone; for a word, `@cf/meta/m2m100-1.2b` last. Cloudflare
+  retires models with a few weeks' notice ([its changelog](https://developers.cloudflare.com/changelog/product/workers-ai/)):
+  the variable `ASK_MODEL` names another one without touching the code.
+- **What it costs**: about 0.00015 $ a question, 0.00003 $ a word. The account's 10,000 free "neurons" a day are about 750
+  questions; past them, 0.011 $ per 1,000 on the paid plan (on the free plan, the model stops until the next day).
+- **The limits** (worker.js): 10 questions a minute and 60 a day per account, 200 words a day; for everybody together 5,000
+  questions and 20,000 words a day (the variables `ASK_DAY_ALL` and `WORD_DAY_ALL`): at worst about 1.50 $ a day.
+- **What is sent and kept**: the sentence and its language, nothing else, and nothing of it is kept. A word: with its line,
+  and its translation is kept a year under a fingerprint of both. Cloudflare neither keeps nor learns from what it reads
+  ([its page](https://developers.cloudflare.com/workers-ai/platform/data-usage/)).
+- **Not a chatbot**: whatever the model answers, only the fields and words of `ASK_LISTS` leave the server, and a name in
+  them can only be made of words of the sentence. The app checks the order again (`check` in
+  [app/js/ask.js](../../app/js/ask.js)); a genre, a setting or a page added on one side must be added on the other.
+### Rooms: Choose Together, subtitles on a phone, the lobby poster (2.5)
+
+A room is a TV and the phones or the screens around it. The TV opens it (`POST /v1/room`: only an account that is a
+Supporter, checked here as `/v1/plan` does) and shows a QR code: the address of a page of this Worker (`/choose`,
+`/subs`, `/lobby`), the room's code, and after `#` its key, which a browser never sends. Joining needs no account and no
+app. Everything said in the room is sealed with that key (AES-GCM): titles, posters, first names, votes, subtitle lines
+are only letters here, and the code without the key opens nothing (the room keeps a fingerprint of what the key gives).
+
+It is the same Durable Object class as the Remote's (binding `REMOTE`), under the name `room:<code>`: **no new class, no
+migration, no table**: deploying this worker.js is enough. The room is kept in the object's own storage and is not tied to
+the account. It ends by itself: Choose Together after 6 hours, a phone's subtitles after 12 hours without use, the lobby
+poster after 90 days without use. Limits: 30 rooms an hour per account, 300 connections an hour per address, 12 phones
+(8 for subtitles, 5 posters), 60 messages in 5 seconds per phone, 96 KB per slot, 400 KB, 4 MB or 200 KB per room.
+
+A screen without a camera (a TV's browser) opens `/lobby` and shows a code of 6 letters and digits; typed on the TV, the
+TV sends it the room's code and key sealed for it alone (ECDH, as a TV's sign-in with a phone).
+
+A shorter address for the poster would help who types it on a TV: `aplsuite.com/lobby` sent to this Worker's `/lobby`.
+### Family Mode (2.5)
+
+A child's profile out of time asks for one more episode: the TV sends the question sealed with the account's key (who
+asks, for what: this server cannot read it), and an alert on the parent's phone through their own ntfy topic, which says
+neither the child's name nor a title. The parent answers in APL TV on their phone (signed in to the account), or with the
+alert's Yes and No buttons: these carry a random code, kept here as a fingerprint, good for one answer and 20 minutes. The
+question is gone from here 6 hours later. The table (`family_asks`) is made at the first request after the new worker.js is
+deployed. Limits: 20 questions an hour per account, 40 answers by button an hour per connection. Its answers also give
+the server's time: a child does not win an evening by changing the TV's clock.
+### Couch Cup (2.5)
+
+A league of friends who predict scores ([app/js/league.js](../../app/js/league.js), `/v1/league/*`): made by a
+Supporter, joined free with its code or by a friend's invitation. The server holds the leagues, who is in them (their
+friend card: the name each one chose), each prediction and its points; what the others predicted is given from the
+kickoff on, never before. The kickoff and the final score come from the scoreboards of APL TV's data server
+([tools/data](../data)), never from one screen; a match it does not have counts once two accounts of the league read
+the same final score. Between friends only: no money, no prize, no odds. Predictions and points go after 13 months.
+
+Its tables (`leagues`, `league_members`, `league_games`, `league_picks`, `league_saw`, `league_points`) are made at the
+first request. A Worker cannot ask another Worker of the same account by its `workers.dev` address: give it a service
+binding named `DATA` (in the worker's `wrangler.jsonc`), then `npx wrangler deploy`:
+
+```jsonc
+"services": [ { "binding": "DATA", "service": "apl-tv-data" } ]
+```
+
+Without it, only the agreement of two members settles a match. Limits: 5 leagues an account, 10 a profile, 50 people a
+league, 300 predictions an hour.
+
 ## Try it on a PC
 
 `node local.mjs --test` runs every step a device takes, with the real cryptography, against a database in memory.
 `node local.mjs` runs a test server on port 8789; development builds of APL TV can use it:
 `localStorage.setItem("apltv.accountServer", "http://<this PC>:8789")`.
+Ask APL TV and the words are answered by a pretend model there (recorded examples; `ASK_ANSWERS=<file.json>` gives others,
+`NO_AI=1` a server without it).
 It also plays the Durable Object and its WebSockets (2.3), so two pages signed in to one account there can try the
-phone's Remote and Watch on TV.
+phone's Remote and Watch on TV. `DATA_URL` names the data server Couch Cup asks (`node ../data/local.mjs`, or a stand-in).

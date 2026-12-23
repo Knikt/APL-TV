@@ -20,7 +20,8 @@
     var extra = {};               // channel id -> programmes from a public guide (channels the provider has none for)
     var mine = {};                // channel id -> programmes from your own guides (Settings > TV Guide > Your Guides, #26)
     var listeners = [], loading = null, loadedAt = 0;
-    var MAX_AGE = 3 * 3600 * 1000;
+    // (#179) how often the guide is read again: every 3 hours, or as chosen (Settings > TV Guide)
+    function maxAge() { var h = +TV.pref("guideEvery"); return (h > 0 ? h : 3) * 3600 * 1000; }
 
     function onUpdate(fn) { listeners.push(fn); }
     function fireNow() { if (TV.mark) TV.mark("guide"); listeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }
@@ -110,11 +111,13 @@
         fire();
     }
     function has(ch) {
+        if (ch && ch.own) return true;           // (Supporter) Your Channels: worked out (js/ownchannels.js)
         if (ch) ch = viaOther(ch);
         var c = pick(ch);
         return !!c && (c.n !== undefined ? c.n > 0 : c.length > 0);
     }
     function list(ch) {
+        if (ch && ch.own) return TV.own.list(ch);
         var own = ch;
         if (ch) ch = viaOther(ch);
         var c = pick(ch), base = shifted(c, shiftOf(own, ch, fromProv));
@@ -161,7 +164,7 @@
     }
     function now(ch) { return at(ch, Date.now()); }
     function range(ch, from, to) {
-        if (to > Date.now() + 10 * 3600 * 1000) wantLater(ch, to);
+        if (to > Date.now() + 10 * 3600 * 1000 && !(ch && ch.own)) wantLater(ch, to);
         var l = list(ch);
         if (!l) return [];
         return l.filter(function (p) { return p[1] > from && p[0] < to; });
@@ -217,7 +220,7 @@
         var cat = TV.data.catalog();
         if (!cat) return Promise.resolve();
         glogoLoad().then(giveKept);              // (2.1.3) the guides' logos kept from before, at once
-        if (!force && Date.now() - loadedAt < MAX_AGE) return Promise.resolve();
+        if (!force && Date.now() - loadedAt < maxAge()) return Promise.resolve();
         if (!cat.epg.length) {                     // no guide from the provider: the ones you added
             // (2.0) and the public ones APL TV's server has made ready (light for the screen; never the files here)
             var cloud = !!(TV.cloud && TV.cloud.ok());
@@ -233,7 +236,7 @@
             if (g !== gen) return;
             loadedAt = Date.now(); fire();
             // (2.4, #138) the helper gave its copy of before while it reads the new file: asked again in 10 minutes
-            if (staleAt) loadedAt -= MAX_AGE - 10 * 60000;
+            if (staleAt) loadedAt -= maxAge() - 10 * 60000;
             again();
             TV.heap("provider guide loaded");
             loadMine(g).then(loadExtra).then(function () { TV.heap("public guides loaded"); });
@@ -254,7 +257,7 @@
     // a compact list back to the helper's own shape [start, end, title, plot(, picture)], to add hours to it
     function raw(c) {
         if (!c) return [];
-        if (c.n === undefined) return c.map(function (p) { var q = [p[0], p[1], p[2], p[3] || ""]; if (p[5]) q[4] = p[5]; return q; });
+        if (c.n === undefined) return c.map(function (p) { var q = [p[0], p[1], p[2], plotCut(p[3] || "")]; if (p[5]) q[4] = p[5]; return q; });
         var out = [];
         for (var i = 0; i < c.n; i++) { var q = [(c.s[i] + BASE) * 1000, (c.e[i] + BASE) * 1000, c.t[i], c.d && c.d[i] || ""]; if (c.im && c.im[i]) q[4] = c.im[i]; out.push(q); }
         return out;
@@ -263,7 +266,7 @@
     function loadSource(src, cat, force, g) {
         var e = cat.epg.filter(function (x) { return x.src === src.id; })[0];
         // (2.3) a browser has no helper to read a provider's guide file: its channels' short guides and the public ones
-        if (!e || !TV.helper || !TV.helper.epg) return Promise.resolve();
+        if (!e || !TV.helper || !TV.helper.epg || (src.skip && src.skip.live)) return Promise.resolve();
         return TV.idb.get("epg:" + src.id).then(function (saved) {
             if (g !== gen) return;
             if (saved && saved.chans) {
@@ -273,7 +276,7 @@
             /* (2.4, #138) the copy kept (big guides too, up to a day old), already on screen since the start (warm):
                fresh, it is the guide; older than 3 hours, it stays until the new one replaces it, channel by channel */
             var kept = saved && saved.url === e.url && Date.now() - saved.at < KEEP_MAX;
-            if (kept && Date.now() - saved.at < MAX_AGE && !force) {
+            if (kept && Date.now() - saved.at < maxAge() && !force) {
                 win[src.id] = saved.win || null;
                 if (warmed[src.id] !== saved.at) apply(src.id, saved);
                 if (saved.noAll) namesLater(src.id, e.url);
@@ -369,6 +372,13 @@
     /* (2.0.3) A big guide keeps plots for the next 3 hours only: a later programme's plot is asked when it is chosen in
        the guide, and kept with it */
     var plotAsked = {}, plotN = 0;
+    /* a program's summary, 240 letters at most, cut between two words; one the guide itself cut inside a word ("les
+       téléspectateurs p") ends the same way */
+    function plotCut(d) {
+        if (d.length > 240) d = d.slice(0, 241);
+        else if (d.length < 150 || !/[0-9A-Za-zÀ-ɏ]$/.test(d)) return d;
+        return d.replace(/\s+\S*$/, "").replace(/[\s,;:.!?«(-]+$/, "") + "…";
+    }
     function plotOf(ch, p) {
         if (!p || p[3]) return Promise.resolve(p && p[3] || "");
         var k = ch && keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", w = win[srcId];
@@ -379,7 +389,7 @@
         return (plotAsked[ask] = TV.helper.epg(w.url, [id], p[0] - 1000, p[1], false, p[0] + 1000).then(function (j) {
             var hit = (j.chans && j.chans[id] || []).filter(function (x) { return x[0] === p[0]; })[0], d = hit && hit[3] ? unq(hit[3]) : "";
             if (!d) return "";
-            d = d.length > 240 ? d.slice(0, 240) + "…" : d;
+            d = plotCut(d);
             p[3] = d;
             var c = progs[k];
             if (c && c.n !== undefined) for (var i = 0; i < c.n; i++) if ((c.s[i] + BASE) * 1000 === p[0]) { c.d = c.d || new Array(c.n); c.d[i] = d; break; }
@@ -405,7 +415,7 @@
         for (i = 0; i < n; i++) {
             var p = keep[i];
             s[i] = Math.round(p[0] / 1000) - BASE; e[i] = Math.round(p[1] / 1000) - BASE; t[i] = unq(p[2]);
-            if (p[3] && p[0] < plotUntil) { var pl = unq(p[3]); d = d || new Array(n); d[i] = pl.length > 240 ? pl.slice(0, 240) + "…" : pl; }
+            if (p[3] && p[0] < plotUntil) { d = d || new Array(n); d[i] = plotCut(unq(p[3])); }
             // (2.2, #105) an address, and/or after a line break the guide's TMDB id ("\ntmdb:movie/603", service.js progPic)
             if (p[4] && p[0] < plotUntil && /^(https?:\/\/|\ntmdb:)/i.test(p[4])) { im = im || new Array(n); im[i] = p[4]; }
         }
@@ -550,9 +560,9 @@
         againT = setTimeout(function () {
             againT = null;
             if (off()) return;
-            if (TV.player && TV.player.current && TV.player.current()) { loadedAt = Math.min(loadedAt, Date.now() - MAX_AGE + 5 * 60000); again(); return; }
+            if (TV.player && TV.player.current && TV.player.current()) { loadedAt = Math.min(loadedAt, Date.now() - maxAge() + 5 * 60000); again(); return; }
             loadAll();
-        }, Math.max(60000, MAX_AGE - (Date.now() - loadedAt)) + 5000);
+        }, Math.max(60000, maxAge() - (Date.now() - loadedAt)) + 5000);
     }
 
     /* ---------- public guides for the channels your provider gives no programmes for ----------
@@ -575,7 +585,7 @@
         punjabi: "in", hindi: "in", tamil: "in", telugu: "in", malayalam: "in", marathi: "in", kannada: "in", gujarati: "in", bengali: "in", bollywood: "in", india: "in",
         urdu: "pk", pakistan: "pk" };
     var EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };
-    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr" };
+    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr", ar: "ae" };
     function compact(s) {
         s = String(s || "").toLowerCase();
         try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
@@ -908,7 +918,7 @@
                 if (!e || glogo[id] !== undefined) return;
                 if (e.length === 3 && s.d[e[1]] !== undefined && day - e[0] < GLOGO_DAYS) { glogo[id] = s.d[e[1]] + e[2]; gDay[id] = e[0]; }
                 // (2.4.8, #84) the misses of before are asked again once: the server knows more channels now, and the names are read better
-                else if (s.v === 2 && s.nv === 2 && e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
+                else if (s.v === 2 && s.nv === 3 && e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
             });
         }, function () {});
         return gLoad;
@@ -941,7 +951,7 @@
             if (at[d] === undefined) { at[d] = dirs.length; dirs.push(d); }
             m[id] = [gDay[id], at[d], u.slice(k)];
         });
-        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 2, d: dirs, m: m });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 3, d: dirs, m: m });
     }
     function logoKeys(c) {
         var out = [];
@@ -950,6 +960,24 @@
         if (k) out.push(k);
         // (2.4.8, #84) "UTSAV PLUS UK": its name without the country
         if (e && e.key) out.push(e.key);
+        plainNames(c).forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); });
+        return out;
+    }
+    /* (#84, 22/12) What providers write around a name: a country in front ("US BET JAMS", when it is the category's or the
+       screen's), a mark in brackets ("US (S) GRIT"), an American channel's coast ("METV EAST", "ION (WEST)"). Its name
+       without them, asked after the name as it is written. None of these had a logo, on 16 channels tried */
+    var LEAD_CC = { us: "us", usa: "us", uk: "gb", gb: "gb", ca: "ca", can: "ca", au: "au", aus: "au", nz: "nz", ie: "ie", "in": "in", ind: "in", ae: "ae", pk: "pk" };
+    function plainNames(c) {
+        var s = String(c.cname || c.name || ""), out = [], ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = countriesOf(ct), m, k;
+        function add() { k = compact(s); if (k.length >= 2 && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
+        m = s.replace(/\s*[(\[][^)\]]{0,12}[)\]]\s*/g, " ").trim();
+        if (m && m !== s) { s = m; add(); }
+        m = /^([a-z]{2,3})[\s|:\-]+(\S.*)$/i.exec(s);
+        if (m && codes.indexOf(LEAD_CC[m[1].toLowerCase()] || "-") >= 0) { s = m[2]; add(); }
+        m = /^(.*\S)[\s|\-]+([a-z]{2,9})$/i.exec(s);
+        if (m && codes.indexOf(END_CC[m[2].toLowerCase()] || "-") >= 0) { s = m[1]; add(); }
+        m = /^(.*\S)[\s\-]+(?:east|west|eastern|western|pacific)(?:\s+coast)?$/i.exec(s);
+        if (m && (codes.indexOf("us") >= 0 || codes.indexOf("ca") >= 0)) { s = m[1]; add(); }
         return out;
     }
     /* (2.4.8, #84) A name that ends with a country ("STAR BHARAT USA", "UTSAV PLUS UK" in a Hindi category): that country,
@@ -999,6 +1027,36 @@
             return out;
         }, function (e) { TV.log("logo search: " + (e && e.message)); return []; });
     }
+    /* (#84, 22/12) The logo found is a dead link (BET JAMS: a file gone from Wikipedia): the next ones its name has, each
+       tried on this screen (load: js/ui.js loadLogo), and the one that shows is kept. Once a session for a channel, two
+       channels at a time; a short name only in its own countries */
+    var oDone = {}, oQueue = [], oBusy = 0;
+    function otherLogo(ch, bad, load, cb) {
+        if (!ch || libOff() || oDone[ch.id]) { cb(null); return; }
+        oDone[ch.id] = 1;
+        oQueue.push([ch, bad, load, cb]);
+        otherNext();
+    }
+    function otherNext() {
+        if (oBusy >= 2 || !oQueue.length) return;
+        oBusy++;
+        var z = oQueue.shift(), ch = z[0], codes = logoCountries(ch, TV.data && TV.data.catOf ? TV.data.catOf(ch) : {}), names = logoKeys(ch).filter(function (k) { return k.indexOf("#id:") !== 0; }), sure = names.length && sureKey(names[names.length - 1]);
+        function end(a, u) {
+            oBusy--;
+            if (glogo[ch.id] !== undefined || a) {
+                glogo[ch.id] = u || "";
+                if (u) { delete gNeg[ch.id]; ch.logo = u; ch.glogo = 1; } else { gNeg[ch.id] = codes.join(","); if (ch.glogo) { ch.logo = ""; delete ch.glogo; } }
+                gDay[ch.id] = today(); if (!gSave) gSave = setTimeout(glogoSave, 5000);
+            }
+            try { z[3](a); } catch (e) {}
+            otherNext();
+        }
+        // (by its plainest name: "BET JAMS (EAST)" is looked for as BET JAMS)
+        findLogos(ch, names[names.length - 1] || ch.cname || ch.name).then(function (l) {
+            l = l.filter(function (x) { return x.url !== z[1] && (sure || x.ccs.some(function (c) { return codes.indexOf(c) >= 0; })); }).slice(0, 5);
+            (function next(i) { if (i >= l.length) { end(null, ""); return; } z[2](l[i].url, function (a) { if (a) end(a, l[i].url); else next(i + 1); }); })(0);
+        });
+    }
     // (2.4.2, #151) a country's name in the screen's language ("gb": United Kingdom), else its code
     var ccNames = null, ccLang = "";
     function countryName(c) {
@@ -1029,22 +1087,29 @@
     /* (2.4.9, #84) The channels its own countries had no logo for ("UK HINDI: ZEE TV", asked in the United Kingdom): asked
        once more as Change Logo > Search by Name does, which found them: with and without "TV" or "Channel", in the
        screen's country and those with the most channels. Never a name so common that another country's channel would
-       answer ("Sport 1", "Canal 5", "News"), nor under 5 letters. */
+       answer ("Sport 1", "Canal 5", "News").
+       A short name (GRIT, TBS, FYI: 2 to 4 letters; he named them again on 22/12) or one found only without its "TV"
+       (FUSE TV) is taken in its own countries, else where one country alone has it, else in the country the other
+       channels of its category come from; never in one picked at random (TNT is in four countries). */
     var COMMON_NAME = /^(sports?|deportes?|movies?|films?|cinema|cine|kino|news|noticias|music|musica|musik|kids|junior|baby|family|comedy|action|drama|horror|documentary|docu|nature|general|info|infos|local|premium|vip|test|events?|live|direct|channel|chaine|kanal|canal|canale|tele|television|antena|antenna|radio|ppv|national|regional|world|international|entertainment|classic|classics|retro|gold|plus|prime|extra|first|one|two|three|four|five|star|life|style|lifestyle|travel|food|fashion|gospel|religion|islam|quran|cartoons?|anime|series|novelas?)?\d*(tv|hd|fhd|uhd|4k|sd|channel)?\d*$/;
-    // (the server answers 12 countries and 5,000 names at a time: 55 channels, 7 names each)
-    var WIDE_BATCH = 55, WIDE_CC = ["us", "gb", "in", "fr", "de", "es", "it", "ca", "br", "tr", "pl", "pt", "nl", "mx", "au"];
+    // (the server answers 12 countries and 5,000 names at a time: 45 channels, 8 names each and its guide id)
+    var WIDE_BATCH = 45, WIDE_CC = ["us", "gb", "in", "fr", "de", "es", "it", "ca", "br", "tr", "pl", "pt", "nl", "mx", "au"];
     function wideKeys(c) {
         var out = [];
-        function add(k) { if (k && k.length >= 5 && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
-        logoKeys(c).forEach(function (k) {
+        function add(k) { if (k && k.length >= 2 && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
+        // the plainest name first ("US (S) FUSE TV EAST": FUSE TV, then the others)
+        logoKeys(c).reverse().forEach(function (k) {
             if (k.indexOf("#id:") === 0) return;
             add(k);
             if (COMMON_NAME.test(k)) return;
             add(/tv$/.test(k) ? k.slice(0, -2) : k + "tv");
             add(/channel$/.test(k) ? k.slice(0, -7) : k + "channel");
+            if (/television$/.test(k)) { add(k.slice(0, -10)); add(k.slice(0, -10) + "tv"); }
         });
-        return out.slice(0, 6);
+        return out.slice(0, 8);
     }
+    // long enough to be that channel wherever it is found
+    function sureKey(k) { return k.length >= 5; }
     function askWider(list, codesOf) {
         var found = {}, i = 0;
         function part() {
@@ -1067,17 +1132,26 @@
             Object.keys(q).forEach(function (x) { body[x] = Object.keys(q[x]); });
             return TV.cloud.post("/v1/logos", { q: body }, 20000).then(function (j) {
                 var logos = (j && j.logos) || {};
+                var unsure = [], from = {};
+                // the first of these names this country has a logo for
+                function at(x, ks) { var l = logos[x], u = ""; if (l) ks.concat("#id:" + ks[0] + "." + (x === "gb" ? "uk" : x)).some(function (k) { u = l[k] || ""; return !!u; }); return u; }
+                function catOf(c) { return String(c.cat || ""); }
+                function vote(c, x) { var v = from[catOf(c)] = from[catOf(c)] || {}; v[x] = (v[x] || 0) + 1; }
                 some.forEach(function (c) {
-                    var ks = of[c.id], own = codesOf[c.id] || [];
+                    var ks = of[c.id], own = codesOf[c.id] || [], far = wide.filter(function (x) { return own.indexOf(x) < 0; }), sure;
                     if (!ks) return;
                     // its own countries first, then the others in the search's order
-                    own.concat(wide.filter(function (x) { return own.indexOf(x) < 0; })).some(function (x) {
-                        var l = logos[x], u = "";
-                        if (!l) return false;
-                        ks.concat("#id:" + ks[0] + "." + (x === "gb" ? "uk" : x)).some(function (k) { u = l[k] || ""; return !!u; });
-                        if (u) found[c.id] = u;
-                        return !!u;
-                    });
+                    if (own.some(function (x) { return !!(found[c.id] = at(x, ks)); })) return;
+                    delete found[c.id];
+                    sure = ks.filter(sureKey);
+                    if (sure.length && far.some(function (x) { var u = at(x, sure); if (u) { found[c.id] = u; vote(c, x); } return !!u; })) return;
+                    var has = far.filter(function (x) { return !!at(x, ks); });
+                    if (has.length === 1) { found[c.id] = at(has[0], ks); vote(c, has[0]); } else if (has.length) unsure.push([c, has, ks]);
+                });
+                // in several countries: the one its category's other channels were found in
+                unsure.forEach(function (z) {
+                    var v = from[catOf(z[0])] || {}, best = z[1].slice().sort(function (a, b) { return (v[b] || 0) - (v[a] || 0); })[0];
+                    if (v[best]) found[z[0].id] = at(best, z[2]);
                 });
                 return part();
             });
@@ -1291,7 +1365,7 @@
         });
     }
 
-    TV.epg = { warm: warm, guideLogo: guideLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
+    TV.epg = { touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
                chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; },
                findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels

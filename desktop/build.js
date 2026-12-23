@@ -42,5 +42,11 @@ const at = html.indexOf("<script");
 if (at < 0) throw new Error("index.html: no script tag");
 html = html.slice(0, at) + tags + html.slice(at);
 fs.writeFileSync(idx, html);
+// (2.5) the computer loads the files only phones and computers have (tools/make-build.py PHONE_ONLY): its list is the whole one
+{
+    const bp = path.join(OUT, "js", "build.js"), bt = fs.readFileSync(bp, "utf8"), bj = JSON.parse(bt.slice(bt.indexOf("{"), bt.lastIndexOf("}") + 1));
+    if (bj.phone_scripts) { bj.scripts = bj.phone_scripts; delete bj.phone_scripts; }
+    fs.writeFileSync(bp, bt.slice(0, bt.indexOf("{")) + JSON.stringify(bj) + ";\n");
+}
 const v = JSON.parse(fs.readFileSync(path.join(SRC, "version.json"), "utf8")).version;
 console.log("www ready: APL TV " + v + (release ? " (release: no local files)" : " (with this PC's local files)"));

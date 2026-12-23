@@ -45,7 +45,7 @@ python3 "$ROOT/tools/check.py"
 echo "== APL TV $VERSION"
 rsync -a \
     --exclude '*.wgt' --exclude '.manifest.tmp' --exclude 'author-signature.xml' --exclude 'signature1.xml' \
-    --exclude '*.local.js' --exclude 'keys.example.js' \
+    --exclude '*.local.js' --exclude 'keys.example.js' --exclude 'store3d.room.js' --exclude '/3d/' --exclude 'downloads.js' \
     --exclude 'fonts/*.otf' --exclude 'fonts/*.OTF' --exclude 'fonts/*.ttf' --exclude 'fonts/*.TTF' --exclude 'sounds/' --exclude '.DS_Store' \
     "$ROOT/app/" "$WORK/app/"
 
@@ -82,6 +82,11 @@ for f in config.xml index.html icon.png icon-square.png version.json service/ser
          js/lang-fr.js js/lang-es.js js/lang-pl.js js/lang-it.js css/tv.css css/tv2.css author-signature.xml signature1.xml; do
     grep -q " $f\$" <<<"$LIST" || { echo "$f is missing from $NAME" >&2; exit 1; }
 done
+# (2.5) the files only phones and computers load (tools/make-build.py PHONE_ONLY) are not in a TV's package, nor named in its list
+! grep -q -E " js/downloads[.]js$" <<<"$LIST" || { echo "js/downloads.js ended up in $NAME" >&2; exit 1; }
+# (js/build.js holds the phones' list too, "phone_scripts", after the one a TV loads: only the TV's is looked at)
+BUILD="$(unzip -p "$OUT/$NAME" js/build.js)"; BUILD="${BUILD%%\"phone_scripts\"*}"
+! grep -q "downloads" <<<"$BUILD" || { echo "the TV's list in js/build.js of $NAME names downloads.js" >&2; exit 1; }
 # Inter Display (free) is in it; SF Pro and the sounds never are
 if grep -q -i -E " fonts/.+[.](otf|ttf)$| sounds/.+" <<<"$LIST"; then echo "SF Pro or sounds ended up in $NAME" >&2; exit 1; fi
 grep -q " fonts/InterDisplay-Regular.woff2$" <<<"$LIST" || { echo "Inter Display is missing from $NAME" >&2; exit 1; }

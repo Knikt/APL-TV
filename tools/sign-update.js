@@ -20,6 +20,10 @@ const apk = ["apl-tv-android.apk", "apl-tv-v" + ver + "-android.apk", "apl-tv-v"
 if (apk) m.android = Object.assign({ version: ver, code: code, url: base + "/apl-tv-android.apk" }, part(apk));
 const ipk = path.join(dist, "apl-tv-v" + ver + "-lg-webos.ipk");
 if (fs.existsSync(ipk)) m.webos = Object.assign({ version: ver, url: base + "/apl-tv-v" + ver + "-lg-webos.ipk" }, part(ipk));
+// (#178) Windows: the installer the app downloads and runs (desktop/winupdate.js), the release's own:
+// gh release download v<version> -p APL-TV-Setup.exe -D dist/win
+const setup = path.join(dist, "win", "APL-TV-Setup.exe");
+if (fs.existsSync(setup)) m.windows = Object.assign({ version: ver, url: base + "/APL-TV-Setup.exe" }, part(setup));
 // (2.4.6) Fire TV's own list: the only Android devices without Play Protect (app/js/updater.js apkList). The release's .apk:
 // gh release download v<version> -p apl-tv-android.apk -D dist/fire
 const fire = path.join(dist, "fire", "apl-tv-android.apk");
@@ -33,4 +37,4 @@ const text = JSON.stringify(m, null, 1) + "\n";
 const sig = crypto.sign("sha256", Buffer.from(text, "utf8"), { key: fs.readFileSync(keyFile), dsaEncoding: "der" }).toString("base64");
 fs.writeFileSync(path.join(app, "update.json"), text);
 fs.writeFileSync(path.join(app, "update.sig"), sig + "\n");
-console.log("update.json signed: " + ver + " (service" + (m.android ? ", android" : "") + (m.webos ? ", webos" : "") + ")");
+console.log("update.json signed: " + ver + " (service" + (m.android ? ", android" : "") + (m.webos ? ", webos" : "") + (m.windows ? ", windows" : "") + ")");

@@ -87,7 +87,7 @@
                 var bits = [];
                 if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
                 if (m.year || it.year) bits.push("<span>" + esc(String(m.year || it.year)) + "</span>");
-                if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
+                if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(TV.comma)) + "</span>");
                 if (m.runtime && it.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
                 if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
                 meta.innerHTML = bits.join("<span class='dot'></span>");
@@ -110,7 +110,7 @@
            its categories on both sides (sideways, centred, it began 71 px further in than they did) */
         var gw = 0, gh = 0;
         if (tall) { cw = Math.floor((room + 18) / cols); gw = cw - 18; gh = Math.round(gw * (land ? 192 / 342 : 1.5)); }
-        grid.inner.style.left = tall ? Math.round(30 + TV.safe.left + (room - (cols * cw - 18)) / 2) + "px" : "";
+        TV.start(grid.inner, tall ? Math.round(30 + TV.safe.left + (room - (cols * cw - 18)) / 2) + "px" : "");
         grid.inner.style.setProperty("--gw", gw ? gw + "px" : "");
         grid.inner.style.setProperty("--gh", gh ? gh + "px" : "");
         /* (2.1) a phone: the posters start under the categories (the grid's own top is theirs, css/tv2.css) and the
@@ -259,7 +259,7 @@
            vertical list, like Live TV's Categories (a row of 30 chips to scroll through was too long). The chip shows
            the genre or category you are on. */
         // (2.1, #95) All has its own chip now (it was only in Genres > Provider's Categories): not one of the list's
-        function inList(id) { return !!id && ["sort", "filter", "all", "recent", "top", "mylist", "watched", "genres", "surprise", "calendar", "universes"].indexOf(String(id)) < 0; }
+        function inList(id) { return !!id && ["sort", "filter", "all", "recent", "top", "mylist", "watched", "genres", "surprise", "together", "calendar", "universes", "store"].indexOf(String(id)) < 0; }
         // Filter (filterMenu, above), kept for this kind
         function filterOn() { return filtered(key); }
         function filterName() { return filterLabel(key); }
@@ -304,11 +304,13 @@
                 if (kind === "series" && (TV.meta.enabled() || (TV.trakt && TV.trakt.list && TV.trakt.list("cal")))) chips.push({ id: "calendar", name: T("Calendar") });
                 if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
                 chips.push({ id: "surprise", name: T("Surprise Me") });
+                if (TV.choose && TV.room.can()) chips.push({ id: "together", name: T("Choose Together") });      // (2.5) js/choose.js
                 // (2.4) the universes with this kind of title in your playlists (js/universes.js): a list, then a universe's page
                 if (TV.universes && TV.universes.has(kind)) chips.push({ id: "universes", name: T("Universes") });
                 else if (TV.universes && !TV.universes.fresh() && !uniAsked) { uniAsked = true; TV.universes.ready(function () { uniAsked = false; if (visible && TV.universes.has(kind)) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } }); }
                 chips = chips.concat(prov);
             }
+            if (TV.store3d && TV.store3d.can()) chips.splice(mode === "provider" && prov.length ? 5 : chips.length - prov.length, 0, { id: "store", name: T("Video Store") });       // js/store3d.js
             if (!genreList) TV.meta.genres(kind === "movies" ? "movie" : "tv").then(function (l) { genreList = l; if (visible) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } });
             chipStrip.innerHTML = "";
             // the magnifier, left of the chips: opens the quick search (the one of the Search tab) from here
@@ -317,7 +319,7 @@
             lens = false;
             chipEls = chips.map(function (c) {
                 var e = el("div", "chip" + ((c.id === "sort" && sort !== "default") || (c.id === "filter" && filterOn()) ? " is-on" : ""),
-                    (c.id === "sort" ? TV.icon("sort", 24) + "&nbsp;&nbsp;" : c.id === "genres" ? TV.icon("list", 24) + "&nbsp;&nbsp;" : c.id === "filter" ? TV.icon("quality", 24) + "&nbsp;&nbsp;" : "") +
+                    (c.id === "together" ? TV.icon(TV.supporter() ? "thumbsUp" : "lock", 24) + "&nbsp;&nbsp;" : c.id === "sort" ? TV.icon("sort", 24) + "&nbsp;&nbsp;" : c.id === "genres" ? TV.icon("list", 24) + "&nbsp;&nbsp;" : c.id === "filter" ? TV.icon("quality", 24) + "&nbsp;&nbsp;" : c.id === "store" ? TV.icon(TV.store3d.icon(), 24) + "&nbsp;&nbsp;" : "") +
                     (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name));
                 chipStrip.appendChild(e);
                 return e;
@@ -408,7 +410,7 @@
                 var x = c._x, w = c._w;
                 if (x - chipScroll + w > 1700) chipScroll = x + w - 1700;
                 if (x - chipScroll < 0) chipScroll = Math.max(0, x - 40);
-                chipStrip.style.transform = "translateX(" + (-chipScroll) + "px)";
+                chipStrip.style.transform = TV.tx(-chipScroll, chipStrip);
             }
             showCurrentChip();
             paintInfo();
@@ -422,11 +424,13 @@
             var cur = chipEls.filter(function (e) { return e.classList.contains("is-current"); })[0], vw = chipsEl.clientWidth - 2 * chipStrip.offsetLeft;
             if (!cur || vw <= 0) return;
             shownCat = catId;
-            var m = /translateX\((-?[\d.]+)px\)/.exec(chipStrip.style.transform || ""), now = TV.NATIVE ? chipsEl.scrollLeft : m ? -parseFloat(m[1]) : 0, to = now;
+            var m = /translateX\((-?[\d.]+)px\)/.exec(chipStrip.style.transform || ""), now = TV.NATIVE ? chipsEl.scrollLeft : m ? (TV.RTL ? 1 : -1) * parseFloat(m[1]) : 0, to = now;
             if (cur.offsetLeft + cur.offsetWidth - now > vw) to = cur.offsetLeft + cur.offsetWidth - vw;
             if (cur.offsetLeft - now < 0) to = cur.offsetLeft;
+            // (2.5) from the start of a button, never from its middle
+            if (to > 0) { var all = chipStrip.children, first = all[0].offsetLeft, q; for (q = 0; q < all.length; q++) if (all[q].offsetLeft - first >= to - 1) { to = all[q].offsetLeft - first; break; } }
             to = TV.clamp(to, 0, Math.max(0, chipStrip.offsetWidth - vw));
-            if (to !== now) { if (TV.NATIVE) chipsEl.scrollLeft = Math.round(to); else chipStrip.style.transform = "translateX(" + (-Math.round(to)) + "px)"; }
+            if (to !== now) { if (TV.NATIVE) chipsEl.scrollLeft = Math.round(to); else chipStrip.style.transform = TV.tx(-Math.round(to), chipStrip); }
         }
 
         /* (2.1, asked on Reddit) The plot of the poster you are on, at the top (plotPanel, above): once you are down in
@@ -460,7 +464,7 @@
         }
         function load(id, keep) {
             keep = keep && id === catId && grid.items.length;
-            if (id === "sort" || id === "filter" || id === "genres" || id === "surprise" || id === "universes") return;
+            if (id === "sort" || id === "filter" || id === "genres" || id === "surprise" || id === "together" || id === "universes" || id === "store") return;
             catId = id;
             TV.setPref(key + "Cat", id);
             var isCal = id === "calendar";
@@ -575,7 +579,7 @@
                     if (code === K.DOWN) {
                         var c = lens ? null : chips[chipIndex];
                         lens = false;
-                        if (c && c.id !== "sort" && c.id !== "filter" && c.id !== "genres" && c.id !== "surprise" && c.id !== "universes" && c.id !== catId) load(c.id);     // Genres: down to the one you are on
+                        if (c && c.id !== "sort" && c.id !== "filter" && c.id !== "genres" && c.id !== "surprise" && c.id !== "together" && c.id !== "universes" && c.id !== "store" && c.id !== catId) load(c.id);     // Genres: down to the one you are on
                         if (grid.items.length) { zone = "grid"; TV.sound.tick(); paintChips(); grid.setActive(true); } else TV.sound.edge();
                         return true;
                     }
@@ -596,7 +600,9 @@
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "filter") { clearTimeout(loadTimer); chooseFilter(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "genres") { clearTimeout(loadTimer); openGenres(); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "surprise") { surprise(); return; }
+                if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "together") { TV.choose.open(key); return; }
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "universes") { TV.universes.menu(kind); return; }
+                if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "store") { TV.store3d.open(key); return; }
                 if (zone === "chips") { clearTimeout(loadTimer); lens = false; load(chips[chipIndex].id); if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); } return; }
                 var it = grid.current();
                 if (it) TV.detail.open(it);

@@ -76,6 +76,9 @@
         // An error while the downloaded version starts, or nothing on screen: the installed version
         global.addEventListener("error", function (e) {
             if (global.TV_BOOT_OK) return;
+            /* (2.5) a WebView's own notice, not an error of the app: it set a good update aside (crash report #288: 2.3.4 on
+               an Android 13 box) */
+            if (/^(Uncaught )?ResizeObserver loop/i.test(String(e && e.message || ""))) return;
             // the error itself and where (a file's name and line, never an address with a login)
             var f = String(e && e.filename || "").replace(/[?#].*$/, "").split("/").pop() || "";
             fallBack("error: " + String(e && e.message || "?").replace(/[a-z]+:\/\/\S+/gi, "<address>") + (f ? " (" + f + ":" + (e.lineno || 0) + ")" : ""));

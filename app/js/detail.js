@@ -322,7 +322,7 @@
         if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
         else if (m._rate || it.rating) bits.push("<span>★ " + TV.meta.fmt(m._rate || it.rating) + "</span>");
         if (m.year || it.year) bits.push("<span>" + (m.year || it.year) + "</span>");
-        if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.join(", ")) + "</span>");
+        if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.join(TV.comma)) + "</span>");
         if (it.kind === "movie" && (m.runtime || it._dur)) bits.push("<span>" + esc(TV.runtime(m.runtime || Math.round(it._dur / 60))) + "</span>");
         if (it.kind === "series" && (seasonKeys.length || m.seasons)) { var n = seasonKeys.length || m.seasons; bits.push("<span>" + esc(n > 1 ? T("{n} seasons", { n: n }) : T("1 season")) + "</span>"); }
         var cat = D.catOf(it);
@@ -365,6 +365,11 @@
                 add("btn--primary", TV.icon("restart", 28) + esc(T("Try Again")), function () { open(it, { back: true, onClose: onCloseCb }); });
             }
         }
+        // (2.5) js/downloads.js (a phone, a tablet, a computer; your own Jellyfin, Emby or Plex server only): this film, or the season shown
+        if (TV.downloads) {
+            if (it.kind === "movie") TV.downloads.offerMovie(it, add, drawSoon);
+            else if (it.kind === "series" && seasonKeys.length) TV.downloads.offerSeason(it, seasonKeys[seasonIndex], seasons[seasonKeys[seasonIndex]], add, drawSoon);
+        }
         var plVers = playlistVersions(it), stVers = it.kind === "movie" ? it._streams || [] : [], stOthers = it.kind === "movie" ? it._others || [] : [];
         // (2.0, n°25) or only one, with versions your stream filters left out (Versions shows them)
         /* (2.1.3, asked on Reddit) a series: Versions too, for the episode Play starts (your addons' streams for it, and the
@@ -382,14 +387,26 @@
         }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
-            TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), noRefuse: true, hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
+            // (2.5, #181) a series: the season Play starts, when TMDB has a trailer of it
+            var sn = it.kind === "series" && start && start.ep ? +start.ep.season : 0;
+            if (!(sn > 1) || !m.tmdbId || !TV.meta.seasonTrailer) { trailer(m.trailer); return; }
+            TV.meta.seasonTrailer(m.tmdbId, sn).then(function (k) { if (isOpen && item === it) trailer(k || m.trailer); });
         });
+        function trailer(id) {
+            TV.video.play({ id: id, title: m.title || it.title || it.name, channel: T("Trailer"), noRefuse: true, hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
+        }
+        // (2.6) js/showtime.js: as at the cinema, a curtain, a countdown, an intermission, a ticket (Supporter)
+        if (TV.showtime) { var sEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null; TV.showtime.offer(add, it, m, sEp, function (more) { if (sEp) playEp(sEp, -1, null, more); else play(it, 0, more); }); }
         // (2.3) js/friends.js: friends invited to watch it with you, each from their own playlists (it waits for them, paused)
         if (TV.friends && TV.friends.canInvite()) {
             var fEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null;
             var fPos = it.kind === "movie" ? (r && r.pos > D.BEGUN && !r.done ? r.pos : 0) : (start && !start.next && start.pos > D.BEGUN ? start.pos : 0);
             if (it.kind === "movie" || fEp) add("", TV.icon("friends", 28) + esc(T("Watch With a Friend")), function () { TV.friends.inviteFor(it, fEp, fPos); });
         }
+        // (2.5) js/party.js: in a party, this title (or its next episodes, or its whole saga) goes in the evening's list
+        if (TV.party && TV.party.canQueue && TV.party.canQueue() && (it.kind === "movie" || allEps().length)) add("", TV.icon("list", 28) + esc(T("Watch Next")), function () {
+            TV.party.pageMenu({ item: it, eps: it.kind === "movie" ? null : allEps(), start: start ? start.ep : null, saga: extraLists.saga ? [it].concat(extraLists.saga.items) : null });
+        });
         // (2.0) every episode's rating in a grid, season by season
         // (2.0) the map of episode ratings: Supporter
         if (it.kind === "series" && m.tmdbId && m.seasons) add("", TV.icon(TV.supporter() ? "grid" : "lock", 28) + esc(T("Ratings")), function () {
@@ -500,6 +517,8 @@
         var r = D.resumeOf(key);
         if (D.watched(item, ep)) { art.appendChild(el("div", "ep__seen", TV.icon("check", 20) + esc(T("Watched")))); c.classList.add("is-seen"); }
         else if (r && r.dur) { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(100 * Math.min(1, r.pos / r.dur)) + "%'></i>"; art.appendChild(b); }
+        var dlm = TV.downloads ? TV.downloads.epMark(ep) : "";                  // (2.5) js/downloads.js: downloaded, or how far
+        if (dlm) art.appendChild(el("div", "ep__dl", dlm));
         c.appendChild(art);
         c.appendChild(el("div", "ep__n", esc(T("Episode {n}", { n: ep.episode })) + (ep.dur ? " · " + esc(TV.runtime(Math.round(ep.dur / 60))) : "") + (ep.fromStremio ? " · Stremio" : "")));
         // (2.2, #104) Playlist Information First: the episode's own name and text, TMDB's only when it has none
@@ -674,7 +693,7 @@
         var sc = seasonEls[seasonIndex];
         if (seasonRow && sc) {
             var vw = TV.PORTRAIT ? TV.PW - 60 - TV.safe.left - TV.safe.right : 1728, x = Math.max(0, Math.min(sc.offsetLeft + sc.offsetWidth / 2 - vw / 2, seasonRow.scrollWidth - vw));
-            seasonRow.style.transform = x > 0 ? "translateX(" + (-Math.round(x)) + "px)" : "";
+            seasonRow.style.transform = x > 0 ? TV.tx(-Math.round(x), seasonRow) : "";
         }
         if (epStrip) epStrip.setActive(zone === "eps");
         extras.forEach(function (x) { x.strip.setActive(zone === x.id); });
@@ -767,6 +786,7 @@
         // (2.3) this episode in a multiview tile (js/multiview.js); a Stremio episode plays from Stremio there too
         var mvi = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(item, { ep: ep, url: ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(item) && epStremioUrl(ep) || "" }, function () { close(); }) : null;
         if (mvi) items.push(mvi);
+        if (TV.downloads) TV.downloads.epItems(item, ep, drawSoon).forEach(function (x) { items.push(x); });          // (2.5) js/downloads.js
         // its versions: the playlist's, then the streams of your Stremio addons (the next episodes then take the same)
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
         // (2.0) shown as soon as one addon found something (3 s at most), then completed as the others answer: a slow
@@ -1045,7 +1065,7 @@
         if (more) for (var k in more) o[k] = more[k];
         TV.osd.vod(o);
     }
-    function playEp(ep, start, via) {
+    function playEp(ep, start, via, more) {
         var it = item, title = (meta && meta.title) || it.title || it.name;
         var sub = T("S{s} E{e}", { s: ep.season, e: ep.episode }) + ((ep._name || ep.title) ? " · " + (ep._name || ep.title) : "");
         var key = it.id + "|" + ep.id, n = nextEp(ep), all = allEps(), p = all[all.indexOf(ep) - 1] || null;
@@ -1055,7 +1075,7 @@
         else if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > D.BEGUN) start = r.pos; }
         // Stremio chosen for this series (or an episode only Stremio has): from Stremio
         var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep);
-        TV.osd.vod({ url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
+        TV.osd.vod({ external: more && more.external, url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
             imdb: (meta && meta.imdbId) || it._imdb || (/^tt\d+$/.test(it.seriesId || "") ? it.seriesId : ""),
             next: n ? { ep: n, label: label(n) } : null,
             prev: p ? { ep: p, label: label(p) } : null,

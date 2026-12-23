@@ -18,11 +18,12 @@
        helper (no /xlist, the whole guide in its memory) until APL TV is installed again once. Android's answers
        "android" (it is the app's own). null: not known yet. A 2.0 helper seen once on this screen is remembered
        ("helper2Seen"): only then does a silent helper mean its code never ran. */
-    var helperV = null, helperOld = null, oldCbs = [], versionAsked = false;
+    var hasCards = false, helperV = null, helperOld = null, oldCbs = [], versionAsked = false;
     function learn(text) {
         // Samsung and LG only: elsewhere the helper comes with the app (Android, iPhone, computers)
         var m = /"v"\s*:\s*"([^"]*)"/.exec(text), v = m ? m[1] : "", old = !!(TV.TIZEN || TV.WEBOS) && !/"upd"\s*:\s*1/.test(text) && !(parseInt(v, 10) >= 2);
         // (2.4.2) LG: the TV's memory, as its helper reads it (Light Mode's Automatic from the next start, js/core.js TV.LOW_RAM)
+        if (/"card"\s*:\s*1/.test(text)) hasCards = true;               // (2.5) its phone page shows a picture (js/passport.js)
         var mm = /"mem"\s*:\s*(\d+)/.exec(text);
         if (TV.WEBOS && mm && +mm[1] > 0) try { global.localStorage.setItem("apltv.helperRamMB", mm[1]); } catch (e) {}
         if (helperV === v && helperOld === old) return;
@@ -34,11 +35,24 @@
             cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
         } else if (TV.TIZEN && !TV.load("helper2Seen", 0)) TV.save("helper2Seen", 1);
     }
+    /* (2.5) A helper from before 2.0 while the installed APL TV is of 2.0 or later is not ours: another APL TV on the same
+       TV (an old copy under another name) holds the port, ours listens on the next one. The page kept that old one all the
+       same: no list nor guide read by the helper, the whole catalog of several playlists in the page, and "install APL TV
+       once again" said for nothing (crash reports #333, 2.4.5, and #185, where ours said "listening on 8766" one second
+       later). Ours is waited for; the other one serves only when ours never answers, as before. */
+    var stranger = "", strangerOk = false;
+    function isStranger(text) {
+        if (strangerOk || !(TV.TIZEN || TV.WEBOS) || !(parseInt(global.TV_UPDATE && global.TV_UPDATE.installed, 10) >= 2)) return false;
+        var m = /"v"\s*:\s*"([^"]*)"/.exec(text);
+        return !/"upd"\s*:\s*1/.test(text) && !(parseInt(m && m[1], 10) >= 2);
+    }
     // the version asked once when the helper answered at once (already running: no ping on that way)
     function askVersion() {
         if (helperV !== null || versionAsked) return;
         versionAsked = true;
-        ping(hosts()[baseIndex]).catch(function () {});
+        ping(hosts()[baseIndex]).catch(function () {
+            if (stranger && !strangerOk) startService().then(function () { noXlist = false; }, function () {});
+        });
     }
 
     /* The phone pages' lock (2.0): what the phone and this app say to each other on the Wi-Fi is sealed with a key
@@ -387,6 +401,11 @@
             if (r.status !== 200) { if (r.status) lastAnswer = "port " + portOf(base) + ": HTTP " + r.status + ", another app?"; throw new Error("no"); }
             // APL TV's own answer ({"ok":1,"v":…}): another program can answer 200 on one of these ports too
             if (r.text && !/"ok"\s*:\s*1/.test(r.text)) { lastAnswer = "port " + portOf(base) + ": another app answers"; throw new Error("no"); }
+            if (r.text && isStranger(r.text)) {
+                if (!stranger) TV.log("helper on port " + portOf(base) + ": an older APL TV's, not this one's (" + r.text.replace(/\s+/g, " ").slice(0, 60) + "): ours looked for on the other ports");
+                stranger = base; lastAnswer = "port " + portOf(base) + ": an older APL TV's helper";
+                throw new Error("no");
+            }
             hasBt = /"bt"\s*:\s*1/.test(r.text || "");            // (2.0) its own torrent engine
             if (r.text) learn(r.text);                             // (2.1) its version: one from before 2.0?
             return base;
@@ -406,7 +425,11 @@
                 var list = hosts(), i = 0;
                 (function tryNext() {
                     if (i >= list.length) {
-                        if (Date.now() > until) {
+                        if (Date.now() > until && stranger && !strangerOk) {
+                            strangerOk = true;
+                            TV.log("helper: ours never answered, the older one serves");
+                            ping(stranger).then(function () { atHost(stranger); resolve(); }, reject);
+                        } else if (Date.now() > until) {
                             // nothing said by the TV nor by another app: it started, or said so, but nothing answers (#62, Tizen 10)
                             if (!lastAnswer) lastAnswer = "no answer on ports " + list.map(portOf).join(", ");
                             // Samsung: not a word from its code either (service.js tells the app when it starts): it never ran (#62)
@@ -613,6 +636,15 @@
                 return json(r);
             });
         },
+        /* (2.5) js/radio.js: the radio's commentary on the phone (service.js radio…): start { url, name, d } -> { urls }, set { d },
+           state -> { d, on }, close. A helper from before does not know it (e.old) */
+        radio: function (what, body) {
+            return call("/radio/" + what, { method: "POST", body: JSON.stringify(body || {}), timeout: 8000 }).then(function (r) {
+                if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
+                if (r.status !== 200) throw new Error("HTTP " + r.status);
+                return json(r);
+            });
+        },
         /* A Stalker portal's movie through the helper, asked with the portal's headers (#30: its server refused the TV's
            own player, HTTP 403). Gives the address to play; a helper from before 1.4.6 doesn't have it (e.old). */
         relay: function (url, id, headers) {
@@ -710,6 +742,7 @@
            once it is known, at once when it already is: cb(version) */
         isOld: function () { return helperOld === true; },
         version: function () { return helperV; },
+        cards: function () { return hasCards; },
         onOld: function (cb) { if (helperOld === true) { try { cb(helperV); } catch (e) {} } else oldCbs.push(cb); },
         epgMatch: function (url, names, from, to) {
             return call("/epg/match", { method: "POST", timeout: 240000, body: JSON.stringify({ url: url, names: names, from: from, to: to, ua: TV.uaFor(url) }) }).then(function (r) {

@@ -29,7 +29,7 @@
 
     function chosen() {
         var id = TV.load("extPlayer", "") || "";
-        if (!id) return null;
+        if (!id || (TV.family && TV.family.on())) return null;       // (2.5) Family Mode: APL TV's own, which knows the time
         var l = players();
         for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
         return null;                                    // uninstalled since: APL TV's own
@@ -74,7 +74,7 @@
             // an episode: the next ones of the season after it, as a playlist (their own addresses only)
             if (o.rest) list = o.rest().filter(function (x) { return x && /^https?:\/\//i.test(String(x.url || "")); }).slice(0, 30);
             launch(p, { url: url, title: o.title + (o.sub && o.ep ? " · " + o.sub : ""), start: o.start || 0, list: list });
-            pending = { vod: o, p: p, fallback: fallback };
+            pending = { vod: o, p: p, fallback: fallback, t0: Date.now() };
             // a computer's player says nothing back: the title is in Continue Watching where it was
             if (o.onClose && !android()) setTimeout(o.onClose, 0);
         }).catch(function (e) { failed(p, e, fallback); });
@@ -104,6 +104,7 @@
         var v = pv && pv.vod;
         if (!v || !(a && a.pos > 5000) || v.noResume || !v.item || !v.resumeKey) return;
         var pos = a.pos / 1000, dur = a.dur > 0 ? a.dur / 1000 : 0;
+        if (TV.watchlog && pv.t0) TV.watchlog.outside(v, Math.min((Date.now() - pv.t0) / 1000, dur ? dur * 1.1 : pos + 60));       // (2.5) js/watchlog.js
         var done = !!a.ended || (dur ? (D.finished ? D.finished(pos, dur, !v.ep) : pos > dur * 0.94) : false), base = { item: v.item.id, ep: v.ep ? v.ep.id : null };
         TV.log("external player stopped at " + Math.round(pos) + " s" + (dur ? " of " + Math.round(dur) : "") + (done ? ", watched" : ""));
         if (done) D.setResume(v.resumeKey, { pos: dur || pos, dur: dur || pos, item: base.item, ep: base.ep, done: true });

@@ -86,8 +86,8 @@
         h.classList.toggle("bar-icons", bar === "icons");
         h.classList.toggle("bar-both", bar === "both");
         h.classList.toggle("edge-white", TV.pref("cardEdge") === "white");
-        // (2.4.7) the small movements of a TV's pages (css/tv2.css .is-lively): not with Reduce Motion, nor in Light Mode
-        h.classList.toggle("is-lively", !TV.pref("reduceMotion") && TV.pref("motion") !== false && !TV.SMALL && !TV.PHONE);
+        // (2.4.7) the small movements of the pages (css/tv2.css .is-lively), on phones too now: not with Reduce Motion, nor in Light Mode
+        h.classList.toggle("is-lively", !TV.pref("reduceMotion") && TV.pref("motion") !== false && !TV.SMALL);
         animLayer();
     }
 

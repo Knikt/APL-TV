@@ -98,6 +98,8 @@ final class Crash {
             JSONObject x = lastExit(c);
             if (x != null) o.put("exit", x);
             if (leftAt > 0) o.put("left", leftAt);         // (2.4.2) when the last run left the screen, never to come back
+            // (2.5) when the device started: after the last run's end, that run ended with the device (its plug, a restart)
+            o.put("boot", System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime());
             o.put("memory", memory(c));
             Helper h = helper;
             if (h != null) o.put("service", h.recent(60));
@@ -147,21 +149,12 @@ final class Crash {
         return null;
     }
     /* (2.0.1) "not responding": what the app was doing then, the main thread's stack from Android's trace (a Shield
-       froze 12 times and the reports could not say where, crash reports #68 and #80). 40 lines at most. */
+       froze 12 times and the reports could not say where, crash reports #68 and #80). */
     @android.annotation.TargetApi(30)
     private static String anrTrace(android.app.ApplicationExitInfo x) {
         try (java.io.InputStream in = x.getTraceInputStream()) {
             if (in == null) return null;
-            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"));
-            StringBuilder b = new StringBuilder();
-            String line; boolean main = false; int n = 0;
-            while ((line = r.readLine()) != null) {
-                if (!main) { if (line.startsWith("\"main\"")) main = true; else continue; }
-                else if (line.trim().isEmpty()) break;
-                b.append(line.trim()).append('\n');
-                if (++n >= 40) break;
-            }
-            return b.length() > 0 ? b.toString() : null;
+            return Anr.read(new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8")));         // (2.5) with the threads it waits for
         } catch (Exception e) { return null; }
     }
     /* (2.4, crash reports #125 #150 #198) "native crash": where, from Android's tombstone (Android 12 and later give it,

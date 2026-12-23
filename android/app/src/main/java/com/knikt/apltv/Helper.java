@@ -323,7 +323,7 @@ final class Helper {
         boolean post = "POST".equals(r.method);
         String p = r.path;
 
-        if (p.equals("/ping")) { json(out, r, 200, "{\"ok\":1,\"v\":\"android\",\"session\":" + (sessionToken != null) + ",\"bt\":1}"); return; }
+        if (p.equals("/ping")) { json(out, r, 200, "{\"ok\":1,\"v\":\"android\",\"session\":" + (sessionToken != null) + ",\"bt\":1,\"card\":1}"); return; }
         // (2.0) APL TV's own torrent engine (Bt.java): for this device only, its cache in the app's cache folder
         if (p.startsWith("/bt/")) {
             if (!isLocal(r)) { json(out, r, 403, err("local only")); return; }
@@ -1828,10 +1828,10 @@ final class Helper {
     private void editWrongCode() {
         synchronized (lock) { if (editToken != null && ++editWrong >= 20) { log("too many wrong editor codes: closed"); editToken = null; editData = null; editSaved = null; } }
     }
-    /** The language of the phone's pages (tools/make-android.py makes them in English, French, Polish, Italian, Portuguese, German and Turkish). */
+    /** The language of the phone's pages (tools/make-android.py makes them in English, French, Polish, Italian, Portuguese, German, Turkish, Spanish and Arabic). */
     private static String pageLang(String lang) {
         String l = lang == null ? "" : lang.toLowerCase(Locale.US);
-        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : l.startsWith("tr") ? "tr" : "en";
+        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : l.startsWith("tr") ? "tr" : l.startsWith("es") ? "es" : l.startsWith("ar") ? "ar" : "en";
     }
     private String editPage(String lang, String token) {
         String name = (token != null ? "edit-" : "edit-expired-") + pageLang(lang) + ".html";
@@ -1923,7 +1923,8 @@ final class Helper {
                 if (in != null) {
                     byte[] buf = new byte[65536];
                     int n;
-                    try { while ((n = in.read(buf)) > 0) bo.write(buf, 0, n); } finally { try { in.close(); } catch (IOException ignored) {} }
+                    boolean live = c.getHeaderField("Content-Length") == null;          // (2.5) a radio (js/radio.js): each piece at once, not 64 KB (4 s) at a time
+                    try { while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (live) bo.flush(); } } finally { try { in.close(); } catch (IOException ignored) {} }
                 }
             }
             bo.flush();

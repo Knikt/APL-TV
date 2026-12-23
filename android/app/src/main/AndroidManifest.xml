@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- (2.3) a friend's invitation while APL TV is in the background (Notify.java); Android 13 and later ask once, on a phone -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- (2.5) Downloads (js/downloads.js): a long transfer the person asked for, kept alive with its progress shown -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -75,6 +78,12 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- (2.5) Share menu of a phone: a link or a title name, sent on to the TV (js/sendlink.js shared) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- (2.0) after it updated itself (Updater.java): opened again, where it was -->
@@ -102,6 +111,10 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/apltv_widget_info" />
         </receiver>
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <service
             android:name=".HomeWidget$Items"
             android:exported="false"

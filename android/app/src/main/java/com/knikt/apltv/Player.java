@@ -128,8 +128,10 @@ final class Player {
                     com.knikt.apltv.ac3.Ac3Renderer.multichannelOutput(c)));
         }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
-            androidx.media3.exoplayer.audio.AudioSink sink = super.buildAudioSink(c, floatOut, params);
-            if (sink == null) return null;
+            /* (2.5) Channel Volume and Night Mode (fx/FxProcessor): in the sound's own path, for PCM only */
+            androidx.media3.exoplayer.audio.AudioSink sink = new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c)
+                .setEnableFloatOutput(floatOut).setEnableAudioTrackPlaybackParams(params)
+                .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new com.knikt.apltv.fx.FxProcessor() }).build();
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
                     long p = super.getCurrentPositionUs(sourceEnded);
@@ -217,7 +219,7 @@ final class Player {
         exo = new ExoPlayer.Builder(act, renderers.setEnableDecoderFallback(true))
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(new androidx.media3.datasource.DefaultDataSource.Factory(act, http), ex))     // (2.5) also a file: a download (js/downloads.js)
             .setLoadControl(load)
             .build();
         view.setPlayer(exo);
@@ -865,6 +867,8 @@ final class Player {
                 if (v.colorInfo != null) {
                     if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) o.put("hdr", MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType) ? "Dolby Vision" : "HDR10");
                     else if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) o.put("hdr", "HLG");
+                    // (2.5) the file says it is SDR (a title that says HDR over an SDR file: js/quality.js)
+                    else o.put("sdr", true);
                 }
             }
             if (a != null) {

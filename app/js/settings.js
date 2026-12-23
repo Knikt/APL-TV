@@ -74,6 +74,7 @@
             if (r.section) { cat = catOf(r.section); if (cat) { if (cats.indexOf(cat) < 0) cats.push(cat); return; } out.push(r); return; }
             if (!cat) out.push(r);
         });
+        out = grouped(out);                              // (2.5) My Cinema: one row for the passport and the tickets
         out.push({ section: PH ? "" : T("Settings") });
         cats.forEach(function (c) {
             out.push({ label: T(c[0]), acc: "chevron", icon: c[1], desc: PH ? "" : catDesc(c[0]), run: function () { push(catPage(T(c[0]))); } });
@@ -92,14 +93,16 @@
     function groupsOf() {
         return [
             { id: "lang", label: T("Languages and Subtitles"), icon: "cc", desc: T("The language of the sound and of the subtitles, and how they look."),
-              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitle Style"] },
+              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitle Style", "My Words"] },
+            { id: "cinema", label: T("My Cinema"), icon: "film", desc: T("Your passport, with the countries, the decades and the people of what you watched, and the tickets of your shows."),
+              has: ["Cinema Passport", "My Tickets"] },
             { id: "live", label: T("Live TV"), icon: "tv", desc: T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
               has: ["Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
               has: ["Trailers on Home", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
             { id: "sports", label: T("Sports"), icon: "star", desc: T("Your sports channels and competitions, the scores, the reminders."),
-              has: ["Hide Scores", "Sports Channels", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match"] },
+              has: ["Hide Scores", "Sports Channels", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match", "Stadium Mode", "Radio Commentary", "Couch Cup"] },
             { id: "hidden", label: T("Hidden Content"), icon: "eyeOff", desc: T("What you hid, to bring it back: countries, categories, themes, titles, channels, adult content."),
               has: ["Adult Content", "Countries and Categories", "Hidden Themes", "Hidden Titles", "Hidden Channels"] }
         ];
@@ -136,8 +139,10 @@
         return { title: T("My Space"), icon: "star", desc: T("Your Home, your colors and your cards. The rest is on a grown-up's profile."), rebuild: kidPage, rows: [
             { label: T("Home"), acc: "chevron", icon: "grid", desc: T("Show, hide, move and rename the rows of your Home."), run: function () { push(homePage()); } },
             { label: T("Appearance"), acc: "chevron", icon: "star", desc: T("Your colors and your cards."), run: function () { push(TV.look.page(push, choose, redraw, true)); } },
-            { label: T("Change Profile"), acc: "chevron", icon: "person", value: TV.profiles.current().name || T("Me"), desc: T("Another person on this screen."), run: function () { TV.askWho(true); } }
-        ] };
+            { label: T("Profile Picture"), acc: "chevron", icon: "person", value: TV.faceName(TV.profiles.current()), desc: T("The picture of your profile."),
+              run: function () { TV.pickFace({ p: TV.profiles.current(), photo: false, onPick: function (x) { TV.profiles.update(TV.profiles.current().id, { pic: x }); if (TV.paintProfile) TV.paintProfile(); redraw(); } }); } },
+            { label: T("Change Profile"), acc: "chevron", icon: "restart", value: TV.profiles.current().name || T("Me"), desc: T("Another person on this screen."), run: function () { TV.askWho(true); } }
+        ].concat((TV.family && TV.family.kidRow()) || [], TV.passport ? [TV.passport.row()] : []) };       // (2.5) js/family.js, js/passport.js
     }
     function mainPage() {
         if (asKid) return kidPage();
@@ -151,12 +156,19 @@
         }
         // (2.3) js/friends.js: friends of this profile, just under the account
         if (TV.friends && TV.friends.shown()) rows.push(TV.friends.row(friendsKit));
+        // (2.5) js/downloads.js: what is kept on this device (a phone, a tablet, a computer), only with a server of your own
+        if (TV.downloads && TV.downloads.can() && (TV.downloads.shown() || D.sources().some(function (s) { return s.type === "jellyfin" || s.type === "plex"; }))) rows.push(TV.downloads.row());
+        // (2.6) js/ask.js: a sentence said or typed
+        if (TV.ask && TV.ask.can()) rows.push({ label: T("Ask APL TV"), acc: "chevron", icon: "ask", desc: T("Say what you want to watch, what to change, or what does not work."), run: function () { TV.ask.open(); } });
         // (2.0) Trakt, for this profile: the watchlist, the history, what you watch (js/trakt.js)
         if (TV.trakt) {
             var K = TV.trakt, ku = K.user();
             rows.push({ label: "Trakt", value: K.linked() ? (ku ? ku.name || ku.username : T("Linked")) : T("Not Linked"), acc: "chevron", icon: "link",
                 desc: T("Your Trakt watchlist becomes My List, what you watch goes to your Trakt history, and what you watched elsewhere gets its tick here."), run: function () { push(traktPage()); } });
         }
+        // (2.5) js/passport.js, js/showtime.js: what is left of the movies you watched, one page of their own (groupsOf)
+        if (TV.passport) rows.push(TV.passport.row());
+        var tk = TV.showtime && TV.showtime.row(); if (tk) rows.push(tk);
         // (2.0, n°128) everything of this screen to a new one, playlists included
         if (TV.account && TV.account.moveOut) rows.push({ label: T("Move to Another Screen"), acc: "chevron", icon: "tv",
             desc: T("A new TV: your playlists, profiles, lists and settings go to it with a code, in a minute."), run: function () { push(movePage()); } });
@@ -179,7 +191,7 @@
             run: function () { TV.safety.choose(redraw); } });
         // (2.0, n°7) js/party.js
         if (TV.party) rows.push({ label: T("Watch Together"), acc: "chevron", icon: "person", value: TV.party.active() ? TV.party.code() : "",
-            desc: T("Watch a movie or an episode with friends, each on their own APL TV, at the same moment: pause, play and move for everyone."),
+            desc: T("With friends, each on their own APL TV at the same moment, or here in front of this one: choose a movie together, talk, a poster at the door."),
             run: function () { push(partyPage()); } });
         rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
         // (2.0) the addons, in sight: their page, or how to start with them
@@ -238,6 +250,7 @@
             run: function () { choose(T("Subtitles"), "subLang", [["auto", T("Automatic")], ["off", T("Off")]].concat(langChoices())); } });
         rows.push({ label: T("Second Subtitle Language"), value: langLabel(TV.pref("subLang2"), true), acc: "chevron", desc: ownDesc(T("Used when the first subtitle language is not in the video.")),
             run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
+        if (TV.learn) rows.push(TV.learn.row());
         rows.push(toggleRow(T("Two Subtitles at Once"), "subDual", T("For two people watching together: the video's own subtitles stay on when you choose OpenSubtitles', and show above them. In the player: Subtitles, choose both.")));
         rows.push({ label: T("Subtitle Style"), acc: "chevron", icon: "cc", desc: ownDesc(T("Size, color, background and position of the subtitles.")), run: function () { push(subStylePage()); } });
         // (2.0) a channel when APL TV opens
@@ -255,6 +268,7 @@
             desc: T("Intros and recaps of episodes, from IntroDB (timestamps shared by viewers): a Skip Intro button, or skipped by themselves."),
             run: function () { choose(T("Skip Intros"), "skipIntro", [["button", T("Show a Button")], ["auto", T("Automatic")], ["off", T("Off")]]); } });
         // (2.0) IMAX, 70 mm, Dolby Vision and Atmos first among a title's versions
+        rows.push(toggleRow(T("Quality Beside the Title"), "qualityMarks", T("In the player: the picture, HDR and sound that really play now (4K, Dolby Vision, Atmos, the language, the bitrate), under the title.")));
         rows.push(toggleRow(T("Premium Formats First"), "premiumFirst", TV.TIZEN ? T("When a title has versions in IMAX, 70 mm, HDR10+ or Dolby Atmos, they come first. Samsung screens don't show Dolby Vision: those copies are not preferred here.")
             : T("When a title has versions in IMAX, 70 mm, Dolby Vision, HDR10+ or Dolby Atmos, they come first.")));
         /* (2.1.3, asked on Reddit) H.265 (HEVC), AV1 or H.264 first among a title's versions; one this screen cannot decode: last */
@@ -280,6 +294,9 @@
         if (!TV.WEB) rows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
         // (2.4.7, Reddit) js/osd.js tsAuto
         if (!TV.WEB && !TV.IOS && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Automatic Timeshift"), "autoTimeshift", T("Every channel you open full screen is kept from its first second: ◀ goes back in it without pausing first, a few minutes on a TV. Channels take a little longer to start, and it uses this screen's memory.")));
+        // (Supporter) js/ownchannels.js: your movies and series as channels
+        if (TV.own) rows.push({ label: T("Your Channels"), value: TV.pref("ownHide") ? T("Hidden") : String(TV.own.count()), acc: "chevron", icon: TV.supporter() ? "tv" : "lock",
+            desc: T("Your movies and series as TV channels: you open one and something is already playing. Make your own, rename, hide or delete them."), run: function () { TV.own.manage(function () { redraw(); }); } });
         rows.push({ label: T("Live Stream Format"), value: TV.pref("liveFormat") === "m3u8" ? "HLS (m3u8)" : "MPEG-TS", desc: T("For Xtream accounts. Try HLS if channels stutter or do not start."),
             // your choice: APL TV no longer changes it by itself (a frozen picture, HLS refused; js/live.js)
             run: function () { TV.setPref("liveFormat", TV.pref("liveFormat") === "m3u8" ? "ts" : "m3u8"); TV.setPref("liveFormatMine", 1); redraw(); } });
@@ -298,6 +315,7 @@
         rows.push({ label: T("Picture Size"), value: { fit: T("Fit to Screen"), fill: T("Fill the Screen"), auto: T("Original Shape") }[TV.pref("pictureMode")] || T("Fit to Screen"), acc: "chevron", icon: "aspect",
             desc: T("How movies, series and channels fill the screen. Also in the player, third button at the top right."),
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
+        if (TV.sharper) rows.push(TV.sharper.row(redraw));                    // a computer or a browser: js/sharper.js
         // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
@@ -364,6 +382,8 @@
             rows.push(toggleRow(T("Scores Over the Video"), "sportsOverlay", T("While you watch something full screen, the live score of the matches you follow in a corner, and a message when one of them scores: OK to watch it."), TV.scores.changed));
             rows.push(toggleRow(T("Reminder Before a Match"), "sportsAlert", T("While you watch something full screen, a message 15 minutes before a match of a team you follow: Watch or Not Now."), TV.scores.changed));
         }
+        // (2.5) Supporter: js/stadium.js (goal alerts in time with the picture, the lights), js/radio.js, js/league.js
+        [TV.stadium, TV.radio, TV.league].forEach(function (x) { var r = x && x.row(friendsKit); if (r) rows.push(r); });
         if (TV.sports && TV.sports.behindOk && TV.sports.behindOk()) rows.push({ label: T("Match Behind the Banner"), value: TV.pref("sportsNoBehind") ? T("Off") : T("On"),
             desc: T("When a match you follow is live on one of your channels, it plays without sound behind the banner of Sports. Watch, or its page: with sound."),
             run: function () { TV.setPref("sportsNoBehind", !TV.pref("sportsNoBehind")); TV.sports.behindOff(); redraw(); } });
@@ -420,8 +440,8 @@
                 }));
             } });
         // A list rather than OK going round the languages: each change restarts APL TV
-        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"]];
-        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
+        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"], ["ar", "العربية"]];
+        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe", ar: "العربية" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
             run: function () {
                 var was = TV.pref("language");
                 choose(T("Language"), "language", LANGUAGES, function () {
@@ -442,6 +462,10 @@
         // (2.4.7, Reddit) js/logopack.js: lists of logos of your own, for Change Logo
         if (TV.logoPacks) rows.push({ label: T("Your Logo Packs"), value: TV.logoPacks.list().length ? String(TV.logoPacks.list().length) : T("None"), acc: "chevron", icon: "grid",
             desc: T("The address of a list of channel logos. Hold OK on a channel, then Change Logo, to search them by name."), run: function () { push(logoPacksPage()); } });
+        // (#179)
+        if (TV.pref("tvGuide")) rows.push({ label: T("Automatic Update"), value: TV.pref("guideEvery") ? everyLabel(+TV.pref("guideEvery")) : T("Automatic"), acc: "chevron",
+            desc: T("How often the programs are downloaded again while APL TV is open. Automatic: every 3 hours."),
+            run: function () { choose(T("Automatic Update"), "guideEvery", [[0, T("Automatic")]].concat([1, 3, 6, 12].map(function (h) { return [h, everyLabel(h)]; }))); } });
         if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programs of the next 24 hours again."), run: function () {
             TV.toast(T("Updating the TV guide…"));
             TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); });
@@ -524,6 +548,9 @@
             desc: T("Until APL TV closes, what you watch is not kept: no history, no Continue Watching, no last channel."),
             run: function () { TV.privateSession = !TV.privateSession; document.body.classList.toggle("is-private", !!TV.privateSession); TV.toast(TV.privateSession ? T("Private Session: nothing is kept until APL TV closes") : T("Private Session ended")); redraw(); } });
         rows.push({ label: T("Watch History"), acc: "chevron", icon: "restart", desc: T("What you watched, the latest first: open it again, or take a title out."), run: function () { push(historyPage()); } });
+        // (2.5) js/imports.js: what you watched on Letterboxd, Netflix or IMDb, ticked here
+        if (TV.imports && TV.imports.available()) rows.push({ label: T("Bring Your History"), acc: "chevron", icon: "upload", desc: T("Tick what you watched on Letterboxd, Netflix or IMDb, and fill My List from their watchlists, with the file they gave you."), run: function () { TV.imports.open(); } });
+        if (TV.watchlog) rows.push(TV.watchlog.row(function () { redraw(); }));       // (2.5) js/watchlog.js
         // (2.4, #84) the words you looked for, shown in Search before you type
         if (TV.search && TV.search.recents && TV.search.recents().length) rows.push({ label: T("Clear Recent Searches"), icon: "trash",
             desc: T("The words you searched for leave Search."),
@@ -807,6 +834,9 @@
         var rows = [], off = TV.pref("platformOff") || {};
         rows.push({ label: T("On Home"), value: TV.pref("platformRow") === false ? T("Off") : T("On"), desc: T("The Streaming Services row on Home."),
             run: function () { TV.setPref("platformRow", TV.pref("platformRow") === false); redraw(); } });
+        // (#159) js/home.js platformsMore
+        rows.push({ label: T("The Services of Your Playlists"), value: TV.pref("platformMore") === false ? T("Off") : T("On"), desc: T("Hulu, Crunchyroll, Globoplay, Movistar Plus+ and some sixty others: the ones your playlists have a category for show here and on Home, with its titles."),
+            run: function () { TV.setPref("platformMore", TV.pref("platformMore") === false); if (TV.homeRows) TV.homeRows.changed(); redraw(); } });
         (TV.platforms ? TV.platforms.all() : []).forEach(function (p) {
             rows.push({ label: p.name, value: off[p.id] ? T("Hidden") : T("Shown"), desc: T("OK held on a service on Home moves it."), run: function () {
                 var o = {}, k, now = TV.pref("platformOff") || {};
@@ -898,12 +928,23 @@
                 { label: T("Unlink"), danger: true, run: function () { K.unlink(); TV.toast(T("Trakt unlinked")); redraw(); } }] }); } });
         return { title: "Trakt", icon: "link", rows: rows, rebuild: traktPage, desc: T("For this profile only: each profile links its own Trakt account.") + " " + notice };
     }
-    var traktLink = null;
-    function traktLinkPage() { return { title: T("Link Trakt"), custom: drawTraktLink, onLeave: stopTraktLink, rows: [] }; }
-    function stopTraktLink() { if (traktLink) { clearTimeout(traktLink.timer); traktLink.stop = true; } traktLink = null; }
-    function drawTraktLink() {
-        stopTraktLink();
-        var me = traktLink = { stop: false, timer: null }, here = TV.PHONE || TV.DESKTOP || TV.WEB;
+    function traktLinkPage() {
+        var here = TV.PHONE || TV.DESKTOP || TV.WEB, scan = T("On your phone or computer, scan the code (or go to the address under it) and sign in to Trakt.");
+        return codePage({ title: T("Link Trakt"), log: "trakt", start: TV.trakt.startLink, scan: scan,
+            one: TV.PHONE ? T("Open Trakt's page (the button below) and sign in to Trakt.") : here ? T("Open Trakt's page (the button below, or the address under the code) and sign in to Trakt.") : scan,
+            two: T("Type the code shown here, then allow APL TV."), open: T("Open Trakt's Page"),
+            linked: function () { var u = TV.trakt.user(); return u ? T("Trakt linked: {name}", { name: u.name || u.username }) : T("Trakt linked"); },
+            failed: function (e) { return T("Trakt does not answer right now ({e}).", { e: e.message }); } });
+    }
+    /* A page with a code to scan or to type on a service's own page, its steps beside it (Trakt).
+       o: { title, log, start() -> { code, url, site (the address shown, else url), expires, wait(), check() }, one, two (the
+       steps), scan (said when the page can't be opened here), open (the button), linked() and failed(e) (what is said) } */
+    var codeLink = null;
+    function codePage(o) { return { title: o.title, custom: function () { drawCodeLink(o); }, onLeave: stopCodeLink, rows: [] }; }
+    function stopCodeLink() { if (codeLink) { clearTimeout(codeLink.timer); codeLink.stop = true; } codeLink = null; }
+    function drawCodeLink(o) {
+        stopCodeLink();
+        var me = codeLink = { stop: false, timer: null }, here = TV.PHONE || TV.DESKTOP || TV.WEB;
         customTop();
         var qr = el("div", TV.PHONE ? "qr qr--here" : "qr");
         var box = el("div", "qr__box", "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;color:#888;font-size:24px'>" + esc(T("Starting…")) + "</div>");
@@ -911,44 +952,43 @@
         qr.appendChild(box); qr.appendChild(url); qr.appendChild(pin); qr.appendChild(state);
         var steps = el("div", "steps");
         steps.innerHTML =
-            "<div class='step'><b>1</b><span>" + esc(TV.PHONE ? T("Open Trakt's page (the button below) and sign in to Trakt.") : here ? T("Open Trakt's page (the button below, or the address under the code) and sign in to Trakt.") : T("On your phone or computer, scan the code (or go to the address under it) and sign in to Trakt.")) + "</span></div>" +
-            "<div class='step'><b>2</b><span>" + esc(T("Type the code shown here, then allow APL TV.")) + "</span></div>" +
+            "<div class='step'><b>1</b><span>" + esc(o.one) + "</span></div>" +
+            "<div class='step'><b>2</b><span>" + esc(o.two) + "</span></div>" +
             "<div class='step'><b>3</b><span>" + esc(T("This screen links by itself: My List, your history and your ticks follow.")) + "</span></div>";
-        var open = here ? el("div", "btn", esc(T("Open Trakt's Page"))) : null, back = el("div", "btn", esc(T("Cancel"))), btns = el("div", "steps__btns"), link = "";
+        var open = here ? el("div", "btn", esc(o.open)) : null, back = el("div", "btn", esc(T("Cancel"))), btns = el("div", "steps__btns"), link = "";
         if (open) btns.appendChild(open);
         btns.appendChild(back);
         steps.appendChild(btns);
         root.appendChild(qr); root.appendChild(steps);
         nav = new TV.Nav({ onSelect: function (i, t) {
-            if (t === open) { if (!link || !openPage(link)) TV.toast(T("On your phone or computer, scan the code (or go to the address under it) and sign in to Trakt.")); return; }
-            stopTraktLink(); pop();
+            if (t === open) { if (!link || !openPage(link)) TV.toast(o.scan); return; }
+            stopCodeLink(); pop();
         } });
         nav.setTiles(open ? [open, back] : [back]);
         if (TV.shell.focusOn() !== "view") nav.blur();
-        TV.trakt.startLink().then(function (L) {
+        o.start().then(function (L) {
             if (me.stop) return;
             link = L.url;
             box.innerHTML = "";
             box.appendChild(TV.qr.canvas(L.url, 400));
-            url.textContent = L.url.replace(/^https?:\/\//, "");
+            url.textContent = (L.site || L.url).replace(/^https?:\/\//, "");
             pin.textContent = L.code;
             state.innerHTML = "<i></i>" + esc(T("Waiting for the code…"));
             (function poll() {
                 if (me.stop) return;
-                if (Date.now() > L.expires - 5000) { drawTraktLink(); return; }          // a new code before this one ends
+                if (Date.now() > L.expires - 5000) { drawCodeLink(o); return; }          // a new code before this one ends
                 me.timer = setTimeout(function () {
                     L.check().then(function (st) {
                         if (me.stop) return;
                         if (!st) { poll(); return; }
-                        stopTraktLink();
-                        var u = TV.trakt.user();
-                        TV.toast(u ? T("Trakt linked: {name}", { name: u.name || u.username }) : T("Trakt linked"));
+                        stopCodeLink();
+                        TV.toast(o.linked());
                         pop();
                     }, function (e) {
                         if (me.stop) return;
-                        if (e.again) { drawTraktLink(); return; }
+                        if (e.again) { drawCodeLink(o); return; }
                         if (e.end) { state.textContent = e.message; return; }
-                        TV.log("trakt link: " + e.message);
+                        TV.log(o.log + " link: " + e.message);
                         poll();
                     });
                 }, L.wait());
@@ -956,7 +996,7 @@
         }).catch(function (e) {
             if (me.stop) return;
             box.innerHTML = "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-size:24px;padding:20px'>" +
-                esc(e.notReady ? e.message : T("Trakt does not answer right now ({e}).", { e: e.message })) + "</div>";
+                esc(e.notReady ? e.message : o.failed(e)) + "</div>";
         });
     }
     function accountPage() {
@@ -985,8 +1025,8 @@
         var pl = A.plan();
         rows.push({ label: T("Supporter"), icon: "star", acc: pl.plan === "free" ? "chevron" : undefined,
             value: pl.plan === "lifetime" ? T("Lifetime") : pl.plan === "supporter" ? T("Until {d}", { d: new Date(pl.until).toLocaleDateString(TV.locale) }) : T("Not Yet"),
-            desc: pl.plan === "free" ? T("Profiles 4 to 6, kids profiles and the map of episode ratings. Everything else stays free.")
-                : T("Thank you! Profiles 4 to 6, kids profiles and the map of episode ratings are on, on every screen of this account. OK: check again."),
+            desc: pl.plan === "free" ? T("The Showtime curtain, your own channels, Family Mode, the passport, the video store and more. What is free stays free.")
+                : T("Thank you! Everything is on, on every screen of this account. OK: check again."),
             run: function () {
                 if (pl.plan === "free") { TV.becomeSupporter("", function () { redraw(); }); return; }
                 busyToast(T("Checking…"));
@@ -1187,6 +1227,8 @@
         rows.push({ label: T("Color"), value: "", acc: "chevron", run: function () {
             TV.menu(T("Color"), TV.profiles.COLORS.map(function (c, i) { return { label: [T("Blue"), T("Pink"), T("Green"), T("Orange"), T("Purple"), T("Light Blue")][i], check: p.color === c, run: function () { upd({ color: c }); } }; }));
         } });
+        rows.push({ label: T("Profile Picture"), value: TV.faceName(p), acc: "chevron", desc: T("An emoji, or a photo chosen on a phone or a computer. It follows the profile on all the screens of your account."),
+            run: function () { TV.pickFace({ p: p, onPick: function (x) { upd({ pic: x }); } }); } });
         /* (2.4, #119) its own playlists (two subscriptions, one for each person): only those on this profile, with its
            own favorites and hidden categories; synced with the profiles */
         if (D.sources().length > 1) {
@@ -1195,6 +1237,10 @@
                 desc: T("The playlists this profile sees. Each one can have its own subscription: the others are not shown nor searched on it, and it keeps its own favorites and hidden categories."),
                 run: function () { profileSrcsMenu(id, redraw); } });
         }
+        // (#119) and without playlists of its own, its own hidden categories all the same: a copy, changed on its side only
+        if (id !== "main" && !(p.srcs && p.srcs.length)) rows.push({ label: T("Its Own Categories"), value: p.own ? T("On") : T("Off"),
+            desc: T("On: the countries and categories hidden, their order and the pinned ones are this profile's own. They start as they are now, and the other profiles never change with them."),
+            run: function () { upd({ own: p.own ? null : true }); if (id === TV.profiles.current().id) D.rebuild(); } });
         // (2.0, #82) a kids profile that shows only what a grown-up chose
         if (p.kid) rows.push({ label: T("Only Titles You Choose"), value: p.only ? T("On") : T("Off"),
             desc: T("This kids profile shows only the films and series a grown-up chose for kids (a title's menu, from a grown-up's profile: Choose for Kids Profiles). Its channels stay the children's ones."),
@@ -1210,6 +1256,7 @@
         rows.push({ label: T("Kids Profile"), value: p.kid ? T("Up to {n} years", { n: p.kid }) : T("Off"), acc: "chevron",
             desc: T("Only the children's categories of your playlists, and the films and series TMDB rates for that age. No adult content, and Settings ask a grown-up's code."),
             run: function () { TV.menu(T("Kids Profile"), TV.kidChoices(p.kid || 0, function (age) { upd({ kid: age || null }); if (id === TV.profiles.current().id) TV.toast(T("Starts again on this profile when you change profile.")); }, function () { redraw(); })); } });
+        if (p.kid && TV.family) rows.push(TV.family.row(p, friendsKit));          // (2.5) js/family.js
         // (2.3) Simple TV (js/simpletv.js): only the channels chosen, full screen, for someone who just wants the TV
         // never the first profile: Who's Watching always has a way out of Simple TV
         if (TV.simple && id !== "main" && (p.simple || TV.simple.canEdit())) rows.push({ label: T("Simple TV"), value: p.simple ? T("{n} channels", { n: p.simple.length }) : T("Off"), acc: "chevron",
@@ -1377,12 +1424,20 @@
         if (P.active()) {
             rows.push({ label: T("Party Code"), value: P.code().slice(0, 3) + " " + P.code().slice(3), acc: "chevron", desc: T("Show the code to give your friends."), run: function () { P.show(); } });
             rows.push({ label: T("Playing"), value: P.title(), desc: T("Each screen plays it from its own playlists.") });
+            if (TV.talk && TV.talk.item()) rows.push({ label: T("Talk While You Watch"), icon: TV.supporter() ? "mic" : "lock", acc: "chevron", desc: T("Your phones carry the voices, never the TV."), run: function () { TV.talk.go(); } });
+            if (P.canQueue()) rows.push({ label: T("Watch Next"), value: P.queueSize() ? String(P.queueSize()) : "", icon: "list", acc: "chevron", desc: T("The list for the evening: each title starts for everybody when the one before ends."), run: function () { P.queueMenu(); } });
             if (!P.playing()) rows.push({ label: T("Back to the Party"), icon: "play", acc: "chevron", desc: T("The title starts again here, at the same moment as the others."), run: function () { P.back(); } });
             P.members().forEach(function (n) { rows.push({ label: n, icon: "person", desc: T("In the party.") }); });
             rows.push({ label: T("Leave the Party"), danger: true, desc: T("The others go on without this screen."), run: function () { P.leave(); redraw(); } });
         } else {
             rows.push({ label: T("Join a Party"), acc: "chevron", icon: "plus", desc: T("Type the code of 6 letters and numbers a friend's APL TV shows."), run: function () { P.ask(); } });
             rows.push({ label: T("Start a Party"), desc: T("Play a movie or an episode, hold OK (or open the player's menu), then Watch Together: a code shows, to give your friends.") });
+        }
+        // (2.5) js/choose.js, js/lobby.js: the friends who are here, in front of this TV
+        if (TV.room && TV.room.can() && (TV.choose || TV.lobby)) {
+            rows.push({ section: T("In Front of This TV") });
+            if (TV.choose) rows.push(TV.choose.row());
+            if (TV.lobby) rows.push(TV.lobby.row(push, redraw));
         }
         return { title: T("Watch Together"), icon: "person", desc: T("Friends each on their own APL TV watch the same title at the same moment. Each one plays it from their own playlists."), rows: rows, rebuild: partyPage };
     }
@@ -1691,6 +1746,14 @@
         // (2.4.6, Reddit) when it was read last: people refreshed by hand at each start, not knowing it was up to date
         if (s.at && s.type !== "free") rows.push({ label: T("Last Updated"), value: new Date(s.at).toLocaleString(TV.locale, { weekday: "short", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }),
             desc: T("APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.") });
+        // (#179) how often it is read again by itself, and what is taken from it
+        if (s.type !== "free") rows.push({ label: T("Automatic Refresh"), value: everyLabel(s.every), acc: "chevron",
+            desc: T("How often APL TV reads this playlist again by itself, while nothing plays. The movies and series of a very big playlist come once a day at most."),
+            run: function () { TV.menu(T("Automatic Refresh"), [undefined, 1, 3, 6, 12, 24, 72, 0].map(function (h) {
+                return { label: everyLabel(h), check: s.every === h, focus: s.every === h, run: function () { s.every = h; D.updateSource(id, { every: h }); redraw(); } };
+            })); } });
+        if (s.type === "xtream" || s.type === "m3u" || s.type === "stalker") rows.push({ label: T("What to Load"), value: loadLabel(s.skip), acc: "chevron",
+            desc: T("Live TV, movies, series: only what you use of this playlist. Less to load, and lighter on the screen."), run: function () { push(loadPage(id)); } });
         // (2.0) how many of the account's connections are in use, as the provider said at the last loading
         if (s.account && +s.account.max) rows.push({ label: T("Connections"), value: (s.account.active !== undefined ? s.account.active + " / " : "") + s.account.max, desc: T("In use / allowed by your subscription, when the playlist was last loaded.") });
         /* The name APL TV gives the provider's server (Reddit: a portal wanted a player's name). Empty: automatic, the
@@ -1735,6 +1798,37 @@
             var again = setTimeout(function () { if (pages[pages.length - 1] === page) replaceTop(sourcePage(id)); }, 2000);
             page.onLeave = function () { clearTimeout(again); };
         }
+        return page;
+    }
+
+    function everyLabel(h) {
+        return typeof h !== "number" ? T("Automatic") : !h ? T("Only When I Ask") : h === 1 ? T("Every Hour") : h === 24 ? T("Once a Day") : h % 24 === 0 ? T("Every {n} Days", { n: h / 24 }) : T("Every {n} Hours", { n: h });
+    }
+    /* (#179) What to Load: a switch each for live TV, movies and series, done once you leave the page (each of them would
+       start the playlist's loading again) */
+    var LOADS = [["live", "Live TV"], ["movies", "Movies"], ["series", "Series"]];
+    function loadLabel(skip) {
+        var on = LOADS.filter(function (k) { return !(skip && skip[k[0]]); });
+        return on.length === 3 ? T("Everything") : on.map(function (k) { return T(k[1]); }).join(" · ");
+    }
+    function loadPage(id, skip) {
+        var s = D.sources().filter(function (x) { return x.id === id; })[0];
+        if (!s) return mainPage();
+        if (!skip) { skip = {}; LOADS.forEach(function (k) { skip[k[0]] = !!(s.skip && s.skip[k[0]]); }); }
+        var page = { title: T("What to Load"), icon: "download", desc: s.name, rebuild: function () { return loadPage(id, skip); }, rows: LOADS.map(function (k) {
+            return { label: T(k[1]), value: skip[k[0]] ? T("Off") : T("On"), run: function () {
+                if (!skip[k[0]] && LOADS.filter(function (x) { return !skip[x[0]]; }).length === 1) { TV.toast(T("Keep at least one of the three.")); return; }
+                skip[k[0]] = !skip[k[0]]; redraw();
+            } };
+        }) };
+        page.onLeave = function () {
+            if (!LOADS.some(function (k) { return skip[k[0]] !== !!(s.skip && s.skip[k[0]]); })) return;
+            D.setSkip(id, skip).then(function (more) {
+                var now = D.sources().filter(function (x) { return x.id === id; });
+                if (skip.live && TV.epg) TV.epg.loadAll(true);
+                if (more) refreshQuiet(now, false, function () { if (!skip.live) TV.epg.loadAll(true); });
+            });
+        };
         return page;
     }
 
@@ -2720,7 +2814,7 @@
         if (drawnKey && listWrap && listWrap.parentNode === root) scrolls[drawnKey] = listWrap.scrollTop;
         drawnKey = "";
         var g = el("div", "sheet__ghost"), gin = el("div", "sheet__ghostin view--settings" + (root.classList.contains("is-ph") ? " is-ph" : "")), kids = [], tops = [], c;
-        g.style.cssText = "top:" + root.offsetTop + "px;left:" + root.offsetLeft + "px;width:" + root.offsetWidth + "px;height:" + root.offsetHeight + "px";
+        g.style.cssText = "top:" + root.offsetTop + "px;" + (TV.RTL ? "right:" : "left:") + root.offsetLeft + "px;width:" + root.offsetWidth + "px;height:" + root.offsetHeight + "px";
         if (root.scrollTop) gin.style.top = -root.scrollTop + "px";   // (2.4) a page that scrolls itself (customTop), seen as it was left
         for (c = root.firstChild; c; c = c.nextSibling) { kids.push(c); if (c.nodeType === 1 && c.scrollTop) tops.push([c, c.scrollTop]); }
         kids.forEach(function (k) { gin.appendChild(k); });
@@ -2741,7 +2835,7 @@
         var W = g.offsetWidth || root.offsetWidth, D = 380, o = { duration: D, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "both" };
         var over = fwd ? root : g, under = fwd ? g : root, s = slide = { g: g, over: over, anims: [] };
         var inner = fwd ? [g.firstChild] : Array.prototype.slice.call(root.children);
-        function x(v, op) { var k = { transform: "translateX(" + Math.round(v) + "px)" }; if (op !== undefined) k.opacity = op; return k; }
+        function x(v, op) { var k = { transform: TV.tx(Math.round(v)) }; if (op !== undefined) k.opacity = op; return k; }
         function play(e, a, b) { s.anims.push(e.animate(fwd ? [a, b] : [b, a], o)); }
         try {
             play(over, x(W), x(0));
@@ -2799,11 +2893,11 @@
         function at(p, T) {
             var c = "ms cubic-bezier(0.2, 0.8, 0.2, 1)", tr = T ? "transform " + T + c + ", translate " + T + c + ", opacity " + T + c : "none";
             g.style.transition = root.style.transition = tr;
-            g.style.transform = "translateX(" + Math.round(p * W) + "px)";
+            g.style.transform = TV.tx(Math.round(p * W));
             // (the view's box: translate, apart from the transform its own animations hold)
-            root.style.translate = Math.round(-(1 - p) * W) + "px 0";
+            root.style.translate = Math.round(TV.along(-(1 - p) * W)) + "px 0";
             root.style.opacity = String(0.65 + 0.35 * p);
-            inner.forEach(function (e) { e.style.transition = tr; e.style.transform = "translateX(" + Math.round(0.7 * (1 - p) * W) + "px)"; });
+            inner.forEach(function (e) { e.style.transition = tr; e.style.transform = TV.tx(Math.round(0.7 * (1 - p) * W)); });
         }
         at(0);
         return {
@@ -2868,6 +2962,7 @@
             if (!group) { group = el("div", "sgroup"); listEl.appendChild(group); }
             return group;
         }
+        var saidDesc = "";
         prows.forEach(function (r) {
             if (r.section !== undefined) {
                 group = null;
@@ -2895,7 +2990,8 @@
                 e.innerHTML = "<span class='srow__label'>" + (r.badge || "") + esc(r.label) + "</span>" +
                     (sw ? "" : r.value !== undefined && r.value !== "" ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
                     (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "") +
-                    (r.desc ? "<span class='srow__desc'>" + esc(r.desc) + "</span>" : "");
+                    (r.desc && r.desc !== saidDesc ? "<span class='srow__desc'>" + esc(r.desc) + "</span>" : "");
+                saidDesc = r.desc || "";                      // (2.5) the same text under twenty rows (Hidden Themes): once, under the first
             } else {
                 e.innerHTML = "<span class='srow__label'>" + (r.badge || (r.icon ? TV.icon(r.icon, 28) : "")) + "<span>" + esc(r.label) + "</span></span>" +
                     (r.value !== undefined && !sw ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
@@ -2926,6 +3022,9 @@
             tiles.push(e); rows.push(r);
         });
         needs.forEach(function (n) { n(); });
+        // (2.5) a TV: a long name (German, Italian...) in smaller letters rather than cut with "..."; all read first, then all written
+        if (!PH) tiles.filter(function (t) { var l = t.querySelector && t.querySelector(".srow__label"); return l && l.scrollWidth > l.clientWidth + 1; })
+            .forEach(function (t) { t.classList.add("is-long"); });
         if (PH) fitTitle();
         if (PH) listWrap.scrollTop = key === drawnKey && !fresh ? top0 : fresh ? 0 : scrolls[key] || 0;
         drawnKey = key;
@@ -2936,7 +3035,9 @@
                 heroDesc.textContent = (r && r.desc) || p.desc || "";
                 p._index = i;
                 if (PH) return;                              // a phone's list scrolls under the finger (js/touch.js)
-                var y = t.offsetTop - 300;
+                var y = t.offsetTop - 300, q, top = 0;
+                // (2.5) from the top of a row, never from its middle (the first one was cut in two)
+                if (y > 0) { for (q = 0; q < tiles.length; q++) if (tiles[q].offsetTop >= y - 6) { top = tiles[q].offsetTop + 10; break; } y = top; }
                 listEl.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
             },
             onSelect: function (i) { var r = rows[i]; if (r.run) r.run(r); }
@@ -2998,6 +3099,7 @@
         if (v && v.relayout) setTimeout(function () { v.relayout(); }, 0);
     }
     applyTextSize();
+    TV.settingsApply = { textSize: applyTextSize, motion: applyMotion, redraw: function () { if (visible && root) redraw(); } };          // (2.6) js/ask.js
     // the tile beside the focused one is on the same line (a page's buttons), not a row further down the list
     function sideBySide(dir) {
         var n = nav.neighbour(dir), a = nav.current(), b = n >= 0 ? nav.tiles[n] : null;
@@ -3050,6 +3152,7 @@
             if (name === "jellyfin") pages.push(formPage({ type: "jellyfin" }));
             if (name === "move") pages = [mainPage(), movePage()];         // (2.0, n°128) a new TV, from the old one
             if (name === "account") pages = [mainPage(), accountPage()];
+            if (name === "history") pages = [mainPage(), historyPage()];          // (2.6) js/ask.js
             if (name === "friends" && TV.friends) pages = [mainPage(), TV.friends.page(friendsKit)];      // (2.3)
             // (2.3.2) asked from a page of the Settings themselves (Friends > Sign In): TV.shell.go has nothing to
             // switch, so the page is drawn here (it was set and never shown: the tap did nothing)

@@ -24,7 +24,7 @@
                                  browser, as long as the day allows (a day gone 6 h, a match about to start 15 s).
    GET /v1/rights                (2.4.2) Who shows each competition on TV, country by country (rights.json): Sports
                                  looks for those channels in the screen's own lists, on the screen.
-   GET /v1/info                  -> { tmdb: true, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1 } (tmdb: this server has its own
+   GET /v1/info                  -> { tmdb: true, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1, cast: 1 } (tmdb: this server has its own
                                  TMDB key, the secret TMDB_KEY, set in Cloudflare: the Worker › Settings › Variables and
                                  Secrets: then no screen needs one; events: it has /v1/events, the screens show those
                                  sports then; (2.4.2) match, more: those requests; guides: /v1/guide's many)
@@ -44,6 +44,10 @@
    GET /v1/season?id=&n=&locale=  (header X-TMDB-Key, as above)
                                  A season's episodes: names, plots, pictures, ratings (TMDB's answer without its crews
                                  and guest stars).
+   GET /v1/cast?id=&s=&e=&locale=  (header X-TMDB-Key, as above)
+                                 (2.6) Who plays in one episode, its guests after its regulars, 30 names at most: id,
+                                 name, character, photo -> { cast: [...] } (2 to 5 KB, 1 KB sent once compressed; TMDB's
+                                 answer with the crew is 10 to 60 KB). Asked only when a Supporter pauses an episode.
    GET /v1/tmdb/<path>?<query>   TMDB itself, with the server's key, for the screens without one: only the paths
                                  js/meta.js asks (search, discover, trending, genres, a title's videos, ratings and
                                  similar titles, people, collections, providers), given back as TMDB wrote them.
@@ -436,7 +440,7 @@ async function title(kind, id, locale, lang, key) {
             cast: ((d.credits && d.credits.cast) || []).slice(0, 20).map((c) => ({ id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185") })),
             director: directors.map((c) => c.name), seasons: d.number_of_seasons || 0, trailer: trailer ? trailer.key : "",
             collection: d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name || "" } : null,
-            genreIds: (d.genres || []).map((g) => g.id), lang: d.original_language || "",
+            genreIds: (d.genres || []).map((g) => g.id), lang: d.original_language || "", countries: countriesOf(d),
             kw: ((d.keywords && (d.keywords.keywords || d.keywords.results)) || []).map((k) => k.id),
             companies: (d.production_companies || []).slice(0, 3).map((c) => c.id),
             directors: directors.map((c) => ({ id: c.id, name: c.name })),
@@ -445,6 +449,12 @@ async function title(kind, id, locale, lang, key) {
         remember(mk, out, 24 * 3600000);
         return out;
     });
+}
+
+// (2.5) where it was made, for the Cinema Passport (the same choice as countries() in app/js/watchlog.js)
+function countriesOf(d) {
+    const l = d.origin_country && d.origin_country.length ? d.origin_country : (d.production_countries || []).map((c) => c.iso_3166_1), old = { SU: "RU", YU: "RS", CS: "CZ", XC: "CZ", XG: "DE", DD: "DE", AN: "NL", ZR: "CD", BU: "MM", TP: "TL", UK: "GB" };
+    return [...new Set(l.map((c) => old[String(c || "").toUpperCase()] || String(c || "").toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)))].slice(0, 3);
 }
 
 /* ---------- (2.4.2) a title page's "More Like This" and extras ----------
@@ -495,10 +505,10 @@ function fold(s) {
 }
 // js/meta.js words, closeness, pick: a doubtful match is refused (no information is better than the wrong poster)
 function words(s) { return fold(s).split(" ").filter((w) => w.length > 1 || /\d/.test(w)); }
-function closeness(t, r) {
+function closeness(t, r, extra) {
     const ft = fold(t), q = words(t);
     let best = 0;
-    [r.title || r.name || "", r.original_title || r.original_name || ""].forEach((c) => {
+    [r.title || r.name || "", r.original_title || r.original_name || ""].concat(extra || []).forEach((c) => {
         if (!c) return;
         if (fold(c) === ft) { best = 1; return; }
         const cw = words(c);
@@ -510,10 +520,22 @@ function closeness(t, r) {
     });
     return best;
 }
-function pick(results, t, year) {
+// (2.5) the same as js/meta.js: alt is the same search in English, asked only when the answer in the screen's language has no
+// exact name ("Attack on Titan" in French is "L'Attaque des Titans", and a longer name with no vote must not win)
+function exactIn(results, t) {
+    const ft = fold(t);
+    return results.slice(0, 8).some((r) => fold(r.title || r.name || "") === ft || fold(r.original_title || r.original_name || "") === ft);
+}
+function pick(results, t, year, alt) {
     let best = null, bestScore = -1;
-    results.slice(0, 8).forEach((r, i) => {
-        const c = closeness(t, r), y = parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0;
+    const list = results.slice(0, 8), ex = {}, have = {};
+    list.forEach((r) => { have[r.id] = 1; });
+    (alt || []).slice(0, 8).forEach((a) => {
+        ex[a.id] = [a.title || a.name || "", a.original_title || a.original_name || ""];
+        if (!have[a.id] && list.length < 10) { have[a.id] = 1; list.push(a); }
+    });
+    list.forEach((r, i) => {
+        const c = closeness(t, r, ex[r.id]), y = parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0;
         const ok = c >= 0.6 || (year && y === year && ((i <= 1 && c >= 0.3) || (i === 0 && c > 0)));
         if (!ok) return;
         let s = c * 100 + Math.max(0, 8 - i * 2) + Math.min(6, Math.log(1 + (r.vote_count || 0)));
@@ -522,6 +544,21 @@ function pick(results, t, year) {
     });
     return best;
 }
+async function searchPick(ask, kind, t, year, locale) {
+    const q = "query=" + encodeURIComponent(t) + "&include_adult=false";
+    const y = year ? (kind === "tv" ? "&first_air_date_year=" : "&year=") + year : "";
+    const find = async (withYear) => {
+        const base = q + (withYear ? y : "");
+        const res = await ask(base + "&language=" + locale);
+        if (/^en/i.test(locale) || !res.length || exactIn(res, t)) return pick(res, t, year);
+        let alt = [];
+        try { alt = await ask(base + "&language=en-US"); } catch (e) {}
+        return pick(res, t, year, alt);
+    };
+    let found = await find(true);
+    if (!found && y) found = await find(false);
+    return found;
+}
 // a title's TMDB id from its name and year (0: none), kept a day, in a list of its own (20,000 small lines: they would
 // push the titles' pages out of memo's 3,000)
 const finds = new Map(), FINDS_MAX = 20000;
@@ -529,11 +566,8 @@ function findId(kind, t, year, locale, key, budget) {
     const mk = "find:" + kind + ":" + fold(t) + ":" + (year || "") + ":" + locale, e = finds.get(mk);
     if (e && Date.now() < e.until) return Promise.resolve(e.v);
     return once(mk, async () => {
-        const q = "query=" + encodeURIComponent(t) + "&language=" + locale + "&include_adult=false";
-        const y = year ? (kind === "tv" ? "&first_air_date_year=" : "&year=") + year : "";
         const ask = async (qs) => { budget.n--; const j = await getJSON(TMDB + "/search/" + kind + "?api_key=" + encodeURIComponent(key) + "&" + qs, 10000); return (j && j.results) || []; };
-        let found = pick(await ask(q + y), t, year);
-        if (!found && y) found = pick(await ask(q), t, year);
+        const found = await searchPick(ask, kind, t, year, locale);
         const id = found ? found.id : 0;
         if (finds.size >= FINDS_MAX) finds.delete(finds.keys().next().value);
         finds.delete(mk); finds.set(mk, { v: id, until: Date.now() + 24 * 3600000 });
@@ -581,6 +615,21 @@ async function season(id, n, locale, key) {
         (s.episodes || []).forEach((e) => { eps[e.episode_number] = { name: e.name, overview: e.overview, still: img(e.still_path, "w500"), runtime: e.runtime || 0,
             vote: e.vote_count ? Math.round(e.vote_average * 10) / 10 : 0, votes: e.vote_count || 0, air: e.air_date || "" }; });
         const out = { eps };
+        remember(mk, out, 24 * 3600000);
+        return out;
+    });
+}
+
+/* (2.6) An episode's people (js/whois.js): TMDB's credits of that episode, the regulars then the guests, without the crew */
+async function episodeCast(id, s, e, locale, key) {
+    const mk = "cast:" + id + ":" + s + ":" + e + ":" + locale, hit = recall(mk);
+    if (hit !== undefined) return hit;
+    return once(mk, async () => {
+        const c = await getJSON(TMDB + "/tv/" + id + "/season/" + s + "/episode/" + e + "/credits?api_key=" + encodeURIComponent(key) + "&language=" + locale, 12000);
+        const seen = new Set(), cast = [];
+        const add = (l, guest, max) => (l || []).slice(0, max).forEach((p) => { if (p && p.id && p.name && !seen.has(p.id)) { seen.add(p.id); cast.push({ id: p.id, name: p.name, role: p.character || "", photo: img(p.profile_path, "w185"), guest }); } });
+        add(c.cast, 0, 14); add(c.guest_stars, 1, 16);
+        const out = { cast };
         remember(mk, out, 24 * 3600000);
         return out;
     });
@@ -981,9 +1030,9 @@ async function route(req, env, ctx) {
     }
     // (2.3) events: this server has /v1/events (the screens show its sports only then); (2.4.2) match, more: /v1/match,
     // /v1/more; guides: /v1/guide takes several countries at once (many)
-    // (2.4.2) boards, rights: /v1/boards and /v1/rights
-    if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1 }, 200, 300);
-    if ((p === "/v1/title" || p === "/v1/season" || p === "/v1/more" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);
+    // (2.4.2) boards, rights: /v1/boards and /v1/rights; (2.6) cast: /v1/cast
+    if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1, cast: 1 }, 200, 300);
+    if ((p === "/v1/title" || p === "/v1/season" || p === "/v1/cast" || p === "/v1/more" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);
     if (p === "/v1/more") {
         const kind = q.get("kind"), id = q.get("id") || "", studio = q.get("studio") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
@@ -1004,6 +1053,13 @@ async function route(req, env, ctx) {
         if (!/^\d{1,9}$/.test(id) || !/^\d{1,3}$/.test(n) || !LOCALE_RE.test(locale) || !KEY_TMDB_RE.test(key)) return err("fields");
         try { return json(await season(id, n, locale, key), 200, 3600); }
         catch (e) { return err(e.status === 401 ? "tmdb_key" : e.status === 404 ? "not_found" : "tmdb", e.status === 401 || e.status === 404 ? e.status : 502); }
+    }
+    if (p === "/v1/cast") {
+        const id = q.get("id") || "", s = q.get("s") || "", e = q.get("e") || "", locale = q.get("locale") || "en-US", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
+        if (!key) return err("no_tmdb_key", 503);
+        if (!/^\d{1,9}$/.test(id) || !/^\d{1,3}$/.test(s) || !/^\d{1,4}$/.test(e) || !LOCALE_RE.test(locale) || !KEY_TMDB_RE.test(key)) return err("fields");
+        try { return json(await episodeCast(id, s, e, locale, key), 200, 86400); }
+        catch (x) { return err(x.status === 401 ? "tmdb_key" : x.status === 404 ? "not_found" : "tmdb", x.status === 401 || x.status === 404 ? x.status : 502); }
     }
     if (p.indexOf("/v1/tmdb/") === 0) return tmdbProxy(p.slice(8), url.search, env);
     return err("not_found", 404);
