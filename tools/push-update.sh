@@ -11,6 +11,7 @@ V="$1"; W="$2"; DRY="$3"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; URL="${APL_PUBLIC:-https://github.com/Knikt/APL-TV.git}"      # (the variable: a test on a local copy)
 grep -q "\"version\": \"$V\"" "$HERE/app/update.json" || { echo "app/update.json is not $V's: run node tools/sign-update.js"; exit 1; }
 [ -e "$W/repo" ] && { echo "$W/repo is there already: give a new folder"; exit 1; }
+export APL_MODULES="${APL_MODULES:-$HERE/web/node_modules}"      # esbuild, for tools/make-update-pack.js
 mkdir -p "$W"; git clone -q "$URL" "$W/repo"; cd "$W/repo"
 who() { git -c user.name=Knikt -c user.email=64802253+Knikt@users.noreply.github.com "$@"; }
 OLD=$(git rev-parse origin/main); git checkout -q "v$V"

@@ -90,8 +90,9 @@ try:
         _langs = [x for x in _mb.SCRIPTS if x.startswith("js/lang-")]
         _x = "." + re.sub(r"[^\d]+", "-", _cur["version"]) + ".min.js"
         _tvs = [x for x in _mb.SCRIPTS if x not in _mb.PHONE_ONLY]                  # (2.5) a TV's list leaves out the phones' own files
-        _want = ["js/langs" + _x] + [x if ".local." in x else x[:-3] + _x for x in _tvs if x not in _langs]
-        _wantp = ["js/langs" + _x] + [x if ".local." in x else x[:-3] + _x for x in _mb.SCRIPTS if x not in _langs]
+        # (2.5) the languages' one file takes the place of the first of them, as tools/make-update-pack.js writes it
+        def _light(l): return ["js/langs" + _x if x == _langs[0] else x if ".local." in x else x[:-3] + _x for x in l if x not in _langs[1:]]
+        _want, _wantp = _light(_tvs), _light(_mb.SCRIPTS)
         _gone = [x for x in _wantp if ".local." not in x and not os.path.exists(os.path.join(APP, x))]
         if _cur["scripts"] != _want or _cur.get("phone_scripts") != _wantp or _gone:
             errors.append("app/version.json's light files are not this version's: run python tools/make-build.py, then node tools/make-update-pack.js")

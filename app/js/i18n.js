@@ -12,7 +12,8 @@
     "use strict";
 
     var TV = global.TV = global.TV || {};
-    var TABLES = { fr: global.TV_LANG_FR || {}, es: global.TV_LANG_ES || {}, pl: global.TV_LANG_PL || {}, it: global.TV_LANG_IT || {}, pt: global.TV_LANG_PT || {}, de: global.TV_LANG_DE || {}, tr: global.TV_LANG_TR || {}, ar: global.TV_LANG_AR || {} };
+    // (2.5.1, #184) an update downloaded by itself keeps the languages packed (tools/make-update-pack.js): only the one in use is read
+    var TABLES = { fr: "TV_LANG_FR", es: "TV_LANG_ES", pl: "TV_LANG_PL", it: "TV_LANG_IT", pt: "TV_LANG_PT", de: "TV_LANG_DE", tr: "TV_LANG_TR", ar: "TV_LANG_AR" };
 
     /* (2.1.3, #116) each profile its own language: the profile in use's (js/core.js PER_PREF), else the one of the
        first profile, which every profile had until then. Read before core.js, so from the storage itself. */
@@ -33,7 +34,7 @@
     // the language a choice of Settings gives ("auto", or one APL TV doesn't have: the screen's)
     function langFor(choice) { return choice === "en" || TABLES[choice] ? choice : screenLanguage(); }
     var lang = langFor(saved());
-    var table = TABLES[lang] || {};
+    var table = (TABLES[lang] && global[TABLES[lang]]) || {};
     /* Arabic (js/rtl.js): a run of the remote's arrows, a web address or a file's name keeps its own order inside the line */
     if (lang === "ar") Object.keys(table).forEach(function (k) { table[k] = String(table[k]).replace(/[◀▶▲▼](?: ?[◀▶▲▼])*|https?:\/\/\S*|\.[a-z][a-z0-9]{1,4}\b|[A-Z]{2}\|/g, "\u2066$&\u2069"); });
     /* French: the space before : ? ! ; » and after « never breaks (a Samsung M8 began a line with ": personne…") */

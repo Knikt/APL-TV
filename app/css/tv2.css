@@ -89,7 +89,7 @@
     background: rgba(255,255,255,0.13); white-space: nowrap; max-width: 540px; overflow: hidden; text-overflow: ellipsis; }
 .lv__nextitem b { font-weight: 700; color: #fff; }
 .lv__hint { position: absolute; right: 96px; top: 588px; font-size: 20px; color: rgba(255,255,255,0.72); }
-.lv__empty { position: absolute; left: 0; top: 50px; font-size: 26px; color: rgba(255,255,255,0.85); white-space: nowrap; }
+.lv__empty { position: absolute; left: 96px; right: 96px; top: 50px; font-size: 26px; line-height: 1.35; color: rgba(255,255,255,0.85); }      /* (2.5.1) under the buttons, not on the screen's edge */
 
 /* ---------- the guide over the picture: the channel plays behind, the grid sits on clear glass ---------- */
 .guide__hole { display: none; }
@@ -1012,7 +1012,7 @@ html.is-portrait:not(.is-wide) .hero__dots i.is-on { width: 34px; }
 .is-portrait .vod__gridin .card--wide .card__art { height: var(--gh, 192px); }
 .is-portrait .vod__chipstrip { left: var(--pad); } .is-portrait:not(.is-wide) .vod__chipstrip { gap: 10px; } .is-portrait:not(.is-wide) .vod__chips .chip:not(.chip--lens) { padding: 0 21px; }          /* the first five fit: nothing cut at the left */
 .is-portrait .vod__count { display: none; }
-.is-portrait .lv__empty { left: var(--pad); white-space: normal; width: var(--cw); }
+.is-portrait .lv__empty { left: var(--pad); right: auto; width: var(--cw); }
 /* Settings > Addons' help. (2.4) Its scroll box 20 wider on each side, the words where they were: a button zoomed by
    the focus (1.08) was cut at its left */
 .is-portrait .steps--wide { left: calc(var(--pad) - 20px); width: calc(var(--cw) + 40px); padding-left: 20px; padding-right: 20px; }
@@ -1280,6 +1280,7 @@ html.is-wide { --lvw: calc((var(--pw) - var(--safe-left, 0px) - var(--safe-right
 .is-wide .lv__chipstrip { left: 0; }
 .is-wide .lv__cards { left: var(--lcol); right: var(--safe-right, 0px); top: 180px; }
 .is-wide .lv__cards.is-down .lcard { left: 0; right: 10px; }
+.is-wide .lv__empty { left: 0; right: 0; }
 .is-wide .lv__wait { left: var(--safe-left, 0px); right: auto; width: var(--lvw); top: calc(60px + var(--lvh) / 2); }
 .is-wide .live__info { left: var(--pad); width: calc(var(--lvw) - 40px); }
 /* the Guide sideways: the programme in two lines, the grid under it */

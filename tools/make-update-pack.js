@@ -12,12 +12,12 @@
    old files together (seen at 2.4.5: version 2.4.5 with 2.4.4's app.js). So each version's light files have a name of
    their own (app.2-4-6.min.js), --files writes them without naming them in version.json yet, and version.json, sent
    later, says what each file must be (sums), which js/updater.js checks.
-   Writes, in app/js: each script without its comments (<name>.min.js), the seven languages in one file
-   (langs.min.js: each English text once, not seven times), and app/version.json naming them. The styles keep their
+   Writes, in app/js: each script without its comments and spaces (<name>.min.js), the languages in one file
+   (langs.min.js: each English text once, packed), and app/version.json naming them. The styles keep their
    names: js/boot.js turns the installed ones off by their name. Every file is read again and compared before
    anything is written. */
 "use strict";
-const fs = require("fs"), path = require("path"), vm = require("vm");
+const fs = require("fs"), path = require("path"), vm = require("vm"), zlib = require("zlib");
 const ROOT = path.resolve(process.argv[2] || path.join(__dirname, ".."));
 const APP = path.join(ROOT, "app"), read = (p) => fs.readFileSync(path.join(APP, p), "utf8");
 
@@ -33,6 +33,30 @@ const FILES_ONLY = process.argv.includes("--files");
 const v = JSON.parse(read("version.json"));
 if (v.scripts.some((s) => /\.min\.js$/.test(s))) throw new Error("app/version.json already names the light files: run tools/make-build.py first");
 
+/* (2.5.1, #184) The spaces around the signs go too, a sixth of the code; names, order and texts stay, and a line stays
+   short, so that a report's line number still points at the place. APL_MODULES: where esbuild is, when this runs in a
+   fresh copy of the public repository (tools/push-update.sh) */
+const esbuild = require(path.join(process.env.APL_MODULES || path.join(ROOT, "web", "node_modules"), "esbuild"));
+const TIGHT = { minifyWhitespace: true, charset: "utf8", legalComments: "none", target: "es5" };      // (es5: { i: i } stays so, a TV of 2016 reads no { i })
+const oneLine = (text) => esbuild.transformSync(text, TIGHT).code;
+/* the lines: a new one only where the source had one (its source map says so). Not esbuild's lineLimit: it cuts inside
+   texts, with a backslash, and a screen that trims its lines then lost a space of the text */
+function squeeze(text) {
+    const r = esbuild.transformSync(text, Object.assign({ sourcemap: "external" }, TIGHT)), code = r.code, from = text.split("\n");
+    const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", first = JSON.parse(r.map).mappings.split(";")[0];
+    let col = 0, line = 0, at = 0, out = "", done = 0;
+    first.split(",").forEach((seg) => {
+        const n = []; let x = 0, sh = 0;
+        for (const ch of seg) { const d = B64.indexOf(ch); x |= (d & 31) << sh; if (d & 32) sh += 5; else { n.push(x & 1 ? -(x >> 1) : x >> 1); x = sh = 0; } }
+        col += n[0]; if (n.length < 4) return;
+        line += n[2]; at += n[3];
+        if (col - done < 120 || /\S/.test(from[line].slice(0, at))) return;
+        if (/(^|[^\w$.])(return|throw|break|continue)\s*$/.test(code.slice(Math.max(0, col - 12), col)) || /^(\+\+|--)/.test(code.slice(col, col + 2))) return;
+        out += code.slice(done, col) + "\n"; done = col;
+    });
+    return out + code.slice(done);
+}
+
 const EXT = "." + String(v.version).replace(/[^\d]+/g, "-") + ".min.js";      // app.2-4-6.min.js
 
 // ---------- the languages ----------
@@ -46,10 +70,84 @@ langs.forEach((s) => {
 });
 const keys = [], at = new Map();
 Object.values(tables).forEach((t) => Object.keys(t).forEach((k) => { if (!at.has(k)) { at.set(k, keys.length); keys.push(k); } }));
-const js = (x) => JSON.stringify(x).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
-const packed = "(function (w) {\nvar K = " + js(keys) + ";\n" +
-    "function L(a) { var o = {}, i; for (i = 0; i < a.length; i++) if (a[i] !== 0) o[K[i]] = a[i]; return o; }\n" +
-    Object.keys(tables).map((n) => "w." + n + " = L(" + js(keys.map((k) => Object.prototype.hasOwnProperty.call(tables[n], k) ? tables[n][k] : 0)) + ");\n").join("") + "})(window);\n";
+/* (2.5.1, #184) The eight languages took 1.25 of the 5.2 million characters, and 2.5.0's update 4.9 of them: a screen with
+   many things of its own had no room left ("The screen's storage is full"). Each one is now packed (deflate, then 14 bits
+   in each character, U+4E00 and up: the storage counts characters), and only the language in use is read: the others
+   stay packed, English reads none. unpack is written into the file: ES5, for the oldest screens. */
+function unpack(s) {
+    var n = 0, hold = 0, bits = 0, out = [], last, type, i, j, k, c, len, dist, L, D, nl, nd, nc, a, r, text = "";
+    var LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258],
+        LX = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0],
+        DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577],
+        DX = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13],
+        OR = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    function get(k) {
+        while (bits < k) { hold |= (s.charCodeAt(n++) - 19968) << bits; bits += 14; }
+        var v = hold & ((1 << k) - 1);
+        hold >>>= k; bits -= k;
+        return v;
+    }
+    function tree(l) {                                   // how many codes of each length, and the symbols in their order
+        var count = [], at = [0, 0], sym = [], x;
+        for (x = 0; x < 16; x++) count[x] = 0;
+        for (x = 0; x < l.length; x++) count[l[x]]++;
+        count[0] = 0;
+        for (x = 1; x < 15; x++) at[x + 1] = at[x] + count[x];
+        for (x = 0; x < l.length; x++) if (l[x]) sym[at[l[x]]++] = x;
+        return [count, sym];
+    }
+    function next(t) {
+        var code = 0, first = 0, index = 0, x, m;
+        for (x = 1; x < 16; x++) {
+            code |= get(1); m = t[0][x];
+            if (code - m < first) return t[1][index + code - first];
+            index += m; first = (first + m) << 1; code <<= 1;
+        }
+        throw new Error("texts: a code is not known");
+    }
+    do {
+        last = get(1); type = get(2);
+        if (type !== 2) throw new Error("texts: a block is not known");
+        nl = get(5) + 257; nd = get(5) + 1; nc = get(4) + 4;
+        for (a = [], i = 0; i < 19; i++) a[OR[i]] = i < nc ? get(3) : 0;
+        L = tree(a);
+        for (a = []; a.length < nl + nd;) {
+            c = next(L);
+            if (c < 16) { a.push(c); continue; }
+            r = c === 16 ? a[a.length - 1] : 0;
+            for (k = c === 16 ? 3 + get(2) : c === 17 ? 3 + get(3) : 11 + get(7); k > 0; k--) a.push(r);
+        }
+        L = tree(a.slice(0, nl)); D = tree(a.slice(nl));
+        while ((c = next(L)) !== 256) {
+            if (c < 256) { out.push(c); continue; }
+            c -= 257; len = LB[c] + get(LX[c]);
+            c = next(D); dist = DB[c] + get(DX[c]);
+            for (j = out.length - dist, k = 0; k < len; k++) out.push(out[j + k]);
+        }
+    } while (!last);
+    for (a = [], i = 0; i < out.length;) {                // UTF-8
+        c = out[i++];
+        if (c > 239) { c = ((c & 7) << 18 | (out[i++] & 63) << 12 | (out[i++] & 63) << 6 | out[i++] & 63) - 65536; a.push(55296 + (c >> 10), 56320 + (c & 1023)); }
+        else a.push(c < 128 ? c : c < 224 ? (c & 31) << 6 | out[i++] & 63 : (c & 15) << 12 | (out[i++] & 63) << 6 | out[i++] & 63);
+        if (a.length > 4000) { text += String.fromCharCode.apply(null, a); a = []; }
+    }
+    return text + String.fromCharCode.apply(null, a);
+}
+function pack(list) {
+    const b = zlib.deflateRawSync(Buffer.from(list.join("\u0001"), "utf8"), { level: 9, memLevel: 9 });
+    let s = "", hold = 0, bits = 0;
+    for (const x of b) { hold |= x << bits; bits += 8; if (bits >= 14) { s += String.fromCharCode(19968 + (hold & 16383)); hold >>>= 14; bits -= 14; } }
+    s += String.fromCharCode(19968 + (hold & 16383)) + "\u4e00\u4e00";           // (the last bits, and room to read past them)
+    if (unpack(s) !== list.join("\u0001")) throw new Error("the texts are not the same once packed");
+    return s;
+}
+if ([keys].concat(Object.values(tables).map((t) => Object.values(t))).some((l) => l.some((x) => typeof x !== "string" || /[\u0001\u0002]/.test(x)))) throw new Error("a text is not a text, or holds one of the pack's own marks");
+const packed = "(function (w) {\nvar K = null, P = {\nK: \"" + pack(keys) + "\"" +
+    Object.keys(tables).map((n) => ",\n" + n + ": \"" + pack(keys.map((k) => Object.prototype.hasOwnProperty.call(tables[n], k) ? tables[n][k] : "\u0002")) + "\"").join("") + "\n};\n" +
+    squeeze(unpack.toString()) +
+    "function table(n) { var o = {}, a = unpack(P[n]).split(\"\\u0001\"), i; K = K || unpack(P.K).split(\"\\u0001\"); for (i = 0; i < a.length; i++) if (a[i] !== \"\\u0002\") o[K[i]] = a[i]; return o; }\n" +
+    "function put(n) { Object.defineProperty(w, n, { configurable: true, enumerable: true, get: function () { var o = table(n); Object.defineProperty(w, n, { configurable: true, enumerable: true, writable: true, value: o }); return o; } }); }\n" +
+    "for (var n in P) if (n !== \"K\") put(n);\n})(window);\n";
 {
     const w = {};
     vm.runInNewContext(slimText(packed, false), { window: w });
@@ -67,7 +165,9 @@ phoneAll.concat(v.scripts).forEach((s) => {
     if (named[s] !== undefined) return;
     if (langs.indexOf(s) >= 0) { out["js/langs" + EXT] = packed; named[s] = "js/langs" + EXT; return; }
     if (/\.local\./.test(s)) { named[s] = s; return; }              // only there on the maker's computer
-    const name = s.replace(/\.js$/, EXT), text = slimText(read(s), false) + "\n";
+    const name = s.replace(/\.js$/, EXT), text = squeeze(read(s));
+    // what a screen keeps (js/updater.js takes line ends' spaces and comment lines out) must still be the same code
+    if (oneLine(slimText(text, false)) !== oneLine(read(s))) throw new Error(name + " is not the same once kept on a screen");
     new vm.Script(text, { filename: name });
     out[name] = text;
     named[s] = name;
@@ -87,3 +187,5 @@ const kept = (list, slim) => { const files = {}; list.filter((p) => !/\.local\./
 console.log("update " + v.version + ": " + Object.keys(out).length + " light files, " + keys.length + " texts in " + langs.length + " languages");
 console.log("kept on a screen: " + kept(v.scripts.concat(v.styles), true) + " -> " + kept(scripts.concat(v.styles), true) + " characters; before 2.4: " +
     kept(v.scripts.concat(v.styles), false) + " -> " + kept(scripts.concat(v.styles), false) + " (limit about 5200000)");
+// (2.5.1, #184) the rest is for what people keep: never less than 1.5 million characters again
+if (kept(scripts.concat(v.styles), true) > 3700000) throw new Error("this update leaves too little room on a screen");

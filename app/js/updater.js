@@ -106,6 +106,8 @@
         var text = JSON.stringify(slim(bundle));
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
         // Not enough room: the old downloaded version goes first, then once more
+        var old = null;
+        try { old = global.localStorage.getItem(U.KEY); } catch (e4) {}
         try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); return; } catch (e2) {}
         /* (2.4.3, #163, PR #162 by heeeedi) The page's storage is a small fixed one (5.2 million characters on Chromium),
            whatever room the TV has: once what APL TV can fetch or make again had filled the rest, every update was
@@ -117,6 +119,8 @@
             freed += n;
             try { global.localStorage.setItem(U.KEY, text); TV.log("update: kept after making room (" + freed + " characters of caches, made again when needed)"); return; } catch (e3) {}
         }
+        // (2.5.1, #184) the version in use comes back: without it the next start opened the one installed at first, months older
+        if (old) try { global.localStorage.setItem(U.KEY, old); } catch (e5) {}
         TV.log("update: " + text.length + " characters do not fit in the page's storage" + (freed ? ", " + freed + " freed" : ""));
         throw new Error(T("not enough space on the screen"));
     }
