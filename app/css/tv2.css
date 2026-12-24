@@ -87,7 +87,8 @@
 .lv__next { position: absolute; left: 96px; right: 96px; top: 978px; display: flex; gap: 14px; overflow: hidden; height: 56px; }
 .lv__nextitem { flex: none; height: 50px; padding: 0 22px; border-radius: 25px; display: flex; align-items: center; gap: 12px; font-size: 21px; color: rgba(255,255,255,0.9);
     background: rgba(255,255,255,0.13); white-space: nowrap; max-width: 540px; overflow: hidden; text-overflow: ellipsis; }
-.lv__nextitem b { font-weight: 700; color: #fff; }
+.lv__nextitem b { flex: none; font-weight: 700; color: #fff; }
+.lv__nextitem span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }      /* (2.5.7) a long title ends with dots, not cut through a letter */
 .lv__hint { position: absolute; right: 96px; top: 588px; font-size: 20px; color: rgba(255,255,255,0.72); }
 .lv__empty { position: absolute; left: 96px; right: 96px; top: 50px; font-size: 26px; line-height: 1.35; color: rgba(255,255,255,0.85); }      /* (2.5.1) under the buttons, not on the screen's edge */
 

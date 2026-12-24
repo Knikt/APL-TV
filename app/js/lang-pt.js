@@ -177,8 +177,7 @@ window.TV_LANG_PT = {
     "New logo for “{name}”": "Novo logótipo para «{name}»",
     "The provider's logo is back": "O logótipo do provedor voltou",
     "Watch the Replay": "Assistir de novo",
-    "Pause isn't possible on this channel. Its replay is: Start Over in the menu, or a past program in the TV guide.":
-        "Não é possível pausar neste canal, mas dá para rever o que já passou: “Desde o início” no menu, ou um programa passado no guia de TV.",
+    "This channel can only be paused for a minute. To go further back: Start Over in the menu, or a past program in the TV guide.": "Este canal só pode ser pausado por um minuto. Para voltar mais: “Desde o início” no menu, ou um programa passado no guia de TV.",
     "Back: straight to “{b}”": "Voltar: direto para “{b}”",
     "Photo: Wikipedia": "Foto: Wikipedia",
     "Photo: ESPN": "Foto: ESPN",
@@ -320,7 +319,7 @@ window.TV_LANG_PT = {
     "This server's libraries are hidden: Settings > Countries and Categories.": "As bibliotecas deste servidor estão ocultas: Configurações > Países e categorias.",
     "Back to Live": "Voltar ao vivo",
     "Pause Live TV": "Pausar a TV ao vivo",
-    "Pause is not available for this channel.": "A pausa não está disponível neste canal.",
+    "This channel can only be paused for a minute.": "Este canal só pode ser pausado por um minuto.",
     "Pausing live TV needs the new version of the app (.apk) once.": "Pausar a TV ao vivo exige instalar uma vez a nova versão do app (.apk).",
     "Pausing live TV needs the new install once (APL Launcher Setup or the new package).":
         "Pausar a TV ao vivo exige fazer uma vez a nova instalação (APL Launcher Setup ou o novo pacote).",

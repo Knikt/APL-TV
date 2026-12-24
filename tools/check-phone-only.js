@@ -34,9 +34,9 @@ function names(p) {
         const out = []; (function walk(d) { for (const n of fs.readdirSync(d)) { const f = path.join(d, n); fs.statSync(f).isDirectory() ? walk(f) : out.push(path.relative(p, f).replace(/\\/g, "/")); } })(p); return out;
     }
     const r = cp.spawnSync(TAR, ["-tf", p], { encoding: "utf8", maxBuffer: 1 << 28 });
-    if (r.status === 0) return r.stdout.split("\n").filter(Boolean);
+    if (r.status === 0) return r.stdout.split(/\r?\n/).filter(Boolean);
     const z = cp.spawnSync("unzip", ["-Z1", p], { encoding: "utf8", maxBuffer: 1 << 28 });
-    if (z.status === 0) return z.stdout.split("\n").filter(Boolean);
+    if (z.status === 0) return z.stdout.split(/\r?\n/).filter(Boolean);
     throw new Error("cannot list " + p);
 }
 function readIn(p, n, list) {
@@ -54,7 +54,7 @@ for (const p of process.argv.slice(2)) {
     if (/\.ipk$/i.test(p)) {
         const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "ipk-")); cp.spawnSync(TAR, ["-xf", p, "-C", tmp]);
         const data = fs.readdirSync(tmp).find((n) => /^data\./.test(n));
-        if (data) { const d = names(path.join(tmp, data)); inner = d.filter((n) => /(^|\/)js\/downloads\.js$/.test(n)); const bn = d.find((n) => /js\/build\.js$/.test(n)); if (bn) { const t = cp.spawnSync(TAR, ["-xOf", path.join(tmp, data), bn], { encoding: "utf8" }).stdout; say(!/downloads/.test(t), p + ": js/build.js does not name downloads (" + d.length + " files in the package)"); } }
+        if (data) { const d = names(path.join(tmp, data)); inner = d.filter((n) => /(^|\/)js\/downloads\.js$/.test(n)); const bn = d.find((n) => /js\/build\.js$/.test(n)); if (bn) { const t = cp.spawnSync(TAR, ["-xOf", path.join(tmp, data), bn], { encoding: "utf8" }).stdout.split('"phone_scripts"')[0]; say(t.length > 100 && !/downloads/.test(t), p + ": js/build.js (the TV's list) does not name downloads (" + d.length + " files in the package)"); } }
         fs.rmSync(tmp, { recursive: true, force: true });
     }
     if (tv) say(!has.length && !inner.length, p + ": TV package, js/downloads.js " + (has.length || inner.length ? "IS THERE" : "not in it"));

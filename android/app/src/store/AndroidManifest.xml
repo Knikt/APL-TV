@@ -8,6 +8,9 @@
     <!-- Android 16 (API 36): the remote's and the phone's Back still come to the page as a key (MainActivity.dispatchKeyEvent),
          and a tablet still turns sideways for a video -->
     <application android:enableOnBackInvokedCallback="false" tools:targetApi="36">
+        <!-- (2.5.7) no updater in a store's package (src/store/java) -->
+        <receiver android:name=".Updater$Replaced" tools:node="remove" />
+        <receiver android:name=".Updater$Status" tools:node="remove" />
         <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true" />
     </application>
 </manifest>

@@ -182,7 +182,7 @@ window.TV_LANG_PL = {
     "This server's libraries are hidden: Settings > Countries and Categories.": "Biblioteki tego serwera są ukryte: Ustawienia > Kraje i kategorie.",
     "Back to Live": "Wróć do transmisji na żywo",
     "Pause Live TV": "Wstrzymaj transmisję na żywo",
-    "Pause is not available for this channel.": "Wstrzymywanie nie jest dostępne na tym kanale.",
+    "This channel can only be paused for a minute.": "Ten kanał można wstrzymać tylko na minutę.",
     "Pausing live TV needs the new version of the app (.apk) once.": "Wstrzymywanie transmisji na żywo wymaga jednorazowej instalacji nowej wersji aplikacji (.apk).",
     "Pausing live TV needs the new install once (APL Launcher Setup or the new package).": "Wstrzymywanie transmisji na żywo wymaga jednorazowej nowej instalacji (APL Launcher Setup lub nowy pakiet).",
     "The paused channel was lost: back to live.": "Utracono wstrzymany kanał: powrót do transmisji na żywo.",
@@ -385,8 +385,7 @@ window.TV_LANG_PL = {
     "New logo for “{name}”": "Nowe logo dla „{name}”",
     "The provider's logo is back": "Wróciło logo od dostawcy",
     "Watch the Replay": "Oglądaj z archiwum",
-    "Pause isn't possible on this channel. Its replay is: Start Over in the menu, or a past program in the TV guide.":
-        "Na tym kanale nie można wstrzymać transmisji, ale jest archiwum: „Od początku” w menu albo miniony program w przewodniku TV.",
+    "This channel can only be paused for a minute. To go further back: Start Over in the menu, or a past program in the TV guide.": "Ten kanał można wstrzymać tylko na minutę. Aby cofnąć się dalej: „Od początku” w menu albo miniony program w przewodniku TV.",
     "Back: straight to “{b}”": "Wstecz: prosto do „{b}”",
     "Photo: Wikipedia": "Zdjęcie: Wikipedia",
     "Photo: ESPN": "Zdjęcie: ESPN",

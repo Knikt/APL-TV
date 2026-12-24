@@ -5,6 +5,10 @@
                                             (apl-tv-vX.Y.Z-lg-webos.ipk, SHA256SUMS-ipk.txt and
                                             apl-tv.manifest.json for the webOS Homebrew Channel)
     python tools/make-webos.py --dev        your own TV, with the development log (js/dev.local.js)
+    python tools/make-webos.py --store      (2.5.7) the package for LG's Seller Lounge (LG Content Store):
+                                            apl-tv-vX.Y.Z-lg-store.ipk, ids com.aplsuite.apltv and
+                                            com.aplsuite.apltv.service, no personal file, updated by the store
+                                            (tools/store_variant.py). With --no-torrents: none of them in it.
 
 Then, with LG's webOS CLI (npm install -g @webos-tools/cli) and the TV in Developer Mode:
     ares-install -d <tv> dist/com.knikt.apltv_<version>_all.ipk
@@ -20,10 +24,13 @@ import json, os, re, shutil, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 A = os.path.join(ROOT, "app")
-APP_ID = "com.knikt.apltv"
+GITHUB_ID = "com.knikt.apltv"
+store = "--store" in sys.argv
+no_torrents = store and "--no-torrents" in sys.argv
+APP_ID = "com.aplsuite.apltv" if store else GITHUB_ID
 SERVICE_ID = APP_ID + ".service"
 
-release = "--release" in sys.argv
+release = "--release" in sys.argv or store          # a store's package holds no personal file either
 dev = "--dev" in sys.argv and not release
 out = os.path.join(ROOT, "dist")
 if "--out" in sys.argv:
@@ -114,7 +121,14 @@ json.dump({"id": SERVICE_ID, "description": "Phone setup page, TV guides and net
            "services": [{"name": SERVICE_ID, "description": "APL TV helper"}]},
           open(os.path.join(svc_dir, "services.json"), "w", encoding="utf-8", newline="\n"), indent=2)
 
-print("APL TV", version, "for webOS:", "release" if release else ("dev" if dev else "personal"), "->", work)
+if store:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import store_variant
+    store_variant.mark(app_dir, "lg", no_torrents)
+    store_variant.ids(app_dir, [(GITHUB_ID, APP_ID)])
+    store_variant.ids(svc_dir, [(GITHUB_ID, APP_ID)])
+
+print("APL TV", version, "for webOS:", "LG's store" + (", no torrents" if no_torrents else "") if store else "release" if release else ("dev" if dev else "personal"), "->", work)
 
 if "--no-package" in sys.argv:
     sys.exit(0)
@@ -123,7 +137,11 @@ if not ares:
     sys.exit("ares-package not found: npm install -g @webos-tools/cli")
 subprocess.check_call([ares, "--no-minify", "-o", out, app_dir, svc_dir])
 ipk = os.path.join(out, "%s_%s_all.ipk" % (APP_ID, version))
-if release:
+if store:
+    final = os.path.join(out, "apl-tv-v%s-lg-store%s.ipk" % (version, "-no-torrents" if no_torrents else ""))
+    shutil.move(ipk, final)
+    ipk = final
+elif release:
     # The published names, its SHA256, and the manifest the webOS Homebrew Channel reads to install it
     import hashlib
     final = os.path.join(out, "apl-tv-v%s-lg-webos.ipk" % version)

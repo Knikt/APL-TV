@@ -112,7 +112,12 @@ final class Player {
     static final class SyncedRenderers extends DefaultRenderersFactory {
         // (2.4.2, #152) a device MP2 decoder that gives no sound: left out, or listened to (mp2/Mp2Guard.java)
         final com.knikt.apltv.mp2.Mp2Guard guard = new com.knikt.apltv.mp2.Mp2Guard();
-        SyncedRenderers(android.content.Context c) { super(c); com.knikt.apltv.mp2.Mp2Guard.load(c); }
+        SyncedRenderers(android.content.Context c) { super(c); com.knikt.apltv.mp2.Mp2Guard.load(c); VideoGuard.load(c); }
+        // (2.5.7, crash report #370) the picture: as ExoPlayer does, without a chip's decoder on the small old films it fails on
+        @Override protected void buildVideoRenderers(android.content.Context c, int mode, androidx.media3.exoplayer.mediacodec.MediaCodecSelector sel, boolean fallback,
+                android.os.Handler handler, androidx.media3.exoplayer.video.VideoRendererEventListener listener, long joinMs, java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+            out.add(new VideoGuard.Renderer(c, getCodecAdapterFactory(), sel, joinMs, fallback, handler, listener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY));
+        }
         /* (2.0, #33) MP2 sound (channels from satellite): our own decoder after the device's, for the devices with none
            (Fire TV Stick 4K Plus). A device that has one keeps it: the player takes the first renderer that can.
            (2.4.2, #152) Unless that one gives no sound (Realtek's): the device's list without it (Mp2Guard.filter). */
@@ -223,7 +228,7 @@ final class Player {
             .setLoadControl(load)
             .build();
         view.setPlayer(exo);
-        exo.setVolume(volume);
+        exo.setVolume(volume * level);
         // (2.1.3) the video's decoder, for the log (decoderSaid)
         exo.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, String name, long initializedMs, long durationMs) {
@@ -235,6 +240,7 @@ final class Player {
             }
             // (2.4, Reddit No_Concept6412) how a start went, for the log: a freeze right after it says why
             @Override public void onRenderedFirstFrame(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, Object output, long renderTimeMs) {
+                if (picture.shown()) log("video: Android's own decoder shows it: used from the start for films of this kind on this device");
                 if (firstFrameAt != 0 || exo == null) return;
                 firstFrameAt = android.os.SystemClock.elapsedRealtime();
                 log("first picture " + (firstFrameAt - openAt) + " ms after the start, " + (exo.getTotalBufferedDuration() / 100) / 10.0 + " s ahead" + (rescued ? " (" + rescuedAs + ")" : ""));
@@ -255,7 +261,9 @@ final class Player {
         // (2.4) a stream that doesn't say its frame rate (most channels in MPEG-TS): read from the pictures' own times
         exo.setVideoFrameMetadataListener((ptsUs, releaseNs, format, mf) -> { if (matchRate && rateWanted) ratePts(ptsUs); });
         exo.addListener(new androidx.media3.common.Player.Listener() {
+            @Override public void onPlayWhenReadyChanged(boolean on, int reason) { soundCheck(); }
             @Override public void onPlaybackStateChanged(int s) {
+                soundCheck();
                 if (s == androidx.media3.common.Player.STATE_BUFFERING && firstFrameAt != 0 && rebuffers++ < 3) {
                     // (2.4) waiting again soon after the start: said, with what was left ahead
                     long since = android.os.SystemClock.elapsedRealtime() - firstFrameAt;
@@ -271,7 +279,8 @@ final class Player {
                 } else if (s == androidx.media3.common.Player.STATE_ENDED) event("ended", null);
             }
             @Override public void onPlayerError(PlaybackException e) {
-                if (mp2Rescue(e) || rescue(e)) return;
+                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && focus != null) { exo.seekToDefaultPosition(); exo.prepare(); return; }
+                if (mp2Rescue(e) || videoRescue(e) || rescue(e)) return;
                 // (2.4) the server's answer too (403, 458, 509...): the page tells a refusal from a missing film
                 String code = "";
                 Throwable c = e.getCause();
@@ -358,6 +367,10 @@ final class Player {
                         }
                     }
                 }
+                /* (2.5.7) paused: the time without a new picture is counted from Play again. It was not: Play after a pause of 5 s
+                   or more, looked at before its first new picture, was "a frozen picture", the channel was opened again live
+                   and the paused place was lost, now and then */
+                else if (!exo.getPlayWhenReady()) lastFrameAt = 0;
                 // (2.4) MPEG-TS whose pictures never come while its sound does (no delimiters): found by the slices
                 else if (firstFrameAt == 0 && url != null && exo.getPlaybackState() == androidx.media3.common.Player.STATE_BUFFERING && exo.getVideoFormat() != null
                          && android.os.SystemClock.elapsedRealtime() - openAt > 7000 && exo.getTotalBufferedDuration() < 300) tsAgain("no picture 7 s after the start");
@@ -385,7 +398,7 @@ final class Player {
         tracksJson = "[]"; currentJson = "[]";
         ui.post(() -> {
             ensure();
-            url = u; prepared = false; wantPlay = false; durationMs = 0; positionMs = 0; lastSummary = "";
+            url = u; prepared = false; wantPlay = false; waiting = false; gone = false; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
             // (2.4.2) the tracks of the video before are not this one's: the page asked them at once and logged them as this one's
@@ -393,7 +406,7 @@ final class Player {
             // (2.4) this video's start, its frame rate (Match Frame Rate), its 4K refusal and its format rescue
             openAt = android.os.SystemClock.elapsedRealtime(); firstFrameAt = 0; rebuffers = 0; highestOnce = false;
             rescued = false; rescuedAs = ""; uhdSaid = false; rateWanted = true; ptsN = 0;
-            guard.newVideo(); audioTold = "";              // (2.4.2, #152)
+            guard.newVideo(); picture.newVideo(); audioTold = "";              // (2.4.2, #152)
             ui.removeCallbacks(rateBack);
             DefaultTrackSelector.Parameters.Builder pb = selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setTunnelingEnabled(tunnel);
             if (noUhd) pb.setMaxVideoSize(1920, 1088).setExceedVideoConstraintsIfNecessary(false);
@@ -465,10 +478,62 @@ final class Player {
         return true;
     }
     void play() { ui.post(() -> { wantPlay = true; if (exo != null) exo.setPlayWhenReady(true); }); }
-    void pause() { ui.post(() -> { wantPlay = false; if (exo != null) exo.setPlayWhenReady(false); }); }
+    void pause() { ui.post(() -> { wantPlay = false; waiting = false; if (exo != null) exo.setPlayWhenReady(false); soundCheck(); }); }
     void stop() { ui.post(() -> { wantPlay = false; if (exo != null) exo.stop(); }); }
     /* (2.0) The sound on or off, the picture going on (js/player.js setMuted: the multiview gives the sound to another tile) */
-    void volume(float v) { ui.post(() -> { volume = v; if (exo != null) exo.setVolume(v); }); }
+    void volume(float v) { ui.post(() -> { volume = v; if (exo != null) exo.setVolume(v * level); soundCheck(); }); }
+    /* (2.5.7) The other apps' sound (SoundFocus.java, Amazon's version): asked when a sound starts here, given back when
+       it stops. tellPage: what the system's Pause button does; tiles: the multiview's sound, lowered with this one. */
+    private SoundFocus focus;
+    private float level = 1f;
+    private boolean waiting = false;             // a movie that waits for the end of Alexa's answer
+    private boolean quiet = false;               // the multiview, silent since another app plays: until someone acts in it
+    private Runnable tellPause;
+    private Tiles others;
+    void soundFocus(Runnable tellPause, Tiles others) {
+        this.tellPause = tellPause; this.others = others;
+        others.changed = () -> { quiet = false; soundCheck(); };
+        focus = new SoundFocus(act, new SoundFocus.Ear() {
+            @Override public void level(float f) { setLevel(f); }
+            @Override public void moment(boolean on) {
+                if (!on) { boolean w = waiting; waiting = false; setLevel(1f); if (w && wantPlay && !suspended) exo.setPlayWhenReady(true); soundCheck(); return; }
+                // a channel goes on, silent: stopping it would lose its place; a movie waits
+                if (exo == null || !heard() || exo.isCurrentMediaItemLive() || durationMs <= 0 || !exo.getPlayWhenReady()) setLevel(0f);
+                else { waiting = true; exo.setPlayWhenReady(false); }
+            }
+            @Override public void lost() {
+                setLevel(0f);
+                // the page's own sound (a radio in place of the channel's) takes the focus, then turns this one off: not a loss
+                ui.postDelayed(() -> {
+                    if (heard()) stopForOthers();
+                    else if (others.heard()) { quiet = true; focus.forget(); }
+                    else { waiting = false; setLevel(1f); }
+                }, 700);
+            }
+        });
+    }
+    private void setLevel(float f) { level = f; if (exo != null) exo.setVolume(volume * f); if (others != null) others.level(f); }
+    private void stopForOthers() {
+        log("another app plays: paused");
+        waiting = false; wantPlay = false;
+        if (exo != null) exo.setPlayWhenReady(false);          // soundCheck gives the focus back, the level with it
+        if (tellPause != null) tellPause.run();
+    }
+    /* This player's sound is on (the multiview gives it to another tile) */
+    private boolean heard() {
+        if (exo == null || volume <= 0 || !(exo.getPlayWhenReady() || waiting)) return false;
+        int s = exo.getPlaybackState();
+        return s != androidx.media3.common.Player.STATE_IDLE && s != androidx.media3.common.Player.STATE_ENDED;
+    }
+    private void soundCheck() {
+        if (focus == null) return;
+        boolean here = heard();
+        if (!here && !others.heard()) { waiting = false; quiet = false; focus.drop(); if (level != 1f) setLevel(1f); return; }
+        if (focus.has() || (quiet && !here)) return;
+        if (focus.ask()) { quiet = false; setLevel(1f); }
+        else if (here) ui.post(this::stopForOthers);
+        else { quiet = true; setLevel(0f); }
+    }
     private float volume = 1f;
     void close() {
         ui.post(() -> {
@@ -597,6 +662,18 @@ final class Player {
             name = ((androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException) c).codecInfo.name;
         if (name == null || !guard.failed(name)) return false;
         log("MP2 sound: the device's decoder " + name + " failed (" + e.getErrorCodeName() + "): APL TV's own decoder takes over");
+        exo.prepare();
+        return true;
+    }
+    /* (2.5.7, crash report #370) A chip's decoder that fails on a small old film: started again at the same place with
+       Android's own decoder (VideoGuard.java). It can't play tunneled: this video plays without. */
+    private final VideoGuard picture = new VideoGuard();
+    private boolean videoRescue(PlaybackException e) {
+        if (exo == null || url == null) return false;
+        String why = picture.failed(e);
+        if (why == null) return false;
+        log("video: " + why);
+        if (tunnel) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(false));
         exo.prepare();
         return true;
     }
@@ -948,7 +1025,12 @@ final class Player {
         return false;
     }
 
-    void suspend() { ui.post(() -> { if (exo == null || suspended) return; suspended = true; wasPlaying = exo.getPlayWhenReady(); exo.setPlayWhenReady(false); }); }
-    void restore() { ui.post(() -> { if (exo == null || !suspended) return; suspended = false; if (wasPlaying) exo.setPlayWhenReady(true); }); }
-    void release() { ui.removeCallbacks(ticker); if (exo != null) { exo.release(); exo = null; } }
+    void suspend() { ui.post(() -> { if (exo == null || suspended) return; suspended = true; wasPlaying = exo.getPlayWhenReady() || waiting; waiting = false; exo.setPlayWhenReady(false); letGo(); soundCheck(); }); }
+    /* (2.5.7) Amazon's version: out of the screen, the decoders go back to the device (Fire TV's rules, 1.3), and the video
+       is read again from the same place on return; a channel whose place is gone by then starts at live (onPlayerError) */
+    private boolean gone = false;
+    private void letGo() { if (focus != null && exo.getPlaybackState() != androidx.media3.common.Player.STATE_IDLE) { gone = true; exo.stop(); } }
+    private void takeBack() { if (gone && url != null) exo.prepare(); gone = false; }
+    void restore() { ui.post(() -> { if (exo == null || !suspended) return; suspended = false; takeBack(); if (wasPlaying) exo.setPlayWhenReady(true); }); }
+    void release() { ui.removeCallbacks(ticker); if (focus != null) focus.drop(); if (exo != null) { exo.release(); exo = null; } }
 }

@@ -61,6 +61,13 @@
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
+        <!-- (2.5.7) Android's own "Install" screen, checked before it opens for an update (Updater.java) -->
+        <intent>
+            <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
+        </intent>
+        <intent>
+            <action android:name="android.content.pm.action.CONFIRM_PERMISSIONS" />
+        </intent>
     </queries>
 
     <application
@@ -99,6 +106,8 @@
         <receiver android:name=".Updater$Replaced" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
+        <!-- (2.5.7) what Android's installer answers (Updater.java): from the system only, never from another app -->
+        <receiver android:name=".Updater$Status" android:exported="false" />
 
         <!-- APL Launcher's Top Shelf: what you were watching and your last channel, for APL Launcher only -->
         <provider

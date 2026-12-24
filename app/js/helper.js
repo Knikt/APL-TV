@@ -797,10 +797,11 @@
         },
         editClose: function () { return call("/edit/close", { timeout: 5000 }).catch(function () {}); },
         /* Timeshift (1.0.11): the service keeps the channel; the player reads it back from tsUrl */
-        // max: (2.4.7) at most that many bytes (automatic timeshift); alt: (2.5.6) the HLS address an Xtream .ts was made from
-        tsStart: function (url, max, alt) {
+        // max: (2.4.7) at most that many bytes (automatic timeshift); alt: (2.5.6) the HLS address an Xtream .ts was made from;
+        // lang: (2.5.7) the language heard ("fr,fre,fra"); raw: this app plays a copy kept as it came (tsUrl's m3u8)
+        tsStart: function (url, max, alt, lang) {
             // (2.5.6) the User-Agent the player sends that server, as recordings do
-            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url, max: max || 0, ua: TV.vidUaFor(url), alt: alt || "" }) }).then(function (r) {
+            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url, max: max || 0, ua: TV.vidUaFor(url), alt: alt || "", lang: lang || "", raw: 1 }) }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) { var e; try { e = new Error(JSON.parse(r.text).error); } catch (x) { e = new Error("HTTP " + r.status); } throw e; }
                 return json(r);
@@ -820,7 +821,7 @@
         recStop: function (id) { return call("/rec/stop", { method: "POST", timeout: 8000, body: JSON.stringify({ id: id }) }).catch(function () {}); },
         recDelete: function (id) { return call("/rec/delete", { method: "POST", timeout: 8000, body: JSON.stringify({ id: id }) }).catch(function () {}); },
         recUrl: function (id, ext) { return hosts()[baseIndex] + "/rec/file/" + encodeURIComponent(id) + (ext === "mp4" ? ".mp4" : ".ts"); },     // (2.4) .mp4: an HLS channel in fMP4
-        tsUrl: function (id, t) { return hosts()[baseIndex] + "/ts/stream.ts?id=" + encodeURIComponent(id) + "&t=" + Math.floor(t); },
+        tsUrl: function (id, t, m3u8) { return hosts()[baseIndex] + (m3u8 ? "/ts/live.m3u8?id=" : "/ts/stream.ts?id=") + encodeURIComponent(id) + "&t=" + Math.floor(t); },
         pending: function (token, key) {
             return call("/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json).then(function (r) {
                 if (r && r.items) r.items = r.items.map(function (it) { return phoneItem(it, key); }).filter(Boolean);

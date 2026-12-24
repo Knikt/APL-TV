@@ -123,6 +123,10 @@ public class MainActivity extends Activity {
             if (web != null) web.evaluateJavascript("window.TV&&TV.mediaSession&&TV.mediaSession.native&&TV.mediaSession.native(" + JSONObject.quote(name) + "," + arg + ")", null);
         }));
         tiles = new Tiles(this, stage);
+        // (2.5.7) Amazon's version: the sound stops for Alexa and for the other apps (SoundFocus.java)
+        if ("amazon".equals(getString(R.string.apl_store))) player.soundFocus(() -> {
+            if (web != null) web.evaluateJavascript("window.TV&&TV.mediaSession&&TV.mediaSession.native&&TV.mediaSession.native('pause',0)", null);
+        }, tiles);
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -767,6 +771,13 @@ public class MainActivity extends Activity {
             if (!BuildConfigDebug.on(MainActivity.this)) return;
             com.knikt.apltv.mp2.Mp2Guard.fake = how;
             if (how == 0) com.knikt.apltv.mp2.Mp2Guard.forget();
+            runOnUiThread(() -> player.release());
+        }
+        /* (2.5.7) Development builds: a chip's decoder that fails on small films (VideoGuard.java fake); 0 none, all learned forgotten */
+        @JavascriptInterface public void videoFake(int how) {
+            if (!BuildConfigDebug.on(MainActivity.this)) return;
+            VideoGuard.fake = how;
+            if (how == 0) VideoGuard.forget();
             runOnUiThread(() -> player.release());
         }
     }

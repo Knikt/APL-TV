@@ -816,7 +816,7 @@
                         // your name for it (Edit on Your Phone, or its menu): shown everywhere, the provider's kept in orig
                         if (myNames[x.id]) { x.orig = x.name; x.name = myNames[x.id]; } else if (x.orig) delete x.orig;
                         // (Reddit) your logo for it (its menu, Change Logo): the provider's kept in ologo
-                        if (myLogos[x.id]) { if (x.ologo === undefined) x.ologo = x.logo || ""; x.logo = myLogos[x.id]; }
+                        if (myLogos[x.id]) { if (x.ologo === undefined) x.ologo = x.glogo ? "" : x.logo || ""; if (x.glogo) delete x.glogo; x.logo = myLogos[x.id]; }      // (2.5.7: one found in the guides is not the provider's; yours stays when the channel is renamed)
                         else if (x.ologo !== undefined) { x.logo = x.ologo; delete x.ologo; }
                     }
                     (k === "live" ? m.live.chans : m[k].items).push(x);
@@ -850,6 +850,7 @@
             vodGen++; idxWaiting = {}; topLoading = {}; trendLoading = {}; genreLoading = {};
             verIndex = null; TV.uncalm(verWarm); verWarm = TV.calm(function () { warmVersions(m); }, 4000);
         }
+        if (TV.epg && TV.epg.namesChanged) TV.epg.namesChanged();      // (2.5.7, #84) channels renamed, here or from your phone: their logos looked for with these names
         fire("catalog");
         clearTimeout(namesT); namesT = setTimeout(keepAllNames, 8000);        // (2.3)
     }

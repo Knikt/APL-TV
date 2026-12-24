@@ -4511,7 +4511,9 @@
         enter: function () {
             if (zone >= strips.length) zone = strips.length - 1;
             paint(true);
-            if (!fav()) openSetup();                     // the first time: your favourites
+            // the first time: your favourites. (2.5.7) not over a question or a channel (on a slow start, "Back to {name}?" then
+            // Watch: the choice of the sports covered the channel): the next time then
+            if (!fav() && TV.topNav() === TV.shell.screen) openSetup();
         },
         blur: function () { zone = -1; paint(false); },
         pointAt: function (el) {

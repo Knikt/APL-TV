@@ -24,8 +24,8 @@
     /* (2.0) The App Store's iPhone and iPad version: no update of its own, the App Store brings them (Apple's rule
        2.5.2: no code downloaded that changes what the app does). The .ipa installed by hand keeps them. */
     if (TV.IOS && global.APLiOS && global.APLiOS.store) return;
-    // Google Play's package too: Google Play brings the new versions, pages included
-    if (TV.STORE === "play") return;
+    // every store's package too (2.5.7: Amazon's, Samsung's and LG's as Google Play's): the store tries each version, and brings it
+    if (TV.STORE) return;
 
     var busy = false;
     // (2.0.3) a downloaded version boot.js set aside: why, once in the log (and so in a crash report)

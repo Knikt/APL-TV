@@ -585,7 +585,7 @@
         punjabi: "in", hindi: "in", tamil: "in", telugu: "in", malayalam: "in", marathi: "in", kannada: "in", gujarati: "in", bengali: "in", bollywood: "in", india: "in",
         urdu: "pk", pakistan: "pk" };
     var EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };
-    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr", ar: "ae" };
+    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr", ar: "ae", zh: "cn" };
     function compact(s) {
         s = String(s || "").toLowerCase();
         try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
@@ -891,6 +891,7 @@
     var glogo = {};               // channel id -> the guide's logo ("" none)
     var gDay = {};                // channel id -> the day its logo was found (those kept in the screen's storage)
     var gNeg = {};                // (2.4.2) channel id -> the countries the server had no logo for it in ("gb,us")
+    var gName = {};               // (2.5.7, #84) channel id -> the name you had given it then: another one since, looked for again
     var gMiss = {};               // channel id -> when it could not be asked (no server, no country): not again for 10 minutes
     var gWait = {}, gQueue = [], gTimer = null, gBusy = false, gLoad = null, gSave = null, gNoServer = false, gFound = 0, gAsked = 0, gSaid = 0;
     var GLOGO_DAYS = 7, GLOGO_MISS_DAYS = 1, GLOGO_BATCH = 300, GLOGO_KEEP = 20000;
@@ -916,9 +917,12 @@
             // (2.5.2, #84) those found before it (American channels had a British one), or with other logo packs (added on another
             // screen): found again as the cards are drawn
             if (s.nv !== 5 || (s.p || "") !== packIds()) return;
+            var names = TV.pref("chanNames") || {}, was = s.n || {};
             Object.keys(s.m).forEach(function (id) {
                 var e = s.m[id];
                 if (!e || glogo[id] !== undefined) return;
+                if ((was[id] || "") !== (names[id] || "")) return;           // (2.5.7) renamed since
+                if (was[id]) gName[id] = was[id];
                 if (e.length === 3 && s.d[e[1]] !== undefined && day - e[0] < GLOGO_DAYS) { glogo[id] = s.d[e[1]] + e[2]; gDay[id] = e[0]; }
                 // (2.4.8, #84) the misses of before are asked again once: the server knows more channels now, and the names are read better
                 else if (e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
@@ -927,13 +931,34 @@
         return gLoad;
     }
     // (a new catalog's channels: their kept logos again, js/data.js makes new ones at each refresh)
+    function saidName(c) { var n = (TV.pref("chanNames") || {})[c.id]; if (n) gName[c.id] = n; else delete gName[c.id]; }
+    /* (2.5.7, #84) Channels renamed (their menu, Edit on Your Phone, another screen) or given their name back: the logo
+       found with the name before is forgotten, and looked for again as the card is drawn */
+    function namesChanged() {
+        var names = TV.pref("chanNames") || {}, n = 0;
+        function look(id) {
+            if ((gName[id] || "") === (names[id] || "")) return;
+            delete gName[id];
+            if (glogo[id] === undefined && gNeg[id] === undefined && !gMiss[id] && !oDone[id]) return;
+            var c = TV.data && TV.data.channel ? TV.data.channel(id) : null;
+            if (c && c.glogo) { c.logo = ""; delete c.glogo; }
+            delete glogo[id]; delete gDay[id]; delete gNeg[id]; delete gMiss[id]; delete oDone[id];
+            n++;
+        }
+        Object.keys(gName).forEach(look);
+        Object.keys(names).forEach(look);
+        if (n && !gSave) gSave = setTimeout(glogoSave, 5000);
+        return n;
+    }
     function giveKept() {
         if (!TV.data || !TV.data.channel || libOff()) return;
+        namesChanged();
         Object.keys(glogo).forEach(function (id) { var c = glogo[id] && TV.data.channel(id); if (c && !c.logo) { c.logo = glogo[id]; c.glogo = 1; } });
     }
     // keep: the server had logos for its countries (codes), so the answer counts (none too)
     function settle(c, url, keep, codes) {
         if (url || keep) glogo[c.id] = url; else gMiss[c.id] = Date.now();
+        saidName(c);
         if (keep) {
             if (url) delete gNeg[c.id]; else gNeg[c.id] = codes || "";
             gDay[c.id] = today(); if (!gSave) gSave = setTimeout(glogoSave, 5000);
@@ -954,34 +979,57 @@
             if (at[d] === undefined) { at[d] = dirs.length; dirs.push(d); }
             m[id] = [gDay[id], at[d], u.slice(k)];
         });
-        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 5, p: packIds(), d: dirs, m: m });
+        var names = {};
+        Object.keys(gName).forEach(function (id) { if (m[id]) names[id] = gName[id]; });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 5, p: packIds(), d: dirs, m: m, n: names });
     }
     function packIds() { return TV.logoPacks ? TV.logoPacks.list().map(function (p) { return p.url; }).join(" ") : ""; }
     // (2.5.2) a logo pack added, read again or taken out: every logo found for a channel without one is looked for again
     function logosAgain() {
         Object.keys(glogo).forEach(function (id) { var c = TV.data && TV.data.channel ? TV.data.channel(id) : null; if (c && c.glogo) { c.logo = ""; delete c.glogo; } });
-        glogo = {}; gDay = {}; gNeg = {}; gMiss = {}; oDone = {};
+        glogo = {}; gDay = {}; gNeg = {}; gMiss = {}; gName = {}; oDone = {};
         glogoSave();
         if (TV.live && TV.live.logosAgain) TV.live.logosAgain();
         fire();
     }
+    /* (2.5.7, #84) A channel you renamed: its logo is looked for with your name first, then with the provider's. Only the
+       provider's was, so a name put right never gave its logo, though Search by Name found it */
+    function yourName(c) { return c.orig !== undefined && c.name && c.name !== c.orig ? c.name : ""; }
+    function nameHere(c) { return yourName(c) || c.cname || c.name; }
     function logoKeys(c) {
-        var out = [];
-        if (c.epg) out.push("#id:" + String(c.epg).toLowerCase());
-        var k = compact(c.cname || c.name), e = endCountry(c);
+        var out = [], yours = yourName(c), id = c.epg ? "#id:" + String(c.epg).toLowerCase() : "", own = compact(c.cname);
+        if (id && !yours) out.push(id);
+        var k = compact(nameHere(c)), e = endCountry(c);
         if (k) out.push(k);
         // (2.4.8, #84) "UTSAV PLUS UK": its name without the country
         if (e && e.key) out.push(e.key);
         plainNames(c).forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); });
+        if (yours) { if (id) out.push(id); if (own && out.indexOf(own) < 0) out.push(own); }
         return out;
+    }
+    // from the plainest name to the one written ("US (S) FUSE TV EAST": FUSE TV first), the provider's last for a renamed one
+    function plainFirst(c) {
+        var own = yourName(c) ? compact(c.cname) : "", l = logoKeys(c).filter(function (k) { return k.indexOf("#id:") !== 0 && k !== own; }).reverse();
+        return own && own !== compact(nameHere(c)) ? l.concat(own) : l;
     }
     /* (#84, 22/12) What providers write around a name: a country in front ("US BET JAMS", when it is the category's or the
        screen's), a mark in brackets ("US (S) GRIT"), an American channel's coast ("METV EAST", "ION (WEST)"). Its name
        without them, asked after the name as it is written. None of these had a logo, on 16 channels tried */
+    /* (2.5.7, #84) The names providers write that no rule finds: another spelling, an old name, a network's initials. To the
+       name the public lists have */
+    var LOGO_NAMES = { cbsnlosangeles: "cbsnewslosangeles", ctvn: "cornerstonetv", texas21: "txa21", "69newsphiladelphia": "wfmz69", "69news": "wfmz69", beksportsnews: "beksports",
+        aasthaprime: "aasthaprime1", jinvanitv: "jinvanichannel", jinvani: "jinvanichannel", bollywoodpremiere: "tataplaybollywoodpremiere", bollywoodpremiereus: "tataplaybollywoodpremiere",
+        dhamakamovies: "dhamakamoviesb4u", dhinchakmovies: "dhinchaak", dhinchak: "dhinchaak", dhinchaakmovies: "dhinchaak", enter10: "enterr10", "9xmusic": "9xm", indiatvnews: "indiatv",
+        cnbcaawaz: "cnbcawaaz", cnbcaawazchannel: "cnbcawaaz", cnbcawaz: "cnbcawaaz", bharat24news: "bharat24", bharatsamachaar: "bharatsamachar", storytv: "storytelevision",
+        kabel1: "kabeleins", kabel1doku: "kabeleinsdoku" };
     var LEAD_CC = { us: "us", usa: "us", uk: "gb", gb: "gb", ca: "ca", can: "ca", au: "au", aus: "au", nz: "nz", ie: "ie", "in": "in", ind: "in", ae: "ae", pk: "pk" };
     function plainNames(c) {
-        var s = String(c.cname || c.name || ""), out = [], ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = countriesOf(ct), m, k;
-        function add() { k = compact(s); if (k.length >= 2 && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
+        var s = String(nameHere(c) || ""), out = [], ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = countriesOf(ct), m, k;
+        function add() { k = compact(s); if ((k.length >= 2 || /^\s*e!\s*$/i.test(s)) && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
+        var known = LOGO_NAMES[compact(s)];
+        // RTL II is Germany's RTLZWEI only there: Hungary's, Croatia's and France's are other channels
+        if (!known && /^rtl(ii|2)$/.test(compact(s)) && (codes.indexOf("de") >= 0 || codes.indexOf("at") >= 0 || codes.indexOf("ch") >= 0)) known = "rtlzwei";
+        if (known) out.push(known);
         m = s.replace(/\s*[(\[][^)\]]{0,12}[)\]]\s*/g, " ").trim();
         if (m && m !== s) { s = m; add(); }
         m = /^([a-z]{2,3})[\s|:\-]+(\S.*)$/i.exec(s);
@@ -994,7 +1042,16 @@
         if (m) { s = m[1]; add(); }
         m = /^(.*\S)[\s|\-]+([a-z]{2,9})$/i.exec(s);
         if (m && codes.indexOf(END_CC[m[2].toLowerCase()] || "-") >= 0) { s = m[1]; add(); }
-        m = /^(.*\S)[\s\-(]+(?:hindi|punjabi|tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|bangla|bhojpuri|urdu)\)?$/i.exec(s);
+        // (2.5.7, #84) another country's version and its coast, whatever the category ("STAR GOLD US PACIFIC", "PTC PUNJABI USA EAST")
+        m = /^(.*\S)[\s\-|(]+(?:usa?|canada|uk)[\s\-]+(?:east|west|pacific)\)?$/i.exec(s);
+        if (m && compact(m[1]).length >= 4) { s = m[1]; add(); }
+        // the sport it is in this category for ("HUB SPORTS 4 CRICKET")
+        m = /^(.*\S\s*\d)[\s\-(]+cricket\)?$/i.exec(s);
+        if (m && compact(m[1]).length >= 6) { s = m[1]; add(); }
+        // "AND XPLOR" for &XPLOR
+        m = /^(?:and|&)\s*(\S.{4,})$/i.exec(s);
+        if (m) { var s1 = s; s = m[1]; add(); s = s1; }
+        m = /^(.*\S)[\s\-(]+(?:english|hindi|punjabi|tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|bangla|bhojpuri|urdu)\)?$/i.exec(s);
         if (m && compact(m[1]).length >= 5) { s = m[1]; add(); }
         // its number in the provider's own list ("FOX CRICKET 501")
         m = /^(.*\S)\s+\d{3}$/.exec(s);
@@ -1062,7 +1119,7 @@
        and the name before it. Never for a name that is only that, or a single word before it of 2 letters */
     var END_CC = { uk: "gb", gb: "gb", usa: "us", us: "us", canada: "ca", ca: "ca", australia: "au", aus: "au", india: "in", uae: "ae", pakistan: "pk", ireland: "ie", nz: "nz", mena: "ae" };
     function endCountry(c) {
-        var m = /^(.*\S)[\s\-|(\[]+([a-z]{2,9})[)\]]?\s*$/i.exec(String(c.cname || c.name || "")), cc = m && END_CC[m[2].toLowerCase()], k = cc ? compact(m[1]) : "";
+        var m = /^(.*\S)[\s\-|(\[]+([a-z]{2,9})[)\]]?\s*$/i.exec(String(nameHere(c) || "")), cc = m && END_CC[m[2].toLowerCase()], k = cc ? compact(m[1]) : "";
         return k.length > 2 ? { cc: cc, key: k } : null;
     }
     /* (2.4.2, #151) Change Logo > Search by Name: the logos the public guides give (APL TV's server: their <icon>s and
@@ -1070,15 +1127,16 @@
        (12 at most, the server's limit). The server knows a name only by its whole print: the name as the guides write
        it ("BBC One", "TF1", with or without "TV"), and their guide ids ("TF1.fr", "BBCOne.uk"). Promise of
        [{ url, ccs: [countries] }], each picture once, the channel's countries first */
-    var FIND_CC = ["us", "gb", "fr", "de", "es", "it", "ca", "br", "pt", "nl", "pl", "tr", "in", "mx", "au", "be", "ch"];
+    var FIND_CC = ["us", "gb", "in", "fr", "de", "es", "it", "ca", "br", "tr", "pl", "pt", "nl", "mx", "au", "be", "ch"];
     function findLogos(ch, text) {
         if (!TV.cloud || !TV.cloud.ok()) return Promise.resolve([]);
         var ct = ch && TV.data && TV.data.catOf ? TV.data.catOf(ch) : {}, ccs = [], base = [], q = {};
-        function cc(c) { if (c && ccs.indexOf(c) < 0 && ccs.length < 12) ccs.push(c); }
+        function cc(c) { if (c && ccs.indexOf(c) < 0 && ccs.length < 11) ccs.push(c); }
         function key(l, k) { if (k && k.length >= 2 && l.indexOf(k) < 0) l.push(k); }
         (ch ? logoCountries(ch, ct) : []).forEach(cc);
         cc(homeCountry()); cc(LANG_COUNTRY[TV.lang]);
         FIND_CC.forEach(cc);
+        ccs.push("zz");                            // (2.5.7, #84) and the public list of every country, as for the cards
         var c0 = compact(text), slug = String(text || "").toLowerCase();
         try { slug = slug.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
         slug = slug.replace(/\+/g, "plus").replace(/[^a-z0-9.]+/g, "");
@@ -1086,7 +1144,8 @@
         key(base, /tv$/.test(c0) ? c0.slice(0, -2) : c0 + "tv");
         key(base, /channel$/.test(c0) ? c0.slice(0, -7) : c0 + "channel");
         if (/^[a-z0-9]+\.[a-z]{2,3}$/.test(slug)) key(base, "#id:" + slug);           // a guide id typed as it is
-        if (ch && c0 === compact(ch.cname || ch.name)) logoKeys(ch).forEach(function (k) { key(base, k); });
+        if (ch && c0 === compact(nameHere(ch))) logoKeys(ch).forEach(function (k) { key(base, k); });
+        else plainNames({ name: text, cat: ch && ch.cat, src: ch && ch.src }).forEach(function (k) { key(base, k); });
         var st = station(text);
         if (!base.length) return Promise.resolve([]);
         var bare = slug.replace(/\./g, "");
@@ -1120,11 +1179,11 @@
     function otherNext() {
         if (oBusy >= 2 || !oQueue.length) return;
         oBusy++;
-        var z = oQueue.shift(), ch = z[0], codes = logoCountries(ch, TV.data && TV.data.catOf ? TV.data.catOf(ch) : {}), names = logoKeys(ch).filter(function (k) { return k.indexOf("#id:") !== 0; }), sure = names.length && sureKey(names[names.length - 1]);
+        var z = oQueue.shift(), ch = z[0], codes = logoCountries(ch, TV.data && TV.data.catOf ? TV.data.catOf(ch) : {}), names = plainFirst(ch), sure = names.length && sureKey(names[0]);
         function end(a, u) {
             oBusy--;
             if (glogo[ch.id] !== undefined || a) {
-                glogo[ch.id] = u || "";
+                glogo[ch.id] = u || ""; saidName(ch);
                 if (u) { delete gNeg[ch.id]; ch.logo = u; ch.glogo = 1; } else { gNeg[ch.id] = codes.join(","); if (ch.glogo) { ch.logo = ""; delete ch.glogo; } }
                 gDay[ch.id] = today(); if (!gSave) gSave = setTimeout(glogoSave, 5000);
             }
@@ -1132,7 +1191,7 @@
             otherNext();
         }
         // (by its plainest name: "BET JAMS (EAST)" is looked for as BET JAMS)
-        findLogos(ch, names[names.length - 1] || ch.cname || ch.name).then(function (l) {
+        findLogos(ch, names[0] || nameHere(ch)).then(function (l) {
             l = l.filter(function (x) { return x.url !== z[1] && (sure || x.ccs.some(function (c) { return codes.indexOf(c) >= 0; })); }).slice(0, 5);
             (function next(i) { if (i >= l.length) { end(null, ""); return; } z[2](l[i].url, function (a) { if (a) end(a, l[i].url); else next(i + 1); }); })(0);
         });
@@ -1141,6 +1200,7 @@
     var ccNames = null, ccLang = "";
     function countryName(c) {
         var up = String(c || "").toUpperCase();
+        if (up === "ZZ") return TV.t("International");
         try {
             if (ccLang !== TV.lang && global.Intl && global.Intl.DisplayNames) { ccNames = new global.Intl.DisplayNames([TV.lang || "en"], { type: "region" }); ccLang = TV.lang; }
             var n = ccNames && ccNames.of(up);
@@ -1178,12 +1238,12 @@
         var out = [];
         function add(k) { if (k && k.length >= 2 && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
         // the plainest name first ("US (S) FUSE TV EAST": FUSE TV, then the others)
-        logoKeys(c).reverse().forEach(function (k) {
-            if (k.indexOf("#id:") === 0) return;
+        plainFirst(c).forEach(function (k) {
             add(k);
             if (COMMON_NAME.test(k)) return;
             add(/tv$/.test(k) ? k.slice(0, -2) : k + "tv");
             add(/channel$/.test(k) ? k.slice(0, -7) : k + "channel");
+            if (/channel$/.test(k)) add(k.slice(0, -7) + "tv");           // (2.5.7) "SHARDA CHANNEL": SHARDA TV
             if (/television$/.test(k)) { add(k.slice(0, -10)); add(k.slice(0, -10) + "tv"); }
         });
         return out.slice(0, 8);
@@ -1194,7 +1254,7 @@
        station takes its network's */
     var FAMILY = [[/^tbn(?![a-z0-9])/, "https://i.imgur.com/9A0AYyq.png"], [/(^|[^a-z])stingray(?![a-z])/, WIKI + "5/5b/Stingray_Music_logo.svg/960px-Stingray_Music_logo.svg.png"]];
     function familyLogo(c) {
-        var s = String(c.cname || c.name || "").toLowerCase().trim(), i;
+        var s = String(nameHere(c) || "").toLowerCase().trim(), i;
         for (i = 0; i < FAMILY.length; i++) if (FAMILY[i][0].test(s)) return FAMILY[i][1];
         return "";
     }
@@ -1260,7 +1320,7 @@
                 var c = gQueue.shift();
                 if (!gWait[c.id]) continue;
                 if (glogo[c.id] !== undefined) { settle(c, glogo[c.id], false); continue; }
-                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct), st = station(c.cname || c.name, isLocal(ct));
+                var ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = ct.adult ? [] : logoCountries(c, ct), st = station(nameHere(c), isLocal(ct));
                 if (st && (st.call || st.city) && !ct.adult && codes.indexOf("us") < 0) codes = codes.concat("us");
                 // (2.5.2, #84) your logo packs first: the channel's name, or the station's call sign
                 var own = pack ? pack(logoKeys(c).filter(function (k) { return k.indexOf("#id:") !== 0; }), st && st.call, codes) : "";
@@ -1292,7 +1352,7 @@
                         known = true;
                         for (var k = 0; k < keys.length && !url; k++) url = l[keys[k]] || "";
                     }
-                    var st = !url && codes.indexOf("us") >= 0 ? station(c.cname || c.name, isLocal(TV.data && TV.data.catOf ? TV.data.catOf(c) : null)) : null;
+                    var st = !url && codes.indexOf("us") >= 0 ? station(nameHere(c), isLocal(TV.data && TV.data.catOf ? TV.data.catOf(c) : null)) : null;
                     if (st) url = st.key && (logos.us && logos.us[st.key] || logos.zz && logos.zz[st.key]) || netLogo(st.net);
                     if (url) got++; else if (wideKeys(c).length) { left.push(c); return; }
                     // kept only when the server has logos for its country (a country it has none for yet: asked another day)
@@ -1471,5 +1531,5 @@
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels
     TV.epg.homeCountry = homeCountry;          // (2.5.3, #188) js/meta.js
     TV.epg.chanCountries = logoCountries;
-    TV.epg.station = station; TV.epg.nameKey = compact; TV.epg.logosAgain = logosAgain;          // (2.5.2, #84) js/logopack.js
+    TV.epg.station = station; TV.epg.nameKey = compact; TV.epg.logosAgain = logosAgain; TV.epg.namesChanged = namesChanged;          // (2.5.2, #84) js/logopack.js
 })(window);

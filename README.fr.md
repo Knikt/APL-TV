@@ -59,7 +59,7 @@ Ensuite, ajoute ta playlist : sur une TV, APL TV affiche un QR code et tu tapes 
 - **Le vrai Liquid Glass sur iPhone** (iOS 26) : la barre, la recherche et le retour sont le verre d'Apple lui-même.
 - **Les soirs de match** : le Mode stade (les alertes de but attendent ton image, les lumières prennent les couleurs de ton équipe), les commentaires de la radio sur l'image, et Couch Cup, une ligue de pronostics entre amis.
 - **Une meilleure lecture** : la qualité à côté du titre, des images d'aperçu quand tu te déplaces dans un film, un volume pour chaque chaîne, le Mode nuit, l'image plus nette.
-- **L'arabe**, de droite à gauche partout ; des photos de profil ; des catégories propres à chaque profil ; une soixantaine de services de streaming en plus, trouvés dans tes playlists.
+- **Le chinois simplifié** ; **l'arabe**, de droite à gauche partout ; des photos de profil ; des catégories propres à chaque profil ; une soixantaine de services de streaming en plus, trouvés dans tes playlists.
 - **Sur tous les écrans** : les TV, l'iPhone, l'iPad, les téléphones et tablettes Android, Windows (il se met maintenant à jour tout seul), Mac, Linux, le Steam Deck et [APL TV Web](http://web.aplsuite.com), avec un compte APL TV facultatif qui garde tes profils, Reprendre et Ma liste d'un écran à l'autre, chiffrés d'abord sur ton écran.
 
 Le détail de chaque nouvelle version est dans les [Releases](../../releases).
@@ -121,7 +121,7 @@ La même app sur chaque écran : même look, mêmes fonctions, mêmes mises à j
 - **La voix avec Alexa.** La petite [skill APL TV](alexa-skill/) amène tes recherches et tes chaînes dans APL TV : « Alexa, demande à APL TV de mettre M6 ».
 - **Les mises à jour automatiques.** Sur les TV et les ordinateurs, APL TV regarde ce dépôt toutes les 6 heures et se met à jour quand rien ne passe ; tes playlists et tes réglages restent. Les versions des stores sont mises à jour par leur store. Réglages › Mises à jour, avec un canal Stable ou Bêta.
 - **Envoyer un rapport et les rapports de plantage**, jamais sans ton accord.
-- Anglais, français, allemand, espagnol, italien, polonais, portugais du Brésil, turc et arabe (il suit la langue de ton écran).
+- Anglais, français, allemand, espagnol, italien, polonais, portugais du Brésil, turc, arabe et chinois simplifié (il suit la langue de ton écran).
 
 ## Sports
 
@@ -380,7 +380,7 @@ APL TV est fait par **Knikt** (Gero Corp.)
 - Notes IMDb par le Cinemeta de Stremio et les [fichiers d'IMDb](https://developer.imdb.com/non-commercial-datasets/) (usage personnel et non commercial) ; sous-titres d'[OpenSubtitles](https://www.opensubtitles.org) par l'add-on OpenSubtitles de Stremio ; moments de l'intro et du générique par IntroDB.
 - Guides TV : le XMLTV de ton fournisseur, [epg.pw](https://epg.pw) et [iptv-epg.org](https://iptv-epg.org).
 - Sports : scores, photos de matchs et diffuseurs par ESPN, les autres sports par 365Scores, la boxe et le catch par [TheSportsDB](https://www.thesportsdb.com), les chaînes de Ligue 1 et de Ligue 2 par la LFP, photos de stades de Wikipédia (Wikimedia Commons, licences libres), résumés vidéo sur YouTube depuis les chaînes officielles.
-- L'allemand par @heeeedi, l'italien par @beLikeJo, et merci pour chaque traduction et pull request reçue.
+- L'allemand par @heeeedi, l'italien par @beLikeJo, le chinois simplifié par @simle1986, et merci pour chaque traduction et pull request reçue.
 - Sur Android, la vidéo est lue par [AndroidX Media3 / ExoPlayer, avec sa session média](https://github.com/androidx/media) (Apache License 2.0). Les icônes des sports sont les [Material Symbols](https://github.com/google/material-design-icons) de Google (Apache 2.0). L'image plus nette suit [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) (MIT). Sur les ordinateurs, [Electron](https://www.electronjs.org) (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache License 2.0) et [mpegts.js](https://github.com/xqq/mpegts.js) (Apache License 2.0). Sur iPhone et iPad, [Node.js for Mobile](https://github.com/nodejs-mobile/nodejs-mobile) (MIT).
 - Le look, les sons et les polices viennent d'APL Launcher. Sans SF Pro, la police [Inter](https://github.com/rsms/inter) Display (SIL Open Font License 1.1). Les caractères imprimés du passeport cinéma : [Cormorant](https://github.com/CatharsisFonts/Cormorant) et [Barlow](https://github.com/jpt/barlow), toutes deux sous SIL Open Font License 1.1.
 - Le vidéoclub est construit et éclairé dans [Blender](https://www.blender.org) par les scripts de `tools/store3d/`, avec des modèles de [Poly Haven](https://polyhaven.com) et des matières d'[ambientCG](https://ambientcg.com), tous en CC0 (la liste est dans `app/3d/CREDITS.txt`).

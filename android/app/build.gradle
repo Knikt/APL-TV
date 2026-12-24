@@ -9,7 +9,7 @@ def aplVersion = project.findProperty("aplVersion") ?: "1.0.0"
 def parts = aplVersion.tokenize(".").collect { it as int } + [0, 0, 0]
 // (2.0) "play" or "amazon" (make-android.py --store): a package for that store, which updates the app itself.
 // Stores forbid an app installing its own .apk, so that package has no install permission (src/store) and
-// Updater.java stays off; the pages still update themselves (JavaScript in the WebView, which stores allow).
+// Updater.java is an empty one (src/store/java); the pages still update themselves (JavaScript in the WebView, which stores allow).
 def aplStore = project.findProperty("aplStore") ?: ""
 // Google Play asks for Android 16 (API 36) from a new app since 31/08/2026; the .apk of GitHub stays as it is tested
 def aplApi = aplStore == "play" ? 36 : 35
@@ -32,6 +32,8 @@ android {
     }
 
     if (aplStore) sourceSets.release.manifest.srcFile "src/store/AndroidManifest.xml"
+    // (2.5.7) the updater: GitHub's package only. A store's has an empty one, without a line of the installer
+    sourceSets.main.java.srcDir aplStore ? "src/store/java" : "src/github/java"
 
     signingConfigs {
         release {

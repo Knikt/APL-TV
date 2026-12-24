@@ -5,10 +5,12 @@
     python tools/make-android.py --dev        your own devices, with the development log (js/dev.local.js)
     python tools/make-android.py --store play     (2.0) Google Play: an .aab, no personal file, no self-install
     python tools/make-android.py --store amazon   (2.0) Amazon Appstore (Fire TV): an .apk, the same
+    ... --no-torrents  (2.5.7) with --store: no torrent engine nor debrid service in the app (js/core.js TV.NO_TORRENTS),
+                   for a store that does not take them (Amazon's rules name torrents): its name ends with -no-torrents
     ... --try 1   the same version sent again to a store, which refuses a number it already had (1 to 9)
     The stores' app is com.aplsuite.apltv, GitHub's com.knikt.apltv: two apps for Android (android/app/build.gradle)
     Stores forbid an app installing its own .apk: their packages have no install permission (android/app/src/store)
-    and leave the updates of the package to the store; the pages still update themselves. Same signing key.
+    and leave the updates to the store, pages included (js/updater.js). Same signing key.
 
 Needs a JDK 17+, the Android SDK (platforms/android-35, build-tools/35.0.0) and Gradle 8.10:
     ANDROID_HOME (default E:/Android/Sdk), GRADLE (default E:/Android/gradle-8.10.2/bin/gradle.bat),
@@ -37,6 +39,7 @@ if "--store" in sys.argv and store not in ("play", "amazon"):
     sys.exit("--store play (Google Play, .aab) or --store amazon (Amazon Appstore, .apk)")
 release = "--release" in sys.argv or bool(store)
 dev = "--dev" in sys.argv and not release
+no_torrents = bool(store) and "--no-torrents" in sys.argv
 out = os.path.join(ROOT, "dist")
 
 config = open(os.path.join(A, "config.xml"), encoding="utf-8").read()
@@ -92,14 +95,14 @@ dev_src = os.path.join(A, "js", "dev.local.js")
 if dev and os.path.exists(dev_src):
     shutil.copy2(dev_src, os.path.join(app_dir, "js", "dev.local.js"))
 else:
-    open(os.path.join(app_dir, "js", "dev.local.js"), "w", encoding="utf-8", newline="\n").write("/* release build */\n")
+    open(os.path.join(app_dir, "js", "dev.local.js"), "w", encoding="utf-8", newline="\n").write("/* release build */\n" + ("window.TV_NO_TORRENTS = true;\n" if no_torrents else ""))
 
 # ---- the phone setup page: the very one of service.js (Samsung, LG), for Helper.java
 helper_dir = os.path.join(assets, "helper")
 os.makedirs(helper_dir)
 js = (
     "global.APLTV_NO_START = true; var s = require(process.argv[1]); var fs = require('fs'), path = require('path'), out = process.argv[2];"
-    "[['en', 'en-US'], ['fr', 'fr-FR'], ['pl', 'pl-PL'], ['it', 'it-IT'], ['pt', 'pt-BR'], ['de', 'de-DE'], ['tr', 'tr-TR'], ['es', 'es-ES'], ['ar', 'ar']].forEach(function (l) {"
+    "[['en', 'en-US'], ['fr', 'fr-FR'], ['pl', 'pl-PL'], ['it', 'it-IT'], ['pt', 'pt-BR'], ['de', 'de-DE'], ['tr', 'tr-TR'], ['es', 'es-ES'], ['ar', 'ar'], ['zh', 'zh-CN']].forEach(function (l) {"
     " fs.writeFileSync(path.join(out, 'phone-' + l[0] + '.html'), s.phonePage(l[1], '__APLTV_TOKEN__', true, true, true));"
     " fs.writeFileSync(path.join(out, 'expired-' + l[0] + '.html'), s.phonePage(l[1], '', false));"
     " fs.writeFileSync(path.join(out, 'edit-' + l[0] + '.html'), s.editPage(l[1], '__APLTV_TOKEN__', true));"
@@ -185,7 +188,7 @@ else:
     apk = os.path.join(AND, "app", "build", "outputs", "apk", "release", "app-release-unsigned.apk" if unsigned else "app-release.apk")
 os.makedirs(out, exist_ok=True)
 kind = {"play": "-googleplay", "amazon": "-amazon"}.get(store) or ("-android" if release else ("-dev" if dev else "-personal"))
-final = os.path.join(out, "apl-tv-v%s%s%s.%s" % (version, kind, "-unsigned" if unsigned else "", "aab" if store == "play" else "apk"))
+final = os.path.join(out, "apl-tv-v%s%s%s%s.%s" % (version, kind, "-no-torrents" if no_torrents else "", "-unsigned" if unsigned else "", "aab" if store == "play" else "apk"))
 shutil.copy2(apk, final)
 print("package:", final, os.path.getsize(final), "bytes")
 if release and not store and not unsigned:

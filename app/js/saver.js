@@ -208,7 +208,7 @@
             return;
         }
         TV.log("screen off: asked to webOS" + (why ? " (" + why + ")" : ""));
-        var ways = lgWay ? [lgWay] : ["app", "root"];
+        var ways = lgWay ? [lgWay] : TV.STORE ? ["app"] : ["app", "root"];
         (function next(i, said) {
             if (!offAt) return;                                     // a key came meanwhile
             if (i >= ways.length) { lgWay = ""; TV.log("screen off: refused (" + said + "), a black screen instead"); blackOn(); return; }

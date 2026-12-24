@@ -261,7 +261,7 @@ ok(typeof H.TV.epg.guideLogo === "function", "TV.epg.guideLogo is there");
 function drawTV(opts) {
     const loads = [], logs = [], gl = { n: 0 };
     const TV = {
-        TIZEN: !!opts.tizen, WEBOS: false, hhmm: () => "12:00", load: (k, d) => d, save() {}, pref: () => undefined, onPref() {}, calm: (f) => setImmediate(f), el: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, appendChild() {} }), esc: (s) => s, t: (s) => s, $: () => null, log: (m) => logs.push(m),
+        TIZEN: !!opts.tizen, WEBOS: !!opts.webos, hhmm: () => "12:00", load: (k, d) => d, save() {}, pref: () => undefined, onPref() {}, calm: (f) => setImmediate(f), el: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, appendChild() {} }), esc: (s) => s, t: (s) => s, $: () => null, log: (m) => logs.push(m),
         cssUrl: (u) => (u ? 'url("' + String(u).replace(/["\\\n]/g, "") + '")' : "none"),
         helper: { base: () => "http://127.0.0.1:8765", down: () => !!opts.helperDown },
         stalker: { logoAlternatives: (u) => (/\/misc\/logos\/320\//.test(u) ? ["240", "160", "120"].map((s) => u.replace("/320/", "/" + s + "/")) : []) },
@@ -277,7 +277,7 @@ function drawTV(opts) {
 }
 const RELAY = "http://127.0.0.1:8765/px?u=";
 // a Samsung on Tizen 10: the provider's http logos refused, through the helper they come; the guide's https ones come
-const tizenWorks = (v) => v.indexOf(RELAY) === 0 ? decodeURIComponent(v.slice(RELAY.length)).indexOf("broken") < 0 : /^https:/.test(v) && v.indexOf("bad") < 0;
+const tizenWorks = (v) => v.indexOf(RELAY) === 0 ? !/broken|bad/.test(decodeURIComponent(v.slice(RELAY.length))) : /^https:/.test(v) && v.indexOf("bad") < 0;
 const guide = { "c|3": "https://iptv-epg.org/images/g3", "c|5": "https://iptv-epg.org/images/bad", "c|6": "https://iptv-epg.org/images/g6" };
 let U = drawTV({ tizen: true, works: tizenWorks, guide });
 const noClass = { add() {}, remove() {}, toggle() {}, contains: () => false };
@@ -352,6 +352,54 @@ R.TV.prefetchLogo(ch1.logo);
 await tick(30);
 R.TV.logoBox(br, ch1);
 ok(R.loads.length === 2 && br.style.backgroundImage.indexOf(RELAY) > 0, "fetched before its card: shown at once, nothing loaded again");
+
+/* ---------- 5. (2.5.7, #84) an LG TV, which Imgur refuses by its browser's name; a channel you renamed ---------- */
+// Imgur's pictures through the helper from the start; another server's straight, through the helper only if it fails there
+const lgWorks = (v) => (v.indexOf(RELAY) === 0 ? !/gone/.test(decodeURIComponent(v)) : /^https:/.test(v) && !/imgur|picky|gone/.test(v));
+const L = drawTV({ webos: true, works: lgWorks, guide: { "l|1": "https://i.imgur.com/WBRh4FJ.jpeg", "l|2": "https://upload.wikimedia.org/a.png", "l|3": "https://picky.example/b.png" } });
+const lb = [box(), box(), box(), box()];
+L.TV.logoBox(lb[0], { id: "l|1", name: "Hindi Hits" });
+await tick(30);
+ok(lb[0].style.backgroundImage === 'url("' + RELAY + encodeURIComponent("https://i.imgur.com/WBRh4FJ.jpeg") + '")' && L.loads.length === 1, "LG, a logo on Imgur: through the helper at once, never asked straight (" + L.loads.length + " loads)");
+L.TV.logoBox(lb[1], { id: "l|2", name: "Two" });
+L.TV.logoBox(lb[2], { id: "l|3", name: "Three" });
+await tick(40);
+ok(lb[1].style.backgroundImage === 'url("https://upload.wikimedia.org/a.png")', "LG, another server's: straight");
+ok(lb[2].style.backgroundImage.indexOf(RELAY) > 0, "LG, one that refuses the TV: through the helper");
+for (let i = 0; i < 4; i++) L.TV.logoBox(box(), { id: "g|" + i, name: "G", logo: "https://dead.example/gone" + i + ".png" });
+await tick(60);
+const l0 = L.loads.length;
+L.TV.logoBox(box(), { id: "g|9", name: "G", logo: "https://dead.example/gone9.png" });
+await tick(40);
+ok(L.loads.length === l0 + 1, "a server whose pictures are gone: after three, no longer asked twice (" + (L.loads.length - l0) + ")");
+const LD = drawTV({ webos: true, helperDown: true, works: (v) => /^https:/.test(v), guide: { "l|1": "https://i.imgur.com/a.png" } }), ld = box();
+LD.TV.logoBox(ld, { id: "l|1", name: "One" });
+await tick(30);
+ok(ld.style.backgroundImage === 'url("https://i.imgur.com/a.png")', "LG without its helper: straight, as before");
+// renamed: your name is asked first, the provider's last
+const named = {}, NS = {}, seenQ = [];
+const byName = async (p, body) => { seenQ.push(JSON.parse(JSON.stringify(body.q))); const out = { logos: {} }; Object.keys(body.q).forEach((c) => { out.logos[c] = {}; body.q[c].forEach((k) => { if (k === "hindihits") out.logos[c][k] = "https://i.imgur.com/hits.png"; if (k === "prov99") out.logos[c][k] = "https://x.example/wrong.png"; }); }); return out; };
+const Y = appTV(NS, byName, { chanNames: named }), yc = { id: "y|1", name: "PROV 77", cname: "PROV 77", cat: "fr" };
+Y.TV.data.channel = (id) => (id === "y|1" ? yc : null);
+await want(Y, yc);
+ok(got["y|1"] === "" && Y.TV.epg.namesChanged() === 0, "a name no guide has: none");
+named["y|1"] = "Hindi Hits"; yc.orig = "PROV 77"; yc.name = "Hindi Hits";
+ok(Y.TV.epg.namesChanged() === 1, "renamed: what was kept for it is forgotten");
+await want(Y, yc);
+ok(got["y|1"] === "https://i.imgur.com/hits.png" && yc.logo === "https://i.imgur.com/hits.png", "renamed: the logo of your name: " + got["y|1"]);
+ok(seenQ[seenQ.length - 1].fr && seenQ[seenQ.length - 1].fr.indexOf("hindihits") < seenQ[seenQ.length - 1].fr.indexOf("prov77"), "your name before the provider's: " + JSON.stringify(seenQ[seenQ.length - 1].fr));
+await tick(30);
+ok(NS.glogos.n && NS.glogos.n["y|1"] === "Hindi Hits" && Y.TV.epg.namesChanged() === 0, "kept with the name it was found with");
+// the next start with the same name: from the storage; renamed on another screen meanwhile: asked again
+const Y2 = appTV(NS, byName, { chanNames: named }), y2 = { id: "y|1", name: "Hindi Hits", orig: "PROV 77", cname: "PROV 77", cat: "fr" }, q0n = seenQ.length;
+await want(Y2, y2);
+ok(got["y|1"] === "https://i.imgur.com/hits.png" && seenQ.length === q0n, "next start: from the storage");
+const Y3 = appTV(NS, byName, { chanNames: { "y|1": "PROV 99" } }), y3 = { id: "y|1", name: "PROV 99", orig: "PROV 77", cname: "PROV 77", cat: "fr" };
+await want(Y3, y3);
+ok(got["y|1"] === "https://x.example/wrong.png" && seenQ.length > q0n, "renamed elsewhere since: looked for again");
+// its own name given back
+delete named["y|1"]; delete yc.orig; yc.name = "PROV 77";
+ok(Y.TV.epg.namesChanged() === 1 && !yc.logo, "its provider's name given back: the logo found with yours goes");
 
 console.log(n + " checks, " + (bad ? bad + " FAILED" : "all good"));
 process.exit(bad ? 1 : 0);

@@ -175,6 +175,10 @@
             chipStrip.style.transform = TV.tx(-chipScroll, chipStrip);
         }
     }
+    /* (2.5.7, #84) The channels' names and logos may have changed since the cards were drawn (renamed here or from your
+       phone, a logo chosen, a refresh): the same channels, so the same objects, but not the same cards */
+    var stale = false;
+    D.onChange(function (w) { if (w === "catalog") stale = true; });
     function loadCategory(keepId) {
         var c = cats[catIndex];
         if (!c || c.id === "pick") return;
@@ -185,7 +189,9 @@
         // (2.0) the same channels as on screen (back to Live TV): the cards stay, only the focus moves
         var had = cards.items, same = had.length === items.length && had.length > 0;
         for (var k = 0; same && k < items.length; k++) if (had[k] !== items[k]) same = false;
-        if (same) cards.focus(idx, true); else cards.set(items, idx);
+        if (!same) cards.set(items, idx);
+        else { if (stale) cards.refresh(); cards.focus(idx, true); }
+        stale = false;
         cards.setActive(zone === "cards" && TV.shell.focusOn() === "view");
         var old = cardsBox.querySelector(".lv__empty");
         if (old) old.parentNode.removeChild(old);
@@ -1105,6 +1111,7 @@
         var ch = playing;
         TV.log("picture frozen" + (ch ? " on " + ch.name + " " + (ch.q || "") : "") + " (" + dropped + " frames dropped)");
         if (!ch) return;
+        if (TV.osd && TV.osd.tsAgain && TV.osd.tsAgain(ch)) return;            // (2.5.7) paused live TV: from the same place, not live
         var cur = TV.player.current(), rect = (cur && cur.opts && cur.opts.rect) || FULL, now = Date.now();
         var again = frozeAt[ch.id] && now - frozeAt[ch.id] < 120000;
         frozeAt[ch.id] = now;

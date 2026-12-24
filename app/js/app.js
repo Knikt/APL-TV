@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.5.6";
+    TV.VERSION = "2.5.7";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -382,6 +382,7 @@
     };
     function askQuit() {
         if (TV.WEB) return;            // (2.3) a browser: nothing to quit, the tab stays
+        if (TV.WEBOS && TV.STORE) { TV.player.stop(); TV.hide(); return; }      // (2.5.7) LG's store: Back on the first page shows the TV's Home, without a question
         TV.alert({ title: T("Quit APL TV?"), buttons: [{ label: T("Quit"), run: function () { TV.player.stop(); TV.exit(); } }, { label: T("Cancel") }], focus: 1 });
     }
 

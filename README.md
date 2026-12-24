@@ -59,7 +59,7 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 - **Real Liquid Glass on iPhone** (iOS 26): the bar, Search and Back are Apple's own glass.
 - **For match days**: Stadium Mode (goal alerts that wait for your picture, lights in your team's colors), the radio's commentary over the picture, and Couch Cup, a predictions league between friends.
 - **Better playback**: quality marks beside the title, preview pictures when you move in a movie, a volume for each channel, Night Mode, Sharper Picture.
-- **Arabic**, from right to left everywhere; profile pictures; categories of its own for each profile; about 60 more streaming services found in your playlists.
+- **Simplified Chinese**; **Arabic**, from right to left everywhere; profile pictures; categories of its own for each profile; about 60 more streaming services found in your playlists.
 - **On every screen**: TVs, iPhone, iPad, Android phones and tablets, Windows (it now updates itself), Mac, Linux, the Steam Deck and [APL TV Web](http://web.aplsuite.com), with an optional APL TV account that keeps your profiles, Continue Watching and My List in step, encrypted on your screen first.
 
 The details of each new version are in [Releases](../../releases).
@@ -121,7 +121,7 @@ The same app on every screen: same look, same features, same updates.
 - **Voice with Alexa.** The small [APL TV skill](alexa-skill/) brings your searches and channels to APL TV: "Alexa, ask APL TV to put on M6".
 - **Automatic updates.** On TVs and computers, APL TV checks this repository every 6 hours and updates itself when nothing is playing; your playlists and settings stay. Store versions are updated by their store. Settings › Updates, with a Stable or Beta channel.
 - **Send a Report and crash reports**, never without your OK.
-- English, French, German, Spanish, Italian, Polish, Brazilian Portuguese, Turkish and Arabic (it follows your screen's language).
+- English, French, German, Spanish, Italian, Polish, Brazilian Portuguese, Turkish, Arabic and Simplified Chinese (it follows your screen's language).
 
 ## Sports
 
@@ -424,7 +424,7 @@ APL TV is made by **Knikt** (Gero Corp.)
 - IMDb ratings through Stremio's Cinemeta and [IMDb's datasets](https://developer.imdb.com/non-commercial-datasets/) (personal and non-commercial use); subtitles from [OpenSubtitles](https://www.opensubtitles.org) through Stremio's OpenSubtitles add-on; intro and credits times from IntroDB.
 - TV guides: your provider's XMLTV, [epg.pw](https://epg.pw) and [iptv-epg.org](https://iptv-epg.org).
 - Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, boxing and wrestling by [TheSportsDB](https://www.thesportsdb.com), Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licenses), video summaries on YouTube from the official channels.
-- German by @heeeedi, Italian by @beLikeJo, and every translation and pull request received: thank you.
+- German by @heeeedi, Italian by @beLikeJo, Simplified Chinese by @simle1986, and every translation and pull request received: thank you.
 - On Android, video is played by [AndroidX Media3 / ExoPlayer, with its media session](https://github.com/androidx/media) (Apache License 2.0). The sports' icons are Google's [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0). Sharper Picture follows [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) (MIT). On computers, [Electron](https://www.electronjs.org) (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache License 2.0) and [mpegts.js](https://github.com/xqq/mpegts.js) (Apache License 2.0). On iPhone and iPad, [Node.js for Mobile](https://github.com/nodejs-mobile/nodejs-mobile) (MIT).
 - The look, the sounds and the fonts come from APL Launcher. Without SF Pro, the [Inter](https://github.com/rsms/inter) Display font (SIL Open Font License 1.1). The printed faces of the Cinema Passport: [Cormorant](https://github.com/CatharsisFonts/Cormorant) and [Barlow](https://github.com/jpt/barlow), both under the SIL Open Font License 1.1.
 - The Video Store is built and lit in [Blender](https://www.blender.org) by the scripts of `tools/store3d/`, with models from [Poly Haven](https://polyhaven.com) and materials from [ambientCG](https://ambientcg.com), both CC0 (the list is in `app/3d/CREDITS.txt`).

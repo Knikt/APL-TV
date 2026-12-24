@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.6") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.7") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.5.6";
+var PORT = 8765, VERSION = "2.5.7";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -2876,13 +2876,13 @@ function hlsRange(v, after) {
     var m = /^(\d+)(?:@(\d+))?/.exec(String(v || ""));
     return m ? { n: +m[1], o: m[2] !== undefined ? +m[2] : after } : null;
 }
-/* a playlist read: a master ({ master, vars: [{ bw, h, uri, audio }], media: [{ type, group, uri }] }) or a media one
-   ({ target, segs: [{ seq, uri, key, map, disc, range }], end }); null when it is not one */
+/* a playlist read: a master ({ master, vars: [{ bw, h, uri, audio, inf }], media: [{ type, group, uri, lang, name, def }] }) or a
+   media one ({ target, dseq, segs: [{ seq, uri, key, map, disc, range, dur, pdt }], end }); null when it is not one */
 function hlsParse(text, base) {
     var lines = String(text).replace(/^\uFEFF/, "").split(/\r?\n/);
     if (!/^#EXTM3U/.test((lines[0] || "").trim())) return null;
-    var p = { master: false, vars: [], media: [], target: 0, segs: [], end: false };
-    var seq = 0, key = null, map = null, disc = false, range = null, inf = null, ends = {}, dur = 0;
+    var p = { master: false, vars: [], media: [], target: 0, dseq: 0, segs: [], end: false };
+    var seq = 0, key = null, map = null, disc = false, range = null, inf = null, ends = {}, dur = 0, pdt = 0;
     function abs(u) { try { return new URL(u, base).toString(); } catch (e) { return ""; } }
     for (var i = 1; i < lines.length; i++) {
         var t = lines[i].trim(), a;
@@ -2890,20 +2890,23 @@ function hlsParse(text, base) {
         if (t.charAt(0) !== "#") {
             var u = abs(t);
             if (!u) continue;
-            if (inf) { p.vars.push({ bw: +inf.BANDWIDTH || 0, h: +((/x(\d+)/.exec(inf.RESOLUTION || "") || [])[1] || 0), uri: u, audio: inf.AUDIO || "" }); inf = null; continue; }
+            if (inf) { p.vars.push({ bw: +inf.BANDWIDTH || 0, h: +((/x(\d+)/.exec(inf.RESOLUTION || "") || [])[1] || 0), uri: u, audio: inf.AUDIO || "", inf: inf }); inf = null; continue; }
             if (range && range.o < 0) range.o = ends[u] || 0;
             if (range) ends[u] = range.o + range.n;
-            p.segs.push({ seq: seq++, uri: u, key: key, map: map, disc: disc, range: range, dur: dur });
+            p.segs.push({ seq: seq++, uri: u, key: key, map: map, disc: disc, range: range, dur: dur, pdt: pdt });
+            if (pdt) pdt += dur * 1000;
             disc = false; range = null; dur = 0;
             continue;
         }
         var c = t.indexOf(":"), tag = (c < 0 ? t : t.slice(0, c)).toUpperCase(), v = c < 0 ? "" : t.slice(c + 1);
         if (tag === "#EXT-X-STREAM-INF") { p.master = true; inf = hlsAttrs(v); }
-        else if (tag === "#EXT-X-MEDIA") { a = hlsAttrs(v); p.media.push({ type: a.TYPE || "", group: a["GROUP-ID"] || "", uri: a.URI ? abs(a.URI) : "" }); }
+        else if (tag === "#EXT-X-MEDIA") { a = hlsAttrs(v); p.media.push({ type: a.TYPE || "", group: a["GROUP-ID"] || "", uri: a.URI ? abs(a.URI) : "", lang: a.LANGUAGE || "", name: a.NAME || "", def: /^YES$/i.test(a.DEFAULT || "") }); }
         else if (tag === "#EXT-X-TARGETDURATION") p.target = parseFloat(v) || 0;
         else if (tag === "#EXTINF") dur = parseFloat(v) || 0;
         else if (tag === "#EXT-X-MEDIA-SEQUENCE") seq = parseInt(v, 10) || 0;
-        else if (tag === "#EXT-X-DISCONTINUITY") disc = true;
+        else if (tag === "#EXT-X-DISCONTINUITY") { disc = true; pdt = 0; }
+        else if (tag === "#EXT-X-DISCONTINUITY-SEQUENCE") p.dseq = parseInt(v, 10) || 0;
+        else if (tag === "#EXT-X-PROGRAM-DATE-TIME") pdt = Date.parse(v.trim().replace(/([+-]\d\d)(\d\d)$/, "$1:$2")) || 0;
         else if (tag === "#EXT-X-BYTERANGE") range = hlsRange(v, -1);
         else if (tag === "#EXT-X-ENDLIST") p.end = true;
         else if (tag === "#EXT-X-KEY") {
@@ -3121,12 +3124,16 @@ function hlsGot(job, url, text, final, t0) {
         // its sound apart: every rendition of its group has its own address (none in the picture's pieces, RFC 8216 4.3.4.1)
         var snd = p.media.filter(function (m) { return /^AUDIO$/i.test(m.type) && m.group === v.audio; });
         h.apart = !!v.audio && snd.length > 0 && snd.every(function (m) { return !!m.uri; });
+        h.snd = h.apart ? snd : null; h.inf = v.inf;                  // (2.5.7) for the timeshift (rawGo)
         if (h.media === v.uri && url === v.uri) { hlsLater(job, "a master playlist in a loop"); return; }
         h.media = v.uri;
         hlsLoad(job);
         return;
     }
     h.fails = 0; h.mediaFails = 0; h.td = p.target;
+    /* (2.5.7) a panel that sends the player on to an address made for it (a token, a session): that one is read again, as
+       players do. Asked at the first one each time, a provider counted a new viewer at every reading */
+    if (!h.media && final && final !== h.list) h.media = final;
     var segs = p.segs;
     if (!segs.length) { hlsNext(job, p, t0, false); return; }
     if (segs.some(function (s) { return s.key && s.key.m === "DRM"; })) { recEnd(r, "drm"); return; }
@@ -3418,8 +3425,9 @@ function hlsIndex(job, force) {
    (2.5.6, Reddit) "not working at all on one of my providers": it asked with this service's own User-Agent (a provider
    that lets in only the players it knows said no, the player and the recordings send the playlist's), and it kept
    MPEG-TS only. An HLS channel (its address, or what it answers) is now read by the recorder's own HLS reader (hlsStart),
-   its pieces written here one after the other: r.job, a recording without a file (job.shift). fMP4, DRM and a sound
-   sent apart can't be: the channel then plays directly, as before. */
+   its pieces written here one after the other: r.job, a recording without a file (job.shift).
+   (2.5.7, Reddit) "Pause is not available for this channel": fMP4 pieces and a sound sent apart from the picture can't be
+   one MPEG-TS stream: kept as they come, given back as an HLS channel (rawGo). Only DRM can't be kept. */
 var TS_DIR = (global.APLTV_TMP || "/tmp") + "/apltv-ts", TS_SEG_MS = 4000, TS_MAX_MS = 60 * 60 * 1000, TS_MAX_BYTES = global.APLTV_TS_MAX || 400 * 1024 * 1024;
 var tsRec = null;             // { id, url, segs: [{ n, t, bytes, file, done }], total, rq, res, err, waiters, retries, started }
 function tsFile(n) { return TS_DIR + "/s" + n + ".ts"; }
@@ -3430,6 +3438,7 @@ function tsStop() {
     r.stopped = true;
     try { if (r.rq) r.rq.destroy(); } catch (e) {}
     tsJobStop(r);
+    rawStop(r, true);
     r.segs.forEach(function (sg) { try { require("fs").unlinkSync(sg.file); } catch (e) {} });
     tsWake(r);
 }
@@ -3463,6 +3472,8 @@ function tsPiece(job) {
 // it can't be kept (any more): what is kept is read to its end
 function tsEnd(r, why) {
     if (r.stopped) return;
+    if (r.onFirst && r.rawOk && !r.raw && /^(format|audio)$/.test(why) && r.job && r.job.hls) { rawGo(r, r.job.hls); return; }
+    rawStop(r, false);
     tsJobStop(r);
     r.live = false;
     if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(new Error(why)); return; }
@@ -3582,22 +3593,302 @@ function tsWrite(r, buf) {
     tsWake(r);
 }
 /* most: (2.4.7) at most that many bytes kept (automatic timeshift keeps every channel watched: less than a pause you ask for)
-   (2.5.6) ua: the User-Agent the player sends that server; alt: the HLS address an Xtream .ts was made from */
-function tsStart(url, most, ua, alt, cb) {
+   (2.5.6) ua: the User-Agent the player sends that server; alt: the HLS address an Xtream .ts was made from
+   (2.5.7) lang: the language heard, for a channel that sends each one apart; rawOk: the app knows /ts/live.m3u8 */
+function tsStart(url, most, ua, alt, lang, rawOk, cb) {
     tsStop();
     var fs = require("fs");
     try { fs.mkdirSync(TS_DIR, { recursive: true }); } catch (e) { try { fs.mkdirSync(TS_DIR); } catch (x) {} }   // Node 8: no recursive
     try { fs.readdirSync(TS_DIR).forEach(function (f) { try { fs.unlinkSync(TS_DIR + "/" + f); } catch (e) {} }); } catch (e) {}
     var r = tsRec = { id: newToken(), url: url, segs: [], next: 0, total: 0, max: most > 0 ? Math.min(TS_MAX_BYTES, Math.max(20 * 1024 * 1024, most)) : TS_MAX_BYTES, waiters: [], retries: 0, started: Date.now(), err: "", live: false,
-                      ua: ua, alt: alt, useAlt: false, job: null, stopped: false };
+                      ua: ua, alt: alt, lang: lang, raw: null, rawOk: rawOk, useAlt: false, job: null, stopped: false };
     var done = false;
     r.onFirst = function (err) { if (done) return; done = true; clearTimeout(t); if (err) { if (tsRec === r) tsStop(); cb(err); } else cb(null, r); };
-    var t = setTimeout(function () { if (r.onFirst) r.onFirst(new Error("timeout")); }, 20000);
+    var t = setTimeout(function () { if (r.onFirst && !(r.raw && rawReady(r, true))) r.onFirst(new Error("timeout")); }, 20000);
     log("timeshift: recording " + redact(url).replace(/^(https?:\/\/[^\/]+).*$/, "$1/…"));
     tsGo(r);
 }
 function tsInfo(r) {
+    if (r.raw) return rawInfo(r);
     return { id: r.id, hls: 1, live: r.live, err: r.err, max: r.max, from: r.segs.length ? r.segs[0].t : 0, to: Date.now(), bytes: r.total, segs: r.segs.map(function (sg) { return sg.t; }) };
+}
+/* ---------- (2.5.7) a kept channel whose pieces can't be one MPEG-TS stream ----------
+   fMP4 pieces, or a sound with a playlist of its own (many American channels): "Pause is not available for this channel".
+   Its pieces are kept as they come (AES-128 taken off), the picture's and the sound's each in its own list, and the
+   player reads them as an HLS channel of this device: /ts/live.m3u8?t=<time> starts at the piece of that moment, its
+   lists (/ts/v.m3u8, /ts/a.m3u8) then grow as the channel comes. A list never loses its first pieces: the player's
+   position keeps counting from the same one. Limits as above: 60 min, r.max bytes, the oldest files go first.
+   A track: { name: "v" | "a", url, job, all: [{ n, t, dur, bytes, file, ext, d, map, line }], from: the first one still here } */
+var RAW_EDGE = 3;
+function rawJob(r) { return { shift: r, hold: [], stopped: false, rq: null, timer: null, hls: { keys: {} }, r: { id: "timeshift", ch: "", ua: r.ua, shift: r } }; }
+function rawStop(r, files) {
+    var raw = r.raw;
+    if (!raw) return;
+    raw.tracks.forEach(function (t) {
+        t.job.stopped = true;
+        clearTimeout(t.job.timer);
+        try { if (t.job.rq) t.job.rq.destroy(); } catch (e) {}
+        if (files) t.all.slice(t.from).forEach(function (x) { try { require("fs").unlinkSync(x.file); } catch (e) {} });
+    });
+    if (files) raw.maps.forEach(function (f) { try { require("fs").unlinkSync(f); } catch (e) {} });
+}
+// the sound to keep: the language heard, else the channel's own first one
+function rawSound(list, lang) {
+    var l = String(lang || "").toLowerCase().split(","), i;               // "fr,fre,fra": the ways to write it
+    for (i = 0; i < list.length; i++) if (list[i].lang && (l.indexOf(list[i].lang.toLowerCase()) >= 0 || l.indexOf(list[i].lang.toLowerCase().split("-")[0]) >= 0)) return list[i];
+    for (i = 0; i < list.length; i++) if (list[i].def) return list[i];
+    return list[0];
+}
+function rawGo(r, h) {
+    function track(name, url) { return { name: name, url: url, job: rawJob(r), all: [], from: 0, next: -1, lastUri: "", fails: 0, want: 0, mapId: "", map: -1, clock: 0, add: 0, d: 0, td: 0 }; }
+    var snd = h.snd ? rawSound(h.snd, r.lang) : null, raw;
+    tsJobStop(r);
+    raw = r.raw = { list: h.list, want: h.want, inf: h.inf || {}, snd: snd, tracks: [track("v", h.media || h.list)], maps: [], plays: {}, n: 0, pdt: null, first: 0 };
+    if (snd) raw.tracks.push(track("a", snd.uri));
+    log("timeshift: kept as it is" + (snd ? ", its sound apart" + (snd.lang ? " (" + snd.lang + ")" : "") : ""));
+    raw.tracks.forEach(function (t) { rawLoad(r, t); });
+}
+function rawLoad(r, t) {
+    if (t.job.stopped) return;
+    var t0 = Date.now();
+    recSmall(t.job, t.url, "", HLS_MAX_LIST, function (err, buf, final) {
+        if (t.job.stopped) return;
+        var p = err ? null : hlsParse(buf.toString("utf8"), final);
+        if (!p || p.master) { rawLater(r, t, err ? err.message : "not a playlist"); return; }
+        t.url = final || t.url;
+        rawGot(r, t, p, t0);
+    });
+}
+// a list that could not be read: at once said when nothing is kept yet, else again in 2, 4, 8... s, about 2 minutes
+function rawLater(r, t, why) {
+    t.fails++;
+    if (r.onFirst ? t.fails > 1 : t.fails > 7) { tsEnd(r, why); return; }
+    clearTimeout(t.job.timer);
+    t.job.timer = setTimeout(function () {
+        // its address may have run out (a token in it): asked of the channel's own again
+        if (t.fails % 3 === 0) rawAgain(r, t); else rawLoad(r, t);
+    }, r.onFirst ? 700 : Math.min(30000, 1000 * Math.pow(2, t.fails)));
+}
+function rawAgain(r, t) {
+    var raw = r.raw;
+    recSmall(t.job, raw.list, "", HLS_MAX_LIST, function (err, buf, final) {
+        if (t.job.stopped) return;
+        var p = err ? null : hlsParse(buf.toString("utf8"), final), v = p && p.master ? hlsPick(p.vars, raw.want, 2160) : null;
+        if (!p || (p.master && !v)) { rawLater(r, t, err ? err.message : "not a playlist"); return; }
+        if (t.name === "v") t.url = v ? v.uri : final;
+        else if (v) {
+            var l = p.media.filter(function (m) { return /^AUDIO$/i.test(m.type) && m.group === v.audio && m.uri; }), same = l.filter(function (m) { return m.lang === raw.snd.lang && m.name === raw.snd.name; })[0];
+            if (same || l.length) t.url = (same || rawSound(l, r.lang)).uri;
+        }
+        rawLoad(r, t);
+    });
+}
+function rawNext(r, t, p, t0, changed) {
+    if (t.job.stopped) return;
+    var td = Math.max(1, Math.min(30, p.target || 6)) * 1000;
+    clearTimeout(t.job.timer);
+    t.job.timer = setTimeout(function () { rawLoad(r, t); }, Math.max(500, p.end && !changed ? 10000 : (changed ? td : td / 2) - (Date.now() - t0)));
+}
+function rawGot(r, t, p, t0) {
+    var segs = p.segs, raw = r.raw, from = 0, i, d = p.dseq;
+    t.fails = 0;
+    if (!segs.length) { rawNext(r, t, p, t0, false); return; }
+    if (segs.some(function (s) { return (s.key && s.key.m === "DRM") || (s.map && s.map.key && s.map.key.m === "DRM"); })) { tsEnd(r, "drm"); return; }
+    segs.forEach(function (s) { if (s.disc) d++; s.d = d; t.td = Math.max(t.td, Math.ceil(s.dur)); });
+    t.td = Math.max(t.td, Math.ceil(p.target));
+    if (t.next < 0) {
+        from = Math.max(0, segs.length - RAW_EDGE);
+        t.want = segs.length - from;
+        // its first piece came when the ones after it had still to: the newest one ends now
+        t.clock = Date.now();
+        for (i = from; i < segs.length; i++) t.clock -= segs[i].dur * 1000;
+        // both lists say the time of their pieces: the sound's by the picture's
+        if (segs[from].pdt) { if (raw.pdt) t.clock = raw.pdt.t + segs[from].pdt - raw.pdt.at; else raw.pdt = { t: t.clock, at: segs[from].pdt }; }
+    } else if (segs[segs.length - 1].seq < t.next - 1) {
+        // the numbers went back: the stream started again. After the last piece kept, else at the live edge
+        from = -1;
+        for (i = segs.length - 1; i >= 0 && from < 0; i--) if (segs[i].uri === t.lastUri) from = i + 1;
+        if (from < 0) { from = Math.max(0, segs.length - RAW_EDGE); t.add = t.d + 1 - segs[from].d; }
+        else if (from) t.add = t.d - segs[from - 1].d;
+        log("timeshift: the HLS stream started again");
+    } else while (from < segs.length && segs[from].seq < t.next) from++;
+    var todo = segs.slice(from);
+    rawPieces(r, t, todo, 0, 0, function () {
+        if (r.onFirst && todo.length && !t.all.length) { rawLater(r, t, t.why || "no piece"); return; }
+        rawNext(r, t, p, t0, todo.length > 0);
+    });
+}
+// the new pieces one after the other; one that fails is asked 3 times more, then left
+function rawPieces(r, t, todo, i, tries, done) {
+    if (t.job.stopped) return;
+    if (i >= todo.length) { done(); return; }
+    var s = todo[i];
+    rawPiece(r, t, s, function (err) {
+        if (t.job.stopped) return;
+        if (err && err.end) { tsEnd(r, err.end); return; }
+        if (err && err.disk && tries >= 1) { tsEnd(r, "disk: " + err.message); return; }
+        if (err && err.status !== 404 && err.status !== 410 && tries < (r.onFirst ? 1 : 3)) {
+            clearTimeout(t.job.timer);
+            t.job.timer = setTimeout(function () { rawPieces(r, t, todo, i, tries + 1, done); }, 1000 * (tries + 1));
+            return;
+        }
+        t.next = s.seq + 1; t.lastUri = s.uri;
+        if (err) { t.why = err.message; log("timeshift: HLS piece " + s.seq + " left out (" + err.message + ")"); }
+        rawPieces(r, t, todo, i + 1, 0, done);
+    });
+}
+// the init piece of fMP4, kept once each time it changes
+function rawMap(r, t, s, cb) {
+    var m = s.map;
+    if (!m) { t.mapId = ""; t.map = -1; cb(null); return; }
+    var id = m.uri + "@" + (m.range ? m.range.o + "+" + m.range.n : "");
+    if (t.mapId === id) { cb(null); return; }
+    recSmall(t.job, m.uri, m.range ? "bytes=" + m.range.o + "-" + (m.range.o + m.range.n - 1) : "", 4 * 1024 * 1024, function (err, buf) {
+        if (err) { cb(err); return; }
+        function use(b) {
+            var n = r.raw.maps.length, f = TS_DIR + "/m" + n + ".mp4";
+            try { require("fs").writeFileSync(f, b); } catch (e) { e.disk = true; cb(e); return; }
+            r.raw.maps.push(f); t.mapId = id; t.map = n;
+            cb(null);
+        }
+        if (!m.key) { use(buf); return; }
+        hlsKey(t.job, m.key, function (err2, key) {
+            if (err2) { cb(err2); return; }
+            var out;
+            try { out = hlsDecrypt(key, hlsIv(m.key, s.seq), buf); } catch (e) { cb(hlsErr(e.message, "key")); return; }
+            use(out);
+        });
+    });
+}
+function rawPiece(r, t, s, cb) {
+    rawMap(r, t, s, function (err) {
+        if (err) { cb(err); return; }
+        if (!s.key) { get(null); return; }
+        hlsKey(t.job, s.key, function (err2, key) { if (err2) cb(err2); else get(key); });
+    });
+    function get(key) {
+        var fs = require("fs"), n = t.all.length, x = (/\.(aac|ac3|ec3|mp3|m4s|m4a|m4v|mp4|cmfv|cmfa)(\?|$)/i.exec(s.uri) || [])[1], ext = s.map ? "m4s" : x ? x.toLowerCase() : "ts";
+        var file = TS_DIR + "/" + t.name + n + "." + ext, fd = null, size = 0, dec = null;
+        function drop(e) { try { if (fd !== null) fs.closeSync(fd); fd = null; fs.unlinkSync(file); } catch (x2) {} cb(e); }
+        function put(b) {
+            if (!b || !b.length) return;
+            try { fs.writeSync(fd, b, 0, b.length); } catch (e) {
+                // the screen's memory is full: the oldest half goes, and the piece is asked again
+                e.disk = true; r.max = Math.max(20 * 1024 * 1024, Math.floor(r.total / 2)); rawTrim(r); throw e;
+            }
+            size += b.length;
+        }
+        recGet(t.job, s.uri, s.range ? "bytes=" + s.range.o + "-" + (s.range.o + s.range.n - 1) : "", function (err, res) {
+            if (err) { cb(err); return; }
+            if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); var e = new Error("HTTP " + res.statusCode); e.status = res.statusCode; cb(e); return; }
+            // (MPEG-TS: a provider's odd padding stops nothing, as hlsPiece; it is past the last whole packet)
+            try { if (key) { dec = crypto.createDecipheriv("aes-128-cbc", key, hlsIv(s.key, s.seq)); if (ext === "ts") dec.setAutoPadding(false); } } catch (e1) { res.resume(); cb(hlsErr(e1.message, "key")); return; }
+            try { fd = fs.openSync(file, "w"); } catch (e2) { res.resume(); e2.disk = true; cb(e2); return; }
+            recBody(t.job, res, function (c) { put(dec ? dec.update(c) : c); }, function (err2) {
+                if (!err2 && dec) { try { put(dec.final()); } catch (e3) { err2 = e3.disk ? e3 : hlsErr(e3.message, "key"); } }
+                if (!err2 && !size) err2 = new Error("empty");
+                if (err2 || t.job.stopped) { drop(err2 || new Error("stopped")); return; }
+                try { if (dec && ext === "ts" && size % 188) { size -= size % 188; fs.ftruncateSync(fd, size); } fs.closeSync(fd); } catch (e4) {}
+                fd = null;
+                rawKeep(r, t, s, { n: n, dur: s.dur || 1, bytes: size, file: file, ext: ext, map: t.map });
+                cb(null);
+            });
+        });
+    }
+}
+function rawKeep(r, t, s, x) {
+    var last = t.all[x.n - 1];
+    x.t = Math.round(last ? last.t + last.dur * 1000 : t.clock);
+    x.d = Math.max(last ? last.d : 0, s.d + t.add);
+    t.d = x.d;
+    x.pdt = s.pdt;
+    // what comes before it in a list, after the piece before
+    x.line = "#EXTINF:" + x.dur.toFixed(3) + ",\np/" + t.name + x.n + "." + x.ext + "\n";
+    if (last) {
+        var pre = "";
+        for (var k = last.d; k < x.d; k++) pre += "#EXT-X-DISCONTINUITY\n";
+        if (x.map !== last.map || x.d !== last.d) pre += rawMapLine(x) + rawTime(x);
+        x.line = pre + x.line;
+        x.bare = pre.length;
+    } else x.bare = 0;
+    t.all.push(x);
+    r.total += x.bytes; r.live = true; r.err = "";
+    rawTrim(r);
+    rawReady(r, false);
+}
+function rawMapLine(x) { return x.map >= 0 ? "#EXT-X-MAP:URI=\"p/m" + x.map + ".mp4\"\n" : ""; }
+function rawTime(x) { return x.pdt ? "#EXT-X-PROGRAM-DATE-TIME:" + new Date(x.pdt).toISOString() + "\n" : ""; }
+// the player can start: its first pieces are here (as many as players want before they start), or 8 s went by with one of each
+function rawReady(r, now) {
+    var raw = r.raw, one, all;
+    if (!r.onFirst) return true;
+    one = raw.tracks.every(function (t) { return t.all.length > 0; });
+    all = raw.tracks.every(function (t) { return t.want && t.all.length >= t.want; });
+    if (one && !raw.first) raw.first = Date.now();
+    if (!all && !(one && (now || Date.now() - raw.first > 8000))) return false;
+    var f = r.onFirst; r.onFirst = null; f(null);
+    return true;
+}
+function rawTrim(r) {
+    var fs = require("fs"), v = r.raw.tracks[0], a = r.raw.tracks[1], now = Date.now();
+    function drop(t) { var x = t.all[t.from++]; r.total -= x.bytes; try { fs.unlinkSync(x.file); } catch (e) {} }
+    while (v.all.length - v.from > 4 && (r.total > r.max || now - v.all[v.from].t > TS_MAX_MS)) {
+        drop(v);
+        while (a && a.all.length - a.from > 4 && a.all[a.from].t + a.all[a.from].dur * 1000 < v.all[v.from].t - 1000) drop(a);
+    }
+}
+// where it can start: any piece kept but the last two (players want a few ahead of them)
+function rawInfo(r) {
+    var v = r.raw.tracks[0], l = v.all.slice(v.from, Math.max(v.from + 1, v.all.length - RAW_EDGE + 1));
+    return { id: r.id, hls: 1, m3u8: 1, live: r.live, err: r.err, max: r.max, from: l.length ? l[0].t : 0, to: Date.now(), bytes: r.total, segs: l.map(function (x) { return x.t; }) };
+}
+function rawList(r, t, play, k) {
+    var from = play[t.name], l = t.all, first = l[from], to = l.length, td = t.td, out, i;
+    if (!first) return "";
+    /* its first reading: the first pieces alone. A player starts a live list near its end: at the moment asked for this
+       way, whatever the player; the next reading has everything up to now */
+    if (!play["r" + t.name]) { play["r" + t.name] = 1; to = Math.min(to, from + RAW_EDGE); }
+    out = "#EXTM3U\n#EXT-X-VERSION:" + (first.map >= 0 ? 7 : 3) + "\n#EXT-X-TARGETDURATION:" + td + "\n#EXT-X-MEDIA-SEQUENCE:" + from + "\n#EXT-X-DISCONTINUITY-SEQUENCE:" + first.d + "\n#EXT-X-START:TIME-OFFSET=0\n" + rawMapLine(first) + rawTime(first) + first.line.slice(first.bare);
+    for (i = from + 1; i < to; i++) out += l[i].line;
+    return out.replace(/((?:^|\n|")p\/[vam]\d+\.\w+)/g, "$1?id=" + r.id) + (r.err && !r.live ? "#EXT-X-ENDLIST\n" : "");
+}
+function rawServe(req, res, r, path, q) {
+    var raw = r.raw, v = raw.tracks[0], a = raw.tracks[1], fs = require("fs"), M3 = "application/vnd.apple.mpegurl", i, j, k, play, at, inf;
+    function text(b) { cors(res); res.writeHead(200, { "Content-Type": M3, "Cache-Control": "no-store" }); res.end(b); }
+    if (path === "/ts/live.m3u8") {
+        if (!v.all.length || (a && !a.all.length)) { send(res, 404, { error: "none" }); return; }
+        at = +q.t || Date.now();
+        i = v.from;
+        while (i + 1 < v.all.length - RAW_EDGE + 1 && v.all[i + 1].t <= at) i++;
+        play = { v: i };
+        if (a) { j = a.from; while (j + 1 < a.all.length && a.all[j + 1].t <= v.all[i].t + 100) j++; play.a = j; }
+        k = ++raw.n; raw.plays[k] = play; delete raw.plays[k - 20];
+        inf = raw.inf;
+        at = "#EXT-X-STREAM-INF:BANDWIDTH=" + (+inf.BANDWIDTH || 5000000) + (/^\d+x\d+$/.test(inf.RESOLUTION || "") ? ",RESOLUTION=" + inf.RESOLUTION : "") + (/^[\w.,\- ]+$/.test(inf.CODECS || "") ? ",CODECS=\"" + inf.CODECS + "\"" : "");
+        text("#EXTM3U\n#EXT-X-VERSION:7\n" + (a ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"" + (raw.snd.name.replace(/["\r\n]/g, "") || "Audio") + "\"" + (/^[\w-]+$/.test(raw.snd.lang) ? ",LANGUAGE=\"" + raw.snd.lang + "\"" : "") +
+            ",DEFAULT=YES,AUTOSELECT=YES,URI=\"a.m3u8?id=" + r.id + "&s=" + k + "\"\n" : "") + at + (a ? ",AUDIO=\"a\"" : "") + "\nv.m3u8?id=" + r.id + "&s=" + k + "\n");
+        return;
+    }
+    if (path === "/ts/v.m3u8" || path === "/ts/a.m3u8") {
+        play = raw.plays[+q.s];
+        at = path === "/ts/a.m3u8" ? a : v;
+        if (!play || !at) { send(res, 404, { error: "none" }); return; }
+        text(rawList(r, at, play));
+        return;
+    }
+    var f = /^\/ts\/p\/([vam]\d+\.(\w+))$/.exec(path), type = !f ? "" : f[2] === "ts" ? "video/mp2t" : f[2] === "aac" ? "audio/aac" : f[2] === "mp3" ? "audio/mpeg" : /^e?[ac]*c3$/.test(f[2]) ? "audio/" + (f[2] === "ec3" ? "eac3" : "ac3") : "video/mp4", size;
+    try { size = fs.statSync(TS_DIR + "/" + f[1]).size; } catch (e) { send(res, 404, { error: "none" }); return; }
+    var m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || ""), lo = m ? +m[1] : 0, hi = m && m[2] ? Math.min(size - 1, +m[2]) : size - 1, head = { "Content-Type": type, "Cache-Control": "no-store", "Accept-Ranges": "bytes" };
+    if (lo > hi) { res.writeHead(416); res.end(); return; }
+    cors(res);
+    head["Content-Length"] = hi - lo + 1;
+    if (m) head["Content-Range"] = "bytes " + lo + "-" + hi + "/" + size;
+    res.writeHead(m ? 206 : 200, head);
+    if (req.method === "HEAD") { res.end(); return; }
+    var st = fs.createReadStream(TS_DIR + "/" + f[1], { start: lo, end: hi });
+    st.on("error", function () { try { res.destroy(); } catch (e) {} });
+    res.on("close", function () { try { st.destroy(); } catch (e) {} });
+    st.pipe(res);
 }
 /* The buffer from the piece of that moment, then the channel as it comes, until the player closes */
 function tsStream(req, res, t) {
@@ -4907,6 +5198,8 @@ var PHONE_ES = {
     "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "El nombre que APL TV le da al servidor de tu proveedor, para sus listas y sus emisiones. Vac\u00edo: autom\u00e1tico (APL TV prueba los nombres que usan los reproductores si el servidor lo rechaza)."
 };
 /* The phone page in Arabic, keyed by its English texts */
+// (2.5.7, #194) Simplified Chinese
+var PHONE_ZH = {"Or choose a file on this phone": "或选择此手机上的文件", "This file is too big (40 MB at most).": "此文件太大（最大 40 MB）。", "This file is not an M3U playlist.": "此文件不是 M3U 播放列表。", "This code has expired": "此二维码已过期", "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "请在屏幕上打开 APL TV › 设置 › 添加播放列表 › 用手机，然后扫描新的二维码。", "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "把播放列表发送到屏幕。它通过你的 Wi-Fi 直接传送，不经过任何其他网站。", "Server": "服务器", "Username": "用户名", "Password": "密码", "The three details your provider gave you. A get.php link pasted in Server works too.": "服务商给你的三项信息。也可以把 get.php 链接粘贴到“服务器”中。", "Playlist address (M3U)": "播放列表地址（M3U）", "Paste the link of your M3U playlist.": "粘贴你的 M3U 播放列表链接。", "Portal address": "门户地址", "MAC address": "MAC 地址", "The portal (MAG, Ministra) and the MAC address your provider registered.": "门户（MAG、Ministra）和服务商登记的 MAC 地址。", "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "门户（MAG、Ministra）和服务商登记的 MAC 地址。序列号和设备 ID 仅在服务商要求时填写。", "Box model": "盒子型号", "Serial number (optional)": "序列号（可选）", "Device ID 1 (optional)": "设备 ID 1（可选）", "Device ID 2 (optional)": "设备 ID 2（可选）", "Your Jellyfin or Emby server: its address, your user name and your password.": "你的 Jellyfin 或 Emby 服务器：地址、用户名和密码。", "Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.": "Plex 通过代码关联：点按下方按钮，电视上会显示代码，然后用此手机在 plex.tv/link 输入。", "Name (optional)": "名称（可选）", "My TV": "我的电视", "TV guide address, XMLTV (optional)": "节目单地址，XMLTV（可选）", "Send to the screen": "发送到屏幕", "Sent!": "已发送！", "Look at your screen: APL TV is loading your playlist.": "请看屏幕：APL TV 正在加载你的播放列表。", "Show the Plex code on the TV": "在电视上显示 Plex 代码", "Fill in the server, the username and the password.": "请填写服务器、用户名和密码。", "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "请填写门户和 MAC 地址，例如 00:1A:79:12:34:56。", "Fill in the server's address and your user name.": "请填写服务器地址和用户名。", "Paste the playlist's link.": "请粘贴播放列表链接。", "Look at your TV: the Plex code is there. Type it on plex.tv/link.": "请看电视：Plex 代码已显示。请在 plex.tv/link 输入。", "This code has expired: scan the new one on the screen.": "此二维码已过期：请扫描屏幕上的新二维码。", "The screen did not answer. Is the phone on the same Wi-Fi?": "屏幕没有响应。手机是否在同一 Wi-Fi 下？", "TMDB key (optional)": "TMDB 密钥（可选）", "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "用于海报、简介和评分：你在 themoviedb.org 的免费密钥（Settings › API）。可以单独发送。", "Look at your screen: APL TV is checking your TMDB key.": "请看屏幕：APL TV 正在检查你的 TMDB 密钥。", "Sent locked, with a key only your screen knows.": "加密发送，只有你的屏幕知道密钥。", "Scan the code on the screen": "扫描屏幕上的二维码", "Open this page with your phone's camera, pointed at the code on the screen: the code carries the key that locks what you send.": "请用手机相机对准屏幕上的二维码打开此页面：二维码中含有加密所发内容的密钥。", "More options": "更多选项", "User agent (optional)": "User agent（可选）", "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "APL TV 向服务商服务器报出的名称，用于列表和播放。留空：自动（如果服务器拒绝，APL TV 会尝试常见播放器的名称）。"};
 var PHONE_AR = {
     "Or choose a file on this phone": "\u0623\u0648 \u0627\u062e\u062a\u0631 \u0645\u0644\u0641\u064b\u0627 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641",
     "This file is too big (40 MB at most).": "\u0647\u0630\u0627 \u0627\u0644\u0645\u0644\u0641 \u0643\u0628\u064a\u0631 \u062c\u062f\u064b\u0627 (40 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0643\u062d\u062f \u0623\u0642\u0635\u0649).",
@@ -4955,8 +5248,8 @@ var PHONE_AR = {
     "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0630\u064a \u064a\u0639\u0637\u064a\u0647 APL TV \u0644\u062e\u0627\u062f\u0645 \u0645\u0632\u0648\u0651\u062f\u0643\u060c \u0644\u0642\u0648\u0627\u0626\u0645\u0647 \u0648\u0628\u062b\u0651\u0647. \u0641\u0627\u0631\u063a: \u062a\u0644\u0642\u0627\u0626\u064a (\u064a\u062c\u0631\u0651\u0628 APL TV \u0627\u0644\u0623\u0633\u0645\u0627\u0621 \u0627\u0644\u062a\u064a \u062a\u0633\u062a\u062e\u062f\u0645\u0647\u0627 \u0627\u0644\u0645\u0634\u063a\u0651\u0644\u0627\u062a \u0625\u0630\u0627 \u0631\u0641\u0636\u0647 \u0627\u0644\u062e\u0627\u062f\u0645)."
 };
 function phonePage(lang, token, ok, sealed, files) {
-    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || ""), tr = /^tr/i.test(lang || ""), es = /^es/i.test(lang || ""), ar = /^ar/i.test(lang || ""), html = ar ? "<html dir=rtl lang=ar>" : "<html>";
-    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (pt && PHONE_PT[en]) || (de && PHONE_DE[en]) || (tr && PHONE_TR[en]) || (es && PHONE_ES[en]) || (ar && PHONE_AR[en]) || en; }
+    var fr = /^fr/i.test(lang || ""), pl = /^pl/i.test(lang || ""), it = /^it/i.test(lang || ""), pt = /^pt/i.test(lang || ""), de = /^de/i.test(lang || ""), tr = /^tr/i.test(lang || ""), es = /^es/i.test(lang || ""), ar = /^ar/i.test(lang || ""), zh = /^zh/i.test(lang || ""), html = ar ? "<html dir=rtl lang=ar>" : zh ? "<html lang=zh-CN>" : "<html>";
+    function t(en, f) { return fr ? f : (pl && PHONE_PL[en]) || (it && PHONE_IT[en]) || (pt && PHONE_PT[en]) || (de && PHONE_DE[en]) || (tr && PHONE_TR[en]) || (es && PHONE_ES[en]) || (ar && PHONE_AR[en]) || (zh && PHONE_ZH[en]) || en; }
     var css = phoneCss();
     if (!ok) {
         return "<!doctype html>" + html + "<head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + css + "</style></head><body>" +
@@ -5108,7 +5401,8 @@ var EDIT_TEXT = {
     de: {"cardHow": "Hier ist deine Karte. Halte das Bild gedr\u00fcckt, um es zu speichern oder zu teilen.", "cardSave": "Bild sichern", "adSub": "Die Addons deines Fernsehers. Kopier ihre Liste, um dieselben auf einem anderen Bildschirm der Familie zu haben, oder f\u00fcg unten eine Liste ein, um ihre Addons zu diesem Fernseher hinzuzuf\u00fcgen.", "adNone": "Noch keine Addons auf dem Fernseher.", "adMine": "Mit deinen Einstellungen \ud83d\udd12", "adMineHint": "Die mit \ud83d\udd12 markierten Addons tragen deine Einstellungen im Link, auch deinen Debrid-Schl\u00fcssel: teil sie nur mit deiner Familie.", "adCopy": "Liste kopieren", "adCopied": "Kopiert! F\u00fcg sie auf dem anderen Bildschirm ein: Addon hinzuf\u00fcgen \u203a Link eingeben oder einf\u00fcgen, oder auf dieser Seite auf seinem Handy.", "adCopyHand": "Markier die Liste oben und kopier sie.", "adShare": "Teilen", "adAdd": "Addons hinzuf\u00fcgen", "adAddHint": "F\u00fcg die Links der Addons ein: eine von einem anderen Bildschirm kopierte Liste oder Links von Stremio, Nuvio oder einer Website.", "adSend": "Auf dem Fernseher hinzuf\u00fcgen", "adNoLink": "Hier ist kein Addon-Link: Sie enden mit /manifest.json oder beginnen mit stremio://.", "adSent": "Schau auf deinen Fernseher: APL TV f\u00fcgt die Addons hinzu.", "sub":"Blende deine Kategorien aus oder verschieb sie, erstell Sendergruppen, sortier deine Favoriten, benenn Sender um oder blende sie aus. Schick dann alles an den Fernseher.","cats":"Kategorien","groups":"Gruppen","favs":"Favoriten","live":"TV","movies":"Filme","series":"Serien","catsHint":"Mit dem Schalter blendest du eine Kategorie überall auf dem Fernseher aus oder ein. „Alle ausblenden“ und „Alle einblenden“ gelten für die ganze Liste oder nur für die Suchtreffer („de“, „adult“ …). Halte ≡ gedrückt und zieh, um eine Kategorie zu verschieben. Oder tipp mehrere Kategorien an und verschieb, blende aus oder ein, alle auf einmal.","none":"Hier ist nichts.","groupsHint":"Deine eigenen Senderlisten, im Live-TV und im Programm nach den Favoriten angezeigt. Halte ≡ gedrückt und zieh, um einen Sender zu verschieben.","rename":"Umbenennen","del":"Löschen","addChans":"Sender hinzufügen","newGroup":"Neue Gruppe","favsHint":"Deine Lieblingssender, in der Reihenfolge, in der der Fernseher sie zeigt. Halte ≡ gedrückt und zieh, um einen zu verschieben.","noChans":"Noch keine Sender.","search":"Sender suchen","done":"Fertig","noMatch":"Kein Sender mit diesem Namen.","groupName":"Name der Gruppe","delGroup":"Die Gruppe „{name}“ löschen?","send":"An den Fernseher senden","sent":"Gesendet!","sentHow":"Schau auf deinen Fernseher: Deine Änderungen sind da.","again":"Weiter bearbeiten","expired":"Dieser Code ist abgelaufen","expiredHow":"Öffne am Fernseher APL TV › Einstellungen › Am Handy bearbeiten und scann dann den neuen Code.","noAnswer":"Der Fernseher hat nicht geantwortet. Ist das Handy im selben WLAN?","error":"Etwas ist schiefgelaufen. Scann den Code noch einmal.","loading":"Deine Playlist wird geladen …","findCat":"Kategorie suchen","noCat":"Keine Kategorie mit diesem Namen.","sel1":"1 ausgewählt","seln":"{n} ausgewählt","toTop":"Ganz nach oben","toBottom":"Ganz nach unten","moveAfter":"Danach einfügen …","placeHint":"Tipp jetzt auf die Kategorie, hinter der sie stehen sollen.","cancel":"Abbrechen","hideAll":"Alle ausblenden","showAll":"Alle einblenden","hideN":"Diese {n} ausblenden","showN":"Diese {n} einblenden","hideSel":"Ausblenden","showSel":"Einblenden","shownOf":"{n} von {t} auf dem Fernseher sichtbar","names":"Sender","namesHint":"Gib einem Sender den Namen, den du willst. Der Fernseher zeigt ihn überall an (Live-TV, Programm, Suche, Weiterschauen) und behält ihn auch, wenn deine Playlist aktualisiert wird. Lass das Feld leer, um den Namen des Anbieters zurückzubekommen. „Ausblenden“ nimmt einen Sender aus Live-TV, Programm und Suche, in Favoriten und Gruppen bleibt er erhalten.","hideCh":"Ausblenden","showCh":"Einblenden","hiddenCh":"Ausgeblendet","renamed":"Umbenannt","findChan":"Sender zum Umbenennen oder Ausblenden suchen","newName":"Name des Senders","was":"vorher: {name}","reset":"Name des Anbieters","typeMore":"Gib ein paar Buchstaben des Senders ein.", "autoWait": "Änderungen warten darauf, an den Fernseher zu gehen …", "autoSaved": "Um {time} auf dem Fernseher", "autoRetry": "Der Fernseher antwortet nicht: Deine Änderungen bleiben auf diesem Handy, es wird erneut versucht.", "autoExpired": "Dieser Code ist abgelaufen. Deine Änderungen bleiben auf diesem Handy: Öffne am Fernseher noch einmal „Am Handy bearbeiten“ und scann den Code, um sie zu senden.", "draftHas": "Änderungen, die um {time} auf diesem Handy gemacht wurden, sind nicht beim Fernseher angekommen.", "draftSend": "Jetzt senden", "draftDrop": "Verwerfen", "allOf": "Die ganze Kategorie „{name}“ · {n}", "noKey": "Scann den Code auf dem Fernseher", "noKeyHow": "Öffne diese Seite mit der Handykamera, auf den Code am Fernseher gerichtet: Der Code enthält den Schlüssel, der deine Playlist im WLAN schützt."},
     tr: {"cardHow": "Kart\u0131n\u0131z burada. Kaydetmek veya payla\u015fmak i\u00e7in resme bas\u0131l\u0131 tutun.", "cardSave": "Resmi kaydet", "adSub": "TV'nizin eklentileri. Ailedeki ba\u015fka bir ekrana ayn\u0131lar\u0131n\u0131 koymak i\u00e7in listelerini kopyalay\u0131n ya da eklentilerini bu TV'ye eklemek i\u00e7in a\u015fa\u011f\u0131ya bir liste yap\u0131\u015ft\u0131r\u0131n.", "adNone": "TV'de hen\u00fcz eklenti yok.", "adMine": "Ayarlar\u0131n\u0131zla \ud83d\udd12", "adMineHint": "\ud83d\udd12 i\u015faretli eklentiler ba\u011flant\u0131lar\u0131nda ayarlar\u0131n\u0131z\u0131, debrid anahtar\u0131n\u0131z\u0131 da ta\u015f\u0131r: yaln\u0131zca ailenizle payla\u015f\u0131n.", "adCopy": "Listeyi kopyala", "adCopied": "Kopyaland\u0131! Di\u011fer ekrana yap\u0131\u015ft\u0131r\u0131n: Eklenti Ekle \u203a Ba\u011flant\u0131y\u0131 Yaz\u0131n veya Yap\u0131\u015ft\u0131r\u0131n ya da o ekran\u0131n telefonunda bu sayfaya.", "adCopyHand": "Yukar\u0131daki listeyi se\u00e7ip kopyalay\u0131n.", "adShare": "Payla\u015f", "adAdd": "Eklenti ekle", "adAddHint": "Eklenecek eklentilerin ba\u011flant\u0131lar\u0131n\u0131 yap\u0131\u015ft\u0131r\u0131n: ba\u015fka bir ekrandan kopyalanm\u0131\u015f bir liste ya da Stremio, Nuvio veya bir web sitesinden ba\u011flant\u0131lar.", "adSend": "TV'ye ekle", "adNoLink": "Burada eklenti ba\u011flant\u0131s\u0131 yok: ba\u011flant\u0131lar /manifest.json ile biter veya stremio:// ile ba\u015flar.", "adSent": "TV'nize bak\u0131n: APL TV eklentileri ekliyor.", "sub": "Kategorilerinizi gizleyin veya ta\u015f\u0131y\u0131n, kanal gruplar\u0131n\u0131z\u0131 olu\u015fturun, favorilerinizi s\u0131ralay\u0131n, kanallar\u0131 yeniden adland\u0131r\u0131n veya gizleyin. Sonra hepsini TV'ye g\u00f6nderin.", "cats": "Kategoriler", "groups": "Gruplar", "favs": "Favoriler", "live": "TV", "movies": "Filmler", "series": "Diziler", "catsHint": "Anahtar bir kategoriyi TV'nin her yerinde gizler veya g\u00f6sterir; T\u00fcm\u00fcn\u00fc gizle / T\u00fcm\u00fcn\u00fc g\u00f6ster t\u00fcm listeye ya da yaln\u0131zca araman\u0131z\u0131n bulduklar\u0131na uygulan\u0131r (\u201car\u201d, \u201cadult\u201d\u2026). Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin ya da kategorilere dokunarak se\u00e7in, sonra hepsini birden ta\u015f\u0131y\u0131n, gizleyin veya g\u00f6sterin.", "none": "Burada bir \u015fey yok.", "groupsHint": "Kendi kanal listeleriniz; Canl\u0131 TV'de ve Rehber'de Favoriler'den sonra g\u00f6sterilir. Bir kanal\u0131 ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "rename": "Yeniden adland\u0131r", "del": "Sil", "addChans": "Kanal ekle", "newGroup": "Yeni grup", "favsHint": "Favori kanallar\u0131n\u0131z, TV'nin g\u00f6sterdi\u011fi s\u0131rayla. Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "noChans": "Hen\u00fcz kanal yok.", "search": "Kanal ara", "done": "Bitti", "noMatch": "Bu adla kanal yok.", "groupName": "Grup ad\u0131", "delGroup": "\u201c{name}\u201d grubu silinsin mi?", "send": "TV'ye g\u00f6nder", "sent": "G\u00f6nderildi!", "sentHow": "TV'nize bak\u0131n: de\u011fi\u015fiklikleriniz orada.", "again": "D\u00fczenlemeye devam et", "expired": "Bu kodun s\u00fcresi doldu", "expiredHow": "TV'de APL TV \u203a Ayarlar \u203a Telefonunuzda D\u00fczenleyin'i a\u00e7\u0131n, sonra yeni kodu taray\u0131n.", "noAnswer": "TV yan\u0131t vermedi. Telefon ayn\u0131 Wi-Fi a\u011f\u0131nda m\u0131?", "error": "Bir sorun olu\u015ftu. Kodu yeniden taray\u0131n.", "loading": "Oynatma listeniz y\u00fckleniyor\u2026", "findCat": "Kategori ara", "noCat": "Bu adla kategori yok.", "sel1": "1 se\u00e7ildi", "seln": "{n} se\u00e7ildi", "toTop": "En \u00fcste", "toBottom": "En alta", "moveAfter": "\u015eunun sonras\u0131na koy\u2026", "placeHint": "\u015eimdi bunlar\u0131n sonras\u0131na gelece\u011fi kategoriye dokunun.", "cancel": "Vazge\u00e7", "hideAll": "T\u00fcm\u00fcn\u00fc gizle", "showAll": "T\u00fcm\u00fcn\u00fc g\u00f6ster", "hideN": "Bu {n} \u00f6\u011feyi gizle", "showN": "Bu {n} \u00f6\u011feyi g\u00f6ster", "hideSel": "Gizle", "showSel": "G\u00f6ster", "shownOf": "{t} i\u00e7inden {n} tanesi TV'de g\u00f6r\u00fcn\u00fcyor", "names": "Kanallar", "namesHint": "Bir kanala istedi\u011finiz ad\u0131 verin: TV bu ad\u0131 her yerde g\u00f6sterir (Canl\u0131 TV, rehber, arama, Devam) ve oynatma listeniz g\u00fcncellendi\u011finde korur. Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ada d\u00f6nmek i\u00e7in bo\u015f b\u0131rak\u0131n. Gizle, kanal\u0131 Canl\u0131 TV'den, rehberden ve aramadan kald\u0131r\u0131r; favorileriniz ve gruplar\u0131n\u0131z onu korur.", "hideCh": "Gizle", "showCh": "G\u00f6ster", "hiddenCh": "Gizli", "renamed": "Yeniden adland\u0131r\u0131lanlar", "findChan": "Yeniden adland\u0131rmak veya gizlemek i\u00e7in kanal aray\u0131n", "newName": "Kanal ad\u0131", "was": "\u00f6nceki: {name}", "reset": "Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ad", "typeMore": "Kanal\u0131n birka\u00e7 harfini yaz\u0131n.", "noKey": "TV'deki kodu taray\u0131n", "noKeyHow": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 TV'deki koda tutarak a\u00e7\u0131n: kod, Wi-Fi'da oynatma listenizi kilitleyen anahtar\u0131 ta\u015f\u0131r.", "autoWait": "Değişiklikler TV'ye gönderilmeyi bekliyor…", "autoSaved": "TV'de: {time}", "autoRetry": "TV yanıt vermiyor: değişiklikleriniz bu telefonda saklanıyor, yeniden deneniyor.", "autoExpired": "Bu kodun süresi doldu. Değişiklikleriniz bu telefonda saklanıyor: TV'de Telefonunuzda Düzenleyin'i yeniden açın ve göndermek için kodu tarayın.", "draftHas": "Bu telefonda {time} saatinde yapılan değişiklikler TV'ye ulaşmadı.", "draftSend": "Gönder", "draftDrop": "Yoksay", "allOf": "“{name}” kategorisinin tümü · {n}"},
     es: {"cardHow": "Aqu\u00ed est\u00e1 tu tarjeta. Mant\u00e9n pulsada la imagen para guardarla o compartirla.", "cardSave": "Guardar la imagen", "adSub": "Los complementos de tu TV. Copia su lista para poner los mismos en otra pantalla de la familia, o pega abajo una lista para a\u00f1adir sus complementos a esta TV.", "adNone": "Todav\u00eda no hay complementos en la TV.", "adMine": "Con tus ajustes \ud83d\udd12", "adMineHint": "Los complementos marcados con \ud83d\udd12 llevan tus ajustes en su enlace, tambi\u00e9n tu clave debrid: comp\u00e1rtelos solo con tu familia.", "adCopy": "Copiar la lista", "adCopied": "\u00a1Copiado! P\u00e9galo en la otra pantalla: A\u00f1adir un complemento \u203a Escribir o pegar el enlace, o en esta p\u00e1gina en su m\u00f3vil.", "adCopyHand": "Selecciona la lista de arriba y c\u00f3piala.", "adShare": "Compartir", "adAdd": "A\u00f1adir complementos", "adAddHint": "Pega los enlaces de los complementos: una lista copiada de otra pantalla, o enlaces de Stremio, Nuvio o una web.", "adSend": "A\u00f1adirlos en la TV", "adNoLink": "Aqu\u00ed no hay enlaces de complementos: terminan en /manifest.json o empiezan por stremio://.", "adSent": "Mira tu TV: APL TV est\u00e1 a\u00f1adiendo los complementos.", "sub": "Oculta o mueve tus categor\u00edas, crea grupos de canales, ordena tus favoritos, cambia el nombre de los canales u oc\u00faltalos. Despu\u00e9s env\u00edalo todo a la TV.", "cats": "Categor\u00edas", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Pel\u00edculas", "series": "Series", "catsHint": "El interruptor oculta o muestra una categor\u00eda en toda la TV; Ocultar todo / Mostrar todo afecta a toda la lista, o solo a lo que encuentra tu b\u00fasqueda (\u00abar\u00bb, \u00abadultos\u00bb\u2026). Mant\u00e9n pulsado \u2261 y arrastra para mover una, o toca varias categor\u00edas para seleccionarlas y moverlas, ocultarlas o mostrarlas a la vez.", "none": "Nada por aqu\u00ed.", "groupsHint": "Tus propias listas de canales, en TV en directo y en la Gu\u00eda despu\u00e9s de Favoritos. Mant\u00e9n pulsado \u2261 y arrastra para mover un canal.", "rename": "Cambiar nombre", "del": "Eliminar", "addChans": "A\u00f1adir canales", "newGroup": "Grupo nuevo", "favsHint": "Tus canales favoritos, en el orden en que los muestra la TV. Mant\u00e9n pulsado \u2261 y arrastra para mover uno.", "noChans": "Todav\u00eda no hay canales.", "search": "Buscar un canal", "done": "Listo", "noMatch": "Ning\u00fan canal con ese nombre.", "groupName": "Nombre del grupo", "delGroup": "\u00bfEliminar el grupo \u00ab{name}\u00bb?", "send": "Enviar a la TV", "sent": "\u00a1Enviado!", "sentHow": "Mira tu TV: tus cambios ya est\u00e1n ah\u00ed.", "again": "Seguir editando", "expired": "Este c\u00f3digo ha caducado", "expiredHow": "En la TV, abre APL TV \u203a Ajustes \u203a Editar en el m\u00f3vil y escanea el c\u00f3digo nuevo.", "noAnswer": "La TV no ha respondido. \u00bfEst\u00e1 el m\u00f3vil en la misma wifi?", "error": "Algo ha fallado. Vuelve a escanear el c\u00f3digo.", "loading": "Cargando tu lista\u2026", "autoWait": "Cambios a la espera de llegar a la TV\u2026", "autoSaved": "En la TV a las {time}", "autoRetry": "La TV no responde: tus cambios se guardan en este m\u00f3vil y se vuelve a intentar.", "autoExpired": "Este c\u00f3digo ha caducado. Tus cambios siguen en este m\u00f3vil: en la TV, abre otra vez Editar en el m\u00f3vil y escanea el c\u00f3digo para enviarlos.", "draftHas": "Los cambios hechos en este m\u00f3vil a las {time} no llegaron a la TV.", "draftSend": "Enviarlos", "draftDrop": "Descartarlos", "allOf": "Todo \u00ab{name}\u00bb \u00b7 {n}", "findCat": "Buscar una categor\u00eda", "noCat": "Ninguna categor\u00eda con ese nombre.", "sel1": "1 seleccionada", "seln": "{n} seleccionadas", "toTop": "Al principio", "toBottom": "Al final", "moveAfter": "Poner despu\u00e9s de\u2026", "placeHint": "Ahora toca la categor\u00eda detr\u00e1s de la que deben ir.", "cancel": "Cancelar", "hideAll": "Ocultar todo", "showAll": "Mostrar todo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} visibles en la TV", "names": "Canales", "namesHint": "Dale a un canal el nombre que quieras: la TV lo muestra en todas partes (TV en directo, la gu\u00eda, la b\u00fasqueda, Seguir viendo) y lo conserva cuando se actualiza tu lista. D\u00e9jalo vac\u00edo para recuperar el nombre del proveedor. Ocultar quita un canal de TV en directo, de la gu\u00eda y de la b\u00fasqueda; tus favoritos y grupos lo conservan.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Oculto", "renamed": "Con otro nombre", "findChan": "Busca un canal para cambiarle el nombre u ocultarlo", "newName": "Nombre del canal", "was": "antes {name}", "reset": "Nombre del proveedor", "typeMore": "Escribe unas letras del canal.", "noKey": "Escanea el c\u00f3digo de la TV", "noKeyHow": "Abre esta p\u00e1gina con la c\u00e1mara del m\u00f3vil, apuntando al c\u00f3digo de la TV: el c\u00f3digo lleva la clave que protege tu lista en la wifi."},
-    ar: {"cardHow": "\u0628\u0637\u0627\u0642\u062a\u0643 \u0647\u0646\u0627. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0644\u064b\u0627 \u0639\u0644\u0649 \u0627\u0644\u0635\u0648\u0631\u0629 \u0644\u062d\u0641\u0638\u0647\u0627 \u0623\u0648 \u0645\u0634\u0627\u0631\u0643\u062a\u0647\u0627.", "cardSave": "\u062d\u0641\u0638 \u0627\u0644\u0635\u0648\u0631\u0629", "adSub": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643. \u0627\u0646\u0633\u062e \u0642\u0627\u0626\u0645\u062a\u0647\u0627 \u0644\u0648\u0636\u0639 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0646\u0641\u0633\u0647\u0627 \u0639\u0644\u0649 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649 \u0641\u064a \u0627\u0644\u0639\u0627\u0626\u0644\u0629\u060c \u0623\u0648 \u0627\u0644\u0635\u0642 \u0642\u0627\u0626\u0645\u0629 \u0623\u062f\u0646\u0627\u0647 \u0644\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a\u0647\u0627 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "adNone": "\u0644\u0627 \u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0628\u0639\u062f.", "adMine": "\u0645\u0639 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \ud83d\udd12", "adMineHint": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0627\u0644\u0645\u0639\u0644\u0651\u0645\u0629 \u0628\u0640 \ud83d\udd12 \u062a\u062d\u0645\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \u0641\u064a \u0631\u0627\u0628\u0637\u0647\u0627\u060c \u0648\u0645\u0646\u0647\u0627 \u0645\u0641\u062a\u0627\u062d debrid: \u0634\u0627\u0631\u0643\u0647\u0627 \u0645\u0639 \u0639\u0627\u0626\u0644\u062a\u0643 \u0641\u0642\u0637.", "adCopy": "\u0646\u0633\u062e \u0627\u0644\u0642\u0627\u0626\u0645\u0629", "adCopied": "\u062a\u0645 \u0627\u0644\u0646\u0633\u062e! \u0627\u0644\u0635\u0642\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0623\u062e\u0631\u0649: \u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0629 \u203a \u0643\u062a\u0627\u0628\u0629 \u0627\u0644\u0631\u0627\u0628\u0637 \u0623\u0648 \u0644\u0635\u0642\u0647\u060c \u0623\u0648 \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0639\u0644\u0649 \u0647\u0627\u062a\u0641\u0647\u0627.", "adCopyHand": "\u062d\u062f\u0651\u062f \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0623\u0639\u0644\u0627\u0647 \u0648\u0627\u0646\u0633\u062e\u0647\u0627.", "adShare": "\u0645\u0634\u0627\u0631\u0643\u0629", "adAdd": "\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a", "adAddHint": "\u0627\u0644\u0635\u0642 \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a: \u0642\u0627\u0626\u0645\u0629 \u0645\u0646\u0633\u0648\u062e\u0629 \u0645\u0646 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649\u060c \u0623\u0648 \u0631\u0648\u0627\u0628\u0637 \u0645\u0646 Stremio \u0623\u0648 Nuvio \u0623\u0648 \u0623\u062d\u062f \u0627\u0644\u0645\u0648\u0627\u0642\u0639.", "adSend": "\u062a\u062b\u0628\u064a\u062a\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "adNoLink": "\u0644\u0627 \u064a\u0648\u062c\u062f \u0631\u0627\u0628\u0637 \u0625\u0636\u0627\u0641\u0629 \u0647\u0646\u0627: \u062a\u0646\u062a\u0647\u064a \u0627\u0644\u0631\u0648\u0627\u0628\u0637 \u0628\u0640 /manifest.json \u0623\u0648 \u062a\u0628\u062f\u0623 \u0628\u0640 stremio://.", "adSent": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: APL TV \u064a\u062b\u0628\u0651\u062a \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a.", "sub": "\u0623\u062e\u0641\u0650 \u0641\u0626\u0627\u062a\u0643 \u0623\u0648 \u0627\u0646\u0642\u0644\u0647\u0627\u060c \u0648\u0623\u0646\u0634\u0626 \u0645\u062c\u0645\u0648\u0639\u0627\u062a \u0642\u0646\u0648\u0627\u062a\u0643\u060c \u0648\u0631\u062a\u0651\u0628 \u0645\u0641\u0636\u0644\u062a\u0643\u060c \u0648\u0623\u0639\u062f \u062a\u0633\u0645\u064a\u0629 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627. \u062b\u0645 \u0623\u0631\u0633\u0644 \u0643\u0644 \u0634\u064a\u0621 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "cats": "\u0627\u0644\u0641\u0626\u0627\u062a", "groups": "\u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0627\u062a", "favs": "\u0627\u0644\u0645\u0641\u0636\u0644\u0629", "live": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632", "movies": "\u0627\u0644\u0623\u0641\u0644\u0627\u0645", "series": "\u0627\u0644\u0645\u0633\u0644\u0633\u0644\u0627\u062a", "catsHint": "\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u064a\u062e\u0641\u064a \u0627\u0644\u0641\u0626\u0629 \u0623\u0648 \u064a\u0638\u0647\u0631\u0647\u0627 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u061b \u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644 \u0648\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644 \u064a\u0634\u0645\u0644\u0627\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0643\u0644\u0647\u0627\u060c \u0623\u0648 \u0645\u0627 \u064a\u062c\u062f\u0647 \u0628\u062d\u062b\u0643 \u0641\u0642\u0637 (\u00abar\u00bb\u060c \u00abadult\u00bb\u2026). \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0641\u0626\u0629\u060c \u0623\u0648 \u0627\u0644\u0645\u0633 \u0627\u0644\u0641\u0626\u0627\u062a \u0644\u062a\u062d\u062f\u064a\u062f\u0647\u0627 \u062b\u0645 \u0627\u0646\u0642\u0644\u0647\u0627 \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627 \u0623\u0648 \u0623\u0638\u0647\u0631\u0647\u0627 \u062f\u0641\u0639\u0629 \u0648\u0627\u062d\u062f\u0629.", "none": "\u0644\u0627 \u0634\u064a\u0621 \u0647\u0646\u0627.", "groupsHint": "\u0642\u0648\u0627\u0626\u0645 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0643\u060c \u062a\u0638\u0647\u0631 \u0641\u064a \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0628\u0639\u062f \u0627\u0644\u0645\u0641\u0636\u0644\u0629. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "rename": "\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u0629", "del": "\u062d\u0630\u0641", "addChans": "\u0625\u0636\u0627\u0641\u0629 \u0642\u0646\u0648\u0627\u062a", "newGroup": "\u0645\u062c\u0645\u0648\u0639\u0629 \u062c\u062f\u064a\u062f\u0629", "favsHint": "\u0642\u0646\u0648\u0627\u062a\u0643 \u0627\u0644\u0645\u0641\u0636\u0644\u0629 \u0628\u0627\u0644\u062a\u0631\u062a\u064a\u0628 \u0627\u0644\u0630\u064a \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "noChans": "\u0644\u0627 \u0642\u0646\u0648\u0627\u062a \u0628\u0639\u062f.", "search": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629", "done": "\u062a\u0645", "noMatch": "\u0644\u0627 \u0642\u0646\u0627\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "groupName": "\u0627\u0633\u0645 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629", "delGroup": "\u062d\u0630\u0641 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629 \u00ab{name}\u00bb\u061f", "send": "\u0625\u0631\u0633\u0627\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "sent": "\u062a\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644!", "sentHow": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0647\u0646\u0627\u0643.", "again": "\u0645\u062a\u0627\u0628\u0639\u0629 \u0627\u0644\u062a\u0639\u062f\u064a\u0644", "expired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632", "expiredHow": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d APL TV \u203a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u203a \u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u060c \u062b\u0645 \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u062c\u062f\u064a\u062f.", "noAnswer": "\u0644\u0645 \u064a\u0633\u062a\u062c\u0628 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0647\u0644 \u0627\u0644\u0647\u0627\u062a\u0641 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi \u0646\u0641\u0633\u0647\u0627\u061f", "error": "\u062d\u062f\u062b \u062e\u0637\u0623 \u0645\u0627. \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0645\u062c\u062f\u062f\u064b\u0627.", "loading": "\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644\u2026", "autoWait": "\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u2026", "autoSaved": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a {time}", "autoRetry": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0644\u0627 \u064a\u0633\u062a\u062c\u064a\u0628: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641\u060c \u0648\u062a\u064f\u0639\u0627\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.", "autoExpired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632. \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641: \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d \u00ab\u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u00bb \u0645\u062c\u062f\u062f\u064b\u0627 \u0648\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0644\u0625\u0631\u0633\u0627\u0644\u0647\u0627.", "draftHas": "\u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0627\u0644\u062a\u064a \u0623\u064f\u062c\u0631\u064a\u062a \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641 \u0641\u064a {time} \u0644\u0645 \u062a\u0635\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "draftSend": "\u0625\u0631\u0633\u0627\u0644\u0647\u0627", "draftDrop": "\u062a\u062c\u0627\u0647\u0644\u0647\u0627", "allOf": "\u0643\u0644 \u00ab{name}\u00bb \u00b7 {n}", "findCat": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0641\u0626\u0629", "noCat": "\u0644\u0627 \u0641\u0626\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "sel1": "\u0627\u0644\u0645\u062d\u062f\u062f: 1", "seln": "\u0627\u0644\u0645\u062d\u062f\u062f: {n}", "toTop": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0639\u0644\u0649", "toBottom": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u0641\u0644", "moveAfter": "\u0648\u0636\u0639 \u0628\u0639\u062f\u2026", "placeHint": "\u0627\u0644\u0645\u0633 \u0627\u0644\u0622\u0646 \u0627\u0644\u0641\u0626\u0629 \u0627\u0644\u062a\u064a \u064a\u062c\u0628 \u0623\u0646 \u062a\u0623\u062a\u064a \u0628\u0639\u062f\u0647\u0627.", "cancel": "\u0625\u0644\u063a\u0627\u0621", "hideAll": "\u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644", "showAll": "\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644", "hideN": "\u0625\u062e\u0641\u0627\u0621 \u0647\u0630\u0647 ({n})", "showN": "\u0625\u0638\u0647\u0627\u0631 \u0647\u0630\u0647 ({n})", "hideSel": "\u0625\u062e\u0641\u0627\u0621", "showSel": "\u0625\u0638\u0647\u0627\u0631", "shownOf": "\u064a\u0638\u0647\u0631 {n} \u0645\u0646 {t} \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "names": "\u0627\u0644\u0642\u0646\u0648\u0627\u062a", "namesHint": "\u0623\u0639\u0637\u0650 \u0627\u0644\u0642\u0646\u0627\u0629 \u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0630\u064a \u062a\u0631\u064a\u062f\u0647: \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 (\u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u060c \u0627\u0644\u062f\u0644\u064a\u0644\u060c \u0627\u0644\u0628\u062d\u062b\u060c \u0627\u0644\u0645\u062a\u0627\u0628\u0639\u0629) \u0648\u064a\u062d\u062a\u0641\u0638 \u0628\u0647 \u0639\u0646\u062f \u062a\u062d\u062f\u064a\u062b \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644. \u0627\u062a\u0631\u0643\u0647 \u0641\u0627\u0631\u063a\u064b\u0627 \u0644\u0627\u0633\u062a\u0639\u0627\u062f\u0629 \u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f. \u0627\u0644\u0625\u062e\u0641\u0627\u0621 \u064a\u0632\u064a\u0644 \u0627\u0644\u0642\u0646\u0627\u0629 \u0645\u0646 \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0648\u0627\u0644\u0628\u062d\u062b\u061b \u0648\u062a\u0628\u0642\u0649 \u0641\u064a \u0645\u0641\u0636\u0644\u062a\u0643 \u0648\u0645\u062c\u0645\u0648\u0639\u0627\u062a\u0643.", "hideCh": "\u0625\u062e\u0641\u0627\u0621", "showCh": "\u0625\u0638\u0647\u0627\u0631", "hiddenCh": "\u0645\u062e\u0641\u064a\u0629", "renamed": "\u0623\u064f\u0639\u064a\u062f\u062a \u062a\u0633\u0645\u064a\u062a\u0647\u0627", "findChan": "\u0627\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629 \u0644\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u062a\u0647\u0627 \u0623\u0648 \u0625\u062e\u0641\u0627\u0626\u0647\u0627", "newName": "\u0627\u0633\u0645 \u0627\u0644\u0642\u0646\u0627\u0629", "was": "\u0643\u0627\u0646 {name}", "reset": "\u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f", "typeMore": "\u0627\u0643\u062a\u0628 \u0628\u0639\u0636 \u0623\u062d\u0631\u0641 \u0627\u0644\u0642\u0646\u0627\u0629.", "noKey": "\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "noKeyHow": "\u0627\u0641\u062a\u062d \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0628\u0643\u0627\u0645\u064a\u0631\u0627 \u0647\u0627\u062a\u0641\u0643 \u0645\u0648\u062c\u0651\u0647\u0629\u064b \u0625\u0644\u0649 \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632: \u064a\u062d\u0645\u0644 \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0627\u0644\u0630\u064a \u064a\u062d\u0645\u064a \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi."}
+    ar: {"cardHow": "\u0628\u0637\u0627\u0642\u062a\u0643 \u0647\u0646\u0627. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0644\u064b\u0627 \u0639\u0644\u0649 \u0627\u0644\u0635\u0648\u0631\u0629 \u0644\u062d\u0641\u0638\u0647\u0627 \u0623\u0648 \u0645\u0634\u0627\u0631\u0643\u062a\u0647\u0627.", "cardSave": "\u062d\u0641\u0638 \u0627\u0644\u0635\u0648\u0631\u0629", "adSub": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643. \u0627\u0646\u0633\u062e \u0642\u0627\u0626\u0645\u062a\u0647\u0627 \u0644\u0648\u0636\u0639 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0646\u0641\u0633\u0647\u0627 \u0639\u0644\u0649 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649 \u0641\u064a \u0627\u0644\u0639\u0627\u0626\u0644\u0629\u060c \u0623\u0648 \u0627\u0644\u0635\u0642 \u0642\u0627\u0626\u0645\u0629 \u0623\u062f\u0646\u0627\u0647 \u0644\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a\u0647\u0627 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "adNone": "\u0644\u0627 \u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0628\u0639\u062f.", "adMine": "\u0645\u0639 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \ud83d\udd12", "adMineHint": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0627\u0644\u0645\u0639\u0644\u0651\u0645\u0629 \u0628\u0640 \ud83d\udd12 \u062a\u062d\u0645\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \u0641\u064a \u0631\u0627\u0628\u0637\u0647\u0627\u060c \u0648\u0645\u0646\u0647\u0627 \u0645\u0641\u062a\u0627\u062d debrid: \u0634\u0627\u0631\u0643\u0647\u0627 \u0645\u0639 \u0639\u0627\u0626\u0644\u062a\u0643 \u0641\u0642\u0637.", "adCopy": "\u0646\u0633\u062e \u0627\u0644\u0642\u0627\u0626\u0645\u0629", "adCopied": "\u062a\u0645 \u0627\u0644\u0646\u0633\u062e! \u0627\u0644\u0635\u0642\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0623\u062e\u0631\u0649: \u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0629 \u203a \u0643\u062a\u0627\u0628\u0629 \u0627\u0644\u0631\u0627\u0628\u0637 \u0623\u0648 \u0644\u0635\u0642\u0647\u060c \u0623\u0648 \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0639\u0644\u0649 \u0647\u0627\u062a\u0641\u0647\u0627.", "adCopyHand": "\u062d\u062f\u0651\u062f \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0623\u0639\u0644\u0627\u0647 \u0648\u0627\u0646\u0633\u062e\u0647\u0627.", "adShare": "\u0645\u0634\u0627\u0631\u0643\u0629", "adAdd": "\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a", "adAddHint": "\u0627\u0644\u0635\u0642 \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a: \u0642\u0627\u0626\u0645\u0629 \u0645\u0646\u0633\u0648\u062e\u0629 \u0645\u0646 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649\u060c \u0623\u0648 \u0631\u0648\u0627\u0628\u0637 \u0645\u0646 Stremio \u0623\u0648 Nuvio \u0623\u0648 \u0623\u062d\u062f \u0627\u0644\u0645\u0648\u0627\u0642\u0639.", "adSend": "\u062a\u062b\u0628\u064a\u062a\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "adNoLink": "\u0644\u0627 \u064a\u0648\u062c\u062f \u0631\u0627\u0628\u0637 \u0625\u0636\u0627\u0641\u0629 \u0647\u0646\u0627: \u062a\u0646\u062a\u0647\u064a \u0627\u0644\u0631\u0648\u0627\u0628\u0637 \u0628\u0640 /manifest.json \u0623\u0648 \u062a\u0628\u062f\u0623 \u0628\u0640 stremio://.", "adSent": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: APL TV \u064a\u062b\u0628\u0651\u062a \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a.", "sub": "\u0623\u062e\u0641\u0650 \u0641\u0626\u0627\u062a\u0643 \u0623\u0648 \u0627\u0646\u0642\u0644\u0647\u0627\u060c \u0648\u0623\u0646\u0634\u0626 \u0645\u062c\u0645\u0648\u0639\u0627\u062a \u0642\u0646\u0648\u0627\u062a\u0643\u060c \u0648\u0631\u062a\u0651\u0628 \u0645\u0641\u0636\u0644\u062a\u0643\u060c \u0648\u0623\u0639\u062f \u062a\u0633\u0645\u064a\u0629 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627. \u062b\u0645 \u0623\u0631\u0633\u0644 \u0643\u0644 \u0634\u064a\u0621 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "cats": "\u0627\u0644\u0641\u0626\u0627\u062a", "groups": "\u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0627\u062a", "favs": "\u0627\u0644\u0645\u0641\u0636\u0644\u0629", "live": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632", "movies": "\u0627\u0644\u0623\u0641\u0644\u0627\u0645", "series": "\u0627\u0644\u0645\u0633\u0644\u0633\u0644\u0627\u062a", "catsHint": "\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u064a\u062e\u0641\u064a \u0627\u0644\u0641\u0626\u0629 \u0623\u0648 \u064a\u0638\u0647\u0631\u0647\u0627 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u061b \u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644 \u0648\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644 \u064a\u0634\u0645\u0644\u0627\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0643\u0644\u0647\u0627\u060c \u0623\u0648 \u0645\u0627 \u064a\u062c\u062f\u0647 \u0628\u062d\u062b\u0643 \u0641\u0642\u0637 (\u00abar\u00bb\u060c \u00abadult\u00bb\u2026). \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0641\u0626\u0629\u060c \u0623\u0648 \u0627\u0644\u0645\u0633 \u0627\u0644\u0641\u0626\u0627\u062a \u0644\u062a\u062d\u062f\u064a\u062f\u0647\u0627 \u062b\u0645 \u0627\u0646\u0642\u0644\u0647\u0627 \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627 \u0623\u0648 \u0623\u0638\u0647\u0631\u0647\u0627 \u062f\u0641\u0639\u0629 \u0648\u0627\u062d\u062f\u0629.", "none": "\u0644\u0627 \u0634\u064a\u0621 \u0647\u0646\u0627.", "groupsHint": "\u0642\u0648\u0627\u0626\u0645 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0643\u060c \u062a\u0638\u0647\u0631 \u0641\u064a \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0628\u0639\u062f \u0627\u0644\u0645\u0641\u0636\u0644\u0629. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "rename": "\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u0629", "del": "\u062d\u0630\u0641", "addChans": "\u0625\u0636\u0627\u0641\u0629 \u0642\u0646\u0648\u0627\u062a", "newGroup": "\u0645\u062c\u0645\u0648\u0639\u0629 \u062c\u062f\u064a\u062f\u0629", "favsHint": "\u0642\u0646\u0648\u0627\u062a\u0643 \u0627\u0644\u0645\u0641\u0636\u0644\u0629 \u0628\u0627\u0644\u062a\u0631\u062a\u064a\u0628 \u0627\u0644\u0630\u064a \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "noChans": "\u0644\u0627 \u0642\u0646\u0648\u0627\u062a \u0628\u0639\u062f.", "search": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629", "done": "\u062a\u0645", "noMatch": "\u0644\u0627 \u0642\u0646\u0627\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "groupName": "\u0627\u0633\u0645 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629", "delGroup": "\u062d\u0630\u0641 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629 \u00ab{name}\u00bb\u061f", "send": "\u0625\u0631\u0633\u0627\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "sent": "\u062a\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644!", "sentHow": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0647\u0646\u0627\u0643.", "again": "\u0645\u062a\u0627\u0628\u0639\u0629 \u0627\u0644\u062a\u0639\u062f\u064a\u0644", "expired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632", "expiredHow": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d APL TV \u203a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u203a \u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u060c \u062b\u0645 \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u062c\u062f\u064a\u062f.", "noAnswer": "\u0644\u0645 \u064a\u0633\u062a\u062c\u0628 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0647\u0644 \u0627\u0644\u0647\u0627\u062a\u0641 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi \u0646\u0641\u0633\u0647\u0627\u061f", "error": "\u062d\u062f\u062b \u062e\u0637\u0623 \u0645\u0627. \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0645\u062c\u062f\u062f\u064b\u0627.", "loading": "\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644\u2026", "autoWait": "\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u2026", "autoSaved": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a {time}", "autoRetry": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0644\u0627 \u064a\u0633\u062a\u062c\u064a\u0628: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641\u060c \u0648\u062a\u064f\u0639\u0627\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.", "autoExpired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632. \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641: \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d \u00ab\u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u00bb \u0645\u062c\u062f\u062f\u064b\u0627 \u0648\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0644\u0625\u0631\u0633\u0627\u0644\u0647\u0627.", "draftHas": "\u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0627\u0644\u062a\u064a \u0623\u064f\u062c\u0631\u064a\u062a \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641 \u0641\u064a {time} \u0644\u0645 \u062a\u0635\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "draftSend": "\u0625\u0631\u0633\u0627\u0644\u0647\u0627", "draftDrop": "\u062a\u062c\u0627\u0647\u0644\u0647\u0627", "allOf": "\u0643\u0644 \u00ab{name}\u00bb \u00b7 {n}", "findCat": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0641\u0626\u0629", "noCat": "\u0644\u0627 \u0641\u0626\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "sel1": "\u0627\u0644\u0645\u062d\u062f\u062f: 1", "seln": "\u0627\u0644\u0645\u062d\u062f\u062f: {n}", "toTop": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0639\u0644\u0649", "toBottom": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u0641\u0644", "moveAfter": "\u0648\u0636\u0639 \u0628\u0639\u062f\u2026", "placeHint": "\u0627\u0644\u0645\u0633 \u0627\u0644\u0622\u0646 \u0627\u0644\u0641\u0626\u0629 \u0627\u0644\u062a\u064a \u064a\u062c\u0628 \u0623\u0646 \u062a\u0623\u062a\u064a \u0628\u0639\u062f\u0647\u0627.", "cancel": "\u0625\u0644\u063a\u0627\u0621", "hideAll": "\u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644", "showAll": "\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644", "hideN": "\u0625\u062e\u0641\u0627\u0621 \u0647\u0630\u0647 ({n})", "showN": "\u0625\u0638\u0647\u0627\u0631 \u0647\u0630\u0647 ({n})", "hideSel": "\u0625\u062e\u0641\u0627\u0621", "showSel": "\u0625\u0638\u0647\u0627\u0631", "shownOf": "\u064a\u0638\u0647\u0631 {n} \u0645\u0646 {t} \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "names": "\u0627\u0644\u0642\u0646\u0648\u0627\u062a", "namesHint": "\u0623\u0639\u0637\u0650 \u0627\u0644\u0642\u0646\u0627\u0629 \u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0630\u064a \u062a\u0631\u064a\u062f\u0647: \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 (\u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u060c \u0627\u0644\u062f\u0644\u064a\u0644\u060c \u0627\u0644\u0628\u062d\u062b\u060c \u0627\u0644\u0645\u062a\u0627\u0628\u0639\u0629) \u0648\u064a\u062d\u062a\u0641\u0638 \u0628\u0647 \u0639\u0646\u062f \u062a\u062d\u062f\u064a\u062b \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644. \u0627\u062a\u0631\u0643\u0647 \u0641\u0627\u0631\u063a\u064b\u0627 \u0644\u0627\u0633\u062a\u0639\u0627\u062f\u0629 \u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f. \u0627\u0644\u0625\u062e\u0641\u0627\u0621 \u064a\u0632\u064a\u0644 \u0627\u0644\u0642\u0646\u0627\u0629 \u0645\u0646 \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0648\u0627\u0644\u0628\u062d\u062b\u061b \u0648\u062a\u0628\u0642\u0649 \u0641\u064a \u0645\u0641\u0636\u0644\u062a\u0643 \u0648\u0645\u062c\u0645\u0648\u0639\u0627\u062a\u0643.", "hideCh": "\u0625\u062e\u0641\u0627\u0621", "showCh": "\u0625\u0638\u0647\u0627\u0631", "hiddenCh": "\u0645\u062e\u0641\u064a\u0629", "renamed": "\u0623\u064f\u0639\u064a\u062f\u062a \u062a\u0633\u0645\u064a\u062a\u0647\u0627", "findChan": "\u0627\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629 \u0644\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u062a\u0647\u0627 \u0623\u0648 \u0625\u062e\u0641\u0627\u0626\u0647\u0627", "newName": "\u0627\u0633\u0645 \u0627\u0644\u0642\u0646\u0627\u0629", "was": "\u0643\u0627\u0646 {name}", "reset": "\u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f", "typeMore": "\u0627\u0643\u062a\u0628 \u0628\u0639\u0636 \u0623\u062d\u0631\u0641 \u0627\u0644\u0642\u0646\u0627\u0629.", "noKey": "\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "noKeyHow": "\u0627\u0641\u062a\u062d \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0628\u0643\u0627\u0645\u064a\u0631\u0627 \u0647\u0627\u062a\u0641\u0643 \u0645\u0648\u062c\u0651\u0647\u0629\u064b \u0625\u0644\u0649 \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632: \u064a\u062d\u0645\u0644 \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0627\u0644\u0630\u064a \u064a\u062d\u0645\u064a \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi."},
+    zh: {"cardHow": "你的卡片在这里。长按图片即可保存或分享。", "cardSave": "保存图片", "adSub": "你电视上的插件。复制它们的列表，即可在家中另一块屏幕上使用相同的插件；也可在下方粘贴列表，把其中的插件添加到这台电视。", "adNone": "电视上还没有插件。", "adMine": "含你的设置 🔒", "adMineHint": "带 🔒 的插件链接中含有你的设置，包括你的 debrid 密钥：请只与家人分享。", "adCopy": "复制列表", "adCopied": "已复制！请在另一块屏幕上粘贴：添加插件 › 输入或粘贴链接，或在该屏幕的手机页面中粘贴。", "adCopyHand": "请选中上方的列表并复制。", "adShare": "分享", "adAdd": "添加插件", "adAddHint": "粘贴要添加的插件链接：从另一块屏幕复制的列表，或来自 Stremio、Nuvio 或网站的链接。", "adSend": "添加到电视", "adNoLink": "这里没有插件链接：它们以 /manifest.json 结尾，或以 stremio:// 开头。", "adSent": "请看电视：APL TV 正在添加插件。", "sub": "隐藏或移动分类，创建频道分组，排列收藏，重命名或隐藏频道。然后全部发送到电视。", "cats": "分类", "groups": "分组", "favs": "收藏", "live": "直播", "movies": "电影", "series": "剧集", "catsHint": "开关可在电视上的所有位置隐藏或显示一个分类；“全部隐藏”和“全部显示”作用于整个列表，或仅作用于搜索结果（“ar”、“adult”…）。按住 ≡ 并拖动可移动一个分类，也可以点按多个分类选中它们，然后一次移动、隐藏或显示。", "none": "这里什么都没有。", "groupsHint": "你自己的频道列表，在“直播”和“节目单”中显示在收藏之后。按住 ≡ 并拖动可移动频道。", "rename": "重命名", "del": "删除", "addChans": "添加频道", "newGroup": "新建分组", "favsHint": "你收藏的频道，顺序与电视上显示的一致。按住 ≡ 并拖动可移动。", "noChans": "还没有频道。", "search": "搜索频道", "done": "完成", "noMatch": "没有此名称的频道。", "groupName": "分组名称", "delGroup": "删除分组“{name}”？", "send": "发送到电视", "sent": "已发送！", "sentHow": "请看电视：你的更改已生效。", "again": "继续编辑", "expired": "此二维码已过期", "expiredHow": "请在电视上打开 APL TV › 设置 › 在手机上编辑，然后扫描新的二维码。", "noAnswer": "电视没有响应。手机是否在同一 Wi-Fi 下？", "error": "出了点问题。请重新扫描二维码。", "loading": "正在加载你的播放列表…", "autoWait": "更改正等待发送到电视…", "autoSaved": "已于 {time} 发送到电视", "autoRetry": "电视没有响应：你的更改保存在此手机上，正在重试。", "autoExpired": "此二维码已过期。你的更改保存在此手机上：请在电视上重新打开“在手机上编辑”，并扫描二维码以发送。", "draftHas": "{time} 在此手机上所做的更改未送达电视。", "draftSend": "发送", "draftDrop": "放弃", "allOf": "“{name}”的全部频道 · {n}", "findCat": "搜索分类", "noCat": "没有此名称的分类。", "sel1": "已选 1 项", "seln": "已选 {n} 项", "toTop": "移到最前", "toBottom": "移到最后", "moveAfter": "放到…之后", "placeHint": "现在请点按它们要排在其后的分类。", "cancel": "取消", "hideAll": "全部隐藏", "showAll": "全部显示", "hideN": "隐藏这 {n} 项", "showN": "显示这 {n} 项", "hideSel": "隐藏", "showSel": "显示", "shownOf": "电视上显示 {n} / {t} 项", "names": "频道", "namesHint": "给频道取你想要的名称：电视会在所有位置显示它（直播、节目单、搜索、继续观看），播放列表更新后也会保留。留空则恢复服务商的名称。“隐藏”会把频道从直播、节目单和搜索中移除；收藏和分组中仍会保留。", "hideCh": "隐藏", "showCh": "显示", "hiddenCh": "已隐藏", "renamed": "已重命名", "findChan": "搜索要重命名或隐藏的频道", "newName": "频道名称", "was": "原名：{name}", "reset": "服务商的名称", "typeMore": "输入频道名称的几个字。", "noKey": "扫描电视上的二维码", "noKeyHow": "请用手机相机对准电视上的二维码打开此页面：二维码中含有在 Wi-Fi 上加密播放列表的密钥。"}
 };
 var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}" +
     ".r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}" +
@@ -5660,9 +5954,9 @@ function ytScript() {
     });
 }
 function editPage(lang, token, ok) {
-    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : /^pt/i.test(lang || "") ? "pt" : /^de/i.test(lang || "") ? "de" : /^tr/i.test(lang || "") ? "tr" : /^es/i.test(lang || "") ? "es" : /^ar/i.test(lang || "") ? "ar" : "en"] || EDIT_TEXT.en, k;
+    var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : /^pt/i.test(lang || "") ? "pt" : /^de/i.test(lang || "") ? "de" : /^tr/i.test(lang || "") ? "tr" : /^es/i.test(lang || "") ? "es" : /^ar/i.test(lang || "") ? "ar" : /^zh/i.test(lang || "") ? "zh" : "en"] || EDIT_TEXT.en, k;
     for (k in EDIT_TEXT.en) L[k] = mine[k] || EDIT_TEXT.en[k];          // a text not translated yet: in English
-    var head = "<!doctype html><html" + (/^ar/i.test(lang || "") ? " dir=rtl lang=ar" : "") + "><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
+    var head = "<!doctype html><html" + (/^ar/i.test(lang || "") ? " dir=rtl lang=ar" : /^zh/i.test(lang || "") ? " lang=zh-CN" : "") + "><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
     if (!ok) return head + "<div class=done><div class=big>\u231B</div><h2>" + L.expired + "</h2><p>" + L.expiredHow + "</p></div></body></html>";
     return head + "<div id=app></div><script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",L=" + JSON.stringify(L).replace(/</g, "\\u003c") +
         ",B=(" + lanBox.toString() + ")(),KEY=location.hash.slice(1);(" + editScript.toString() + ")();</" + "script></body></html>";
@@ -5894,7 +6188,8 @@ var RADIO_TEXT = {      // play, pause, delay, how, wait, no answer, expired
     pl: ["Słuchaj", "Pauza", "Opóźnienie", "Wycisz telewizor, a potem zwiększaj opóźnienie, aż głos zgra się z obrazem. Zostań w Wi-Fi telewizora.", "Radio słychać za {n} s.", "Radio nie odpowiada.", "Ten kod wygasł. Na telewizorze otwórz jeszcze raz Komentarz radiowy."],
     pt: ["Ouvir", "Pausar", "Atraso", "Tire o som da TV e aumente o atraso até a voz acompanhar a imagem. Fique no Wi-Fi da TV.", "O rádio começa em {n} s.", "O rádio não responde.", "Este código expirou. Na TV, abra de novo Narração do rádio."],
     tr: ["Dinle", "Duraklat", "Gecikme", "TV'nin sesini kapatın, sonra ses görüntüye uyana kadar gecikme ekleyin. TV'nin Wi-Fi ağında kalın.", "Radyo {n} sn sonra duyulur.", "Radyo yanıt vermiyor.", "Bu kodun süresi doldu. TV'de Radyo Anlatımı'nı yeniden açın."],
-    ar: ["استماع", "إيقاف مؤقت", "التأخير", "اكتم صوت التلفاز، ثم زد التأخير حتى يطابق الصوت الصورة. ابقَ على شبكة Wi-Fi نفسها.", "يُسمع الراديو بعد {n} ث.", "الراديو لا يجيب.", "انتهت صلاحية هذا الرمز. افتح تعليق الراديو على التلفاز من جديد."]
+    ar: ["استماع", "إيقاف مؤقت", "التأخير", "اكتم صوت التلفاز، ثم زد التأخير حتى يطابق الصوت الصورة. ابقَ على شبكة Wi-Fi نفسها.", "يُسمع الراديو بعد {n} ث.", "الراديو لا يجيب.", "انتهت صلاحية هذا الرمز. افتح تعليق الراديو على التلفاز من جديد."],
+    zh: ["播放", "暂停", "延迟", "请将电视静音，然后增加延迟，直到声音与画面同步。手机请保持连接电视所在的 Wi-Fi。", "{n} 秒后可听到电台。", "电台没有响应。", "此二维码已过期。请在电视上重新打开“电台解说”。"]
 };
 function radioPage(lang, r) {
     var l = String(lang || "").slice(0, 2).toLowerCase(), t = RADIO_TEXT[l] || RADIO_TEXT.en, tags = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" };
@@ -6124,7 +6419,7 @@ function handler(req, res) {
             var b = null;
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(String(b.url || ""))) { send(res, 400, { error: "no url" }); return; }
-            tsStart(String(b.url), +b.max || 0, String(b.ua || "").slice(0, 200), /^https?:\/\//i.test(String(b.alt || "")) ? String(b.alt) : "", function (err, r) { if (err) send(res, 502, { error: err.message }); else send(res, 200, tsInfo(r)); });
+            tsStart(String(b.url), +b.max || 0, String(b.ua || "").slice(0, 200), /^https?:\/\//i.test(String(b.alt || "")) ? String(b.alt) : "", String(b.lang || "").slice(0, 120), !!b.raw, function (err, r) { if (err) send(res, 502, { error: err.message }); else send(res, 200, tsInfo(r)); });
         });
         return;
     }
@@ -6132,6 +6427,12 @@ function handler(req, res) {
     if (path === "/ts/stream.ts") {
         if (!tsRec || (q.id && q.id !== tsRec.id)) { send(res, 404, { error: "none" }); return; }
         tsStream(req, res, +q.t || Date.now());
+        return;
+    }
+    // (2.5.7) a channel kept as it is: its lists and its pieces
+    if (path === "/ts/live.m3u8" || path === "/ts/v.m3u8" || path === "/ts/a.m3u8" || path.indexOf("/ts/p/") === 0) {
+        if (!tsRec || !tsRec.raw || (q.id && q.id !== tsRec.id)) { send(res, 404, { error: "none" }); return; }
+        rawServe(req, res, tsRec, path, q);
         return;
     }
     if (path === "/ts/stop") { tsStop(); send(res, 200, { ok: 1 }); return; }

@@ -54,12 +54,13 @@
     /* (2.0) APL TV for iPhone and iPad (ios/): the iOS app gives the page the Android app's link (window.APLAndroid,
        so TV.ANDROID) and its own (window.APLiOS). Its App Store build has no torrents and no debrid service. */
     TV.IOS = TV.ANDROID && !!global.APLiOS;
-    /* the store this package came from: "play", "amazon", "apple", "" for ours (GitHub). A store's package shows no price nor
+    /* the store this package came from: "play", "amazon", "apple", "samsung", "lg", "" for ours (GitHub). A store's package shows no price nor
        link to buy elsewhere (js/ui.js becomeSupporter, js/app.js DONATE); Google Play's and Apple's bring every update */
     TV.STORE = "";
-    try { TV.STORE = TV.IOS ? (global.APLiOS.store ? "apple" : "") : TV.ANDROID && typeof global.APLAndroid.store === "function" ? String(global.APLAndroid.store() || "") : ""; } catch (e) {}
+    try { TV.STORE = TV.IOS ? (global.APLiOS.store ? "apple" : "") : TV.ANDROID && typeof global.APLAndroid.store === "function" ? String(global.APLAndroid.store() || "") : String(global.TV_STORE || ""); } catch (e) {}      // (2.5.7) "samsung", "lg": written in their package (js/dev.local.js: tools/make-webos.py --store, tools/make-samsung.py)
     if (TV.IOS) TV.PLATFORM = "ios";
-    TV.NO_TORRENTS = TV.IOS && !!global.APLiOS.store;
+    // (2.5.7) or a store's package made without them (the same file: --no-torrents)
+    TV.NO_TORRENTS = (TV.IOS && !!global.APLiOS.store) || !!global.TV_NO_TORRENTS;
     /* A device with little memory (a Fire TV Stick has 1 GB for everything, 0.2 free while a channel plays): the page
        was stopped by Android when the playlist's refresh came on top of the video and the guides. TV.LOW_RAM is what the
        device says; TV.SMALL (below, with Settings > Display > Light Mode) keeps the heavy work away from playback
@@ -1517,7 +1518,7 @@
         min = Math.round(min || 0);
         if (!min) return "";
         var h = Math.floor(min / 60), m = min % 60;
-        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "ar" ? h + " س" + (m ? " " + m + " د" : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : TV.lang === "ar" ? " د" : " min");
+        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "ar" ? h + " س" + (m ? " " + m + " د" : "") : TV.lang === "zh" ? h + " 小时" + (m ? " " + m + " 分钟" : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : TV.lang === "ar" ? " د" : TV.lang === "zh" ? " 分钟" : " min");
     };
     TV.dayName = function (d) {
         try { return d.toLocaleDateString(TV.locale, { weekday: "long" }); } catch (e) { return ""; }
@@ -1711,7 +1712,7 @@
     };
     TV.icon = function (name, size, extra) {
         if (name === "chevron" && TV.RTL) return svg('<path d="M15 5l-7 7 7 7"/>', size, extra);       // Arabic: onward is to the left
-        return svg(P[name] || "", size, extra);
+        return svg(P[name] || "", size, ' data-ic="' + name + '"' + (extra || ""));       // its name: js/voiceguide.js says it for a button that is an icon alone
     };
 
     /* ---------- remote keys ---------- */

@@ -990,17 +990,20 @@
             return c;
         }
     };
-    var logoOk = {}, logoBad = {}, logoWait = {}, logoSaid = 0, logoAlt = {}, pxHosts = {}, pxSaid = false;
+    var logoOk = {}, logoBad = {}, logoWait = {}, logoSaid = 0, logoAlt = {}, pxHosts = {}, pxNo = {}, pxSaid = false;
     /* (2.1, #84) A Stalker portal's logo that is not in its 320 folder: its 240, 160 and 120 ones (js/stalker.js) before
        the channel's name. The one that worked is kept for the next cards */
     function realLogo(u) { return logoAlt[u] || u; }
     /* (2.1.3, #66) A logo on a plain http server, which some screens refuse (a Samsung on Tizen 10 showed none of a
        provider's 53,000 logos, its movie posters fine): the same picture through the helper on the TV (its relay /px,
        at the TV's own address, which the screen lets in). Once a server's logo came that way, that server's next ones go
-       that way first. Samsung and LG, the helper being there. */
+       that way first. Samsung and LG, the helper being there.
+       (2.5.7, #84) An https one too. Imgur, which has 3 of 4 logos of the public lists, refuses every LG TV by the name its
+       browser gives (429 to "Web0S", the same picture given to a Fire TV Stick beside it): through the helper from the
+       start there. Another https server's: after it failed, given up for a server once 3 failed that way too. */
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(u); return m ? m[1].toLowerCase() : ""; }
     function viaHelper(u) {
-        if (!(TV.TIZEN || TV.WEBOS) || !/^http:\/\//i.test(u) || !TV.helper || !TV.helper.base || (TV.helper.down && TV.helper.down())) return "";
+        if (!(TV.TIZEN || TV.WEBOS) || !/^https?:\/\//i.test(u) || (/^https/i.test(u) && pxNo[hostOf(u)] >= 3) || !TV.helper || !TV.helper.base || (TV.helper.down && TV.helper.down())) return "";
         return TV.helper.base() + "/px?u=" + encodeURIComponent(u);
     }
     /* A logo's address loaded once a session: done(the address that shows it, or null). Its other sizes (a Stalker
@@ -1012,7 +1015,7 @@
         if (logoWait[u]) { logoWait[u].push(done); return; }
         var waiting = logoWait[u] = [done], host = hostOf(u);
         var direct = [u].concat(TV.stalker && TV.stalker.logoAlternatives ? TV.stalker.logoAlternatives(u) : []);
-        var relayed = direct.map(viaHelper).filter(Boolean), list = pxHosts[host] ? relayed.concat(direct) : direct.concat(relayed);
+        var relayed = direct.map(viaHelper).filter(Boolean), list = pxHosts[host] || (TV.WEBOS && /(^|\.)imgur\.com$/.test(host)) ? relayed.concat(direct) : direct.concat(relayed);
         function finish(a) {
             delete logoWait[u];
             if (a) { logoOk[u] = 1; if (a !== u) logoAlt[u] = a; } else badLogo(u);
@@ -1024,12 +1027,12 @@
             im.onload = function () {
                 if (relayed.indexOf(a) >= 0 && !pxHosts[host]) {
                     pxHosts[host] = 1;
-                    if (!pxSaid) { pxSaid = true; TV.log("logos: a server's plain http logos shown through the helper"); }
+                    if (!pxSaid) { pxSaid = true; TV.log("logos: a server's logos shown through the helper"); }
                 }
                 if (decode && im.decode) im.decode().then(function () { finish(a); }, function () { finish(a); });
                 else finish(a);
             };
-            im.onerror = function () { next(i + 1); };
+            im.onerror = function () { if (relayed.indexOf(a) >= 0 && !pxHosts[host]) pxNo[host] = (pxNo[host] || 0) + 1; next(i + 1); };
             im.src = a;
         })(0);
     }

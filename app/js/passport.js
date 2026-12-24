@@ -203,8 +203,8 @@
        A passport is printed, not displayed: engraved titles (Cormorant Garamond), what is typed and stamped (Barlow Condensed;
        both in js/inkfonts.js), the two lines of the machine in letters drawn here, a tinted paper full of fine lines, inks. */
     var ENG = "'APL Engraved'", INK = "'APL Stamp'", dressed = null, pen = null;
-    // Cormorant's copy here has no Polish nor Turkish letters, and neither face writes Arabic
-    function plainTitles() { return /^(pl|tr|ar)$/.test(TV.lang); }
+    // Cormorant's copy here has no Polish nor Turkish letters, and neither face writes Arabic nor Chinese
+    function plainTitles() { return /^(pl|tr|ar|zh)$/.test(TV.lang); }
     function dress() {
         return dressed || (dressed = new Promise(function (done) {
             var st = document.createElement("style"), F = global.TV_INK, all = [];
