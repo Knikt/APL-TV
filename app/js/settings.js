@@ -271,6 +271,10 @@
         rows.push(toggleRow(T("Quality Beside the Title"), "qualityMarks", T("In the player: the picture, HDR and sound that really play now (4K, Dolby Vision, Atmos, the language, the bitrate), under the title.")));
         rows.push(toggleRow(T("Premium Formats First"), "premiumFirst", TV.TIZEN ? T("When a title has versions in IMAX, 70 mm, HDR10+ or Dolby Atmos, they come first. Samsung screens don't show Dolby Vision: those copies are not preferred here.")
             : T("When a title has versions in IMAX, 70 mm, Dolby Vision, HDR10+ or Dolby Atmos, they come first.")));
+        // (2.6, asked on Reddit) a title both your playlists and your addons have: whose copy Play starts (js/data.js versionScore)
+        if (TV.stremio && TV.stremio.account() && TV.data.sources().some(function (x) { return x.type !== "stremio" && !x.off; }))
+            rows.push(choiceRow(T("Playlists or Addons First"), "playFirst", [["", T("Your Playlists")], ["addons", T("Your Addons")]],
+                T("When a movie or a series is in your playlists and in your addons, Play starts the one you choose here. The others stay in Versions."), TV.data.reRank));
         /* (2.1.3, asked on Reddit) H.265 (HEVC), AV1 or H.264 first among a title's versions; one this screen cannot decode: last */
         var VC = [["auto", T("Automatic")], ["hevc", "H.265 (HEVC)"], ["av1", "AV1"], ["h264", "H.264"]];
         rows.push({ label: T("Video Format"), value: (VC.filter(function (x) { return x[0] === (TV.pref("videoCodec") || "auto"); })[0] || VC[0])[1], acc: "chevron",
@@ -363,6 +367,18 @@
                 var was = TV.pref("lightMode");
                 choose(T("Light Mode"), "lightMode", LIGHT, function () { if (TV.pref("lightMode") !== was) setTimeout(function () { global.location.reload(); }, 300); });
             } });
+        /* (2.5.8) the interface in 4K, or in 1080p on a screen where 4K is slow. An Android TV that draws its apps in 4K: at once
+           (js/core.js TV.uiRes). LG: APL TV's other package, installed by the Homebrew Channel (js/updater.js ipkSwitch).
+           Samsung and most Android TVs draw every app in 1080p: no row. A computer, a phone: the screen's own pixels. */
+        if (TV.uiRes && TV.uiRes.can()) rows.push({ label: T("Interface Resolution"), acc: "chevron",
+            value: TV.pref("uiRes") === "uhd" ? "4K" : TV.pref("uiRes") === "hd" ? "1080p" : T("Automatic") + " · " + (TV.uiRes.half() ? "1080p" : "4K"),
+            desc: T("4K: sharper words, posters and icons. 1080p: smoother menus. Your videos keep their own quality either way.") + " " + T("Automatic: 4K, or 1080p in Light Mode."),
+            run: function () {
+                choose(T("Interface Resolution"), "uiRes", [["auto", T("Automatic")], ["uhd", T("4K (Sharp)")], ["hd", T("1080p (Smooth)")]], function () { TV.uiRes.apply(); });
+            } });
+        else if (TV.WEBOS && !TV.STORE && TV.updater && TV.updater.ipkSwitch) rows.push({ label: T("Interface Resolution"), acc: "chevron", value: TV.UHD_PAGE ? "4K" : "1080p",
+            desc: T("4K: sharper words, posters and icons. 1080p: smoother menus. Your videos keep their own quality either way.") + " " + T("For a 4K TV. LG sets it when an app is installed: APL TV installs its other version and closes."),
+            run: lgResolution });
         rows.push(toggleRow(T("Hide Scores"), "spoilerFree", T("Scores, results and scorers stay hidden in Sports, for the matches you will watch later. On a match's page, Show the Score."), function () { document.body.classList.toggle("no-spoil", !!TV.pref("spoilerFree")); }));
         rows.push({ label: T("Home"), acc: "chevron", icon: "grid", desc: ownDesc(T("Show, hide, move and rename the rows of Home, and make your own collections.")), run: function () { push(homePage()); } });     // (2.4, #137) each profile its own
         var spc = sportsChans();
@@ -446,8 +462,8 @@
                 }));
             } });
         // A list rather than OK going round the languages: each change restarts APL TV
-        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"], ["ar", "العربية"], ["zh", "简体中文"]];
-        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe", ar: "العربية", zh: "简体中文" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
+        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"], ["ar", "العربية"], ["zh", "简体中文"], ["zh-hant", "繁體中文"]];
+        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe", ar: "العربية", zh: "简体中文", "zh-hant": "繁體中文" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
             run: function () {
                 var was = TV.pref("language");
                 choose(T("Language"), "language", LANGUAGES, function () {
@@ -641,6 +657,16 @@
             } });
         rows.push({ label: "APL TV", value: T("Version {v}", { v: TV.VERSION }) + (TV.updater && TV.updater.runsBeta() ? " " + T("Beta") : "") + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
                     desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
+        // (2.5.8) asked by the TV stores: the policy reached from the app itself
+        rows.push({ label: T("Privacy Policy"), acc: "chevron", icon: "lock", desc: T("What APL TV does with your data. In short: your playlists stay on your screens unless you choose to sync them, encrypted. No ads and no tracking."), run: function () {
+            var link = "https://aplsuite.com/privacy", box = el("div", "alert__qr"), buttons = [];
+            if (TV.TOUCH) { if (!(TV.openSite && TV.openSite(link))) TV.toast("aplsuite.com/privacy"); return; }     // (a phone: no code to scan with itself)
+            box.appendChild(TV.qr.canvas(link, 360));
+            box.appendChild(el("div", "alert__qrurl", esc("aplsuite.com/privacy")));
+            if (TV.DESKTOP) buttons.push({ label: T("Open the Site"), run: function () { if (!TV.openSite(link)) TV.toast("aplsuite.com/privacy"); } });
+            buttons.push({ label: T("Close") });
+            TV.alert({ title: T("Privacy Policy"), message: T("Read it on aplsuite.com: scan the code with your phone's camera."), node: box, buttons: buttons });
+        } });
         rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
             T("Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licenses), video summaries on YouTube from the official channels.") });
         return { title: T("Settings"), icon: "gear", desc: T("Your playlists and how APL TV works."), rows: rows };
@@ -1067,9 +1093,9 @@
         // (2.0) an account is deleted on the site only: a Supporter subscription stops there first
         rows.push({ label: T("Delete the Account"), icon: "trash", acc: "chevron", desc: T("On aplsuite.com, signed in with this account: a Supporter subscription stops first, then the account and everything synced are deleted. What is on your screens stays on them."),
             run: function () {
-                var link = "https://aplsuite.com/account", here = TV.DESKTOP || TV.TOUCH, node = el("div", "sup"), buttons = [];
+                var link = "https://aplsuite.com/account", here = TV.DESKTOP || TV.TOUCH, node = el("div", "alert__qr"), buttons = [];
                 if (!here) node.appendChild(TV.qr.canvas(link, 240));
-                node.appendChild(el("div", "sup__url", esc("aplsuite.com/account")));
+                node.appendChild(el("div", "alert__qrurl", esc("aplsuite.com/account")));
                 if (here) buttons.push({ label: T("Open the Site"), run: function () { if (!TV.openSite(link)) TV.toast("aplsuite.com/account"); } });
                 buttons.push({ label: T("OK") });
                 TV.alert({ title: T("Delete the Account"), message: T("On aplsuite.com, signed in with this account: a Supporter subscription stops first, then the account and everything synced are deleted. What is on your screens stays on them."), node: node, buttons: buttons });
@@ -1380,8 +1406,25 @@
     function choose(title, key, list, after) {
         TV.menu(title, list.map(function (o) {
             // opened on the value in use (the sound delay's list has 41 steps: "None" is in its middle)
-            return { label: o[1], check: TV.pref(key) === o[0], focus: TV.pref(key) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
+            // ("": never chosen yet, the value in use has its check mark all the same)
+            var on = (TV.pref(key) === undefined || TV.pref(key) === null ? "" : TV.pref(key)) === o[0];
+            return { label: o[1], check: on, focus: on, run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
         }));
+    }
+    function lgResolution() {
+        function row(uhd) { return { label: uhd ? T("4K (Sharp)") : T("1080p (Smooth)"), check: !!TV.UHD_PAGE === uhd, focus: !!TV.UHD_PAGE === uhd, run: function () { if (!!TV.UHD_PAGE !== uhd) ask(uhd); } }; }
+        function ask(uhd) {
+            TV.alert({ title: uhd ? T("Switch to 4K?") : T("Switch to 1080p?"),
+                message: T("APL TV installs its other version, closes, and can be opened again about a minute later. Your playlists and settings stay."),
+                buttons: [{ label: T("Switch"), run: function () {
+                    TV.toast(T("Installing. APL TV closes by itself."));
+                    TV.updater.ipkSwitch(uhd).then(function (r) {
+                        if (r === "no-hbc") TV.alert({ title: T("Interface Resolution"), message: T("From here, it needs the Homebrew Channel on the TV. Without it, install {file} from github.com/Knikt/APL-TV/releases.", { file: uhd ? "apl-tv-lg-webos-4k.ipk" : "apl-tv-lg-webos.ipk" }), buttons: [{ label: T("OK") }] });
+                        else if (r !== "going") TV.toast(T("This version isn't online yet. Try again later."));
+                    });
+                } }, { label: T("Cancel") }] });
+        }
+        TV.menu(T("Interface Resolution"), [row(false), row(true)]);
     }
     function subStylePage() {
         var O = TV.subtitles.options;

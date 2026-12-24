@@ -914,8 +914,8 @@
     }
     /* A team's name on the screen: national teams in the screen's language ("Tchéquie", not "Czechia") */
     function shown(t, long) {
-        var key = S.fold(t.name), iso = isoMap()[key], d = iso && names(TV.lang);
-        if (NATIONS[key] && NATIONS[key][TV.lang]) return NATIONS[key][TV.lang];
+        var key = S.fold(t.name), iso = isoMap()[key], d = iso && names(TV.hant ? TV.locale : TV.lang);
+        if (NATIONS[key] && NATIONS[key][TV.lang]) return TV.hant ? TV.toHant(NATIONS[key][TV.lang]) : NATIONS[key][TV.lang];
         if (d && TV.lang !== "en") { try { var n = d.of(iso); if (n && n !== iso) return n; } catch (e) {} }
         if (long) return CLUB_LONG[key] || t.name;
         return CLUB_SHORT[key] || (t.short ? shortOf(t) : CLUB_LONG[key] || t.name);

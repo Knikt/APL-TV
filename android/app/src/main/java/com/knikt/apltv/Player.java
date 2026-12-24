@@ -553,6 +553,10 @@ final class Player {
 
     /* Where the picture goes, in the page's coordinates (1920 wide; 1080 on a phone held upright, js/core.js) */
     static volatile float pageW = 1920f;
+    /* screen pixels for one of the page's: its width as shown (scaled: MainActivity.java fitPage) */
+    static float pageK(WebView web, android.app.Activity act) {
+        return (web != null && web.getWidth() > 0 ? web.getWidth() * web.getScaleX() : act.getResources().getDisplayMetrics().widthPixels) / pageW;
+    }
     void rect(double x, double y, double w, double h) {
         lastRect = new double[]{x, y, w, h};
         ui.post(this::placeView);
@@ -560,7 +564,7 @@ final class Player {
     void replace() { ui.post(this::placeView); }
     private void placeView() {
         if (view == null || web == null || lastRect == null) return;
-        float k = (web.getWidth() > 0 ? web.getWidth() : act.getResources().getDisplayMetrics().widthPixels) / pageW;
+        float k = pageK(web, act);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.round((float) lastRect[2] * k), Math.round((float) lastRect[3] * k));
         p.leftMargin = Math.round((float) lastRect[0] * k);
         p.topMargin = Math.round((float) lastRect[1] * k);

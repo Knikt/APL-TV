@@ -135,8 +135,20 @@ if "--no-package" in sys.argv:
 ares = shutil.which("ares-package") or shutil.which("ares-package.cmd")
 if not ares:
     sys.exit("ares-package not found: npm install -g @webos-tools/cli")
-subprocess.check_call([ares, "--no-minify", "-o", out, app_dir, svc_dir])
 ipk = os.path.join(out, "%s_%s_all.ipk" % (APP_ID, version))
+def package(resolution):
+    # (2.5.8) LG reads the size it draws an app at (1920x1080, or 3840x2160 on a 4K TV) when the app is installed: one package for each
+    appinfo["resolution"] = resolution
+    json.dump(appinfo, open(os.path.join(app_dir, "appinfo.json"), "w", encoding="utf-8", newline="\n"), indent=2)
+    subprocess.check_call([ares, "--no-minify", "-o", out, app_dir, svc_dir])
+# the 4K one first (Settings > Display > Interface Resolution): the folder and the plain name end in 1080p, everyone's.
+# Not for LG's store, which takes 1920x1080 and 1280x720 only
+if not store and (release or "--4k" in sys.argv):
+    package("3840x2160")
+    uhd = os.path.join(out, "apl-tv-v%s-lg-webos-4k.ipk" % version)
+    shutil.move(ipk, uhd)
+    print("4K package:", uhd, os.path.getsize(uhd), "bytes")
+package("1920x1080")
 if store:
     final = os.path.join(out, "apl-tv-v%s-lg-store%s.ipk" % (version, "-no-torrents" if no_torrents else ""))
     shutil.move(ipk, final)

@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.5.7";
+    TV.VERSION = "2.5.8";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -245,7 +245,7 @@
         if (!on) { if (head) head.classList.remove("is-on"); if (was) headMoved(); return; }
         if (!head) { head = el("div", "phead"); head.id = "phead"; document.body.appendChild(head); }
         var group = LIVE_GROUP[current] ? TABS.filter(function (t) { return LIVE_GROUP[t.id]; }) : null;
-        var key = current + "|" + (group ? group.map(function (t) { return t.id; }).join(",") : "") + "|" + TV.lang;
+        var key = current + "|" + (group ? group.map(function (t) { return t.id; }).join(",") : "") + "|" + TV.langKey;
         if (head._key !== key) {
             head._key = key;
             var t = TABS.filter(function (x) { return x.id === current; })[0];
@@ -975,10 +975,10 @@
         /* (2.1.3, #116) each profile its own language: the page was made in the language of the profile of the last time.
            The one chosen now (Who's Watching, APL Launcher's) speaks another: APL TV starts again in it, on this profile
            (once in a run for a language, so a storage that can't be written never makes it start again and again). */
-        var want = TV.langFor ? TV.langFor(TV.pref("language")) : TV.lang, again = "";
+        var want = TV.langFor ? TV.langFor(TV.pref("language")) : TV.langKey, again = "";
         try { again = global.sessionStorage.getItem("apltv.langAgain") || ""; } catch (e) {}
-        if (want !== TV.lang && again !== want) {
-            TV.log("profile " + TV.profiles.current().id + " is in " + want + ", the page in " + TV.lang + ": starting again");
+        if (want !== TV.langKey && again !== want) {
+            TV.log("profile " + TV.profiles.current().id + " is in " + want + ", the page in " + TV.langKey + ": starting again");
             try { global.sessionStorage.setItem("apltv.langAgain", want); } catch (e) {}
             TV.profiles.picked();
             global.location.reload();

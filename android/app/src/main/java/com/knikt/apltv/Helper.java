@@ -56,14 +56,35 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
 /* APL TV's helper on Android: the same service as on Samsung and LG (app/service/service.js), in Java,
-   on port 8765 while the app is open.
+   on port 8765 while the app is open, or the next free one (see start()).
    1. The phone setup page behind the QR code (the same page, generated from service.js at build time):
       http://<screen>:8765/?k=<code>, only with the code shown on the screen, only while it is shown.
    2. For the app only (requests from the screen itself): /fetch (a provider's answer, gzip opened),
       /epg and /epg/match (XMLTV guides read here and cut to what the app needs), /imdb (IMDb's daily
       ratings file), /log. */
 final class Helper {
-    private static final int PORT = 8765;
+    /* (2.5.8) Two APL TVs on one device (GitHub's com.knikt.apltv and Google Play's com.aplsuite.apltv): the first one opened
+       kept 8765 once in the background, where Android freezes it, and the second one's page waited for an answer that never
+       came ("Loading channels…" for ever, on Reddit "I cannot add or view any playlists"). Each app has its own port now:
+       8765, else the next free one, else any; its page asks which one (MainActivity.java helperPort), never another app's. */
+    private static final int PORT = 8765, PORT_LAST = 8769;
+    private volatile int port = 0;
+    /* The port in use; right after the start, the time it takes to open it (half a second at most). 0: none */
+    int port() {
+        for (int i = 0; port == 0 && i < 25; i++) try { Thread.sleep(20); } catch (InterruptedException e) { break; }
+        return port;
+    }
+    private static ServerSocket listen(int p) throws IOException {
+        ServerSocket s = new ServerSocket();
+        try { s.setReuseAddress(true); s.bind(new InetSocketAddress(p)); return s; }
+        catch (IOException e) { try { s.close(); } catch (IOException x) {} throw e; }
+    }
+    // the port it had first (its page knows it), then 8765 to 8769, then any free one
+    private ServerSocket open() throws IOException {
+        if (port > 0) try { return listen(port); } catch (IOException e) { log("port " + port + ": " + e.getMessage()); }
+        for (int p = PORT; p <= PORT_LAST; p++) try { return listen(p); } catch (IOException e) { log("port " + p + " is taken by another app"); }
+        return listen(0);
+    }
     private static final long SESSION_MS = 20 * 60 * 1000L, EPG_KEEP_MS = 10 * 60 * 1000L, IMDB_DAY = 24 * 3600 * 1000L;
     private static final String UA = "APL TV (Android)";
     private final Context ctx;
@@ -90,10 +111,9 @@ final class Helper {
         running = true;
         bg(() -> {
             try {
-                server = new ServerSocket();
-                server.setReuseAddress(true);
-                server.bind(new InetSocketAddress(PORT));
-                log("listening on " + PORT);
+                server = open();
+                port = server.getLocalPort();
+                log("listening on " + port);
                 while (running) {
                     Socket s = server.accept();
                     bg(() -> serve(s));
@@ -306,13 +326,13 @@ final class Helper {
     }
     /* A website opened on the device must not use this service: the app's own page (file://, "null")
        and the phone page served here are let in; requests without an Origin are not from a page. */
-    private static boolean originOk(Req r) {
+    private boolean originOk(Req r) {
         String o = r.origin;
         if (o == null || o.isEmpty() || o.equals("null") || o.matches("(?i)^(file|app|wgt):.*")) return true;
         Matcher m = Pattern.compile("(?i)^https?://([^/:]+)(?::(\\d+))?$").matcher(o);
         if (!m.find()) return false;
-        String port = m.group(2) == null ? "80" : m.group(2), host = m.group(1);
-        return port.equals(String.valueOf(PORT)) && (host.equals("127.0.0.1") || host.equals("localhost") || lanAddresses().contains(host));
+        String from = m.group(2) == null ? "80" : m.group(2), host = m.group(1);
+        return from.equals(String.valueOf(port)) && (host.equals("127.0.0.1") || host.equals("localhost") || lanAddresses().contains(host));
     }
     private static String allowOrigin(Req r) { return r.origin == null || r.origin.isEmpty() ? null : r.origin; }
 
@@ -421,7 +441,7 @@ final class Helper {
                 boolean same = keep != null && keep.equals(editToken) && System.currentTimeMillis() - editAt < EDIT_MS;
                 if (!same) { editToken = newToken(); editSaved = null; }
                 editAt = System.currentTimeMillis(); editData = new String(r.body, StandardCharsets.UTF_8); editWrong = 0;
-                for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/edit?k=" + editToken);
+                for (String a : lanAddresses()) urls.put("http://" + a + ":" + port + "/edit?k=" + editToken);
                 json(out, r, 200, "{\"token\":" + JSONObject.quote(editToken) + ",\"sealed\":1,\"urls\":" + urls + "}");   // sealed: the playlist comes locked (2.0)
             }
             return;
@@ -541,7 +561,7 @@ final class Helper {
             JSONArray urls = new JSONArray();
             synchronized (lock) {
                 sessionToken = newToken(); sessionAt = System.currentTimeMillis(); wrong = 0; pending.clear(); parts.clear();
-                for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/?k=" + sessionToken);
+                for (String a : lanAddresses()) urls.put("http://" + a + ":" + port + "/?k=" + sessionToken);
                 json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"sealed\":1,\"files\":1,\"urls\":" + urls + "}");   // sealed: the phone's page locks what it sends (2.0)
             }
             return;
@@ -2487,7 +2507,7 @@ final class Helper {
         return o[0] + "." + o[1] + "." + o[2] + "." + o[3];
     }
     // the helper's own ports (8765, and the next ones the computers' and TVs' helpers take): never asked by a provider
-    private static boolean nvHelperPort(int port) { return port >= 8765 && port <= 8769; }
+    private boolean nvHelperPort(int p) { return (p >= PORT && p <= PORT_LAST) || p == port; }
     private JSONObject nvFetch(String target, String method, Map<String, String> hd, String body, boolean manual, int t, boolean lan, int hops) throws Exception {
         URL url = new URL(target);
         String proto = url.getProtocol().toLowerCase(Locale.US), host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.US).replaceAll("^\\[|\\]$", "");

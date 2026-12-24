@@ -112,8 +112,13 @@
         if (F) { F[2] = pw; F[3] = ph; }
         TV.fitN = (TV.fitN || 0) + 1;                   // (2.3) the rows read their width again (js/ui.js Strip)
     };
-    if (TV.DESKTOP || (TV.WEB && !TV.PHONE)) {
-        document.documentElement.classList.add("is-desktop");
+    /* (2.5.8) An LG TV in 4K: LG draws an app at the size its package asks for (appinfo.json, read when it is installed), and
+       APL TV's second package asks for 3840 x 2160 (tools/make-webos.py, Settings > Display > Interface Resolution). The same
+       1920 x 1080 page, zoomed as in a computer's window: everything is drawn at the panel's own sharpness. */
+    TV.UHD_PAGE = TV.WEBOS && (global.innerWidth || 1920) > 2500;
+    if (TV.UHD_PAGE) document.documentElement.classList.add("is-uhd");
+    if (TV.DESKTOP || (TV.WEB && !TV.PHONE) || TV.UHD_PAGE) {
+        if (!TV.UHD_PAGE) document.documentElement.classList.add("is-desktop");
         fitDesk();
         global.addEventListener("resize", fitDesk);
         global.addEventListener("load", fitDesk);
@@ -314,7 +319,20 @@
         if (!fine) { var s = global.screen || {}, d = global.devicePixelRatio || 1; fine = Math.min(s.width || 0, s.height || 0) * d / 760 || 2; }
         return fine > 1.62;
     }
-    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
+    /* (2.5.8) A 4K interface has twice the pixels of the page's: posters and backdrops of the next size up, or they looked soft
+       next to its words (a computer on a 4K screen, an LG TV in 4K, an Android TV that draws its apps in 4K) */
+    var hiAt = -1, hiYes = false;
+    TV.hires = function () {
+        if (hiAt === (TV.fitN || 0)) return hiYes;
+        hiAt = TV.fitN || 0;
+        var h = 0, d = global.devicePixelRatio || 1;
+        if (TV.UHD_PAGE) h = global.innerHeight || 0;
+        else if (TV.DESKTOP || (TV.WEB && !TV.PHONE)) h = Math.min((global.innerWidth || 0) * 9 / 16, global.innerHeight || 0) * d;
+        else if (TV.ANDROID && !TV.TOUCH) h = TV.uiRes ? TV.uiRes.drawn() : 0;
+        hiYes = h > 1500;
+        return hiYes;
+    };
+    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (!TV.SMALL && BIGGER[w] && !TV.PHONE && TV.hires()) w = BIGGER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */
     TV.spinner = function (size) { return "<span class='aspin' style='width:" + (size || 64) + "px;height:" + (size || 64) + "px'><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>"; };
@@ -532,6 +550,7 @@
     if (TV.STORE) DEFAULTS.platformRow = false;
     // (2.3) live TV stops after this many hours without a key (js/idle.js; 0: never), the interface's margins (js/margins.js)
     DEFAULTS.idleStop = 4; DEFAULTS.screenMargin = 0;
+    DEFAULTS.uiRes = "auto";                                        // (2.5.8) Android TV: the interface in 4K or 1080p (TV.uiRes)
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
     DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
@@ -731,6 +750,22 @@
     TV.SLOW_BOX = TV.ANDROID && !TV.TOUCH && !!(TV.load("slowBox", null) || {}).slow;
     TV.AUTO_LIGHT = TV.LOW_RAM || TV.TV_2G || TV.SLOW_BOX;
     TV.SMALL = TV.LIGHT_HERE && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.AUTO_LIGHT));
+    /* (2.5.8) Interface Resolution (Settings > Display). Most Android TVs give every app 1920 x 1080, whatever their panel; on
+       those that give 3840 x 2160 the page has four times the pixels to draw. Automatic: 4K, or 1080p in Light Mode. In
+       1080p the page is laid out at half the size and the graphics chip enlarges it (MainActivity.java fitPage); the video
+       keeps its own size. LG: another package (js/updater.js ipkSwitch). Samsung draws every app in 1920 x 1080. */
+    TV.uiRes = (function () {
+        var A = TV.ANDROID && !TV.TOUCH && typeof global.APLAndroid.halfPage === "function" ? global.APLAndroid : null;
+        function screenH() { try { return +String(A.screenSize() || "").split("x")[1] || (global.screen.height || 0) * (global.devicePixelRatio || 1); } catch (e) { return 0; } }
+        function half() { var p = TV.pref("uiRes"); return p === "hd" || (p !== "uhd" && TV.SMALL); }
+        return {
+            can: function () { return !!A && screenH() > 1500; },
+            half: half,
+            drawn: function () { return A ? (half() ? 1080 : screenH()) : 1080; },
+            apply: function () { if (A) try { A.halfPage(half()); } catch (e) {} TV.fitN = (TV.fitN || 0) + 1; }
+        };
+    })();
+    TV.uiRes.apply();
     // (2.0.1) and flat menus (css/tv2.css html.lite): no glass edges, no soft shadows, nothing blurred behind
     if (TV.SMALL) document.documentElement.classList.add("lite");
     try { if (TV.ANDROID && global.APLAndroid.light) global.APLAndroid.light(TV.SMALL); } catch (e) {}     // Helper.java, Player.java
@@ -1518,7 +1553,7 @@
         min = Math.round(min || 0);
         if (!min) return "";
         var h = Math.floor(min / 60), m = min % 60;
-        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "ar" ? h + " س" + (m ? " " + m + " د" : "") : TV.lang === "zh" ? h + " 小时" + (m ? " " + m + " 分钟" : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : TV.lang === "ar" ? " د" : TV.lang === "zh" ? " 分钟" : " min");
+        return h ? (TV.lang === "fr" ? h + " h " + (m ? pad(m) : "") : TV.lang === "es" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "it" || TV.lang === "pt" ? h + " h" + (m ? " " + m + " min" : "") : TV.lang === "de" ? h + " Std." + (m ? " " + m + " Min." : "") : TV.lang === "pl" ? h + " godz." + (m ? " " + m + " min" : "") : TV.lang === "ar" ? h + " س" + (m ? " " + m + " د" : "") : TV.lang === "zh" ? h + (TV.hant ? " 小時" : " 小时") + (m ? " " + m + (TV.hant ? " 分鐘" : " 分钟") : "") : TV.lang === "tr" ? h + " sa" + (m ? " " + m + " dk" : "") : h + "h " + (m ? m + "m" : "")) : m + (TV.lang === "tr" ? " dk" : TV.lang === "ar" ? " د" : TV.lang === "zh" ? (TV.hant ? " 分鐘" : " 分钟") : " min");
     };
     TV.dayName = function (d) {
         try { return d.toLocaleDateString(TV.locale, { weekday: "long" }); } catch (e) { return ""; }

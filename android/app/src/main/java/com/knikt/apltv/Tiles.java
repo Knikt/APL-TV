@@ -88,7 +88,7 @@ final class Tiles {
         PlayerView v = view[i];
         double[] r = rect[i];
         if (v == null || r == null) return;
-        float k = (web != null && web.getWidth() > 0 ? web.getWidth() : act.getResources().getDisplayMetrics().widthPixels) / Player.pageW;
+        float k = Player.pageK(web, act);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.max(1, Math.round((float) r[2] * k)), Math.max(1, Math.round((float) r[3] * k)));
         p.leftMargin = Math.round((float) r[0] * k);
         p.topMargin = Math.round((float) r[1] * k);

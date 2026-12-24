@@ -26,14 +26,28 @@
         var mine = who && who !== "main" ? stored("prefs@" + who) : {};
         return Object.prototype.hasOwnProperty.call(mine, "language") ? mine.language : stored("prefs").language;
     }
+    /* (2.5.8) Traditional Chinese (Hong Kong and its Cantonese, Taiwan, Macau): the Simplified text of js/lang-zh.js, turned
+       into it on the screen by the small table of js/hant.js. For the rest of the app the language is still "zh"
+       (its titles, its categories, its channels); TV.hant says which writing, TV.langKey tells the two apart */
+    function traditional(l) { return !/hans/.test(l) && /hant|^yue|[-_](tw|hk|mo)\b/.test(l); }
     function screenLanguage() {
         var l = String((global.navigator && (global.navigator.language || global.navigator.userLanguage)) || "en").toLowerCase();
+        if (/^(zh|yue)\b/.test(l) && traditional(l)) return "zh-hant";
         return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : l.indexOf("tr") === 0 ? "tr" : l.indexOf("ar") === 0 ? "ar" : l.indexOf("zh") === 0 ? "zh" : "en";
     }
 
     // the language a choice of Settings gives ("auto", or one APL TV doesn't have: the screen's)
-    function langFor(choice) { return choice === "en" || TABLES[choice] ? choice : screenLanguage(); }
-    var lang = langFor(saved());
+    function langFor(choice) { return choice === "en" || choice === "zh-hant" || TABLES[choice] ? choice : screenLanguage(); }
+    var langKey = langFor(saved()), hant = langKey === "zh-hant", lang = hant ? "zh" : langKey;
+    var toHant = hant && global.TV_HANT ? (function (H) {
+        var c = {}, w = {}, i, p = H.w.split("|"), names = [];
+        for (i = 0; i + 1 < H.c.length; i += 2) c[H.c.charAt(i)] = H.c.charAt(i + 1);
+        for (i = 0; i + 1 < p.length; i += 2) { w[p[i]] = p[i + 1]; names.push(p[i]); }
+        names.sort(function (a, b) { return b.length - a.length; });
+        var re = new RegExp(names.join("|") + "|[\u3400-\u9fff]", "g");
+        return function (s) { return String(s).replace(re, function (m) { return w[m] || c[m] || m; }); };
+    })(global.TV_HANT) : function (s) { return s; };
+    var hantSaid = {};
     var table = (TABLES[lang] && global[TABLES[lang]]) || {};
     /* Arabic (js/rtl.js): a run of the remote's arrows, a web address or a file's name keeps its own order inside the line */
     if (lang === "ar") Object.keys(table).forEach(function (k) { table[k] = String(table[k]).replace(/[◀▶▲▼](?: ?[◀▶▲▼])*|https?:\/\/\S*|\.[a-z][a-z0-9]{1,4}\b|[A-Z]{2}\|/g, "\u2066$&\u2069"); });
@@ -88,6 +102,7 @@
         var known = Object.prototype.hasOwnProperty.call(table, text);
         var s = known ? table[text] : String(text).replace(/^[a-z]+\|/, "");
         if (typeof s === "string" && s.indexOf("OK") >= 0) s = forHands(s, !known);         // (a text not translated yet: its English)
+        if (hant && known) s = hantSaid[text] || (hantSaid[text] = toHant(s));               // (before the names put in it: a channel keeps its own)
         if (vars) {
             s = String(s).replace(/\{(\w+)\}/g, function (m, k) {
                 return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m;
@@ -98,7 +113,10 @@
 
     TV.t = t;
     TV.lang = lang;
+    TV.langKey = langKey;
+    TV.hant = hant;
+    TV.toHant = toHant;
     TV.langFor = langFor;          // (2.1.3) js/app.js: a profile chosen at the start in another language starts again in it
-    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : lang === "zh" ? "zh-CN" : "en-US";
-    try { document.documentElement.lang = lang; } catch (e) {}
+    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : hant ? (/^(yue|zh)\b.*[-_](hk|mo)\b|^yue/i.test(String(global.navigator && global.navigator.language || "")) || !/[-_]tw\b/i.test(String(global.navigator && global.navigator.language || "")) ? "zh-HK" : "zh-TW") : lang === "zh" ? "zh-CN" : "en-US";
+    try { document.documentElement.lang = hant ? "zh-Hant" : lang; } catch (e) {}
 })(window);

@@ -3167,10 +3167,32 @@
         // (2.5, #148) Samsung: a movie's copy whose file it can't play (js/mkv.js: its sound only in DTS or TrueHD) after all
         // the others; in Dolby Vision only, after the other qualities
         if (TV.TIZEN && x.kind !== "series" && TV.mkv && TV.mkv.anyCant && TV.mkv.anyCant()) { var no = TV.mkv.cantOf(vodUrl(x)); if (no) score -= no.what === "sound" || no.what === "start" ? 600 : 35; }
+        /* (2.6, asked on Reddit) your playlists' copy before an addon's, or after it (Settings > Playback > Playlists or Addons
+           First); before, the one listed first in your playlists. After the add-on's all the same: a copy that failed, or whose
+           file this TV can't play */
+        if (fromAddon(x)) score += addonsFirst() ? 400 : -400;
         // (2.4) the one that played last time when the one before it did not: first among equals; the one that failed, last (3 days)
         var w = memo && memo[prefKey(x)];
         if (w) { if (w.ok === x.id) score += 5; if (w.bad && w.bad.indexOf(x.id) >= 0 && Date.now() - (w.at || 0) < 3 * 86400000) score -= 1000; }
         return score;
+    }
+    var addonSrc = {};            // a playlist's id -> whether it is your addons' (its kind never changes)
+    function fromAddon(x) {
+        if (addonSrc[x.src] === undefined) { var s = sourceOf(x); if (!s) return false; addonSrc[x.src] = s.type === "stremio"; }
+        return addonSrc[x.src];
+    }
+    function addonsFirst() { return TV.pref("playFirst") === "addons"; }
+    /* (2.5.8) A title opened from an addon's catalog that a playlist has too: the playlist's copy, so Play starts it (the
+       addons' streams stay in Versions). Not when you chose an addon's stream for it, or began it from the addon */
+    function ownCopy(it) {
+        if (!it || !merged || addonsFirst() || !fromAddon(it)) return it;
+        var all = versionsOf(it), own = all.filter(function (x) { return !fromAddon(x); }), r = resumes()[it.id];
+        if (!own.length) return it;
+        if (all.indexOf(it) < 0) all = all.concat([it]);
+        var best = rankVersions(own)[0], memo = workedMemo();
+        if ((r && !r.done) || (it.kind !== "series" && TV.stremio && TV.stremio.prefers(it.url)) || versionScore(best, memo) < versionScore(it, memo)) { it.versions = all; return it; }
+        best.versions = all;
+        return best;
     }
     function bestVersion(list) {
         var best = list[0], bestScore = -1e9, memo = workedMemo();
@@ -3988,7 +4010,7 @@
         isHidden: isHidden, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds
-        itemsIn: itemsIn, versionsOf: versionsOf, vodUrl: vodUrl, vodInfo: vodInfo, seriesInfo: seriesInfo, search: search,
+        itemsIn: itemsIn, versionsOf: versionsOf, ownCopy: ownCopy, reRank: function () { groupCache = {}; fire("hidden"); }, vodUrl: vodUrl, vodInfo: vodInfo, seriesInfo: seriesInfo, search: search,
         xApi: xApi, parseM3U: parseM3U, pack: pack, unpack: unpack, findTitles: findTitles, titleIndex: titleIndex, genreItems: genreItems, addVirtual: addVirtual, keepVirtual: keepVirtual,
         genreReady: function (kind, gid) { return !!genreLists[kind + ":" + gid]; }, topReady: function (kind) { return !!topLists[kind]; }
     };

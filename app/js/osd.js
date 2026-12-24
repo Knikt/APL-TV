@@ -286,7 +286,7 @@
     var LANG_ALIASES = {
         fr: "fr fre fra french francais français vf vff vfq vfi", en: "en eng english anglais", es: "es spa spanish espanol español castellano spn", de: "de ger deu german deutsch allemand",
         it: "it ita italian italiano italien", pt: "pt por portuguese portugues português", pb: "pob pb ptbr pt-br", ar: "ar ara arabic arabe", tr: "tr tur turkish turc türkçe turkce",
-        nl: "nl dut nld dutch nederlands", ru: "ru rus russian russe", ja: "ja jpn japanese japonais", ko: "ko kor korean coreen coréen", zh: "zh chi zho chinese chinois zht zhe",
+        nl: "nl dut nld dutch nederlands", ru: "ru rus russian russe", ja: "ja jpn japanese japonais", ko: "ko kor korean coreen coréen", zh: "zh chi zho cmn chinese chinois zht zhe mandarin", yue: "yue cantonese cantonais",
         hi: "hi hin hindi", pl: "pl pol polish polski", el: "el gre ell greek", ro: "ro rum ron romanian", sv: "sv swe swedish svenska", he: "he heb iw hebrew", hu: "hu hun hungarian magyar",
         cs: "cs cze ces czech cestina čeština", da: "da dan danish dansk", fi: "fi fin finnish suomi", no: "no nor nob nb nno nn norwegian norsk bokmal", uk: "uk ukr ukrainian", bg: "bg bul bulgarian", hr: "hr hrv croatian", bs: "bs bos bosnian",
         sr: "sr srp scc serbian", sl: "sl slv slovenian", sk: "sk slo slk slovak", vi: "vi vie vietnamese", th: "th tha thai", id: "id ind indonesian", ms: "ms may msa malay",
@@ -294,7 +294,7 @@
         et: "et est estonian eesti", is: "is ice isl icelandic islenska"
     };
     var LANG_NAMES = { fr: "Français", en: "English", es: "Español", de: "Deutsch", it: "Italiano", pt: "Português", pb: "Português (Brasil)", ar: "العربية", tr: "Türkçe", nl: "Nederlands",
-                       ru: "Русский", ja: "日本語", ko: "한국어", zh: "中文", hi: "हिन्दी", pl: "Polski", el: "Ελληνικά", ro: "Română", sv: "Svenska", he: "עברית", hu: "Magyar",
+                       ru: "Русский", ja: "日本語", ko: "한국어", zh: "中文", yue: "粵語", hi: "हिन्दी", pl: "Polski", el: "Ελληνικά", ro: "Română", sv: "Svenska", he: "עברית", hu: "Magyar",
                        cs: "Čeština", da: "Dansk", fi: "Suomi", no: "Norsk", uk: "Українська", bg: "Български", hr: "Hrvatski", bs: "Bosanski", sr: "Srpski", sl: "Slovenščina", sk: "Slovenčina",
                        vi: "Tiếng Việt", th: "ไทย", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fa: "فارسی", lt: "Lietuvių", lv: "Latviešu", sq: "Shqip", ta: "தமிழ்", te: "తెలుగు",
                        et: "Eesti", is: "Íslenska" };
@@ -1257,6 +1257,7 @@
         /* (2.4, a user's mail) Record from the channel watched full screen too (its programme until the end, or for a
            time): only Live TV's and the Guide's menus had it, and a channel now opens full screen from them */
         if (TV.rec && !simple()) items.splice.apply(items, [1, 0].concat(TV.rec.items(ch, pcur && pcur[1] > Date.now() ? pcur : null)));
+        if (!tsBehind()) items.unshift({ label: T("Jump to Live"), icon: "fwd10", sub: T("Opens the channel again, as close to live as your provider allows."), run: jumpLive });
         if (!tsBehind() && pcur && TV.catchup && TV.catchup.can(ch, pcur[0])) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
             var c = ch, ctx0 = ctx; finish(); TV.catchup.play(c, pcur, function () { TV.live.play(c, ctx0); });
         } });
@@ -1370,6 +1371,13 @@
         return tsh.start !== null && tsh.pos0 !== null && !tsh.edge && Date.now() - tsNow() > tsh.lag + 8000;
     }
     // back to live without losing what is kept (automatic timeshift); a pause's copy ends
+    /* (2.6, asked on Reddit) A stream that froze and went on stays late, by as much each time: the channel opened again */
+    function jumpLive() {
+        TV.log("live: " + ch.name + " opened again, as close to live as it gets");
+        if (tsh) { tsLive(); return; }
+        TV.live.playChannel(ch, TV.player.FULL);
+        if (open) { drawLive(); show(); }
+    }
     function tsCatchUp() {
         if (!tsh || !tsh.auto || !tsh.id) { tsLive(); return; }
         if (tsh.busy) return;

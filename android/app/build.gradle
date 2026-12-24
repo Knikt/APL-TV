@@ -11,8 +11,8 @@ def parts = aplVersion.tokenize(".").collect { it as int } + [0, 0, 0]
 // Stores forbid an app installing its own .apk, so that package has no install permission (src/store) and
 // Updater.java is an empty one (src/store/java); the pages still update themselves (JavaScript in the WebView, which stores allow).
 def aplStore = project.findProperty("aplStore") ?: ""
-// Google Play asks for Android 16 (API 36) from a new app since 31/08/2026; the .apk of GitHub stays as it is tested
-def aplApi = aplStore == "play" ? 36 : 35
+// Google Play and Amazon ask for Android 16 (API 36) from a new app; the .apk of GitHub stays as it is tested
+def aplApi = aplStore ? 36 : 35
 
 android {
     namespace "com.knikt.apltv"

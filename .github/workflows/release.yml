@@ -98,6 +98,7 @@ jobs:
           name: APL-TV-ipk
           path: |
             dist/apl-tv-v*-lg-webos.ipk
+            dist/apl-tv-v*-lg-webos-4k.ipk
             dist/SHA256SUMS-ipk.txt
             dist/apl-tv.manifest.json
 
@@ -237,7 +238,7 @@ jobs:
       - name: Every package is there
         run: |
           ls -l dist
-          for f in dist/apl-tv-v*.wgt dist/apl-tv-tizen4-v*.wgt dist/apl-tv-v*-lg-webos.ipk dist/apl-tv-v*-android.apk dist/SHA256SUMS-wgt.txt dist/SHA256SUMS-ipk.txt dist/SHA256SUMS-apk.txt dist/apl-tv-v*-windows-x64.zip dist/APL-TV-Setup-*.exe dist/apl-tv-v*-linux-x64.tar.gz dist/apl-tv-v*-linux-x86_64.AppImage dist/apl-tv-v*-linux-x86_64.flatpak dist/apl-tv-v*-macos-universal.dmg; do
+          for f in dist/apl-tv-v*.wgt dist/apl-tv-tizen4-v*.wgt dist/apl-tv-v*-lg-webos.ipk dist/apl-tv-v*-lg-webos-4k.ipk dist/apl-tv-v*-android.apk dist/SHA256SUMS-wgt.txt dist/SHA256SUMS-ipk.txt dist/SHA256SUMS-apk.txt dist/apl-tv-v*-windows-x64.zip dist/APL-TV-Setup-*.exe dist/apl-tv-v*-linux-x64.tar.gz dist/apl-tv-v*-linux-x86_64.AppImage dist/apl-tv-v*-linux-x86_64.flatpak dist/apl-tv-v*-macos-universal.dmg; do
             [ -e "$f" ] || { echo "::error::missing $f" >&2; exit 1; }
           done
           [ -z "$(ls dist/*-personal* 2>/dev/null)" ] || { echo "::error::a personal package must never be published" >&2; exit 1; }
@@ -254,6 +255,7 @@ jobs:
           cp apl-tv-v*.wgt apl-tv.wgt
           mv apl-tv-tizen4-v*.wgt apl-tv-tizen4.wgt
           cp apl-tv-v*-lg-webos.ipk apl-tv-lg-webos.ipk
+          cp apl-tv-v*-lg-webos-4k.ipk apl-tv-lg-webos-4k.ipk
           mv APL-TV-Setup-*.exe APL-TV-Setup.exe
           mv apl-tv-v*-windows-x64.zip apl-tv-windows-x64.zip
           mv apl-tv-v*-linux-x64.tar.gz apl-tv-linux-x64.tar.gz
@@ -261,7 +263,7 @@ jobs:
           mv apl-tv-v*-linux-x86_64.flatpak apl-tv-linux-x86_64.flatpak
           mv apl-tv-v*-macos-universal.dmg apl-tv-macos-universal.dmg
           sha256sum apl-tv-android.apk > SHA256SUMS-apk.txt
-          sha256sum apl-tv.wgt apl-tv-v*.wgt apl-tv-tizen4.wgt apl-tv-lg-webos.ipk apl-tv-v*-lg-webos.ipk apl-tv-android.apk APL-TV-Setup.exe apl-tv-windows-x64.zip apl-tv-macos-universal.dmg apl-tv-linux-x86_64.flatpak apl-tv-linux-x86_64.AppImage apl-tv-linux-x64.tar.gz > SHA256SUMS.txt
+          sha256sum apl-tv.wgt apl-tv-v*.wgt apl-tv-tizen4.wgt apl-tv-lg-webos.ipk apl-tv-v*-lg-webos.ipk apl-tv-lg-webos-4k.ipk apl-tv-v*-lg-webos-4k.ipk apl-tv-android.apk APL-TV-Setup.exe apl-tv-windows-x64.zip apl-tv-macos-universal.dmg apl-tv-linux-x86_64.flatpak apl-tv-linux-x86_64.AppImage apl-tv-linux-x64.tar.gz > SHA256SUMS.txt
           ls -l
       - uses: softprops/action-gh-release@v2
         with:
@@ -275,6 +277,8 @@ jobs:
             dist/apl-tv-tizen4.wgt
             dist/apl-tv-lg-webos.ipk
             dist/apl-tv-v*-lg-webos.ipk
+            dist/apl-tv-lg-webos-4k.ipk
+            dist/apl-tv-v*-lg-webos-4k.ipk
             dist/SHA256SUMS-ipk.txt
             dist/apl-tv.manifest.json
             dist/apl-tv-android.apk

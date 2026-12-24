@@ -251,6 +251,16 @@
     /* The helper listens on 8765, or the next free port up to 8769 when another program holds it (#22: SmartThings on a
        Samsung on Tizen 9). The port that answered last time is tried first. */
     var PORTS = [8765, 8766, 8767, 8768, 8769];
+    /* (2.5.8) Android: the app says which port its own helper took (Helper.java). Two APL TVs on one device, GitHub's and
+       Google Play's: the page asked the other one's, frozen by Android in the background, and waited for ever. */
+    function ownPort() { try { return TV.ANDROID && typeof global.APLAndroid.helperPort === "function" ? +global.APLAndroid.helperPort() || 0 : 0; } catch (e) { return 0; } }
+    function useOwnPort() {
+        var p = ownPort();
+        if (!p || (bases && bases.length === 1 && PORT === p)) return;
+        bases = ["http://127.0.0.1:" + p]; baseIndex = 0; PORT = p;
+        if (TV.helper) TV.helper.PORT = p;
+    }
+    useOwnPort();
     try { var lastPort = parseInt(global.localStorage.getItem("apltv.helperPort"), 10); if (PORTS.indexOf(lastPort) > 0) PORTS = [lastPort].concat(PORTS.filter(function (p) { return p !== lastPort; })); } catch (e) {}
     function hosts() {
         if (bases) return bases;
@@ -331,7 +341,7 @@
             resolve = function () { clearTimeout(wd); resolve0(); };
             if (TV.WEBOS) { startWebos(resolve); return; }
             // Android: the helper is part of the app (Helper.java), started with it
-            if (TV.ANDROID) { try { global.APLAndroid.startHelper(); } catch (e) {} resolve(); return; }
+            if (TV.ANDROID) { try { global.APLAndroid.startHelper(); } catch (e) {} useOwnPort(); resolve(); return; }
             var T = global.tizen;
             if (!T || !T.application) { resolve(); return; }
             var id = serviceId();
@@ -417,6 +427,7 @@
         baseIndex = hosts().indexOf(b);
         var p = portOf(b);
         if (p !== PORT) TV.log("helper on port " + p + (p === PORTS[0] ? "" : " (8765 is held by another program)"));
+        answered = true;
         PORT = p; if (TV.helper) TV.helper.PORT = p;
         try { global.localStorage.setItem("apltv.helperPort", String(p)); } catch (e) {}
     }
@@ -459,7 +470,11 @@
                 return r;
             });
         }
-        return once().then(function (r) { answered = true; askVersion(); return r; }, function (e) {
+        /* (2.5.8) Never asked blindly the first time: a program that holds the port without ever answering (another app,
+           frozen by the system) kept the request waiting for its whole time, minutes. A /ping first (1.5 s at most), on
+           each port, then the helper started. */
+        if (!answered) return alive().then(null, startService).then(function () { return call(path, opts); });      // (atHost: it has answered)
+        return once().then(function (r) { askVersion(); return r; }, function (e) {
             /* (2.4.3) A request that failed is not a helper that stopped: a provider that took more than 2 minutes had
                another copy started for each request waiting (crash report #317, Tizen 9: three helpers on ports 8766 to
                8768, twice and three times the memory, and the TV closed APL TV). It is asked first (/ping, on all its
@@ -587,8 +602,9 @@
             }, function (e) { return { state: "error", error: e.message }; });
         },
         /* (2.0) LG: the new .ipk named by the signed update.json: { state: "ready", version, url, sha256 } or "none"|"error" */
-        ipkInfo: function (base) {
-            return call("/svc/ipk" + (base ? "?base=" + encodeURIComponent(base) : ""), { timeout: 60000 }).then(function (r) {
+        ipkInfo: function (base, uhd) {        // uhd: (2.5.8) its 4K package
+            var q = (base ? ["base=" + encodeURIComponent(base)] : []).concat(uhd ? ["uhd=1"] : []);
+            return call("/svc/ipk" + (q.length ? "?" + q.join("&") : ""), { timeout: 60000 }).then(function (r) {
                 if (r.status === 404) return { state: "old" };
                 try { return JSON.parse(r.text || "{}"); } catch (e) { return { state: "error", error: "answer" }; }
             }, function (e) { return { state: "error", error: e.message }; });
@@ -709,6 +725,9 @@
             var q = { url: url, kind: kind, ua: TV.uaFor(url) };
             if (keep) q.keep = 1;
             var body = JSON.stringify(q);
+            // (2.5.8) found first when it has not answered yet (call): this request has no time limit of its own
+            if (!answered) return alive().then(null, startService).then(function () { return TV.helper.xlist(url, kind, each, keep); },
+                function (e) { xlistMiss = "down"; TV.log("helper list " + kind + ": " + e.message + ", the page asks itself"); return null; });
             // (2.4.2) read as it comes (xlistStream), else as before: the whole answer, then its rows
             return xlistStream(body, kind, each).then(function (j) {
                 if (j) { xlistMiss = ""; return j; }

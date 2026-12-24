@@ -275,7 +275,7 @@
         if (ipkReady) { if (manual) TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: ipkReady.version })); return Promise.resolve(true); }
         return hbcThere().then(function (yes) {
             if (!yes) { TV.log("ipk update: no Homebrew Channel"); return false; }
-            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || betaRaw()); }).then(function (r) {
+            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || betaRaw(), TV.UHD_PAGE); }).then(function (r) {      // (2.5.8) in 4K: its 4K package
                 if (r && r.state === "error") TV.log("ipk update: " + r.error);
                 if (!r || r.state !== "ready" || U.cmp(r.version, U.installed) <= 0) return false;
                 ipkReady = r;
@@ -297,6 +297,21 @@
         return true;
     }
     document.addEventListener("visibilitychange", function () { if (document.hidden && TV.WEBOS && ipkReady) ipkInstall(); });
+    /* (2.5.8) Settings > Display > Interface Resolution on LG: the other package of APL TV (1080p or 4K), checked the same way and
+       installed at once by the Homebrew Channel. LG closes APL TV while it installs; it is opened again by hand. Never an
+       older version than the one in use. "no-hbc", "none" (no such package online) or "going". */
+    function ipkSwitch(uhd) {
+        if (!TV.WEBOS || !TV.helper || !TV.helper.ipkInfo) return Promise.resolve("none");
+        return hbcThere().then(function (yes) {
+            if (!yes) return "no-hbc";
+            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || betaRaw(), uhd); }).then(function (r) {
+                if (r && r.state === "error") TV.log("interface resolution: " + r.error);
+                if (!r || r.state !== "ready" || (!!uhd !== /-4k\.ipk$/.test(r.url || "")) || U.cmp(r.version, U.installed) < 0) return "none";
+                ipkReady = r; ipkGoing = false;
+                return ipkInstall() ? "going" : "none";
+            });
+        }).catch(function (e) { TV.log("interface resolution: " + (e && e.message)); return "none"; });
+    }
 
     /* Restarts on the Home page with nothing open, or while APL TV is in the background */
     function restartWhenIdle() {
@@ -431,6 +446,7 @@
 
     TV.updater = { check: function (manual) { var p = check(manual); serviceUpdate(!!manual); apkUpdate(!!manual); return p; }, reset: reset, service: serviceUpdate, onApk: onApk, apk: apkUpdate, running: function () { return U.running; },
                    // (2.0) LG: quitting APL TV with a new .ipk ready starts its install (true: give it a moment before closing)
+                   ipkSwitch: ipkSwitch,
                    beforeExit: function () { return TV.WEBOS && ipkReady ? ipkInstall() : false; },
                    installed: function () { return U.installed; }, oldApp: oldApp, tellApp: tellApp, fromBundle: function () { return U.fromBundle; },
                    channel: function () { return beta() ? "beta" : "stable"; }, runsBeta: function () { return U.channel === "beta" && !left; }, setChannel: setChannel };

@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.7") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "2.5.8") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "2.5.7";
+var PORT = 8765, VERSION = "2.5.8";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -6262,7 +6262,7 @@ function handler(req, res) {
         var ipkBase = q.base && /^https?:\/\//i.test(q.base) ? q.base : UPDATE_BASE;
         signedManifest(ipkBase.replace(/\/?$/, "/"), function (e, m) {
             if (e) { send(res, 200, { state: "error", error: e.message }); return; }
-            var w = m.webos;
+            var w = q.uhd === "1" ? m.webos4k : m.webos;       // (2.5.8) the package LG draws in 4K
             if (!w || !w.version || !/^https?:\/\//i.test(w.url || "") || !/^[0-9a-f]{64}$/.test(w.sha256 || "")) { send(res, 200, { state: "none" }); return; }
             send(res, 200, { state: "ready", version: w.version, url: w.url, sha256: w.sha256, size: w.size || 0 });
         });

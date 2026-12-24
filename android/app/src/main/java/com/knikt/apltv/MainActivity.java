@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) stage.getLayoutParams();
             if (p.width == sw && p.height == sh) return;
             p.width = sw; p.height = sh; p.gravity = Gravity.CENTER;
-            stage.post(() -> stage.setLayoutParams(p));
+            stage.post(() -> { stage.setLayoutParams(p); stage.post(this::fitPage); });
         });
 
         this.stage = stage;
@@ -152,6 +152,24 @@ public class MainActivity extends Activity {
     private volatile boolean videoLand;          // a video has the screen, sideways (Bridge.landscape)
     /* The page: the WebView and its settings (made again when Android stopped the old one, pageGone) */
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    /* (2.5.8) A TV that draws its apps in 4K (most give every app 1920 x 1080, whatever their panel): Settings > Display >
+       Interface Resolution in 1080p, or Light Mode, lays the page out at 1080 pixels high and the graphics chip enlarges
+       it (the page is a layer of its own, makePage). The video under it keeps the screen's own size (Player.java pageK). */
+    private volatile boolean halfPage;
+    private void fitPage() {
+        if (web == null || stage == null || stage.getWidth() <= 0) return;
+        int w = stage.getWidth(), h = stage.getHeight();
+        boolean on = halfPage && !touch && h > 1500;
+        int pw = on ? Math.round(w * 1080f / h) : FrameLayout.LayoutParams.MATCH_PARENT, ph = on ? 1080 : FrameLayout.LayoutParams.MATCH_PARENT;
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) web.getLayoutParams();
+        if (p == null || (p.width == pw && p.height == ph)) return;
+        p.width = pw; p.height = ph; p.gravity = Gravity.TOP | Gravity.START;
+        web.setPivotX(0); web.setPivotY(0);
+        web.setScaleX(on ? w / (float) pw : 1f); web.setScaleY(on ? h / 1080f : 1f);
+        web.setLayoutParams(p);
+        web.post(() -> { player.replace(); tiles.replace(); });
+    }
+
     private WebView makePage() {
         /* The page takes a keyboard only while an older page types into it (editing, without typeText). Otherwise a
            keyboard stayed linked to the page (a WebView always says it takes text) and, with no field there, kept
@@ -257,6 +275,7 @@ public class MainActivity extends Activity {
         stage.addView(web, Math.min(1, stage.getChildCount()), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));   // over the video
         player.page(web);
         tiles.page(web);
+        fitPage();
         web.loadUrl(PAGE);
         web.requestFocus();
     }
@@ -499,6 +518,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void exit() { runOnUiThread(() -> { player.close(); finishAndRemoveTask(); }); }
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
+        @JavascriptInterface public int helperPort() { return helper.port(); }      // (2.5.8) js/helper.js: this app's own helper
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the
            screen chooses). YouTube's own addresses only. */
         @JavascriptInterface public boolean openLink(String url) {
@@ -730,6 +750,7 @@ public class MainActivity extends Activity {
             return touch && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
         }
         @JavascriptInterface public String screenSize() { FrameLayout r = root; return r == null ? "" : r.getWidth() + "x" + r.getHeight(); }
+        @JavascriptInterface public void halfPage(boolean on) { halfPage = on; runOnUiThread(() -> fitPage()); }      // (2.5.8) js/core.js TV.uiRes
         @JavascriptInterface public void pageWidth(int w) { Player.pageW = w > 0 ? w : 1920; player.replace(); tiles.replace(); }
         /* (2.0) The main video's sound (js/player.js setMuted) and the multiview's other tiles (Tiles.java, js/multiview.js) */
         @JavascriptInterface public void volume(double v) { player.volume((float) Math.max(0, Math.min(1, v))); }

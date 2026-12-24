@@ -152,14 +152,14 @@
         var c = (TV.epg && TV.epg.homeCountry ? TV.epg.homeCountry() : "").toUpperCase();
         // Spanish on a clock of the Americas is Latin America's (Bogota, Lima, Buenos Aires, Miami)
         if (TV.lang === "es" && c !== "ES") try { if (/^America\//.test(global.Intl.DateTimeFormat().resolvedOptions().timeZone || "")) return "MX"; } catch (e) {}
-        return TV.lang === "fr" ? (c === "CA" ? "CA" : "FR") : TV.lang === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : TV.lang === "pt" ? (/^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : "";
+        return TV.lang === "fr" ? (c === "CA" ? "CA" : "FR") : TV.lang === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : TV.lang === "pt" ? (/^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : TV.lang === "zh" ? String(TV.locale).split("-")[1] || "CN" : "";       // (2.5.8) Chinese: the mainland's, Hong Kong's or Taiwan's, from its writing and the screen
     }
     function artNow() {
         var p = TV.pref("titleArt");
-        return p === "orig" ? "orig" : ART_IN[TV.lang] ? (ART_IN[TV.lang].indexOf(p) >= 0 ? p : artHere()) : "";
+        return p === "orig" ? "orig" : ART_IN[TV.lang] ? (ART_IN[TV.lang].indexOf(p) >= 0 ? p : artHere()) : TV.lang === "zh" ? artHere() : "";
     }
     // what a title's page kept here was asked in: "fr:FR"
-    function askedIn() { var a = artNow(); return TV.lang + (a ? ":" + a : ""); }
+    function askedIn() { var a = artNow(); return TV.langKey + (a ? ":" + a : ""); }
     // the lower, the better (0 to 2: a picture you can be shown); ol: the original language; sus: a French picture that is Quebec's
     function artRank(p, ol, sus) {
         var l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, c = (p && p.iso_3166_1) || "", a = artNow();
@@ -294,8 +294,10 @@
             return details(kind, id).then(function (d) { var r = { t: d.title || "", o: d.original || "" }; if (r.t) TV.idb.set(key, r); return r; });
         }).catch(function () { return null; });
     }
+    // (2.5.8) TMDB writes its genres in Simplified Chinese for Hong Kong and Taiwan too
+    function hantGenres(m) { if (TV.hant && m && m.genres && m.genres.map) m.genres = m.genres.map(function (g) { return TV.toHant(g); }); return m; }
     function details(kind, id, cover) {
-        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang + "&art=" + artNow() + (cover ? "&p=" + cover + ".jpg" : ""), function () { return detailsHere(kind, id, cover); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return d; });
+        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang + "&art=" + artNow() + (cover ? "&p=" + cover + ".jpg" : ""), function () { return detailsHere(kind, id, cover); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return hantGenres(d); });
     }
     /* (2.4.2) the age ratings the server read with the title's page (tools/data/worker.js certsOf): kept as certs() keeps
        its own, so Home's banner and the title's page don't ask them again (a server from before 2.4.2 sends none) */
@@ -332,7 +334,7 @@
         matchFly++;
         TV.cloud.post("/v1/match", body, 30000).then(function (j) {
             if (!j || !Array.isArray(j.r)) throw { status: 404 };
-            q.forEach(function (job, i) { var m = j.r[i]; job.done(m && (m.none || m.tmdbId) ? m : undefined); });
+            q.forEach(function (job, i) { var m = j.r[i]; job.done(m && (m.none || m.tmdbId) ? hantGenres(m) : undefined); });
         }).then(null, function (e) {
             if (e && (e.status === 404 || e.status === 405)) {
                 if (!matchOff) TV.log("TMDB: APL TV's server has no /v1/match yet: the covers one at a time");
@@ -349,7 +351,7 @@
     /* (2.5) TMDB leaves some of its genres in English ("Kids", "Reality") or calls them oddly in French ("Familial") */
     var GENRE_WORDS = { fr: { 10751: "Famille", 10762: "Enfants", 10764: "T\u00e9l\u00e9r\u00e9alit\u00e9", 10763: "Actualit\u00e9s", 10767: "Talk-show", 10766: "Feuilleton", 10759: "Action et aventure", 10768: "Guerre et politique" },
                         es: { 10762: "Infantil" }, it: { 10762: "Bambini", 10764: "Reality" }, de: { 10762: "Kinder", 10763: "Nachrichten" }, pl: { 10762: "Dla dzieci" }, pt: { 10762: "Infantil" }, tr: { 10762: "\u00c7ocuk" } };
-    function genreName(g) { var l = GENRE_WORDS[TV.lang]; return l && l[g.id] || g.name; }
+    function genreName(g) { var l = GENRE_WORDS[TV.lang]; return l && l[g.id] || (TV.hant ? TV.toHant(g.name) : g.name); }
     /* The trailer in your language first, then its teaser, then the English trailer (#39) */
     function pickTrailer(list) {
         var vids = (list || []).filter(function (v) { return v.site === "YouTube"; });
@@ -588,7 +590,7 @@
     /* A season's episodes from TMDB: names, plots and pictures in your language */
     function season(tvId, n) {
         if (!on() || !tvId) return Promise.resolve(null);
-        var key = "season2:" + tvId + ":" + n + ":" + TV.lang;
+        var key = "season2:" + tvId + ":" + n + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved;
             // (2.0) through the data server: TMDB's season without its crews and guest stars (a tenth of it)
@@ -613,7 +615,7 @@
     function episodeCast(tvId, s, e) {
         s = +s; e = +e;
         if (!on() || !tvId || !(s >= 0) || !(e >= 0)) return Promise.resolve(null);
-        var key = "epcast:" + tvId + ":" + s + ":" + e + ":" + TV.lang;
+        var key = "epcast:" + tvId + ":" + s + ":" + e + ":" + TV.langKey;
         function slim(l, guest) { return (l || []).filter(function (c) { return c && c.id && c.name; }).map(function (c) { return { id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185"), guest: guest }; }); }
         function made(cast, guests) { var seen = {}; return slim(cast, 0).slice(0, 14).concat(slim(guests, 1).slice(0, 16)).filter(function (c) { if (seen[c.id]) return false; seen[c.id] = 1; return true; }); }
         function here() {
@@ -652,7 +654,7 @@
        showed Season 1's. Your language first, then English; "" when TMDB has none. Kept a week */
     function seasonTrailer(tvId, n) {
         if (!on() || !tvId || !(n > 0)) return Promise.resolve("");
-        var key = "strailer:" + tvId + ":" + n + ":" + TV.lang;
+        var key = "strailer:" + tvId + ":" + n + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400000) return saved.k;
             return tmdb("/tv/" + tvId + "/season/" + n, "language=" + TV.locale + "&append_to_response=videos&include_video_language=" + TV.lang + ",en,null").then(function (s) {
@@ -716,7 +718,7 @@
        A title rated 10 by three people stays far behind Breaking Bad's 8.9 from 15,000 people. */
     function topRated(kind) {
         if (!on()) return Promise.resolve([]);
-        var key = "top:" + kind + ":" + TV.lang, minVotes = kind === "movie" ? 1500 : 400;
+        var key = "top:" + kind + ":" + TV.langKey, minVotes = kind === "movie" ? 1500 : 400;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             return listOf("/discover/" + kind, "language=" + TV.locale + "&sort_by=vote_average.desc&vote_count.gte=" + minVotes + "&include_adult=false", 15, false).then(function (list) {
@@ -730,7 +732,7 @@
        finds them in your catalog. Kept 12 hours. */
     function trending(kind) {
         if (!on()) return Promise.resolve([]);
-        var key = "trend:" + kind + ":" + TV.lang;
+        var key = "trend:" + kind + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 12 * 3600 * 1000) return saved.list;
             return listOf("/trending/" + kind + "/week", "language=" + TV.locale, 5, true).then(function (list) {
@@ -744,7 +746,7 @@
        language and in English, the official ones first; kept a week */
     function extrasOf(kind, id, m) {
         if (!on() || !id) return Promise.resolve([]);
-        var key = "extras:" + kind + ":" + id + ":" + TV.lang;
+        var key = "extras:" + kind + ":" + id + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             // (2.4.2) with "More Like This" in one request to APL TV's server (moreOf); a server from before: TMDB's videos
@@ -763,7 +765,7 @@
     /* TMDB's trending of the day (2.0, Home's Top 10 Today): kept 3 hours */
     function trendingToday(kind) {
         if (!on()) return Promise.resolve([]);
-        var key = "trendday:" + kind + ":" + TV.lang;
+        var key = "trendday:" + kind + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 3 * 3600 * 1000) return saved.list;
             return listOf("/trending/" + kind + "/day", "language=" + TV.locale, 2, true).then(function (list) {
@@ -864,7 +866,7 @@
     }
     function genres(kind) {
         if (!on()) return Promise.resolve([]);
-        var cc = watchRegion(), key = "genres4:" + kind + ":" + TV.lang + (kind === "movie" ? ":" + cc : "");
+        var cc = watchRegion(), key = "genres4:" + kind + ":" + TV.langKey + (kind === "movie" ? ":" + cc : "");
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved.list;
             // the movies' platforms: only the services sold in your country (if TMDB can't say, all of them)
@@ -1043,7 +1045,7 @@
         });
     }
     function titlesFor(kind, id, sp, filter) {
-        var key = "genre:" + kind + ":" + id + ":" + TV.lang + (filter.indexOf("watch_region=") >= 0 ? ":" + watchRegion() : "") + (sp && (sp.user || sp.kids) ? ":" + filter + ":" + (sp.sortOf ? sp.sortOf[kind] : "") : "");    // a kids list kept by its query: one kept before this fix is not used
+        var key = "genre:" + kind + ":" + id + ":" + TV.langKey + (filter.indexOf("watch_region=") >= 0 ? ":" + watchRegion() : "") + (sp && (sp.user || sp.kids) ? ":" + filter + ":" + (sp.sortOf ? sp.sortOf[kind] : "") : "");    // a kids list kept by its query: one kept before this fix is not used
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             if (!filter) return [];
@@ -1062,7 +1064,7 @@
     var moreP = {};
     function moreOf(kind, id, m) {
         if (!TV.cloud || !TV.cloud.ok() || serverHas("more") !== true || Date.now() < tmdbDownUntil) return Promise.resolve(null);
-        var k = kind + ":" + id + ":" + TV.lang;
+        var k = kind + ":" + id + ":" + TV.langKey;
         if (moreP[k]) return moreP[k];
         var studio = m && m.companies && m.companies[0] || "";
         moreP[k] = TV.cloud.get("/v1/more?kind=" + kind + "&id=" + id + "&studio=" + studio + "&lang=" + TV.lang + "&locale=" + TV.locale,
@@ -1082,7 +1084,7 @@
     function similar(kind, m) {
         var id = m && m.tmdbId;
         if (!on() || !id) return Promise.resolve([]);
-        var key = "similar2:" + kind + ":" + id + ":" + TV.lang;
+        var key = "similar2:" + kind + ":" + id + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             var p = "language=" + TV.locale, studio = (m.companies || [])[0];
@@ -1145,7 +1147,7 @@
     }
     function collection(id) {
         if (!on() || !id) return Promise.resolve([]);
-        var key = "saga:" + id + ":" + TV.lang;
+        var key = "saga:" + id + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             return tmdb("/collection/" + id, "language=" + TV.locale).then(function (c) {
@@ -1204,7 +1206,7 @@
     function themeTitles(theme, kind) {
         var t = THEMES[theme];
         if (!on() || !t) return Promise.resolve([]);
-        var key = "theme2:" + theme + ":" + kind + ":" + TV.lang;
+        var key = "theme2:" + theme + ":" + kind + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             // the best known titles of the theme, and the recent ones (what "New" rows show)
@@ -1226,7 +1228,7 @@
     /* ---------- a person: photo, biography, and everything they played in or directed ---------- */
     function person(id) {
         if (!on() || !id) return Promise.resolve(null);
-        var key = "person2:" + id + ":" + TV.lang;
+        var key = "person2:" + id + ":" + TV.langKey;
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < MAX_AGE) return saved;
             return tmdb("/person/" + id, "language=" + TV.locale + "&append_to_response=combined_credits").then(function (p) {

@@ -36,6 +36,8 @@
     // the language the words are heard in: the browser's own when it is the app's ("fr-CA"), else the app's
     function speechLang() {
         var l = TV.lang || "en", n = String(global.navigator.language || "");
+        // (2.5.8) Hong Kong speaks Cantonese, Taiwan its own Mandarin
+        if (TV.hant) return /^yue|hk|mo/i.test(n) || TV.locale === "zh-HK" ? "yue-Hant-HK" : "zh-TW";
         return n.toLowerCase().indexOf(l + "-") === 0 ? n : l;
     }
 

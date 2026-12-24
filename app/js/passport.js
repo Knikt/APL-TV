@@ -35,7 +35,7 @@
         // (Hong Kong, not "Hong Kong SAR China")
         try { if (dn) return dn[/^(HK|MO|PS)$/.test(c) ? 1 : 0].of(c); } catch (e) {}
         // a TV from before 2021 knows no names: those of js/worldmap.js
-        if (!names) { names = {}; var N = global.TV_WORLD.n, l = (N[TV.lang] || N.en).split(","); N[""].split(" ").forEach(function (k, i) { names[k] = l[i]; }); }
+        if (!names) { names = {}; var N = global.TV_WORLD.n, l = (N[TV.lang] || N.en).split(","); N[""].split(" ").forEach(function (k, i) { names[k] = TV.toHant ? TV.toHant(l[i]) : l[i]; }); }
         return names[c] || c;
     }
     function land(c) { for (var k in LANDS) if (LANDS[k].indexOf(c) >= 0) return k; return "AF"; }

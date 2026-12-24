@@ -20,6 +20,9 @@ const apk = ["apl-tv-android.apk", "apl-tv-v" + ver + "-android.apk", "apl-tv-v"
 if (apk) m.android = Object.assign({ version: ver, code: code, url: base + "/apl-tv-android.apk" }, part(apk));
 const ipk = path.join(dist, "apl-tv-v" + ver + "-lg-webos.ipk");
 if (fs.existsSync(ipk)) m.webos = Object.assign({ version: ver, url: base + "/apl-tv-v" + ver + "-lg-webos.ipk" }, part(ipk));
+// (2.5.8) LG: the same app drawn in 3840 x 2160 (Settings > Display > Interface Resolution)
+const ipk4k = path.join(dist, "apl-tv-v" + ver + "-lg-webos-4k.ipk");
+if (fs.existsSync(ipk4k)) m.webos4k = Object.assign({ version: ver, url: base + "/apl-tv-v" + ver + "-lg-webos-4k.ipk" }, part(ipk4k));
 // (#178) Windows: the installer the app downloads and runs (desktop/winupdate.js), the release's own:
 // gh release download v<version> -p APL-TV-Setup.exe -D dist/win
 const setup = path.join(dist, "win", "APL-TV-Setup.exe");
@@ -37,4 +40,4 @@ const text = JSON.stringify(m, null, 1) + "\n";
 const sig = crypto.sign("sha256", Buffer.from(text, "utf8"), { key: fs.readFileSync(keyFile), dsaEncoding: "der" }).toString("base64");
 fs.writeFileSync(path.join(app, "update.json"), text);
 fs.writeFileSync(path.join(app, "update.sig"), sig + "\n");
-console.log("update.json signed: " + ver + " (service" + (m.android ? ", android" : "") + (m.webos ? ", webos" : "") + (m.windows ? ", windows" : "") + ")");
+console.log("update.json signed: " + ver + " (service" + (m.android ? ", android" : "") + (m.webos ? ", webos" : "") + (m.webos4k ? ", webos4k" : "") + (m.windows ? ", windows" : "") + ")");

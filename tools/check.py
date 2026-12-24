@@ -56,7 +56,7 @@ for s in scripts:
 # ---- translations ----
 keys = []
 for s in scripts:
-    if s.endswith(("lang-fr.js", "lang-es.js", "lang-pl.js", "lang-it.js", "lang-pt.js", "lang-de.js", "lang-tr.js", "lang-ar.js", "lang-zh.js", "qr.js")) or "service" in s or "alexa-skill" in s:
+    if s.endswith(("lang-fr.js", "lang-es.js", "lang-pl.js", "lang-it.js", "lang-pt.js", "lang-de.js", "lang-tr.js", "lang-ar.js", "lang-zh.js", "hant.js", "qr.js")) or "service" in s or "alexa-skill" in s:
         continue
     for m in re.finditer(r'\bT\(\s*"((?:[^"\\]|\\.)*)"', read(s)):
         if m.group(1) not in keys:

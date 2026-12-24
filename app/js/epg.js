@@ -585,7 +585,7 @@
         punjabi: "in", hindi: "in", tamil: "in", telugu: "in", malayalam: "in", marathi: "in", kannada: "in", gujarati: "in", bengali: "in", bollywood: "in", india: "in",
         urdu: "pk", pakistan: "pk" };
     var EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };
-    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr", ar: "ae", zh: "cn" };
+    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr", ar: "ae", zh: TV.hant ? String(TV.locale).slice(-2).toLowerCase() : "cn" };
     function compact(s) {
         s = String(s || "").toLowerCase();
         try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
@@ -924,8 +924,9 @@
                 if ((was[id] || "") !== (names[id] || "")) return;           // (2.5.7) renamed since
                 if (was[id]) gName[id] = was[id];
                 if (e.length === 3 && s.d[e[1]] !== undefined && day - e[0] < GLOGO_DAYS) { glogo[id] = s.d[e[1]] + e[2]; gDay[id] = e[0]; }
-                // (2.4.8, #84) the misses of before are asked again once: the server knows more channels now, and the names are read better
-                else if (e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS) { gNeg[id] = e[1]; gDay[id] = e[0]; }
+                // (2.4.8, #84) the misses of before are asked again once: the server knows more channels now, and the names are read better.
+                // (2.5.8) And after each update of APL TV: a miss of the version before hid for a day the logos the new one finds
+                else if (e.length === 2 && typeof e[1] === "string" && day - e[0] < GLOGO_MISS_DAYS && s.av === (TV.VERSION || "")) { gNeg[id] = e[1]; gDay[id] = e[0]; }
             });
         }, function () {});
         return gLoad;
@@ -981,7 +982,7 @@
         });
         var names = {};
         Object.keys(gName).forEach(function (id) { if (m[id]) names[id] = gName[id]; });
-        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 5, p: packIds(), d: dirs, m: m, n: names });
+        if (TV.idb) TV.idb.set("glogos", { v: 2, nv: 5, av: TV.VERSION || "", p: packIds(), d: dirs, m: m, n: names });
     }
     function packIds() { return TV.logoPacks ? TV.logoPacks.list().map(function (p) { return p.url; }).join(" ") : ""; }
     // (2.5.2) a logo pack added, read again or taken out: every logo found for a channel without one is looked for again
@@ -1025,7 +1026,13 @@
     var LEAD_CC = { us: "us", usa: "us", uk: "gb", gb: "gb", ca: "ca", can: "ca", au: "au", aus: "au", nz: "nz", ie: "ie", "in": "in", ind: "in", ae: "ae", pk: "pk" };
     function plainNames(c) {
         var s = String(nameHere(c) || ""), out = [], ct = TV.data && TV.data.catOf ? TV.data.catOf(c) : {}, codes = countriesOf(ct), m, k;
-        function add() { k = compact(s); if ((k.length >= 2 || /^\s*e!\s*$/i.test(s)) && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k); }
+        function add() {
+            s = s.replace(/[\s\-|:(]+$/, "");              // ("STAR GOLD US PACIFIC -": its coast was not seen)
+            k = compact(s);
+            if ((k.length >= 2 || /^\s*e!\s*$/i.test(s)) && !COMMON_NAME.test(k) && out.indexOf(k) < 0) out.push(k);
+            // (2.6, #84) the lists' own name for it once its marks are off too ("(IN) AASTHA PRIME", "CNBC AAWAZ - HINDI")
+            if (LOGO_NAMES[k] && out.indexOf(LOGO_NAMES[k]) < 0) out.push(LOGO_NAMES[k]);
+        }
         var known = LOGO_NAMES[compact(s)];
         // RTL II is Germany's RTLZWEI only there: Hungary's, Croatia's and France's are other channels
         if (!known && /^rtl(ii|2)$/.test(compact(s)) && (codes.indexOf("de") >= 0 || codes.indexOf("at") >= 0 || codes.indexOf("ch") >= 0)) known = "rtlzwei";
@@ -1042,6 +1049,9 @@
         if (m) { s = m[1]; add(); }
         m = /^(.*\S)[\s|\-]+([a-z]{2,9})$/i.exec(s);
         if (m && codes.indexOf(END_CC[m[2].toLowerCase()] || "-") >= 0) { s = m[1]; add(); }
+        // (2.5.8) before its coast and its sport: "STAR GOLD US PACIFIC - HINDI"
+        m = /^(.*\S)[\s\-(]+(?:english|hindi|punjabi|tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|bangla|bhojpuri|urdu)\)?$/i.exec(s);
+        if (m && (compact(m[1]).length >= 5 || LOGO_NAMES[compact(m[1])])) { s = m[1]; add(); }
         // (2.5.7, #84) another country's version and its coast, whatever the category ("STAR GOLD US PACIFIC", "PTC PUNJABI USA EAST")
         m = /^(.*\S)[\s\-|(]+(?:usa?|canada|uk)[\s\-]+(?:east|west|pacific)\)?$/i.exec(s);
         if (m && compact(m[1]).length >= 4) { s = m[1]; add(); }
@@ -1051,8 +1061,6 @@
         // "AND XPLOR" for &XPLOR
         m = /^(?:and|&)\s*(\S.{4,})$/i.exec(s);
         if (m) { var s1 = s; s = m[1]; add(); s = s1; }
-        m = /^(.*\S)[\s\-(]+(?:english|hindi|punjabi|tamil|telugu|kannada|malayalam|marathi|gujarati|bengali|bangla|bhojpuri|urdu)\)?$/i.exec(s);
-        if (m && compact(m[1]).length >= 5) { s = m[1]; add(); }
         // its number in the provider's own list ("FOX CRICKET 501")
         m = /^(.*\S)\s+\d{3}$/.exec(s);
         if (m && compact(m[1]).length >= 6) { s = m[1]; add(); }
@@ -1202,7 +1210,7 @@
         var up = String(c || "").toUpperCase();
         if (up === "ZZ") return TV.t("International");
         try {
-            if (ccLang !== TV.lang && global.Intl && global.Intl.DisplayNames) { ccNames = new global.Intl.DisplayNames([TV.lang || "en"], { type: "region" }); ccLang = TV.lang; }
+            if (ccLang !== TV.lang && global.Intl && global.Intl.DisplayNames) { ccNames = new global.Intl.DisplayNames([TV.hant ? TV.locale : TV.lang || "en"], { type: "region" }); ccLang = TV.lang; }
             var n = ccNames && ccNames.of(up);
             if (n && n !== up) return n;
         } catch (e) {}

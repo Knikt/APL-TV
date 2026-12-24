@@ -18,7 +18,7 @@
     var TV = global.TV = global.TV || {}, H = document.documentElement;
     var RTL = TV.RTL = TV.lang === "ar";
     // the parts that keep left to right: by the start of their class names (their rules are left as they are), and in the page
-    var KEEP = /(^|[\s,>+~(])\.(osd|crow|pv|ytp|mv|mvt|mvui|rmt__pad|rmt__a|qr|lookprev|tpv|st|pz|wh|vsf|vsx|vs__neon|shp|shpc)([_\-.\s:>,)]|$)/;
+    var KEEP = /(^|[\s,>+~(])\.(osd|crow|pv|ytp|mv|mvt|mvui|rmt__pad|rmt__a|qr|lookprev|tpv|st|pz|wh|vsf|vsx|vs__neon|shp|shpc|boot__logo|boot__arrow|boot__mark|boot__tv)([_\-.\s:>,)]|$)/;
     var ZONE = "#osd, .osd, .pv, #mv, .mvui, .rmt__pad, .ltr";
     function ltr(e) { return !RTL || !!(e && e.closest && e.closest(ZONE)); }
     TV.ltr = ltr;

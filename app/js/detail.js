@@ -110,6 +110,8 @@
     function open(it, opts) {
         if (!root) build();
         opts = opts || {};
+        // (2.5.8) a title of an addon's catalog that your playlists have too: theirs (js/data.js ownCopy)
+        if (!opts.back && !opts.playEp) it = D.ownCopy(it);
         // Opened from an actor's page or from "More Like This": Back comes back to the title before
         if (opts.push && item && isOpen) history.push(item);
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
@@ -1158,7 +1160,7 @@
     D.onChange(function (w) { if (w === "virtual" && isOpen && meta) { extraLists = {}; loadExtras(token); } });
 
     TV.detail = { open: open, close: close, isOpen: function () { return isOpen; },
-        play: function (it, start, more) { if (it.kind === "movie") { item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start, more); } else open(it); },
+        play: function (it, start, more) { if (it.kind === "movie") { it = D.ownCopy(it); item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start, more); } else open(it); },
         /* Another version of what is playing (its sound in your language): the movie, or the same episode, at that moment */
         playVersion: function (v, ep, pos) {
             if (v.kind === "movie" || !ep) { item = v; meta = null; TV.meta.lookup(v).then(function (m) { meta = m; }); play(v, pos); if (isOpen) draw(); return; }
