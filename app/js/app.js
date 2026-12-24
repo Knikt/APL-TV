@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.5.8";
+    TV.VERSION = "2.5.9";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -828,6 +828,15 @@
         dropIfBusy(TV.alert({ title: T("Install APL TV Once Again"),
             message: android ? T("This APL TV app is from before 2.0 and can't update itself, so big playlists are slower and APL TV can stop answering. Install the latest APL TV once, from aplsuite.com or its GitHub page.") : v === "broken" ? T("A part of APL TV can't start on this TV with the version that was installed, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup or Apps2Samsung). After that, it updates itself.") : T("A part of APL TV on this TV is still from before 2.0 and can't update itself, so big playlists and guides are slower and APL TV can close. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). After that, it updates itself.") }));
     }
+    /* (2.5.9, #84) An LG TV of little memory with APL TV's 4K version: 1080p proposed, once */
+    function uhdHint(tries) {
+        if (!TV.UHD_PAGE || !TV.AUTO_LIGHT || TV.STORE || TV.load("uhdHint", 0)) return;
+        if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { if (tries < 60) setTimeout(function () { uhdHint(tries + 1); }, 15000); return; }
+        TV.save("uhdHint", 1);
+        TV.log("told: 1080p is smoother on this TV");
+        dropIfBusy(TV.settings.askUhd(false, true));
+    }
+    setTimeout(function () { uhdHint(0); }, 20000);
     /* (2.2.1) Now and then (one start after about 7 days of use), a word on what keeps APL TV going and the Supporter
        page as a code to scan. Only Close: on purpose, nothing switches it off. Never for a Supporter or Lifetime account,
        never on a kid's profile, during the first setup, over a picture or over another question (it waits, then gives up). */
@@ -987,7 +996,7 @@
         // (2.1.3, #114) each profile its own Sports tab: the tabs were drawn before the profile was chosen
         if (TABS.some(function (t) { return t.id === "sports"; }) !== (TV.pref("sportsTab") !== false)) retab();
         paintProfile();
-        TV.log("APL TV " + TV.VERSION + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update, installed " + global.TV_UPDATE.installed + ")" : "") + " starting, " + (TV.PREVIEW ? "preview" : "screen") + ", avplay " + (TV.player.native ? "yes" : "no"));
+        TV.log("APL TV " + TV.VERSION + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update, installed " + global.TV_UPDATE.installed + ")" : "") + " starting, " + (TV.PREVIEW ? "preview" : "screen") + ", avplay " + (TV.player.native ? "yes" : "no") + (TV.UHD_PAGE ? ", drawn in 4K" : ""));
         if (TV.clock && (TV.clock.said() || TV.clock.how())) TV.log("clock: " + TV.clock.said() + (TV.clock.how() === "hand" ? " (" + TV.clock.shift() + " min chosen by hand)" : ""));   // (2.4.9)
         TV.heap("start");
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}

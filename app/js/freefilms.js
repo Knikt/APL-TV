@@ -41,9 +41,20 @@
     }
     /* A store's package: these only, each one looked at (tools/make-free-films.py finds the others by itself, from Wikidata: some are
        in the public domain in one country only, or come from a file nobody checked, which a store refuses the whole app for).
-       Films of 1930 or before, whose director died more than 70 years ago for most of them, in old copies with no owner's name. */
-    var STORE = " Q244971 Q470329 Q829250 Q927919 Q1135816 Q522754 Q1219825 Q153603 Q1852843 Q288425 Q2336169 Q94748 Q111655 Q556464 Q2563734" +
-        " Q2496167 Q181221 Q7764491 Q3787202 Q179554 Q1140961 Q2022782 Q1904503 Q3794530 Q3714844 Q3921962 Q5432328 Q1187189 ";
+       Films of 1914 or before, in old copies with no owner's name, for all ages: fairy tales, magic, a dinosaur, two views of a city.
+       No fight, not even a comic one (so no A Trip to the Moon), no horror, tobacco or drug: the stores' age questionnaires count the
+       slightest one, and are answered from this list (and from js/meta.js trailerOk). */
+    var STORE = " Q1852843 Q556464 Q2117418 Q3212835 Q3664380 Q3226806 Q2144481 Q12150767 Q3231191 Q1186401 ";
+    function kept(id) { return !TV.STORE || STORE.indexOf(" " + id + " ") >= 0; }
+    /* A catalog saved by a version whose list was longer (js/data.js readVod): the other films go at once, and the list is
+       read again soon after the start (at: 0) */
+    function trim(c) {
+        if (!TV.STORE || !c || !c.movies || !c.movies.items) return c;
+        var had = c.movies.items.length, left = {};
+        c.movies.items = c.movies.items.filter(function (it) { var ok = kept(String(it.id).split("|m")[1]); if (ok) left[it.cat] = 1; return ok; });
+        if (c.movies.items.length < had) { c.movies.cats = c.movies.cats.filter(function (k) { return left[k.id]; }); c.at = 0; }
+        return c;
+    }
     function picture(file) { return file ? "https://commons.wikimedia.org/wiki/Special:FilePath/" + encodeURIComponent(file) + "?width=500" : ""; }
 
     function load(src, progress, out) {
@@ -61,7 +72,7 @@
                 var k = kind === "film" ? (year ? decade(year) : "x") : kind;
                 var name = (F[lang] !== undefined && lang !== "en" && r[F[lang]]) || r[F.en];
                 if (!name || !r[F.file]) return;
-                if (TV.STORE && STORE.indexOf(" " + r[F.wikidata] + " ") < 0) return;
+                if (!kept(r[F.wikidata])) return;
                 out.movies.items.push({ src: src.id, id: src.id + "|m" + r[F.wikidata], sid: String(r[F.tmdb] || ""), kind: "movie", name: name, year: year,
                     poster: picture(r[F.poster]), cat: cat(k).id, rating: 0, added: r[F.fame] || 0, dur: r[F.secs] || 0, tmdb: r[F.tmdb] ? String(r[F.tmdb]) : "",
                     url: "free:" + r[F.host] + ":" + r[F.file], plot: "" });
@@ -86,5 +97,5 @@
     }
     function seriesInfo() { return Promise.reject(new Error("no series")); }
 
-    TV.freeFilms = { load: load, resolve: resolve, info: info, seriesInfo: seriesInfo };
+    TV.freeFilms = { load: load, trim: trim, resolve: resolve, info: info, seriesInfo: seriesInfo };
 })(window);

@@ -1659,6 +1659,7 @@
     function readVod(id, c) {
         return readVodPart("catm:" + id, "movies", id).then(function (movies) {
             c.movies = movies;
+            if (c.type === "free" && TV.freeFilms) movies = TV.freeFilms.trim(c).movies;      // a store's package: its own films only
             return readVodPart("cats:" + id, "series", id);
         }).then(function (series) {
             c.series = series;

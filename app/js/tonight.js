@@ -152,7 +152,7 @@
         var now = Date.now(), items = [], list = channels();
         if (x.p[0] <= now && x.p[1] > now) items.push({ label: T("Watch {ch} Now", { ch: x.ch.name }), icon: "play", run: function () { TV.live.play(x.ch, list); } });
         if (TV.reminders) items = items.concat(TV.reminders.items(x.ch, x.p));
-        if (TV.rec && !TV.WEB) items = items.concat(TV.rec.items(x.ch, x.p));
+        if (TV.rec && TV.HELPED) items = items.concat(TV.rec.items(x.ch, x.p));
         if (!items.length) items.push({ label: T("Watch {ch} Now", { ch: x.ch.name }), icon: "play", run: function () { TV.live.play(x.ch, list); } });
         TV.menu(x.title + "  ·  " + TV.hhmm(x.p[0]), items);
     }

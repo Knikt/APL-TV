@@ -26,6 +26,8 @@ def read(path):
 scripts = sorted(glob.glob(os.path.join(APP, "js", "*.js"))) + [os.path.join(APP, "service", "service.js"), os.path.join(ROOT, "alexa-skill", "lambda", "index.js")]
 # (2.4.3) *.min.js: the light copies TVs download by themselves (tools/make-update-pack.js), made from the others
 scripts = [s for s in scripts if not s.endswith((".local.js", ".min.js"))]
+# (2.5.9) what Samsung's store package has in place of the helper (tools/make-samsung.py): the same rules
+scripts += sorted(glob.glob(os.path.join(ROOT, "samsung", "js", "*.js")))
 for s in scripts:
     r = subprocess.run(["node", "--check", s], capture_output=True, text=True)
     if r.returncode != 0:
@@ -132,8 +134,16 @@ _lb_app, _lb_svc = _lanbox(os.path.join(APP, "js", "helper.js")), _lanbox(os.pat
 if not _lb_app or _lb_app != _lb_svc:
     errors.append("lanBox (the phone pages' lock) differs between app/js/helper.js and app/service/service.js: copy one into the other, then run node tools/lanbox-check.js")
 
+# ---- (2.5.9) YouTube's player: the helper's page and the accounts server's (/yt, for the package without a helper) run the same script ----
+def _ytscript(path):
+    m = re.search(r"^function ytScript\(\) \{\n.*?^\}$", read(path), re.S | re.M) if os.path.exists(path) else None
+    return m.group(0) if m else None
+_yt_svc, _yt_acc = _ytscript(os.path.join(APP, "service", "service.js")), _ytscript(os.path.join(ROOT, "tools", "account", "worker.js"))
+if os.path.exists(os.path.join(ROOT, "tools", "account", "worker.js")) and (not _yt_svc or _yt_svc != _yt_acc):
+    errors.append("ytScript (YouTube's player) differs between app/service/service.js and tools/account/worker.js: copy the first into the second")
+
 # ---- the servers' scripts parse too (ES modules, which node --check reads only under the name .mjs) ----
-for _w in (os.path.join(ROOT, "tools", "account", "worker.js"), os.path.join(ROOT, "tools", "data", "worker.js")):
+for _w in (os.path.join(ROOT, "tools", "account", "worker.js"), os.path.join(ROOT, "tools", "data", "worker.js"), os.path.join(ROOT, "tools", "relay", "worker.js")):
     if os.path.exists(_w):
         _r = subprocess.run(["node", "--input-type=module", "--check"], input=read(_w), capture_output=True, text=True, encoding="utf-8")
         if _r.returncode != 0:
@@ -152,7 +162,7 @@ for _f in glob.glob(os.path.join(APP, "css", "*.css")):
 
 # ---- no em dash in the app (its maker's rule): not in a text, not written as — or &mdash; ----
 _dash = []
-for _root in [APP, os.path.join(ROOT, "android", "app", "src", "main"), os.path.join(ROOT, "webos"), os.path.join(ROOT, "desktop")]:
+for _root in [APP, os.path.join(ROOT, "android", "app", "src", "main"), os.path.join(ROOT, "webos"), os.path.join(ROOT, "desktop"), os.path.join(ROOT, "samsung")]:
     for _dir, _subs, _files in os.walk(_root):
         _subs[:] = [d for d in _subs if d not in ("node_modules", "assets", "build", "dist")]
         for _f in _files:

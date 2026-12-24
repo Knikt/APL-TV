@@ -120,6 +120,7 @@
         own = null; ownOn = !!(D.ownInfo && D.ownInfo(it));
         item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; infoErr = ""; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0; btnNav = null;
         var my = ++token;
+        stopSearch();
         // its Stremio versions asked again at each opening (from the cache, at once): Stream Filters changed since are applied
         it._sUrl = "";
         isOpen = true;
@@ -210,6 +211,7 @@
     function close() {
         if (history.length) { var prev = history.pop(); token++; open(prev, { back: true }); return; }
         token++;
+        stopSearch();
         lastClosed = item;
         isOpen = false;
         if (TV.preview) TV.preview.leave("detail");
@@ -254,7 +256,7 @@
             });
         });
         // (2.0) the extras: making-of, behind the scenes, bloopers… played in the app's YouTube player
-        TV.meta.extrasOf(kind, meta.tmdbId, meta).then(function (list) {
+        TV.meta.trailerOk({ kind: kind, tmdbId: meta.tmdbId }).then(function (ok) { return ok ? TV.meta.extrasOf(kind, meta.tmdbId, meta) : []; }).then(function (list) {
             if (my !== token || !list.length) return;
             extraLists.bonus = { title: T("Extras"), items: list.map(function (v) { return { _yt: v.id, title: v.title, type: v.type }; }), video: true };
             drawSoon();
@@ -388,7 +390,8 @@
             if (it.kind === "movie" || tvEp) add("", TV.icon("toTv", 28) + esc(T("Watch on TV")), function () { TV.remote.watchOnTv({ item: it, ep: tvEp, pos: tvPos }); });
         }
         // its trailer, from TMDB, played inside the app (#39)
-        if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
+        // a store's package: only a title for all audiences has one (js/meta.js trailerOk), once its age rating is there
+        if (m.trailer && TV.video && (!TV.STORE || TV.meta.forAll(certInfo))) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
             // (2.5, #181) a series: the season Play starts, when TMDB has a trailer of it
             var sn = it.kind === "series" && start && start.ep ? +start.ep.season : 0;
             if (!(sn > 1) || !m.tmdbId || !TV.meta.seasonTrailer) { trailer(m.trailer); return; }
@@ -918,11 +921,28 @@
         var url = own ? own.url : m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "";
         if (!url || it._sUrl === url) return;
         it._sUrl = url; it._streams = null; it._others = null;
-        // as each addon answers: the slowest one does not hold the others back
-        function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || []; drawSoon(); }
-        TV.stremio.versions(url, got).then(got,
-            function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; });
+        askVersionsOf(it, url, my);
     }
+    /* As each addon answers: the slowest one does not hold the others back. (2.5.9, #84) The page is drawn again only when
+       an answer brought something, once every 1.5 s at most until the last one: 28 providers drew it 28 times */
+    var leaveSearch = null, lateDraw = 0;
+    function askVersionsOf(it, url, my) {
+        var n = -1, end = false;
+        function got(r) {
+            if (my !== token) return;
+            it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || [];
+            var c = it._streams.length + "/" + it._others.length + "/" + it._hidden.length, first = n === -1;
+            if (c === n && !end) return;
+            n = c;
+            if (first || end) { clearTimeout(lateDraw); lateDraw = 0; drawSoon(); }
+            else if (!lateDraw) lateDraw = setTimeout(function () { lateDraw = 0; if (my === token) drawSoon(); }, 1500);
+        }
+        stopSearch();
+        leaveSearch = function () { TV.stremio.leave(url, got); };
+        TV.stremio.versions(url, got).then(function (r) { end = true; got(r); },
+            function (e) { TV.log("stremio versions: " + e.message); if (my !== token) return; it._streams = []; it._others = []; drawSoon(); });
+    }
+    function stopSearch() { var f = leaveSearch; leaveSearch = null; clearTimeout(lateDraw); lateDraw = 0; if (f) f(); }
     /* TMDB gave nothing (no answer from this TV, no key, or no sure match): the title's IMDb id from Stremio's own
        catalog, by its name and year, so its Stremio versions still come (#58) */
     function stremioByName(it, my) {
@@ -938,21 +958,31 @@
     /* A stream this TV cannot play: a torrent without Stremio's app on the TV (install it), a link needing headers */
     function othersItems(list) {
         return list.map(function (x) {
-            return { label: x.label + " · " + (x.why === "torrent" ? T("Install Stremio") : T("Needs a Streaming Server")), run: function () {
+            return { label: x.label + " · " + (x.why === "torrent" ? (TV.NO_HELPER ? T("Debrid Service") : T("Install Stremio")) : T("Needs a Streaming Server")), run: function () {
                 TV.alert({ title: x.why === "torrent" ? T("A Torrent") : T("A Protected Link"),
-                           message: T("To play torrents, install the Stremio app on this TV (APL TV then uses its torrent engine), or set a debrid service in this addon's settings.") });
+                           message: TV.NO_HELPER ? T("On this TV, torrents play through a debrid service: its key goes in the settings of your addons' source.") : T("To play torrents, install the Stremio app on this TV (APL TV then uses its torrent engine), or set a debrid service in this addon's settings.") });
             } };
         });
     }
-    /* (2.5.5, #84) each addon's versions under its own name, what this screen can't play by itself at the end of its addon's */
+    /* (2.5.5, #84) each addon's versions under its own name, what this screen can't play by itself at the end of its addon's.
+       (2.5.9, #84) its 5 best ones, the others behind a line: 300 or 400 in one list was too long to go through */
+    var BEST = 5;
     function addonItems(items, st, others, make) {
         var rest = TV.stremio.byAddon(others);
+        function group(name, list) {
+            // the one chosen is always in sight
+            var on = list.filter(function (o, i) { return o.check && i >= BEST; }), short = list.length > BEST + 1 ? list.slice(0, BEST).concat(on) : list, left = list.length - short.length;
+            items.push({ header: name });
+            short.forEach(function (o) { items.push(o); });
+            if (left) items.push({ label: T("{n} More", { n: left }), icon: "chevron", _key: name + "\nmore", run: function () { TV.menu(name, list); } });
+        }
+        function cant(r) { return othersItems(r.list.map(function (e) { return { label: e.label, why: e.x.why }; })); }
         TV.stremio.byAddon(st).forEach(function (g) {
-            items.push({ header: g.name });
-            g.list.forEach(function (e) { var o = make(e.x, e.i); o.label = e.label; o._key = g.name + "\n" + e.x.label; items.push(o); });
-            rest = rest.filter(function (r) { if (r.name !== g.name) return true; othersItems(r.list.map(function (e) { return { label: e.label, why: e.x.why }; })).forEach(function (o) { items.push(o); }); return false; });
+            var list = g.list.map(function (e) { var o = make(e.x, e.i); o.label = e.label; o._key = g.name + "\n" + e.x.label; return o; });
+            rest = rest.filter(function (r) { if (r.name !== g.name) return true; list = list.concat(cant(r)); return false; });
+            group(g.name, list);
         });
-        rest.forEach(function (r) { items.push({ header: r.name }); othersItems(r.list.map(function (e) { return { label: e.label, why: e.x.why }; })).forEach(function (o) { items.push(o); }); });
+        rest.forEach(function (r) { group(r.name, cant(r)); });
     }
     function versionsMenu(it, pl, st, others) {
         others = others || [];
@@ -1000,8 +1030,7 @@
             var my = token;
             TV.stremio.uncache(url); it._streams = null; it._others = null; it._hidden = null;
             TV.toast(T("Asking your addons…")); drawSoon();
-            function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || []; drawSoon(); }
-            TV.stremio.versions(url, got).then(got, function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; drawSoon(); });
+            askVersionsOf(it, url, my);
         } });
         TV.menu(T("Versions"), items);
     }

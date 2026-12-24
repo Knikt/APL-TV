@@ -894,8 +894,11 @@
         if (as) {
             var cur = TV.stremio.chosen(as.url);
             // (2.5.5, #84) under the name of the addon each came from
+            // (2.5.9, #84) its 5 best ones, then the others when asked
             TV.stremio.byAddon(as.list).forEach(function (g) {
                 items.push({ head: g.name });
+                var all = g.list, isOn = function (e) { return as.from && (cur ? e.x.link === cur : e.i === 0); };
+                if (all.length > 6 && !(pop && pop.all && pop.all[g.name])) g.list = all.filter(function (e, n) { return n < 5 || isOn(e); });
             g.list.forEach(function (e) {
                 var x = e.x, i = e.i, on = as.from && (cur ? x.link === cur : i === 0);
                 items.push({ label: e.label, check: on, run: function () {
@@ -909,6 +912,7 @@
                     setTimeout(function () { TV.detail.playVersion(it, ep, pos); }, 0);
                 } });
             });
+            if (all.length > g.list.length) items.push({ label: T("{n} More", { n: all.length - g.list.length }), keep: true, run: function () { if (pop) { pop.all = pop.all || {}; pop.all[g.name] = 1; } } });
             });
         }
         if (!items.length) items.push({ label: T("Only one quality"), run: function () { closePop(); } });

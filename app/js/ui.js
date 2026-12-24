@@ -1348,7 +1348,7 @@
     // what it adds, by the names these things have in the app; the ones this screen cannot do are left out
     function supports() {
         return [["film", T("Showtime")], ["grid", T("Video Store"), !TV.store3d], ["tv", T("Your Channels"), !TV.own], ["thumbUp", T("Choose Together")], ["mic", T("Talk While You Watch")], ["phone", T("Subtitles on Your Phone")],
-                ["findline", T("Find the Scene")], ["person", T("Who Is That?")], ["ask", T("Ask APL TV")], ["words", T("Learn with Your Series")], ["bell", T("Stadium Mode")], ["radio", T("Radio Commentary")], ["cup", "Couch Cup"],
+                ["findline", T("Find the Scene")], ["person", T("Who Is That?")], ["ask", T("Ask APL TV")], ["words", T("Learn with Your Series")], ["bell", T("Stadium Mode")], ["radio", T("Radio Commentary"), TV.NO_HELPER], ["cup", "Couch Cup"],
                 ["globe", T("Cinema Passport")], ["moon", T("Family Mode")], ["ticket", T("Lobby Poster")], ["quality", T("Sharper Picture"), !TV.sharper], ["friends", T("Six Profiles, Kids Profiles")], ["starLine", T("Map of Episode Ratings")]
         ].filter(function (x) { return !x[2]; });
     }

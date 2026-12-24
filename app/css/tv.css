@@ -482,6 +482,9 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .qr__pin { margin-top: 10px; font-size: 22px; color: var(--dim); }
 .qr__state { margin-top: 26px; display: flex; align-items: center; gap: 14px; font-size: 24px; color: var(--dim); }
 .qr__state i { width: 14px; height: 14px; border-radius: 7px; background: #30d158; animation: pulse 1.6s ease-in-out infinite; }
+/* the words after the dot are bare text, out of reach of the generated no-gap rules (tv2.css): on Tizen 6 and webOS 4 to 6 the dot touched them */
+.no-gap .qr__state > i { margin-right: 14px; }
+html.is-rtl.no-gap .qr__state > i { margin-right: 0; margin-left: 14px; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 .steps { position: absolute; left: 1000px; top: 230px; width: 780px; }
 .step { display: flex; gap: 26px; margin-bottom: 44px; font-size: 30px; line-height: 1.35; color: rgba(255,255,255,0.88); }

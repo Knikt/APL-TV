@@ -63,7 +63,7 @@
     /* (2.4.7, #84) the same on a TV, as in the Apple TV's own Settings: the list had grown past a hundred rows. All of it on
        one page again: Settings > Display > All Settings on One Page */
     function catDesc(n) {
-        return n === "Playback" ? T("Languages, subtitles, live TV, previews, recordings and the remote's buttons.")
+        return n === "Playback" ? (TV.NO_HELPER ? T("Languages, subtitles, live TV, previews and the remote's buttons.") : T("Languages, subtitles, live TV, previews, recordings and the remote's buttons."))
              : n === "Display" ? T("The colors, the text size, Home, the tabs and the language of APL TV.")
              : n === "TV Guide" ? T("The programs, your own guides, the channels' logos and your reminders.")
              : n === "Movie and Series Information" ? T("Synopses, ratings, age ratings and suggestions.") : "";
@@ -96,7 +96,7 @@
               has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitle Style", "My Words"] },
             { id: "cinema", label: T("My Cinema"), icon: "film", desc: T("Your passport, with the countries, the decades and the people of what you watched, and the tickets of your shows."),
               has: ["Cinema Passport", "My Tickets"] },
-            { id: "live", label: T("Live TV"), icon: "tv", desc: T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
+            { id: "live", label: T("Live TV"), icon: "tv", desc: TV.NO_HELPER ? T("The order and the names of the channels, the preview, the stream's format.") : T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
               has: ["Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
@@ -183,7 +183,7 @@
                 run: function () { push(sourcePage(s.id)); } });
         });
         // (iPhone 08/12) not on a phone itself: its own menus rename, hide and group (OK held on a channel)
-        if (D.sources().length && !TV.PHONE && !TV.WEB) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
+        if (D.sources().length && !TV.PHONE && TV.HELPED) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
             run: function () { push(editPhonePage()); } });
         // (2.4, #133) js/safety.js: the copies of your favorites and hidden categories kept on the screen
         if (TV.safety && D.sources().length) rows.push({ label: T("Restore Favorites and Hidden Categories"), acc: "chevron", icon: "recall",
@@ -227,7 +227,7 @@
                 rows.push(toggleRow(T("Full-Screen Trailers"), "previewFull", T("After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.")));
             }
         }
-        if (TV.rec && !TV.WEB) rows.push({ label: T("Recordings"), acc: "chevron", icon: "rec", desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records."),
+        if (TV.rec && TV.HELPED) rows.push({ label: T("Recordings"), acc: "chevron", icon: "rec", desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records."),
             run: function () { TV.rec.refresh().then(function () { push(recordingsPage()); }); } });
         // (iPhone 08/12) no remote on a phone: there it only turned the swipe the other way
         if (!TV.PHONE) rows.push(toggleRow(T("Up Arrow: Next Channel"), "zapUpNext", T("While a channel plays, Up goes to the next channel and Down to the previous one, as on many TV remotes. Off: Up goes up the list. CH+ and CH- always go to the next and the previous channel.")));
@@ -298,9 +298,9 @@
             TV.saver.realOff ? T("When a video is paused or nothing plays for this long without the remote, the screen turns off to save power, as with the TV's own Screen Off. The sound and APL TV stay on, and any key turns the screen back on where you were.")
                 : T("When a video is paused or nothing plays for this long without the remote, the screen goes black to save power (on an OLED screen its pixels are off). Any key brings it back where you were.")));
         // (2.3) not in a browser: the helper keeps the channel (no helper there)
-        if (!TV.WEB) rows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
+        if (TV.HELPED) rows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
         // (2.4.7, Reddit) js/osd.js tsAuto
-        if (!TV.WEB && !TV.IOS && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Automatic Timeshift"), "autoTimeshift", T("Every channel you open full screen is kept from its first second: ◀ goes back in it without pausing first, a few minutes on a TV. Channels take a little longer to start, and it uses this screen's memory.")));
+        if (TV.HELPED && !TV.IOS && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Automatic Timeshift"), "autoTimeshift", T("Every channel you open full screen is kept from its first second: ◀ goes back in it without pausing first, a few minutes on a TV. Channels take a little longer to start, and it uses this screen's memory.")));
         // (Supporter) js/ownchannels.js: your movies and series as channels
         if (TV.own) rows.push({ label: T("Your Channels"), value: TV.pref("ownHide") ? T("Hidden") : String(TV.own.count()), acc: "chevron", icon: TV.supporter() ? "tv" : "lock",
             desc: T("Your movies and series as TV channels: you open one and something is already playing. Make your own, rename, hide or delete them."), run: function () { TV.own.manage(function () { redraw(); }); } });
@@ -317,7 +317,7 @@
         if (TV.TIZEN || andBuf) rows.push(choiceRow(T("Movie Buffer"), "vodBuffer", [["auto", T("Automatic")], ["long", T("Long")]],
             T("For movies and series. Automatic: they start quickly. Long: 10 seconds are loaded before the picture starts, for a slow or uneven connection.")));
         // (2.4.2, #153) Samsung: a channel whose MPEG sound is at 44.1 kHz played at 48 kHz through the helper (js/player.js mpaCheck)
-        if (TV.TIZEN) rows.push(choiceRow(T("Convert 44.1 kHz MPEG Sound"), "mpa48", [["off", T("Off")], ["auto", T("Automatic")]],
+        if (TV.TIZEN && TV.HELPED) rows.push(choiceRow(T("Convert 44.1 kHz MPEG Sound"), "mpa48", [["off", T("Off")], ["auto", T("Automatic")]],
             T("Some Samsung TVs stutter on channels whose MPEG sound is at 44.1 kHz. Automatic: APL TV converts that sound to 48 kHz on those channels. Off: the sound as it comes.")));
         rows.push({ label: T("Picture Size"), value: { fit: T("Fit to Screen"), fill: T("Fill the Screen"), auto: T("Original Shape") }[TV.pref("pictureMode")] || T("Fit to Screen"), acc: "chevron", icon: "aspect",
             desc: T("How movies, series and channels fill the screen. Also in the player, third button at the top right."),
@@ -1411,20 +1411,24 @@
             return { label: o[1], check: on, focus: on, run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
         }));
     }
+    /* (2.5.9, #84) On an LG TV of 1.2 GB the 4K version made the menus slow and a movie's page empty for 40 s: said before
+       switching, and once at the start where that version is installed (js/app.js uhdHint) */
+    var UHD_SLOW = "This TV has little memory, and in 4K it has four times as much to draw: menus can be slow, and pages slow to appear. 1080p is smoother, and your videos keep their own quality.";
     function lgResolution() {
         function row(uhd) { return { label: uhd ? T("4K (Sharp)") : T("1080p (Smooth)"), check: !!TV.UHD_PAGE === uhd, focus: !!TV.UHD_PAGE === uhd, run: function () { if (!!TV.UHD_PAGE !== uhd) ask(uhd); } }; }
-        function ask(uhd) {
-            TV.alert({ title: uhd ? T("Switch to 4K?") : T("Switch to 1080p?"),
-                message: T("APL TV installs its other version, closes, and can be opened again about a minute later. Your playlists and settings stay."),
-                buttons: [{ label: T("Switch"), run: function () {
-                    TV.toast(T("Installing. APL TV closes by itself."));
-                    TV.updater.ipkSwitch(uhd).then(function (r) {
-                        if (r === "no-hbc") TV.alert({ title: T("Interface Resolution"), message: T("From here, it needs the Homebrew Channel on the TV. Without it, install {file} from github.com/Knikt/APL-TV/releases.", { file: uhd ? "apl-tv-lg-webos-4k.ipk" : "apl-tv-lg-webos.ipk" }), buttons: [{ label: T("OK") }] });
-                        else if (r !== "going") TV.toast(T("This version isn't online yet. Try again later."));
-                    });
-                } }, { label: T("Cancel") }] });
-        }
+        function ask(uhd) { askUhd(uhd, uhd && TV.AUTO_LIGHT); }
         TV.menu(T("Interface Resolution"), [row(false), row(true)]);
+    }
+    function askUhd(uhd, slow) {
+        return TV.alert({ title: uhd ? T("Switch to 4K?") : T("Switch to 1080p?"),
+            message: (slow ? T(UHD_SLOW) + "\n" : "") + T("APL TV installs its other version, closes, and can be opened again about a minute later. Your playlists and settings stay."),
+            buttons: [{ label: T("Switch"), run: function () {
+                TV.toast(T("Installing. APL TV closes by itself."));
+                TV.updater.ipkSwitch(uhd).then(function (r) {
+                    if (r === "no-hbc") TV.alert({ title: T("Interface Resolution"), message: T("From here, it needs the Homebrew Channel on the TV. Without it, install {file} from github.com/Knikt/APL-TV/releases.", { file: uhd ? "apl-tv-lg-webos-4k.ipk" : "apl-tv-lg-webos.ipk" }), buttons: [{ label: T("OK") }] });
+                    else if (r !== "going") TV.toast(T("This version isn't online yet. Try again later."));
+                });
+            } }, { label: T("Cancel") }], focus: uhd && slow ? 1 : 0 });
     }
     function subStylePage() {
         var O = TV.subtitles.options;
@@ -1805,7 +1809,7 @@
             // torrents play only through a Stremio streaming server (Stremio's app on a computer of your network)
             // Samsung: the torrents play through Stremio's app (its engine), which APL TV opens in the background
             // (2.0) APL TV's own torrent engine (its helper service), or Stremio's app when it is on this TV
-            if (TV.TIZEN || TV.WEBOS || TV.ANDROID || TV.DESKTOP) {
+            if ((TV.TIZEN || TV.WEBOS || TV.ANDROID || TV.DESKTOP) && !TV.NO_HELPER) {
                 var stOk = TV.TIZEN && TV.stremio.stremioInstalled(), mine = TV.pref("torrentEngine") !== "stremio" || !stOk;
                 rows.push({ label: T("Torrent Engine"), value: mine ? "APL TV" : T("Stremio on this TV"), acc: stOk ? "chevron" : undefined,
                     desc: mine ? T("APL TV plays the torrents of your addons itself: nothing to install, no debrid needed. A torrent starts in about 10 seconds; the pieces are kept a short while, then deleted.")
@@ -2279,7 +2283,7 @@
             "<div class='step'><b>1</b><span>" + esc(here ? T("Open link.stremio.com (the button below) and sign in to Stremio.") : T("On your phone or computer, scan the code or go to link.stremio.com, and sign in to Stremio.")) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(T("Type the code shown here, if it asks for it.")) + "</span></div>" +
             "<div class='step'><b>3</b><span>" + esc(T("APL TV loads the catalogs of your Stremio addons. A title plays from the streams they find.")) + "</span></div>" +
-            (TV.TIZEN && !TV.stremio.stremioInstalled() ? "<div class='step'><b>4</b><span>" + esc(T("For the torrents, install the Stremio app from the Samsung store too: APL TV opens it in the background when needed.")) + "</span></div>" : "");
+            (TV.TIZEN && !TV.NO_HELPER && !TV.stremio.stremioInstalled() ? "<div class='step'><b>4</b><span>" + esc(T("For the torrents, install the Stremio app from the Samsung store too: APL TV opens it in the background when needed.")) + "</span></div>" : "");
         var back = el("div", "btn", esc(T("Cancel"))), btns = el("div", "steps__btns");
         if (open) btns.appendChild(open);
         btns.appendChild(back);
@@ -2444,7 +2448,7 @@
          openable() ? T("Some addons ask for settings (languages, quality, your debrid service): APL TV opens their settings page in your browser. Copy the link it gives you at the end, then paste it in APL TV.")
                     : T("Some addons ask for settings (languages, quality, your debrid service): APL TV shows a code that opens their settings page on your phone, then you paste the link it gives you."),
          T("The streams your addons find for a title are its versions: Play takes the best one in your language, Versions on its page lets you choose another. The order of your addons is the order of their streams."),
-         TV.NO_TORRENTS ? "" : T("Torrents play with APL TV's own engine, on every screen, with nothing to install. A debrid service (in the settings of your addons' source) can make them start faster.")
+         TV.NO_TORRENTS ? "" : TV.NO_HELPER ? T("On this TV, torrents play through a debrid service: its key goes in the settings of your addons' source.") : T("Torrents play with APL TV's own engine, on every screen, with nothing to install. A debrid service (in the settings of your addons' source) can make them start faster.")
         ].filter(Boolean).forEach(function (t, i) { steps.appendChild(el("div", "step", "<b>" + (i + 1) + "</b><span>" + esc(t) + "</span>")); });
         var row = el("div", "steps__btns"), tiles;
         if (s) tiles = [el("div", "btn", esc(T("Add an Addon"))), el("div", "btn", esc(T("Your Addons")))];
@@ -2467,7 +2471,7 @@
         });
         rows.push({ label: T("Add an Addon"), icon: "plus", acc: "chevron", run: function () { push(addAddonPage(s.id)); } });
         // (2.0, n°30) the same addons on every screen of the family
-        if (!(TV.ANDROID && TV.TOUCH)) rows.push({ label: T("Your Addons on Your Phone"), icon: "phone", acc: "chevron",
+        if (!(TV.ANDROID && TV.TOUCH) && !TV.NO_HELPER) rows.push({ label: T("Your Addons on Your Phone"), icon: "phone", acc: "chevron",
             desc: T("Copy the list of your addons to put the same ones on another screen of the family, or send a list from the phone."),
             run: function () { push(addonsPhonePage(s.id)); } });
         // a computer, a phone: the list copied here, then pasted in Type or Paste the Link on the other screen
@@ -2806,7 +2810,8 @@
         qr.appendChild(box); qr.appendChild(url); qr.appendChild(pin); qr.appendChild(state);
         var steps = el("div", "steps");
         steps.innerHTML =
-            "<div class='step'><b>1</b><span>" + esc(T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
+            // (2.5.9) without a helper, the page is on APL TV's site (samsung/js/nohelper.js): any connection will do
+            "<div class='step'><b>1</b><span>" + esc(TV.NO_HELPER ? T("Take your phone: on Wi-Fi or on mobile data, both work.") : T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(T("Open the camera and point it at the code. Tap the link that appears.")) + "</span></div>" +
             "<div class='step'><b>3</b><span>" + esc(list ? T("Tap “Or choose a file on this phone”, then Send to the screen.") : keyFor ? T("Choose M3U, paste your {name} key in the address field, then tap Send to the screen.", { name: keyFor.name }) : addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
                 : T("Type or paste your Xtream details, your M3U link, or your Jellyfin, Emby or Plex server, then tap Send to the screen.")) + "</span></div>";
@@ -2826,12 +2831,12 @@
                         esc(T("Close APL TV completely and open it again: your phone can send a file then.")) + "</div>";
                     return;
                 }
-                link = link.replace("?k=", "?m=m3u&k=");
+                link = TV.NO_HELPER ? link.replace("#", "?m=m3u#") : link.replace("?k=", "?m=m3u&k=");
             }
             box.innerHTML = "";
             box.appendChild(TV.qr.canvas(link, 400));
-            url.textContent = link.replace(/\?.*$/, "");
-            pin.textContent = T("Code: {code}", { code: s.token });
+            // without a helper: no address to type, the QR code alone holds the key that opens what the phone sends
+            if (!TV.NO_HELPER) { url.textContent = link.replace(/\?.*$/, ""); pin.textContent = T("Code: {code}", { code: s.token }); }
             state.innerHTML = "<i></i>" + esc(T("Waiting for your phone…"));
             clearInterval(pollTimer);
             var asking = false;
@@ -3362,7 +3367,7 @@
 
     TV.views = TV.views || {};
     TV.views.settings = view;
-    TV.settings = { edgeBack: edgeBack };          // (2.1) js/touch.js
+    TV.settings = { edgeBack: edgeBack, askUhd: askUhd };          // (2.1) js/touch.js
     TV.setup = {
         phone: function () { view.openPage("phone"); TV.shell.go("settings", true); },
         remote: function () { view.openPage("remote"); TV.shell.go("settings", true); },

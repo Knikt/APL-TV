@@ -28,7 +28,7 @@
     /* Where it can play: not on a phone's layout (TV.PORTRAIT: its own trailer at the top of Home), not on Light Mode, not
        on an Android box of 2.5 GB or less (YouTube's player in a frame closed APL TV on a 2 GB box, js/sports.js ytHere) */
     function can() {
-        return !TV.PORTRAIT && !TV.SMALL && !(TV.ANDROID && (TV.TV_2G || TV.LOW_RAM)) && (TV.WEB || !!(TV.helper && TV.helper.PORT));
+        return !TV.PORTRAIT && !TV.SMALL && !(TV.ANDROID && (TV.TV_2G || TV.LOW_RAM)) && (TV.WEB || !!TV.ytPage());
     }
     function busy() {
         return !!document.hidden || away || late >= 3 || Date.now() < restUntil || !!TV.ytPlaying || document.body.classList.contains("has-video") ||
@@ -56,7 +56,7 @@
         TV.meta.lookup(w.item).then(function (m) {
             if (cur !== w) return;
             if (!m || !ok(w)) { cur = null; return; }
-            return trailerOf(w.item, m).then(function (yt) { if (cur === w) go(w, yt); });
+            return TV.meta.trailerOk(m).then(function (fine) { return fine ? trailerOf(w.item, m) : ""; }).then(function (yt) { if (cur === w) go(w, yt); });
         }, function () { if (cur === w) cur = null; });
     }
     /* (2.5, #181) a series you go on with: the trailer of the season you are at (a new Season 2 showed Season 1's), else
@@ -123,7 +123,7 @@
     function viaWeb() { return !!TV.WEB; }
     function frameTo(f, yt) {
         f.tabIndex = -1; f.setAttribute("allow", "autoplay; encrypted-media"); f.setAttribute("aria-hidden", "true");
-        if (!viaWeb()) { f.src = "http://127.0.0.1:" + TV.helper.PORT + "/yt?v=" + encodeURIComponent(yt) + "&cue=1&mute=1"; return; }
+        if (!viaWeb()) { f.src = TV.ytPage() + "?v=" + encodeURIComponent(yt) + "&cue=1&mute=1"; return; }
         // the web page gives no address to the sites it asks (web/build.js no-referrer): YouTube refuses to play without it (153)
         f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
         f.onload = function () { tell(f, { event: "listening", id: 1, channel: "widget" }); };

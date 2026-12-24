@@ -316,7 +316,7 @@
     var CRICKET_DAY = /^cricket\/all\/(\d{8})$/, cricketSaid = false;
     function cricketDirect(it, why) {
         var d = CRICKET_DAY.exec(it.key)[1];
-        limited(function () { return espnJSON(API + "cricket/scorepanel?dates=" + d, { timeout: 20000, noProxy: !!TV.WEB }); }).then(function (j) {
+        limited(function () { return espnJSON(API + "cricket/scorepanel?dates=" + d, { timeout: 20000, noProxy: !TV.HELPED }); }).then(function (j) {
             var b = cricketBoard(j);
             if (!cricketSaid) { cricketSaid = true; TV.log("sports: cricket from ESPN itself (the data server: " + why + "), " + b.events.length + " matches on " + d); }
             it.resolve(b);
@@ -359,7 +359,7 @@
         tsdbBusy = true;
         var job = tsdbQ.shift();
         // a browser: its "too many requests" (no CORS answer) not taken for a site to read through the relay for good
-        TV.fetchJSON(job.url, { timeout: 15000, noProxy: !!TV.WEB }).then(job.ok, job.ko).then(function () { setTimeout(function () { tsdbBusy = false; tsdbNext(); }, 2200); });
+        TV.fetchJSON(job.url, { timeout: 15000, noProxy: !TV.HELPED }).then(job.ok, job.ko).then(function () { setTimeout(function () { tsdbBusy = false; tsdbNext(); }, 2200); });
     }
     function tsdbDay(id, d) {
         var k = id + "/" + d, c = tsdbMemo[k], now = Date.now(), t0 = Date.parse(d + "T00:00:00Z");
@@ -590,7 +590,7 @@
         }
         // all of Division I not read (a browser ESPN does not let read it): the featured games, as before
         pending[k] = (sp.tsdb ? tsdbBoard(sp, lg, day) : sp.ev ? evAsk(k) : ALL_GAMES[sp.id + "/" + path] ? limited(function () {
-            return espnJSON(API + sp.id + "/" + path + "/scoreboard?dates=" + day + ALL_GAMES[sp.id + "/" + path], { timeout: 20000, noProxy: !!TV.WEB });
+            return espnJSON(API + sp.id + "/" + path + "/scoreboard?dates=" + day + ALL_GAMES[sp.id + "/" + path], { timeout: 20000, noProxy: !TV.HELPED });
         }).then(null, board) : board()).then(function (j) {
             var list = readAll(j, sp, lg);
             cache[k] = { at: Date.now(), list: list };
@@ -3043,7 +3043,7 @@
     function ytHere() { var U = global.TV_UPDATE; return !(TV.ANDROID && (TV.SMALL || TV.TV_2G || TV.LOW_RAM)) && (!U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0); }
     function openVideo(v) {
         if (TV.osd && TV.osd.pip.on()) TV.osd.pip.end();  // the corner player's box would otherwise stay over this video
-        if (!(TV.helper && TV.helper.PORT && ytHere() && !ytFailed[v.id] && !embedRefused(v))) { openVideoApp(v); return; }
+        if (!(TV.ytPage() && ytHere() && !ytFailed[v.id] && !embedRefused(v))) { openVideoApp(v); return; }
         if ((yt.pre && yt.pre.id === v.id) || !TV.helper.ready) { ytPlay(v); return; }
         /* The helper's page must answer first (#64: a TV where the helper never starts showed the browser's
            "connection refused" page in the frame until the 9 s timer gave up): the YouTube app straight away otherwise */
@@ -3058,7 +3058,7 @@
             document.body.appendChild(yt.el);
             global.addEventListener("message", ytMessage);
         }
-        yt.el.innerHTML = "<iframe class='ytp__f' tabindex='-1' allow='autoplay; encrypted-media' src='" + esc("http://127.0.0.1:" + TV.helper.PORT + "/yt?v=" + encodeURIComponent(v.id) + (cue ? "&cue=1" : "")) + "'></iframe>" +
+        yt.el.innerHTML = "<iframe class='ytp__f' tabindex='-1' allow='autoplay; encrypted-media' src='" + esc(TV.ytPage() + "?v=" + encodeURIComponent(v.id) + (cue ? "&cue=1" : "")) + "'></iframe>" +
             "<div class='ytp__load'>" + TV.spinner(72) + "</div><div class='ytp__bar'><div class='ytp__title'>" + esc(v.title || "") + "</div><div class='ytp__sub'>" + esc(v.channel || "") + "</div>" +
             "<div class='ytp__line'><span class='ytp__now'>0:00</span><div class='ytp__track'><i></i></div><span class='ytp__len'></span></div><div class='ytp__hint'></div></div>";
     }
@@ -3068,7 +3068,7 @@
     function ytPrepareSoon(v) {
         clearTimeout(prepTimerYt);
         prepTimerYt = setTimeout(function () {
-            if (!v || yt.open || ytFailed[v.id] || embedRefused(v) || !TV.helper || !TV.helper.PORT || !ytHere() || (TV.helper.down && TV.helper.down()) || (yt.pre && yt.pre.id === v.id)) return;
+            if (!v || yt.open || ytFailed[v.id] || embedRefused(v) || !TV.ytPage() || !ytHere() || (TV.helper.down && TV.helper.down()) || (yt.pre && yt.pre.id === v.id)) return;
             if (!sheet.open || sheet.zone !== "btns" || sheet.nav.index !== sheet.videoAt) return;
             ytShell(v, true);
             yt.el.className = "ytp is-pre";

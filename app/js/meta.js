@@ -71,10 +71,12 @@
         });
     }
     function img(p, size) { return p ? IMG + (size || "w780") + p : ""; }
+    /* (2.5.9, #84) A title cut in the middle of an emoji (half a character left): encodeURIComponent refuses it whole */
+    function enc(t) { return encodeURIComponent(String(t).replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function (c) { return c.length > 1 ? c : ""; })); }
     /* TMDB's search, in your language: movies and series (t: title, o: original title, y: year), the best known first */
     function searchTitles(q) {
         if (!on() || !q) return Promise.resolve([]);
-        return tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + encodeURIComponent(q)).then(function (j) {
+        return tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + enc(q)).then(function (j) {
             return ((j && j.results) || []).filter(function (r) { return r.media_type === "movie" || r.media_type === "tv"; }).slice(0, 30).map(function (r) {
                 return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0,
                          kind: r.media_type === "tv" ? "series" : "movies" };
@@ -100,7 +102,7 @@
         var job = progQ.shift();
         if (job.key in progMem) { job.done(progMem[job.key]); progNext(); return; }
         progBusy++;
-        tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + encodeURIComponent(job.t)).then(function (j) {
+        tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + enc(job.t)).then(function (j) {
             var hit = ((j && j.results) || []).filter(function (r) {
                 if (r.media_type !== "movie" && r.media_type !== "tv") return false;
                 var names = [r.title, r.name, r.original_title, r.original_name].filter(Boolean).map(S.fold);
@@ -257,7 +259,7 @@
         return best;
     }
     function search(kind, title, year) {
-        var q = "query=" + encodeURIComponent(title) + "&include_adult=false";
+        var q = "query=" + enc(title) + "&include_adult=false";
         var y = year ? (kind === "tv" ? "&first_air_date_year=" : "&year=") + year : "";
         function find(withYear) {
             var base = q + (withYear ? y : "");
@@ -1341,18 +1343,26 @@
        Germany, France), is for all ages: Tous publics, U, G, PG, FSK 0 or 6. Not -10, -12, PG-13, 12A, FSK 12
        and above. A title with no known rating stays out. */
     var allMemo = {};
+    function forAll(c) {
+        var worst = -1;
+        ["US", "GB", "DE", "FR", ageCountry()].forEach(function (cc) {
+            if (c && rated(c[cc])) worst = Math.max(worst, minAge(cc, c[cc]));
+        });
+        return worst >= 0 && worst < 10;
+    }
+    /* A store's package (TV.STORE) says it is for all ages: it plays the trailers and the extras of the titles rated for all
+       audiences, and of no other. m: what lookup() found. Everywhere else: every title */
+    function trailerOk(m) {
+        if (!TV.STORE) return Promise.resolve(true);
+        if (!m || !m.tmdbId) return Promise.resolve(false);
+        return certs(m.kind === "tv" ? "tv" : "movie", m.tmdbId).then(forAll, function () { return false; });
+    }
     function allAges(item) {
         if (!item) return Promise.resolve(false);
         if (allMemo[item.id] !== undefined) return Promise.resolve(allMemo[item.id]);
         return lookup(item).then(function (m) {
             if (!m || !m.tmdbId) return false;
-            return certs(item.kind === "series" ? "tv" : "movie", m.tmdbId).then(function (c) {
-                var worst = -1;
-                ["US", "GB", "DE", "FR", ageCountry()].forEach(function (cc) {
-                    if (c && rated(c[cc])) worst = Math.max(worst, minAge(cc, c[cc]));
-                });
-                return worst >= 0 && worst < 10;
-            });
+            return certs(item.kind === "series" ? "tv" : "movie", m.tmdbId).then(forAll);
         }).then(function (ok) { allMemo[item.id] = ok; return ok; }, function () { return null; });          // (2.5) no answer (the network): neither yes nor no
     }
     var underAdult = bannerSafe, underMemo = bannerMemo, bannerStrict = !!TV.WEBOS;
@@ -1416,7 +1426,7 @@
     function testKey(k) {
         return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
+    TV.meta = { episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, forAll: forAll, trailerOk: trailerOk, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
     // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
     TV.meta.ask = tmdb;
     TV.meta.known = known; TV.meta.cover = cover; TV.meta.wrongCover = wrongCover; TV.meta.artIn = ART_IN; TV.meta.artHere = artHere;          // (2.5.3, #188) js/ui.js, js/settings.js

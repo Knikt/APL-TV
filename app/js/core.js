@@ -61,6 +61,14 @@
     if (TV.IOS) TV.PLATFORM = "ios";
     // (2.5.7) or a store's package made without them (the same file: --no-torrents)
     TV.NO_TORRENTS = (TV.IOS && !!global.APLiOS.store) || !!global.TV_NO_TORRENTS;
+    /* (2.5.9) Samsung's store keeps a background service for its partners: that package has none (tools/make-samsung.py,
+       samsung/js/nohelper.js). TV.HELPED: APL TV has its helper here, so what only a helper does is offered (recordings,
+       timeshift, editing on the phone...): everywhere but in a web browser and in that package */
+    TV.NO_HELPER = !!global.TV_NO_HELPER;
+    TV.HELPED = !TV.WEB && !TV.NO_HELPER;
+    /* the page that plays a YouTube video in a frame (it wants a page on http or https around it): the helper's own; in
+       the package without one, the accounts server's (TV.helper.YT). "": none here */
+    TV.ytPage = function () { var H = TV.helper; return !H ? "" : H.YT || (H.PORT ? "http://127.0.0.1:" + H.PORT + "/yt" : ""); };
     /* A device with little memory (a Fire TV Stick has 1 GB for everything, 0.2 free while a channel plays): the page
        was stopped by Android when the playlist's refresh came on top of the video and the guides. TV.LOW_RAM is what the
        device says; TV.SMALL (below, with Settings > Display > Light Mode) keeps the heavy work away from playback
@@ -1349,21 +1357,23 @@
         });
     }
     /* (2.3) A browser: the servers that don't let a web page read them (no CORS) go through APL TV's relay at once the
-       next times (js/web.js), instead of a refused request first each time */
+       next times (js/web.js), instead of a refused request first each time. (2.5.9) The package without a helper too */
     var relayHosts = null;
     function hostOf(url) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(url)); return m ? m[1].toLowerCase() : ""; }
     function viaRelayFirst(url) {
-        if (!TV.WEB) return false;
+        if (TV.HELPED) return false;
         if (!relayHosts) relayHosts = TV.load("webRelayHosts", {}) || {};
         return !!relayHosts[hostOf(url)];
     }
     function relayFirst(url) {
-        if (!TV.WEB || viaRelayFirst(url)) return;
+        if (TV.HELPED || viaRelayFirst(url)) return;
         var k = Object.keys(relayHosts);
         if (k.length > 60) delete relayHosts[k[0]];
         relayHosts[hostOf(url)] = 1;
         TV.save("webRelayHosts", relayHosts);
     }
+    // (2.5.9) for the reader of whole files of the package without a helper (samsung/js/nohelper.js)
+    TV.relayFirst = { is: viaRelayFirst, set: relayFirst, names: PLAYER_UAS, ua: rememberUa };
     function direct(url, opts, proxy) {
         if (proxy && viaRelayFirst(url)) return viaHelper(url, opts);
         return TV.http(url, opts).then(function (r) {

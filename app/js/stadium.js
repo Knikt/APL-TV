@@ -185,7 +185,7 @@
     setInterval(function () { if (panel && !chan()) panel.close(); }, 1500);
 
     /* ---------- the lamps ---------- */
-    function can() { return !TV.WEB && !!(TV.helper && TV.helper.nvFetch); }
+    function can() { return TV.HELPED && !!(TV.helper && TV.helper.nvFetch); }
     function lamps() { var m = mem(); return !!(m.hue && m.hue.key && m.hue.room) || !!(m.wled && m.wled.length) || !!m.ha; }
     function lightsOn() { return can() && fan() && !mem().off && lamps(); }
     // a request to the home's own network, by the helper. -> the answer read as JSON

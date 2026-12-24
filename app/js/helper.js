@@ -858,6 +858,7 @@
             });
         },
         close: function () { return call("/session/close", { timeout: 5000 }).catch(function () {}); },
+        phoneItem: phoneItem,                                  // (2.5.9) the same checks for what comes through our site (samsung/js/nohelper.js)
         shelf: function (data) { return call("/shelf", { method: "POST", timeout: 8000, body: JSON.stringify(data) }).catch(function () {}); },
         sendLog: function (lines, dev) { return call("/log", { method: "POST", timeout: 8000, body: JSON.stringify({ lines: lines, dev: !!dev }) }).catch(function () {}); }
     };

@@ -593,11 +593,13 @@
         if (s && !/^https?:\/\//i.test(s)) s = "http://" + s;
         if (s) return s;
         // Stremio's app on this TV, when you chose it in Settings: its engine is started when one plays
-        if (TV.pref("torrentEngine") === "stremio" && (engineUp || stremioInstalled())) return localBase();
+        if (TV.pref("torrentEngine") === "stremio" && (engineUp || startable())) return localBase();
         // (2.0) APL TV's own engine, in its helper service (Samsung, LG): nothing to install
         if (ownEngine()) return TV.helper.base() + "/bt";
-        return engineUp || stremioInstalled() ? localBase() : "";
+        return engineUp || startable() ? localBase() : "";
     }
+    // (2.5.9) without APL TV's helper, Stremio's engine is not started nor asked for by anyone: only one already answering
+    function startable() { return !TV.NO_HELPER && stremioInstalled(); }
     function ownEngine() { return !TV.NO_TORRENTS && (TV.TIZEN || TV.WEBOS || TV.ANDROID || TV.DESKTOP) && !!TV.helper && !!TV.helper.base && TV.helper.hasBt() !== false && TV.pref("torrentEngine") !== "stremio"; }
     function isOwnLink(u) { return /^http:\/\/[^\/]+:876\d\/bt\//.test(String(u || "")); }
 
@@ -821,6 +823,20 @@
         });
         return out;
     }
+    /* (2.5.9, #84) The same link (with the same headers) found by two addons is one version, the first addon's (alts: the others', so a choice
+       remembered under their name still finds it) */
+    function once(list) {
+        var seen = {};
+        return list.filter(function (x) {
+            var s = x.s, k = s.infoHash && !s.url ? "t " + String(s.infoHash).toLowerCase() + ":" + (s.fileIdx === undefined || s.fileIdx === null ? "" : s.fileIdx) : "u " + (x.link || s.url || ""), first = seen[k];
+            if (!first) { seen[k] = x; x.alts = []; return true; }
+            first.alts.push(x);
+            return false;
+        });
+    }
+    function named(x, p) {
+        return ((p.g && (x.s.behaviorHints || {}).bingeGroup === p.g) ? 2 : x.addon === p.a && String(x.s.name || "") === p.n ? 1 : 0) || (x.alts || []).reduce(function (n, y) { return Math.max(n, named(y, p)); }, 0);
+    }
     var slowUntil = {};
     function streams(src, type, id, onPart) {
         // the addon of Stremio's own server ("Local Files", 127.0.0.1:11470) only when that server runs here
@@ -846,7 +862,7 @@
             return (a.ask ? a.ask() : getJSON(addonBase(a.url) + "/stream/" + type + "/" + pathId(id) + ".json", slowUntil[a.url] > Date.now() ? 4000 : 15000)).then(function (r) {
                 // (2.0) the iPhone and iPad App Store build: no torrents at all, not even listed
                 got[n] = ((r && r.streams) || []).filter(function (s) { return !(TV.NO_TORRENTS && s && s.infoHash && !s.url); }).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
-                if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
+                if (onPart && got[n].length) { try { onPart(sortOut(got)); } catch (e) {} }      // nothing found: nothing to show again
                 return got[n];
             }, function (e) {
                 TV.log("stremio streams " + (a.m.name || a.url) + ": " + e.message);
@@ -1049,7 +1065,7 @@
     function finish(r, type, id, src) {
         origNow = origs[String(id).split(":")[0]] || "";
         // every version kept (allP, allO): a filter changed in Settings puts them back without asking the addons again
-        if (!r.allP) { r.allP = r.playable; r.allO = r.others || []; }
+        if (!r.allP) { r.allP = once(r.playable); r.allO = once(r.others || []); }
         r.allP.forEach(function (x) { x.score = score(x); x.label = describe(x); x.formats = TV.formatsOf(textOf(x)); });
         r.allP.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
         r.allO.forEach(function (x) { x.score = score(x); x.label = describe(x); });
@@ -1080,8 +1096,9 @@
         }
         // (2.0) asked once at a time: the next episode prepared, then played, waits for the same answers
         var f = flying[url];
+        if (f && !onPart) f.hold = true;
         if (f) { if (onPart) { f.cbs.push(onPart); if (f.last) { try { onPart(f.last); } catch (e) {} } } return f.p; }
-        f = flying[url] = { cbs: onPart ? [onPart] : [], last: null };
+        f = flying[url] = { cbs: onPart ? [onPart] : [], last: null, hold: !onPart };
         f.p = engine(false).then(function () { return streams(u.src, u.type, u.id, function (p) {
             f.last = finish(p, u.type, u.id, u.src);
             f.cbs.forEach(function (cb) { try { cb(f.last); } catch (e) {} });
@@ -1091,12 +1108,23 @@
             return Promise.race([dCheck(hs), wait(3500)]).then(function () { return r; });
         }).then(function (r) {
             finish(r, u.type, u.id, u.src);
+            if (flying[url] !== f) return r;                       // left before its end: not all of them, not kept
             noteHas(u.type, u.id, r);
             cache[url] = { at: Date.now(), r: r, sig: prefSig() + "#" + filterSig(), orig: origNow };
             delete flying[url];
             return r;
-        }, function (e) { delete flying[url]; throw e; });
+        }, function (e) { if (flying[url] === f) delete flying[url]; throw e; });
         return f.p;
+    }
+    /* (2.5.9, #84) The title's page is closed: its Nuvio providers stop, unless something else waits for the same search
+       (Play, the next episode prepared). onPart: what the page gave versions() */
+    function leave(url, onPart) {
+        var f = flying[url], u = f && parseUrl(url);
+        if (!f || !u) return;
+        f.cbs = f.cbs.filter(function (cb) { return cb !== onPart; });
+        if (f.hold || f.cbs.length || !TV.nuvio || !TV.nuvio.stop) return;
+        delete flying[url];
+        if (!TV.nuvio.stop(u.type, u.id)) flying[url] = f;          // none of them: the addons' answers are still good to keep
     }
     /* The version chosen on the title's page: played now, and next time for this title */
     function choose(url, x) {
@@ -1115,7 +1143,7 @@
     function isPick(url, x) {
         if (chosen[url]) return chosen[url] === x.link;
         var p = picks["t:" + url];
-        return !!p && ((p.g && (x.s.behaviorHints || {}).bingeGroup === p.g) || (x.addon === p.a && String(x.s.name || "") === p.n));
+        return !!p && named(x, p) > 0;
     }
     /* Back to the playlist's version for this title */
     function forget(url) { delete chosen[url]; if (picks["t:" + url]) { delete picks["t:" + url]; TV.save("stremioPicks", picks); } }
@@ -1135,8 +1163,7 @@
         return p && p.auto && p.sig !== prefSig() ? null : p;
     }
     function sameAs(list, p) {
-        return (p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
-               list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0];
+        return list.filter(function (x) { return named(x, p) === 2; })[0] || list.filter(function (x) { return named(x, p) === 1; })[0];
     }
     function resolve(url) {
         if (chosen[url]) return finalLink(chosen[url]);
@@ -1188,7 +1215,7 @@
     function reset() { cache = {}; Object.keys(has).forEach(function (k) { if (!has[k][0]) delete has[k]; }); keepSoon(); }
     /* (2.1.1, #84) a title's streams asked again (Search Your Addons Again: a link gone since), and the ones already found
        for it, for the player (another one from the same moment) */
-    function uncache(url) { delete cache[url]; }
+    function uncache(url) { delete cache[url]; if (TV.nuvio && TV.nuvio.again) TV.nuvio.again(); }
     function foundFor(url) { return cache[url] ? cache[url].r : null; }
     /* ---------- (2.1.1) your Stremio account's library: the same Continue Watching in Stremio and APL TV ----------
        What you watch from your Stremio account's streams goes to its library, Stremio's own way (a title you never
@@ -1266,7 +1293,7 @@
         }).catch(function (e) { libAt = Date.now() + LIB_FAIL_MS - LIB_MS; TV.log("stremio library: not read (" + ((e && e.message) || e) + ")"); return false; });
     }
 
-    TV.stremio = { byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
+    TV.stremio = { byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, leave: leave, choose: choose, chosen: chosenOf,
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,

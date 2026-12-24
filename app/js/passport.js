@@ -599,13 +599,15 @@
             r.canvas.className = "ppt__card";
             node.appendChild(r.canvas);
             if (here) btns.push({ label: TV.PHONE ? T("Share or Save") : T("Save the Picture"), run: function () { saveCard(url, name); } });
+            else if (TV.NO_HELPER) { node.appendChild(side); side.innerHTML = photo(); }
             else { node.appendChild(side); side.innerHTML = "<div class='ppt__qr'>" + TV.spinner(60) + "</div><p>" + esc(T("Scan the code with your phone, on the same Wi-Fi: the picture opens there, to save or to share.").replace("Wi-Fi", "Wi\u2011Fi")) + "</p>"; }
             if (ms.length > 1) btns.push({ label: cap(monthName(m === ms[0] ? ms[1] : ms[0], true)), run: function () { shareCard(m === ms[0] ? ms[1] : ms[0]); } });
             btns.push({ label: T("Close") });
             TV.alert({ title: T("This Month's Card"), node: node, buttons: btns });
-            if (!here && url) toPhone(url, side);
+            if (!here && url && !TV.NO_HELPER) toPhone(url, side);
         });
     }
+    function photo() { return "<p>" + esc(T("Take a photo of the card with your phone: this screen can't send it.")) + "</p>"; }
     function saveCard(url, name) {
         var b = atob(url.split(",")[1]), a = new Uint8Array(b.length), i, f = null, blob;
         for (i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
@@ -632,7 +634,7 @@
             q.innerHTML = ""; q.appendChild(TV.qr.canvas(s.urls[0], 300));
         }).catch(function (e) {
             TV.log("passport: the card's page: " + e.message);
-            side.innerHTML = "<p>" + esc(T("Take a photo of the card with your phone: this screen can't send it.")) + "</p>";
+            side.innerHTML = photo();
         });
     }
 

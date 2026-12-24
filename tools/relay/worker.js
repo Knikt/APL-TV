@@ -6,6 +6,14 @@
    (a video file, an HLS list of segments, MPEG-TS, MP4, Matroska) is cut and refused, so the relay can not be used to
    watch anything, and the provider's video always goes from the provider straight to the person's browser.
 
+   (2.5.9) The Samsung TV App Store's package of APL TV too: it has no helper service (Samsung keeps them for its
+   partners), so it needs the same answers. Its pages are files on the TV: their Origin is "file://", or "null", which
+   any page shown in a sandboxed frame has too. "null" is let in only when the request says who it is ("app" in its
+   body). That is a mark, not a lock: a page or a program that copies it can use the relay, as a program that writes a
+   web version's Origin already could. What it can do with it stays the same: read text, never a video, never an address
+   of a private network, a limited number of times a minute. A TV guide in .xml.gz goes through as it is (its first
+   lines are unpacked here to see that it is one); any other packed file is refused.
+
    Nothing is kept: no log of the addresses, the logins in them or the answers.
 
    Settings (wrangler.jsonc): ORIGINS, the pages allowed to use it (the web version, and local tries).
@@ -21,10 +29,17 @@ export default {
     async fetch(req, env, ctx) {
         const url = new URL(req.url);
         const origin = req.headers.get("Origin") || "";
-        const allowed = allowedOrigin(origin, env);
+        let allowed = allowedOrigin(origin, env);
         if (req.method === "OPTIONS") return cors(new Response(null, { status: 204 }), allowed);
         if (url.pathname === "/") return cors(text("APL TV relay: ready", 200), allowed);
         if (url.pathname !== "/v1/fetch") return cors(text("not found", 404), allowed);
+        // (2.5.9) a page without an address of its own ("null"): its request says it is Samsung's package, or is refused
+        let q = null, nullPage = false;
+        if (!allowed && origin === "null" && req.method === "POST" && Number(req.headers.get("Content-Length") || 0) < 200 * 1024) {
+            try { q = await req.json(); } catch (e) { q = null; }
+            nullPage = !!q && q.app === "samsung-store";
+            if (nullPage) allowed = "null";
+        }
         if (!allowed) return text("this page may not use the relay", 403);
 
         if (env.LIMIT) {
@@ -37,8 +52,7 @@ export default {
         let target, method = "GET", headers = {}, body;
         if (req.method === "GET") target = url.searchParams.get("u");
         else if (req.method === "POST") {
-            let q;
-            try { q = await req.json(); } catch (e) { return cors(text("not a request", 400), allowed); }
+            if (!nullPage) try { q = await req.json(); } catch (e) { return cors(text("not a request", 400), allowed); }
             target = q && q.url;
             method = q && /^(GET|POST)$/i.test(q.method || "") ? q.method.toUpperCase() : "GET";
             if (q && q.headers && typeof q.headers === "object") {
@@ -80,7 +94,7 @@ export default {
             else { parts.push(r.value); have += r.value.byteLength; }
         }
         const head = join(parts, Math.min(have, FIRST));
-        const why = isStream(head) ? "video does not go through the relay" : !isText(head) ? "only text goes through the relay" : "";
+        const why = isGzip(head) && await isPackedGuide(head) ? "" : isStream(head) ? "video does not go through the relay" : !isText(head) ? "only text goes through the relay" : "";
         if (why) { try { await reader.cancel(); } catch (e) {} return cors(text(why, 403), allowed); }
         if (done) return cors(new Response(join(parts, have), { status: res.status, headers: out }), allowed);
         reader.releaseLock();
@@ -112,6 +126,20 @@ function isText(b) {
     return bad <= n / 100;
 }
 
+function isGzip(b) { return b.byteLength > 18 && b[0] === 0x1f && b[1] === 0x8b; }
+/* (2.5.9) A TV guide packed (.xml.gz): its beginning, unpacked, is XML of a guide. The file itself is passed as it came. */
+async function isPackedGuide(b) {
+    try {
+        const z = new DecompressionStream("gzip"), w = z.writable.getWriter(), r = z.readable.getReader();
+        w.write(b.slice(0, 32768)).catch(() => {});                       // cut there on purpose: only what comes out first is read
+        let s = "";
+        const d = new TextDecoder("utf-8", { fatal: false });
+        while (s.length < 200) { const x = await r.read(); if (x.done) break; s += d.decode(x.value.subarray(0, 4096), { stream: true }); }
+        r.cancel().catch(() => {}); w.abort().catch(() => {});
+        return /^\uFEFF?\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE\s+tv\b|<tv\b)/i.test(s.slice(0, 4000));
+    } catch (e) { return false; }
+}
+
 /* A stream, from its first bytes: MPEG-TS packets, an MP4/MOV box, Matroska/WebM, FLV, or an HLS list of segments. */
 function isStream(b) {
     if (b.byteLength >= 377 && b[0] === 0x47 && b[188] === 0x47 && b[376] === 0x47) return true;   // MPEG-TS
@@ -127,6 +155,7 @@ function allowedOrigin(origin, env) {
     if (!origin) return "";
     const list = String(env.ORIGINS || "http://web.aplsuite.com:8080,http://web.aplsuite.com,https://web.aplsuite.com").split(",").map(s => s.trim()).filter(Boolean);
     if (list.includes(origin)) return origin;
+    if (origin === "file://") return origin;                              // (2.5.9) a package's own page: no website has it
     if (env.LOCAL === "1" && /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$/.test(origin)) return origin;
     return "";
 }

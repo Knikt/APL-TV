@@ -706,21 +706,69 @@
     function boxHtml() {
         return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"" + BOX_CSP + "\"></head><body><script>(" + boxMain.toString() + ")();<\/script></body></html>";
     }
-    var running = 0, waiting = [], RUN_MAX = 3, RUN_MS = 25000;
-    function slot(fn) {
+    /* (2.5.9, #84) A frame runs on the page's own thread: three at a time at most. jobs: the title they run for
+       (type/id); left (stop), its frames end and the ones waiting never start. With 28 providers they went on
+       for minutes after the page was closed. quiet: a provider that did not answer in time is not asked for 10 minutes.
+       A search has an end (SEARCH_MS): with a repository of 50 providers, all on, one title was searched for almost 3
+       minutes. The ones that found something before go first, then the ones never asked, then the others: over a few titles
+       each has its turn. One that is slow to answer (SLOW_MS) leaves its place to the next, three such at most */
+    var running = 0, slow = 0, waiting = [], RUN_MAX = 3, RUN_MS = 25000, SLOW_MS = 8000, SEARCH_MS = 40000, ends = [], quiet = {}, jobs = {};
+    function next() {
+        while (waiting.length && running < RUN_MAX) {
+            var b = 0;
+            for (var i = 1; i < waiting.length; i++) if (waiting[i].worth > waiting[b].worth || (waiting[i].worth === waiting[b].worth && waiting[i].last < waiting[b].last)) b = i;
+            waiting.splice(b, 1)[0].go();
+        }
+    }
+    function slot(job, k, fn) {
         return new Promise(function (ok) {
-            function go() { running++; fn().then(function (v) { running--; ok(v); next(); }, function () { running--; ok([]); next(); }); }
-            function next() { if (waiting.length && running < RUN_MAX) waiting.shift()(); }
-            if (running < RUN_MAX) go(); else waiting.push(go);
+            var late = false, timer = 0, r = runs()[k] || [0, 0, 0];
+            function over(v) { clearTimeout(timer); if (late) slow--; else running--; ok(v || []); next(); }
+            waiting.push({ job: job, ok: ok, worth: (r[1] + 1) / (r[0] + 2), last: r[2], go: function () {
+                running++;
+                timer = setTimeout(function () { if (slow >= RUN_MAX) return; late = true; slow++; running--; next(); }, SLOW_MS);
+                fn().then(over, function () { over([]); });
+            } });
+            next();
         });
     }
-    function runOne(repo, x, args) {
+    /* What each provider gave, movies and series apart: [times asked, times it found something, the last time] */
+    var ran = null, ranSoon = 0;
+    function runs() { return ran || (ran = TV.load("nuvioRuns", {}) || {}); }
+    function noteRun(k, found) {
+        var all = runs(), r = all[k] || (all[k] = [0, 0, 0]), l;
+        if (r[0] >= 20) { r[0] = 10; r[1] = Math.round(r[1] / 2); }
+        r[0]++; if (found) r[1]++; r[2] = Date.now();
+        l = Object.keys(all);
+        if (l.length > 400) { l.sort(function (a, b) { return all[a][2] - all[b][2]; }); delete all[l[0]]; }
+        if (!ranSoon) ranSoon = setTimeout(function () { ranSoon = 0; TV.save("nuvioRuns", ran); }, 3000);
+    }
+    /* The search's time is up: what waits is not asked, what runs is left where it is */
+    function timeUp(job) {
+        var n = 0, m = 0;
+        job.off = true;
+        waiting = waiting.filter(function (w) { if (w.job !== job) return true; n++; w.ok([]); return false; });
+        ends.filter(function (e) { return e.job === job; }).forEach(function (e) { m++; e.end([]); });
+        if (n + m) TV.log("nuvio: search over after " + (SEARCH_MS / 1000) + " s, " + n + " providers not asked this time, " + m + " still running left");
+    }
+    function stop(type, id) {
+        var job = jobs[type + "/" + id], n = 0;
+        if (!job) return 0;
+        job.off = true; clearTimeout(job.timer); delete jobs[type + "/" + id];
+        waiting = waiting.filter(function (w) { if (w.job !== job) return true; n++; w.ok([]); return false; });
+        ends.filter(function (e) { return e.job === job; }).forEach(function (e) { n++; e.end([]); });
+        TV.log("nuvio: page left, " + n + " providers not asked further");
+        return n;
+    }
+    function runOne(repo, x, args, job) {
         return codeOf(x).then(function (code) {
+            if (job.off) return [];
             return new Promise(function (resolve) {
                 var f = el("iframe"), tok = rnd(20), done = false, started = false, asked = 0, timer;
                 function end(list, msg) {
                     if (done) return;
                     done = true; clearTimeout(timer);
+                    ends = ends.filter(function (e) { return e.end !== end; });
                     global.removeEventListener("message", onMsg);
                     if (f.parentNode) f.parentNode.removeChild(f);
                     if (msg) TV.log("nuvio: " + x.name + ": " + String(msg).slice(0, 200));
@@ -752,7 +800,8 @@
                 f.setAttribute("tabindex", "-1");
                 f.style.cssText = "position:fixed;left:-20px;top:-20px;width:1px;height:1px;border:0;opacity:0;pointer-events:none;visibility:hidden";
                 f.srcdoc = boxHtml();
-                timer = setTimeout(function () { end([], "no answer in " + (RUN_MS / 1000) + " s"); }, RUN_MS);
+                timer = setTimeout(function () { quiet[repo.url + "#" + x.id] = Date.now() + 600000; end([], "no answer in " + (RUN_MS / 1000) + " s"); }, RUN_MS);
+                ends.push({ job: job, end: end });
                 document.body.appendChild(f);
             });
         }, function (e) { TV.log("nuvio: " + x.name + ": code not read (" + ((e && e.message) || e) + ")"); return []; });
@@ -784,14 +833,20 @@
             return id;
         }, function () { return ""; });
     }
-    function runFor(repo, x, type, id) {
+    function runFor(repo, x, type, id, job) {
         var p = String(id).split(":"), imdb = p[0], series = type === "series";
         if (!/^tt\d+$/.test(imdb) || (series && !(+p[2] > 0))) return Promise.resolve([]);
         return tmdbOf(type, imdb).then(function (tmdb) {
             if (!tmdb) return [];
             var args = series ? [tmdb, "tv", +p[1], +p[2]] : [tmdb, "movie"];
-            return slot(function () { return runOne(repo, x, args); }).then(function (l) {
+            if (quiet[repo.url + "#" + x.id] > Date.now()) { TV.log("nuvio: " + x.name + ": no answer lately, asked again later"); return []; }
+            if (job.off) return [];
+            if (!job.timer) job.timer = setTimeout(function () { timeUp(job); }, SEARCH_MS);
+            var k = (series ? "s " : "m ") + repo.url + "#" + x.id, went = false;
+            return slot(job, k, function () { went = true; return runOne(repo, x, args, job); }).then(function (l) {
                 var s = toStreams(x, l);
+                if (went && (s.length || !job.off)) noteRun(k, s.length > 0);
+                if (!went) return s;
                 TV.log("nuvio: " + x.name + ": " + s.length + " streams");
                 return s;
             });
@@ -808,13 +863,14 @@
     /* js/stremio.js streams(): your providers switched on, asked like addons */
     function addonsFor(type, id) {
         if (!canRun()) return [];
-        var want = type === "series" ? /^(tv|series|show|anime)$/i : /^(movie|movies|film)$/i, out = [];
+        var want = type === "series" ? /^(tv|series|show|anime)$/i : /^(movie|movies|film)$/i, out = [], job = { off: false };
         repos().forEach(function (r) {
             r.list.forEach(function (x) {
                 if (!x.on || !x.types.some(function (t) { return want.test(t); })) return;
-                out.push({ url: "nuvio:" + r.url + "#" + x.id, m: { name: x.name }, nuvio: true, ask: function () { return runFor(r, x, type, id).then(function (s) { return { streams: s }; }); } });
+                out.push({ url: "nuvio:" + r.url + "#" + x.id, m: { name: x.name }, nuvio: true, ask: function () { return runFor(r, x, type, id, job).then(function (s) { return { streams: s }; }); } });
             });
         });
+        if (out.length) jobs[type + "/" + id] = job;
         return out;
     }
 
@@ -1335,6 +1391,6 @@
         watch: watch,
         sync: sync, signOut: signOut,
         isRepo: isRepo, addRepo: addRepo, repoUrl: repoUrl, repos: repos, canRun: canRun,
-        addonsFor: addonsFor, listAddons: listAddons
+        addonsFor: addonsFor, listAddons: listAddons, stop: stop, again: function () { quiet = {}; }
     };
 })(window);

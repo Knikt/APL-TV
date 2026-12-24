@@ -32,7 +32,7 @@
     // (2.4) the HLS address a .ts one was made from: the helper records from it when the panel refuses its .ts
     function altOf(ch, u) { var o = streamOf(ch); return o !== u && HLS.test(o) ? o : ""; }
     // a screen that records (a helper that records: never in a browser, js/web.js)
-    function recorder() { return !!TV.helper && !!TV.helper.recAdd && !TV.WEB; }
+    function recorder() { return !!TV.helper && !!TV.helper.recAdd && TV.HELPED; }
     /* (2.4) What the helper found about a channel it could not record (DRM, a key it could not read, its sound apart, a
        format it can't write), kept 7 days by a mark of its address (tag): its menus then say why at once */
     var CODES = { drm: 1, key: 1, audio: 1, format: 1 }, NO_DAYS = 7;

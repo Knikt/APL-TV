@@ -66,7 +66,7 @@
     // through the helper: the same bytes, with an answer Web Audio may read. A browser: the radio itself
     function through(u) {
         var m = /^(https?:\/\/[^\/?#]+)(\/[^#]*)?/i.exec(u);
-        if (TV.WEB || !TV.helper || !m) return Promise.resolve(u);
+        if (!TV.HELPED || !TV.helper || !m) return Promise.resolve(u);
         return TV.helper.ready().then(function () { return TV.helper.base() + "/bt/proxy/d=" + encodeURIComponent(m[1]) + (m[2] || "/"); }, function () { return u; });
     }
 

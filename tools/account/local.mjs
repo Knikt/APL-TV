@@ -21,6 +21,7 @@ const mod = await import(pathToFileURL(copy).href + "?" + Date.now()), worker = 
 function memory() {
     const users = new Map(), sessions = new Map(), blobs = new Map(), links = new Map(), tries = new Map(), tickets = new Map(), parties = new Map(), moves = new Map(), plans = new Map(), billing = new Map();
     const fasks = new Map();      // (2.5)
+    const restarts = new Map();   // (2.5.9)
     const says = [], cards = new Map(), flinks = new Map(), invites = new Map(), fticks = new Map(), memo = new Map();      // (2.3) (2.6)
     let sayId = 0;
     const lg = leagues(cards);                 // (2.5) Couch Cup
@@ -68,6 +69,16 @@ function memory() {
         setTries: async (k, n, t) => tries.set(k, { n, t }),
         delTries: async (k) => tries.delete(k),
         addTicket: async (id, u, t) => tickets.set(id, { id, user: u, created: t }),
+        addRestart: async (id, u, t) => { for (const [k, r] of restarts) if (r.user === u) restarts.delete(k); restarts.set(id, { id, user: u, created: t }); },
+        restart: async (id, t) => { const r = restarts.get(id); return r && r.created > t - 3 * 86400000 ? r : null; },
+        startOver: async (id, tk, u) => {
+            if (!restarts.delete(tk)) return false;
+            Object.assign(users.get(id), u); blobs.delete(id);
+            for (const [k, s] of sessions) if (s.user === id) sessions.delete(k);
+            for (const [k, x] of tickets) if (x.user === id) tickets.delete(k);
+            return true;
+        },
+        _restarts: restarts,
         takeTicket: async (id) => { const t = tickets.get(id) || null; tickets.delete(id); return t; },
         party: async (c) => (parties.has(c) ? Object.assign({}, parties.get(c)) : null),      // a copy, as D1 gives
         addParty: async (c, data, t) => { if (parties.has(c)) throw new Error("UNIQUE"); parties.set(c, { code: c, data, rev: 1, updated: t }); },
@@ -450,6 +461,44 @@ if (test) {
     r = await call("POST", "/v1/recover/start", { email, rauth: (await derive("WRONG-CODE", rsalt, ITER)).auth });
     expect(r.status === 401, "a wrong recovery code: 401");
 
+    // (2.5.9) password and recovery code both lost: a link made by hand, a new start
+    {
+        const post = async (path, b, key) => { const x = await worker.fetch(new Request("https://accounts" + path, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, key ? { "X-Admin-Key": key } : {}), body: JSON.stringify(b) }), env); return { status: x.status, j: await x.json() }; };
+        const em = "lost@example.com", s1 = rand(16), p1 = await derive("a forgotten one", s1, ITER), k1 = crypto.getRandomValues(new Uint8Array(32));
+        let q = await call("POST", "/v1/signup", { email: em, auth: p1.auth, salt: s1, iter: ITER, wkey: await seal(p1.kek, k1), rsalt: rand(16), rauth: p1.auth, rwkey: await seal(p1.kek, k1), device: "TV" });
+        const tv = q.j.token;
+        expect((await call("PUT", "/v1/sync", { base: 0, data: "old.data" }, tv)).status === 200, "restart: a screen has synced");
+        await post("/v1/admin/plan", { email: em, plan: "lifetime" }, "test-admin");
+        expect((await post("/v1/admin/restart", { email: em }, "wrong")).status === 404 && (await post("/v1/admin/restart", { email: em })).status === 404, "restart: no link without the admin key");
+        expect((await post("/v1/admin/restart", { email: "nobody@example.com" }, "test-admin")).status === 404, "restart: an unknown address, 404");
+        const first = (await post("/v1/admin/restart", { email: em }, "test-admin")).j, lk = (await post("/v1/admin/restart", { email: em }, "test-admin")).j;
+        expect(lk.ticket && lk.expires > Date.now() + 2 * 86400000, "restart: a link for 3 days");
+        const s2 = rand(16), p2 = await derive("a brand new one", s2, ITER), r2 = await derive("NEWCODE", s2, ITER), k2 = crypto.getRandomValues(new Uint8Array(32));
+        const nb = { ticket: lk.ticket, email: em, auth: p2.auth, salt: s2, iter: ITER, wkey: await seal(p2.kek, k2), rsalt: s2, rauth: r2.auth, rwkey: await seal(r2.kek, k2) };
+        expect((await post("/v1/restart", Object.assign({}, nb, { ticket: first.ticket }))).status === 401, "restart: an older link stops with the newer one");
+        expect((await post("/v1/restart", Object.assign({}, nb, { email: "other@example.com" }))).status === 401, "restart: another address is refused");
+        expect((await post("/v1/restart", Object.assign({}, nb, { wkey: 5 }))).status === 400, "restart: wrong fields, 400");
+        expect((await call("GET", "/v1/sync", null, tv)).status === 200, "restart: nothing changed before the link is used");
+        expect((await post("/v1/restart", nb)).status === 200, "restart: the right address, with the link");
+        expect((await post("/v1/restart", nb)).status === 401, "restart: the link works once");
+        expect((await call("GET", "/v1/sync", null, tv)).status === 401, "restart: the old screens are signed out");
+        expect((await call("POST", "/v1/login", { email: em, auth: p1.auth })).status === 401, "restart: the old password is gone");
+        q = await call("POST", "/v1/login", { email: em, auth: p2.auth });
+        expect(q.status === 200 && Buffer.from(await open(p2.kek, q.j.wkey)).equals(Buffer.from(k2)), "restart: the new password opens the new key");
+        const sy = await call("GET", "/v1/sync", null, q.j.token);
+        expect(!sy.j.data && !sy.j.version, "restart: nothing locked with the old key is left");
+        expect((await call("PUT", "/v1/sync", { base: 0, data: "new.data" }, q.j.token)).status === 200, "restart: a screen syncs again");
+        expect((await call("GET", "/v1/plan", null, q.j.token)).j.plan === "lifetime", "restart: the plan stays");
+        q = await call("POST", "/v1/recover/start", { email: em, rauth: r2.auth });
+        expect(q.status === 200 && Buffer.from(await open(r2.kek, q.j.rwkey)).equals(Buffer.from(k2)), "restart: the new recovery code works");
+        const late = (await post("/v1/admin/restart", { email: em }, "test-admin")).j;
+        for (const x of env.__store._restarts.values()) x.created -= 4 * 86400000;
+        expect((await post("/v1/restart", Object.assign({}, nb, { ticket: late.ticket }))).status === 401, "restart: too old after 3 days");
+        const pg = await worker.fetch(new Request("https://accounts/restart"), env), html = await pg.text();
+        expect(pg.status === 200 && /frame-ancestors 'none'/.test(pg.headers.get("Content-Security-Policy")) && html.indexOf("/v1/restart") > 0, "restart: its page");
+        env.__store._tries.clear();
+    }
+
     // too many wrong passwords: a pause
     let last = 0;
     for (let i = 0; i < 11; i++) last = (await call("POST", "/v1/login", { email, auth: d.auth })).status;
@@ -706,6 +755,18 @@ if (test) {
     mv = await call("GET", "/v1/move/" + mid);
     expect(mv.status === 200 && mv.j.data === "iv.sealed", "move: the new screen takes it");
     expect((await call("GET", "/v1/move/" + mid)).status === 404, "move: given once only");
+
+    // (2.5.9) the phone's page of the package without a helper, YouTube's player for it
+    const page = async (p, lang) => { const x = await worker.fetch(new Request("https://accounts" + p, { headers: lang ? { "Accept-Language": lang } : {} }), env); return { status: x.status, csp: x.headers.get("Content-Security-Policy") || "", t: await x.text() }; };
+    const inPage = (t) => { for (const m of t.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1]); return true; };      // its scripts parse
+    let snd = await page("/send", "fr-FR,fr;q=0.9");
+    expect(snd.status === 200 && /lang="fr"/.test(snd.t) && snd.t.includes("Envoyer à l'écran") && snd.csp.includes("connect-src 'self'") && inPage(snd.t), "send: the page in French");
+    snd = await page("/send", "ar");
+    expect(/dir="rtl"/.test(snd.t) && inPage(snd.t), "send: in Arabic, from right to left");
+    snd = await page("/send?m=m3u", "nl-NL");
+    expect(/lang="en"/.test(snd.t) && snd.t.includes("Send to the screen"), "send: in English for the other languages");
+    const ytp = await page("/yt?v=aqz-KE-bpKQ");
+    expect(ytp.status === 200 && ytp.t.includes("iframe_api") && !ytp.csp.includes("frame-ancestors") && inPage(ytp.t), "yt: YouTube's player, for a frame of the app");
 
     // (2.0) Supporter: free at first, then given by hand, signed, a refund, a year that ends
     const pe = "plan@example.com", ps = rand(16), pd = await derive("plan password 1", ps, ITER);

@@ -171,6 +171,31 @@ binding named `DATA` (in the worker's `wrangler.jsonc`), then `npx wrangler depl
 Without it, only the agreement of two members settles a match. Limits: 5 leagues an account, 10 a profile, 50 people a
 league, 300 predictions an hour.
 
+### A new password without the recovery code (2.5.9)
+
+For someone who lost both the password and the recovery code. The server cannot send e-mail or read anyone's data, so the
+owner of APL TV makes one link for one person, after checking that the message comes from the account's own address:
+
+    curl -X POST https://<worker>/v1/admin/restart -H "X-Admin-Key: <ADMIN_KEY>" -H "Content-Type: application/json" -d '{"email":"<the account>"}'
+
+It answers `{ticket, expires}`; the link is `https://<worker>/restart#<ticket>`. It works once, for 3 days, for that
+address only, and a newer link stops the older one. The page (English, French, Turkish) asks for the address and a new
+password, and gives a new recovery code. The copy kept online was locked with the old password, so it is erased and every
+screen is signed out; the address, the Supporter plan and the friends stay. Screens keep their own playlists and settings
+and send them again when they sign in. Table: `restarts`, made by itself.
+
+### The phone page and YouTube's frame for the package of Samsung's store (2.5.9)
+
+Samsung lets only its partners ship a background service, so the package of Samsung's store has no helper on the TV
+([tools/make-samsung.py](../make-samsung.py), [samsung/js/nohelper.js](../../samsung/js/nohelper.js)): what the helper
+served on the home network comes from two static pages here. The other versions of APL TV never ask for them.
+
+- `GET /send`: the page behind the QR code of From Your Phone. The key is after the `#`, which a browser never sends.
+  The playlist typed there (Xtream, M3U link or file, Stalker, Jellyfin, Emby, Plex, TMDB key) is locked on the phone
+  with that key (AES-GCM) and left in boxes of `/v1/move`: given once, an hour at most. This server sees neither the
+  key nor what is in the boxes. Nothing new is stored.
+- `GET /yt`: YouTube's own player, for the trailers. A packaged app has no http address, and YouTube's frame wants one.
+
 ## Try it on a PC
 
 `node local.mjs --test` runs every step a device takes, with the real cryptography, against a database in memory.

@@ -481,7 +481,7 @@
        screen), cut to that shape, and 20 % bigger so that YouTube's title (top left) and logo (bottom right) are off
        the screen (trFit; css/tv2.css .home__vidbox). */
     var tr = null, trSound = false, trTimer = null, trWatch = null;
-    function trOk() { return !!TV.PORTRAIT && visible && !document.hidden && TV.pref("homeTrailers") !== false && !!(TV.helper && TV.helper.PORT) && TV.topNav() === TV.shell.screen && heroInSight(); }
+    function trOk() { return !!TV.PORTRAIT && visible && !document.hidden && TV.pref("homeTrailers") !== false && !!TV.ytPage() && TV.topNav() === TV.shell.screen && heroInSight(); }
     function heroInSight() { var r = heroEl && heroEl.getBoundingClientRect(); return !!r && r.bottom > (global.innerHeight || 800) * 0.4; }
     function trailerSoon(item) {
         clearTimeout(trTimer); trStop();
@@ -490,11 +490,11 @@
     }
     function trStart(item) {
         if (!trOk() || featured[heroIndex] !== item) return;
-        TV.meta.lookup(item).then(function (m) {
+        TV.meta.lookup(item).then(function (m) { return m && m.trailer ? TV.meta.trailerOk(m).then(function (ok) { return ok ? m : null; }) : null; }).then(function (m) {
             if (!m || !m.trailer || tr || featured[heroIndex] !== item || !trOk()) return;
             var f = document.createElement("iframe");
             f.className = "home__vid"; f.tabIndex = -1; f.setAttribute("allow", "autoplay; encrypted-media");
-            f.src = "http://127.0.0.1:" + TV.helper.PORT + "/yt?v=" + encodeURIComponent(m.trailer) + "&cue=1&mute=1";
+            f.src = TV.ytPage() + "?v=" + encodeURIComponent(m.trailer) + "&cue=1&mute=1";
             tr = { item: item, f: f, at: Date.now(), playing: false, told: false };
             // sideways the box is the screen: from the top of the screen, whatever the page's own offset
             if (TV.WIDE) { var vr = page.parentNode.getBoundingClientRect(); picsEl.style.top = -(vr.top + page.offsetTop) + "px"; }
@@ -1452,6 +1452,7 @@
             // the genres only those with something for it (their names said more than a child should read)
             var kid = TV.profiles.isKid();
             if (kid) base.forEach(function (r, i) { if (r[0] === "recordings" && base[i + 1][0] !== "kidschosen") base.splice(i + 1, 0, ["kidschosen", T("Chosen for You")], ["kids", T("For Kids")]); });
+            if (TV.NO_HELPER) base = base.filter(function (r) { return r[0] !== "recordings"; });      // (2.5.9) nothing is recorded there
             collections().forEach(function (c) { if (!kid || collectionItems(c).length) base.splice(base.length - 2, 0, ["u:" + c.id, c.name]); });
             // (2.5, #147) the services' rows you turned on, after the Streaming Services row
             var shown = homePrefs().shown || {}, at = base.length;

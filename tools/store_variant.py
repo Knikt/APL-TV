@@ -5,7 +5,9 @@ tools/make-samsung.py and tools/make-webos.py --store, on the copy only, never o
     updater), and both can stay on the same TV;
   - js/dev.local.js says which store it is (TV_STORE, js/core.js TV.STORE): no update from GitHub (the store brings the
     versions it tried), no price nor link to buy, no Homebrew Channel;
-  - with no_torrents (TV_NO_TORRENTS, js/core.js TV.NO_TORRENTS): no torrent engine, no debrid service.
+  - with no_torrents (TV_NO_TORRENTS, js/core.js TV.NO_TORRENTS): no torrent engine, no debrid service;
+  - with no_helper (TV_NO_HELPER, js/core.js TV.NO_HELPER): no background service in the package (Samsung keeps them for its
+    partners); samsung/js/nohelper.js does what it can in its place.
 """
 import os
 
@@ -40,6 +42,7 @@ def ids(folder, pairs):
     return n
 
 
-def mark(app_dir, store, no_torrents):
+def mark(app_dir, store, no_torrents, no_helper=False):
     with open(os.path.join(app_dir, "js", "dev.local.js"), "w", encoding="utf-8", newline="\n") as h:
-        h.write('/* store build (tools/store_variant.py) */\nwindow.TV_STORE = "%s";\n%s' % (store, "window.TV_NO_TORRENTS = true;\n" if no_torrents else ""))
+        h.write('/* store build (tools/store_variant.py) */\nwindow.TV_STORE = "%s";\n%s%s' % (
+            store, "window.TV_NO_TORRENTS = true;\n" if no_torrents else "", "window.TV_NO_HELPER = true;\n" if no_helper else ""))
