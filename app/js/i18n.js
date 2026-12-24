@@ -13,7 +13,7 @@
 
     var TV = global.TV = global.TV || {};
     // (2.5.1, #184) an update downloaded by itself keeps the languages packed (tools/make-update-pack.js): only the one in use is read
-    var TABLES = { fr: "TV_LANG_FR", es: "TV_LANG_ES", pl: "TV_LANG_PL", it: "TV_LANG_IT", pt: "TV_LANG_PT", de: "TV_LANG_DE", tr: "TV_LANG_TR", ar: "TV_LANG_AR" };
+    var TABLES = { fr: "TV_LANG_FR", es: "TV_LANG_ES", pl: "TV_LANG_PL", it: "TV_LANG_IT", pt: "TV_LANG_PT", de: "TV_LANG_DE", tr: "TV_LANG_TR", ar: "TV_LANG_AR", zh: "TV_LANG_ZH" };
 
     /* (2.1.3, #116) each profile its own language: the profile in use's (js/core.js PER_PREF), else the one of the
        first profile, which every profile had until then. Read before core.js, so from the storage itself. */
@@ -28,7 +28,7 @@
     }
     function screenLanguage() {
         var l = String((global.navigator && (global.navigator.language || global.navigator.userLanguage)) || "en").toLowerCase();
-        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : l.indexOf("tr") === 0 ? "tr" : l.indexOf("ar") === 0 ? "ar" : "en";
+        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : l.indexOf("tr") === 0 ? "tr" : l.indexOf("ar") === 0 ? "ar" : l.indexOf("zh") === 0 ? "zh" : "en";
     }
 
     // the language a choice of Settings gives ("auto", or one APL TV doesn't have: the screen's)
@@ -63,7 +63,9 @@
               touch: [[/(^|· )OK(?=: )/g, "$1Dokunma"], [/(^|· )OK'(?:yi|ye|e|a) basılı tutun(?=:)/g, "$1Uzun dokunma"], [/OK'(?:yi|ye|e|a) basılı tut/g, "basılı tut"]] },
         // Arabic: "اضغط مطوّلًا على OK فوق…", "OK مطوّلًا:"
         ar: { mouse: [[/(^|· )OK(?=: )/g, "$1نقرة"], [/اضغط مطوّلًا على OK/g, "انقر بالزر الأيمن"], [/بالضغط المطوّل على OK/g, "بالنقر بالزر الأيمن"], [/OK مطوّلًا/g, "الزر الأيمن"]],
-              touch: [[/(^|· )OK(?=: )/g, "$1لمسة"], [/اضغط مطوّلًا على OK/g, "المس مطوّلًا"], [/بالضغط المطوّل على OK/g, "باللمس المطوّل"], [/OK مطوّلًا/g, "لمسة مطوّلة"]] }
+              touch: [[/(^|· )OK(?=: )/g, "$1لمسة"], [/اضغط مطوّلًا على OK/g, "المس مطوّلًا"], [/بالضغط المطوّل على OK/g, "باللمس المطوّل"], [/OK مطوّلًا/g, "لمسة مطوّلة"]] },
+        zh: { mouse: [[/(^|· )OK(?=[:：])/g, "$1点击"], [/长按 OK 选择/g, "右键点击"], [/长按 OK/g, "右键点击"], [/按住 OK/g, "右键点击"]],
+              touch: [[/(^|· )OK(?=[:：])/g, "$1点按"], [/长按 OK 选择/g, "长按"], [/长按 OK/g, "长按"], [/按住 OK/g, "长按"]] }
     };
     var holdWay;
     function holdMode() {
@@ -96,6 +98,6 @@
     TV.t = t;
     TV.lang = lang;
     TV.langFor = langFor;          // (2.1.3) js/app.js: a profile chosen at the start in another language starts again in it
-    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : "en-US";
+    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : lang === "zh" ? "zh-CN" : "en-US";
     try { document.documentElement.lang = lang; } catch (e) {}
 })(window);
