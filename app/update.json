@@ -1,22 +1,22 @@
 {
- "version": "2.5.6",
- "made": "2026-12-23T20:34:20.673Z",
+ "version": "2.5.7",
+ "made": "2026-12-24T11:35:24.823Z",
  "service": {
-  "version": "2.5.6",
+  "version": "2.5.7",
   "file": "service/service.js",
-  "size": 557811,
-  "sha256": "005d2463ef820bf9243d1a460e610e9b4fb9cb4e1fe22b6cbcb8c70d0afb2a11"
+  "size": 586407,
+  "sha256": "5b00e931c1fc1b3a0789aceccd4b8feb0462157ff6181c0bd5b93b71d704fe1a"
  },
  "webos": {
-  "version": "2.5.6",
-  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.5.6/apl-tv-v2.5.6-lg-webos.ipk",
-  "size": 2961366,
-  "sha256": "4694a253caedfb437cab0f8b8861932947e370602754044ae91a979f1bb576de"
+  "version": "2.5.7",
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.5.7/apl-tv-v2.5.7-lg-webos.ipk",
+  "size": 3078516,
+  "sha256": "afff04081dee1c85e7e34b3e84cb8e5d831763af06a7ecbcf6c2f6ae87d3a757"
  },
  "windows": {
-  "version": "2.5.6",
-  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.5.6/APL-TV-Setup.exe",
-  "size": 128169472,
-  "sha256": "f421b4aa03b25fcb33040ed21b86ddc87ed66fb1e94488a029e5406f6d119f58"
+  "version": "2.5.7",
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.5.7/APL-TV-Setup.exe",
+  "size": 128285184,
+  "sha256": "6da7d396ed143714e32fc76eb359395f7027955a764e1525d8251c584350eeb8"
  }
 }
