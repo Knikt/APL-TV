@@ -1,11 +1,11 @@
 {
- "version": "2.5.8",
- "made": "2026-12-24T13:31:55.775Z",
+ "version": "2.5.9",
+ "made": "2026-12-24T19:19:46.635Z",
  "android": {
-  "version": "2.5.8",
-  "code": 20508,
-  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.5.8/apl-tv-android.apk",
-  "size": 10593881,
-  "sha256": "785c1db74b3d4c3f3a8d701546d66ec9c3ea7b884b98994620acbf95f02b5968"
+  "version": "2.5.9",
+  "code": 20509,
+  "url": "https://github.com/Knikt/APL-TV/releases/download/v2.5.9/apl-tv-android.apk",
+  "size": 10601810,
+  "sha256": "ed612a08786cbbaa2e7bb7f7df0cf5303d995499e82387fef442019d0f175a64"
  }
 }
