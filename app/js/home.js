@@ -1286,7 +1286,14 @@
         },
         hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); if (TV.preview) TV.preview.leave("home"); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
-        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
+        pointAt: function (el) {
+            // Setup buttons have no strip. Pick the touched tile even if Home lost focus on a tab change.
+            if (heroNav && el && el.closest && el.closest(".empty")) {
+                var i = heroNav.tiles.indexOf(el);
+                if (i >= 0) { zone = -1; heroNav.focus(i); return true; }
+            }
+            return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } });
+        },
         /* (iPhone 08/12) back on the featured title: its picture too (Home left from a row by a tab, then come back to by
            a tab: show() asked for it while a row still had the focus, and the page stayed black behind the title) */
         blur: function () {
