@@ -37,8 +37,11 @@ function linuxMenuEntry() {
         const icons = path.join(share, "icons", "hicolor", "512x512", "apps"), file = path.join(apps, "apl-tv.desktop");
         const exec = process.env.APPIMAGE || process.execPath;
         const body = ["[Desktop Entry]", "Type=Application", "Version=1.0", "Name=APL TV", "GenericName=TV, Movies and Series",
-            "GenericName[fr]=TV, films et séries", "Comment=Your playlists, live TV, guide, movies and series",
+            "GenericName[fr]=TV, films et séries", "GenericName[zh]=电视、电影和剧集",
+            "Comment=Your playlists, live TV, guide, movies and series",
             "Comment[fr]=Tes playlists, la TV en direct, le guide, les films et les séries",
+            "Comment[zh]=播放列表、电视直播、节目指南、电影和剧集",
+            "Keywords[zh]=IPTV;电视;直播;节目指南;电影;剧集;Stremio;Xtream;M3U;",
             "Exec=\"" + exec + "\" %U", "Icon=apl-tv", "Terminal=false", "Categories=AudioVideo;Video;TV;Player;",
             "Keywords=IPTV;TV;Live;Guide;Movies;Series;Stremio;Xtream;M3U;", "StartupWMClass=APL TV", "StartupNotify=true", ""].join("\n");
         if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === body) return;

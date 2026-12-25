@@ -239,7 +239,7 @@
         c.pane = pane(first);
         if (dir && moving()) mark(c.pane, dir > 0 ? "next" : "prev", 1);
         box.innerHTML = ""; box.appendChild(c.pane);
-        q("t").innerHTML = "<b>" + esc(cap(say(first, { month: "long" }))) + "</b> <span>" + new Date(first).getFullYear() + "</span>";
+        q("t").innerHTML = TV.lang === "zh" ? "<span>" + new Date(first).getFullYear() + "年</span><b>" + (new Date(first).getMonth() + 1) + "月</b>" : "<b>" + esc(cap(say(first, { month: "long" }))) + "</b> <span>" + new Date(first).getFullYear() + "</span>";
         setFold(part * foldMax());
         fit(); paint();
     }

@@ -22,8 +22,11 @@ namespace AplTvUninstall
     static class Program
     {
         const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\APL TV";
-        static bool Fr { get { return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "fr"; } }
-        static string T(string en, string fr) { return Fr ? fr : en; }
+        static string T(string en, string fr, string zh)
+        {
+            string lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            return lang == "zh" ? zh : lang == "fr" ? fr : en;
+        }
 
         [STAThread]
         static int Main(string[] args)
@@ -45,10 +48,10 @@ namespace AplTvUninstall
             if (!quiet)
             {
                 Application.EnableVisualStyles();
-                using (var f = new Ask(T("Uninstall APL TV?", "Désinstaller APL TV ?"),
-                    T("APL TV will be removed from this computer.", "APL TV sera enlevé de cet ordinateur."),
-                    T("Also delete my playlists and settings", "Effacer aussi mes playlists et mes réglages"),
-                    T("Uninstall", "Désinstaller"), T("Cancel", "Annuler")))
+                using (var f = new Ask(T("Uninstall APL TV?", "Désinstaller APL TV ?", "卸载 APL TV？"),
+                    T("APL TV will be removed from this computer.", "APL TV sera enlevé de cet ordinateur.", "将从这台电脑上移除 APL TV。"),
+                    T("Also delete my playlists and settings", "Effacer aussi mes playlists et mes réglages", "同时删除我的播放列表和设置"),
+                    T("Uninstall", "Désinstaller", "卸载"), T("Cancel", "Annuler", "取消")))
                 {
                     if (f.ShowDialog() != DialogResult.OK) return 1;
                     wipe = f.Wipe;
@@ -73,7 +76,7 @@ namespace AplTvUninstall
                 string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "APL TV");
                 try { if (Directory.Exists(data)) Directory.Delete(data, true); } catch { }
             }
-            if (!quiet) MessageBox.Show(T("APL TV has been uninstalled.", "APL TV a été désinstallé."), "APL TV");
+            if (!quiet) MessageBox.Show(T("APL TV has been uninstalled.", "APL TV a été désinstallé.", "APL TV 已卸载。"), "APL TV");
             // this temporary copy goes too, once it has closed
             Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del /q \"" + me + "\"") { CreateNoWindow = true, UseShellExecute = false });
             return 0;
