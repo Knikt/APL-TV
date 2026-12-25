@@ -257,6 +257,24 @@ var scenarios = [
             });
         });
     }],
+    // (3.0) js/podcasts.js: the shows followed ("s") and where each episode was left ("e")
+    ["podcasts: followed on one screen, listened to on the other, one no longer followed", function () {
+        return two().then(function (w) {
+            function S(f, at) { return { u: "https://x.example/" + at, n: "Show", i: "", f: f, a: 1, at: at }; }
+            function E(p, t, x, at) { return { p: p, t: t, d: 3600, x: x, at: at }; }
+            w.a.TV.save("podcasts", { s: { p1: S(1, 10), p2: S(1, 11) }, e: { e1: E("p1", 600, 0, 12) } });
+            return sync(w.a).then(function () { return sync(w.b); }).then(function () {
+                w.a.TV.save("podcasts", { s: { p1: S(1, 10), p2: S(0, 20), p3: S(1, 21) }, e: { e1: E("p1", 600, 0, 12), e2: E("p3", 50, 0, 22) } });   // p2 no longer followed, p3 followed on A
+                w.b.TV.save("podcasts", { s: { p1: S(1, 10), p2: S(1, 11) }, e: { e1: E("p1", 1900, 0, 30) } });                                          // e1 further on B
+                return sync(w.a);
+            }).then(function () { return sync(w.b); }).then(function () { return sync(w.a); }).then(function () {
+                [w.a, w.b].forEach(function (s, i) {
+                    var p = s.get("podcasts") || { s: {}, e: {} };
+                    check("podcasts: screen " + "AB"[i], { f: Object.keys(p.s).filter(function (k) { return p.s[k].f; }).sort().join(","), e1: p.e.e1 && p.e.e1.t, e2: p.e.e2 && p.e.e2.t }, { f: "p1,p3", e1: 1900, e2: 50 });
+                });
+            });
+        });
+    }],
     ["the favorites' order changed on one screen", function () {
         return two().then(function (w) {
             w.b.TV.save("favs", ["s1:13", "s1:10", "s1:11", "s1:12"]);

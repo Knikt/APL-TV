@@ -167,6 +167,7 @@
         if (toast && toast.classList.contains("is-visible")) return false;
         if (TV.topNav && TV.topNav() !== screen) return false;                    // a menu or a message over the player
         if (TV.party && TV.party.active && TV.party.active()) return false;       // Watch Together keeps its timers
+        if (TV.opinions && TV.opinions.visible()) return false;                   // (3.0)
         if (TV.radio && TV.radio.on()) return false;                              // (2.5) the page plays the radio's commentary
         if (TV.scores && TV.scores.busy && TV.scores.busy()) return false;        // (2.3) a score, a goal or a reminder in a corner (js/scores.js)
         if (TV.multiview && TV.multiview.isOpen && TV.multiview.isOpen()) return false;
@@ -254,7 +255,7 @@
         var ticks = 0;
         clockTimer = setInterval(function () {
             tickStay();
-            if (mode === "vod" && vod && !pip) { checkNextCard(); checkSkip(); checkPause(); }
+            if (mode === "vod" && vod && !pip) { checkNextCard(); checkSkip(); checkPause(); if (TV.opinions) TV.opinions.tick(vod, root, (segOf("credits") || {}).start || 0); }          // (3.0) js/opinions.js
             if (pop && pop.kind === "info") refreshPop();
             watchQualities();
             if (tsh) tsTick();
@@ -267,6 +268,7 @@
         TV.pushNav(screen);
     }
     function closeOsd() {
+        if (TV.matchview) TV.matchview.left();                // (3.0) js/matchview.js
         if (TV.learn) TV.learn.left(vod);                     // (2.6) js/learn.js
         stillEnd("close");
         open = false; TV.quality.unmount();
@@ -276,6 +278,7 @@
         if (TOUCHY) { endFast(); clearTimeout(tapPend); tp = null; root.removeAttribute("data-own-touch"); }
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
+        if (TV.motion) TV.motion.home();
         if (pip) pipOff();
         vodOpts = null;
         TV.popNav(screen);
@@ -304,14 +307,14 @@
     /* A language's name in the app's language (Intl, "Anglais" in French), else in its own (the table); nothing for
        "und" (undetermined), "mul", "zxx" or a code that names nothing */
     var langNames = null;
-    function langName(code) {
+    function langName(code, inside) {          // inside: as it is written in a sentence ("en français", "auf Englisch")
         var n = norm(code);
         if (!n || n === "und" || n === "mul" || n === "zxx" || n === "mis") return "";
         try {
             if (langNames === null) langNames = global.Intl && Intl.DisplayNames ? new Intl.DisplayNames([TV.locale || TV.lang], { type: "language" }) : false;
             if (langNames && /^[a-z]{2,3}$/.test(n === "pb" ? "pt" : n)) {
                 var s = langNames.of(n === "pb" ? "pt-BR" : n);
-                if (s && s.toLowerCase() !== n) return s.charAt(0).toUpperCase() + s.slice(1);
+                if (s && s.toLowerCase() !== n) return inside ? s : s.charAt(0).toUpperCase() + s.slice(1);
             }
         } catch (e) {}
         return LANG_NAMES[n] || (/^[a-z]{2,3}$/.test(n) ? String(code).toUpperCase() : String(code));
@@ -334,12 +337,49 @@
     function subMemKey() { return vod && vod.item && vod.item.id != null ? String(vod.item.id) : ""; }
     function subMem() { var k = subMemKey(); return k ? ((TV.load("subPick", {}) || {})[k] || "") : ""; }
     function setSubMem(v) {
+        said = null;                                       // (2.6) a choice made: the lines shown for a moment (sayAgain) are not taken back
         var k = subMemKey();
         if (!k) return;
         var m = TV.load("subPick", {}) || {}, ks = Object.keys(m);
         if (ks.length > 300) delete m[ks[0]];
         if (v) m[k] = v; else delete m[k];
         TV.save("subPick", m);
+        if (v) setOsMem(null);                             // another choice made for this title: OpenSubtitles' no longer come back
+    }
+    /* (Reddit, LazyPerspective7454) The OpenSubtitles chosen for a movie or an episode come back when it is opened again,
+       with their delay. The next episodes of the series look for the same language: the ones made for the very file
+       first. "subOS": { "title": { l }, "title|S|E" or "title" of a movie: { id, url, name, l, fps, exact, d } } */
+    function osMemKey() { var k = subMemKey(); return k && vod.ep ? k + "|" + vod.ep.season + "|" + vod.ep.episode : k; }
+    function osMem() { var m = TV.load("subOS", {}) || {}, k = subMemKey(); return k ? { one: m[osMemKey()] || null, lang: vod.ep && m[k] ? m[k].l || "" : "" } : { one: null, lang: "" }; }
+    function setOsMem(o) {
+        var k = subMemKey(), one = osMemKey(), m, ks;
+        if (!k) return;
+        m = TV.load("subOS", {}) || {};
+        if (!o && !m[k] && !m[one]) return;
+        delete m[k]; delete m[one];
+        if (o) {
+            m[one] = { id: o.id, url: o.url, name: o.name, l: o.lang || "", fps: o.fps || 0, exact: !!o.exact, d: delayMs, f: o.fix || null };
+            if (vod.ep) m[k] = { l: o.lang || "" };
+            for (ks = Object.keys(m); ks.length > 200;) delete m[ks.shift()];
+        }
+        TV.save("subOS", m);
+    }
+    function isOS(o) { return !!o && !o.from && /^https?:\/\/[^\/]*(opensubtitles|strem\.io)/i.test(String(o.url || "")); }
+    var osBack = null;                                     // the video its OpenSubtitles were already put back on
+    function restoreOS() {
+        if (!vod || osBack === vod || ext) return;
+        osBack = vod;
+        var my = vod, mem = osMem();
+        if (mem.one) {
+            TV.log("opensubtitles: the ones chosen for this video come back (" + (mem.one.l || "?") + ")");
+            if (mem.one.d && !delayMs) { delayMs = mem.one.d; TV.player.subtitleDelay(delayMs); }
+            useOS({ id: mem.one.id, url: mem.one.url, name: mem.one.name, lang: mem.one.l, fps: mem.one.fps, exact: mem.one.exact, fix: mem.one.f || null }, true);
+        } else if (mem.lang) findOS(function () {
+            if (vod !== my || ext || subMem() === "off") return;
+            var hit = os.list.filter(function (s) { return s.lang === mem.lang; })[0];
+            TV.log("opensubtitles: " + (hit ? "the language chosen for this series (" + mem.lang + ")" : "none in " + mem.lang + " for this episode"));
+            if (hit) useOS(hit, true);
+        });
     }
     function subWants() { var mem = subMem(); return (mem && mem !== "off" ? [mem] : []).concat([TV.pref("subLang"), TV.pref("subLang2")]); }
 
@@ -423,8 +463,11 @@
        that LG draws itself stay on the same way. */
     function dualOn() { return !!TV.pref("subDual"); }
     var lastSub = "", lastSub2 = "", sub2Timer = null;
+    // (2.6) Settings > Playback > Subtitles Without [Sounds]: js/subtools.js, at the moment they are drawn (every kind of them)
+    function said1(h) { return h && TV.pref("subNeat") && TV.subtools ? TV.subtools.neat(h) : h; }
     function drawSubs() {
-        subsBox.innerHTML = (lastSub2 ? "<div class='osd__sub2'><span>" + lastSub2 + "</span></div>" : "") + (lastSub ? "<span>" + lastSub + "</span>" : "");
+        var a = said1(lastSub2), b = said1(lastSub);
+        subsBox.innerHTML = (a ? "<div class='osd__sub2'><span>" + a + "</span></div>" : "") + (b ? "<span>" + b + "</span>" : "");
     }
     function putSub(h) { if (h === lastSub) return; lastSub = h; drawSubs(); }
     function putSub2(h) { if (h === lastSub2) return; lastSub2 = h; drawSubs(); }
@@ -514,7 +557,7 @@
             return OS + "movie/" + m.imdbId + ".json";
         });
     }
-    function findOS() {
+    function findOS(then) {
         if (!vod || os.state === "loading") return;
         os = { state: "loading", list: [] };
         refreshPop();
@@ -540,6 +583,7 @@
             os = { state: list.length ? "ready" : "none", list: list };
             TV.log("opensubtitles: " + list.length + " found");
             refreshPop();
+            if (typeof then === "function") then();
         }).catch(function (e) {
             if (vod !== my) return;
             TV.log("opensubtitles: " + e.message);
@@ -560,27 +604,32 @@
         });
         return cues.sort(function (a, b) { return a.s - b.s; });
     }
-    function useOS(o) {
+    // back: put back by itself (restoreOS), so nothing is said when they cannot be had
+    function useOS(o, back) {
         os.loadingId = o.id; refreshPop();
         var my = vod;
         TV.fetchText(o.url, { timeout: 20000 }).then(function (txt) {
             if (vod !== my) return;
             var cues = parseSubs(txt);
             os.loadingId = null;
-            if (!cues.length) { TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
-            useCues(o, cues);
-        }).catch(function (e) { os.loadingId = null; TV.log("opensubtitles download: " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
+            if (back && (ext || subMem() === "off")) { refreshPop(); return; }        // another choice made while they came
+            if (!cues.length) { if (!back) TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
+            useCues(o, cues, back);
+            if (isOS(o)) setOsMem(o);
+        }).catch(function (e) { os.loadingId = null; TV.log("opensubtitles download: " + e.message); if (!back) TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
     }
     // OpenSubtitles' lines, downloaded and read: drawn by APL TV (the video's own stay on with Two Subtitles at Once)
-    function useCues(o, cues) {
+    function useCues(o, cues, back) {
         if (!(dualOn() && subsOn)) { TV.player.subtitlesOff(true); subsOn = false; }
-        var k = o.exact ? 1 : speedOf(o, cues);
-        if (k !== 1) cues.forEach(function (c) { c.s = Math.round(c.s * k); c.e = Math.round(c.e * k); });
-        ext = { id: o.id, cues: cues, name: o.name, at: 0 };
+        var k = o.fix ? o.fix[1] : o.exact ? 1 : speedOf(o, cues), d = o.fix ? o.fix[0] : 0;
+        if (k !== 1 || d) cues.forEach(function (c) { c.s = Math.round(c.s * k + d); c.e = Math.round(c.e * k + d); });
+        ext = { id: o.id, cues: cues, name: o.name, at: 0, of: o, k: k, d: d };
         if (subMem() === "off") setSubMem("");
         startExt();
+        // (2.6) made for another copy: set in time by themselves (js/subtools.js; not when you set the delay by hand)
+        if (!o.fix && !o.exact && !delayMs && TV.subtools) TV.subtools.auto();
         TV.toast(T("Subtitles: {name}", { name: o.name + " · " + (o.from || "OpenSubtitles") }) + (o.exact ? " · " + T("made for this file") : k !== 1 ? " · " + T("set to this video's speed") : ""));
-        closePop();
+        if (!back) closePop();
     }
     /* Subtitles timed on a copy at another speed drift a little more each minute: a European copy runs at 25 images
        a second, 4 % faster than the film's 23.976 or 24. OpenSubtitles says the speed each one was timed for and the
@@ -674,6 +723,7 @@
     function autoFileSub(heard, my) {
         var c = TV.player.current(), u = c && String(c.url || ""), m = u && OWN_RE.exec(u), tries = 0;
         if (!m || !(TV.TIZEN || TV.WEBOS || TV.DESKTOP)) return;
+        if (osMem().one) return;                           // the OpenSubtitles chosen for this very video come back instead
         (function ask() {
             if (vod !== my || ext || subsOn) return;
             TV.http(m[1] + "/subs", { timeout: 3000 }).then(function (r) {
@@ -698,11 +748,22 @@
             if (hit) useFileSub(hit, true);
         }
     }
+    // (2.6) js/subtools.js found where these lines belong: moved there, and kept for the next time
+    function moveExt(id, d, k) {
+        if (!ext || ext.id !== id || !ext.of) return;
+        if (delayMs) setDelay(0);
+        ext.cues.forEach(function (c) { c.s = Math.round(c.s * k + d); c.e = Math.round(c.e * k + d); });
+        ext.d = Math.round(ext.d * k + d); ext.k *= k; ext.at = 0;
+        ext.of.fix = [ext.d, ext.k];
+        if (isOS(ext.of)) setOsMem(ext.of);
+        refreshPop();
+    }
     function setDelay(d) {
         delayMs = Math.max(-60000, Math.min(60000, d));
         // (2.0) a series keeps its subtitles' delay for its next episodes
         if (vod && vod.ep && vod.item) { var sd = TV.load("subDelay", {}) || {}, ks = Object.keys(sd); if (ks.length > 200) delete sd[ks[0]]; if (delayMs) sd[vod.item.id] = delayMs; else delete sd[vod.item.id]; TV.save("subDelay", sd); }
         TV.log("subtitle delay " + delayMs + " ms" + (ext ? " (OpenSubtitles)" : subsOn ? " (the video's own)" : ""));   // to follow it on the LG
+        if (ext) { var om = TV.load("subOS", {}) || {}, ok1 = osMemKey(); if (ok1 && om[ok1] && om[ok1].id === ext.id) { om[ok1].d = delayMs; TV.save("subOS", om); } }
         TV.player.subtitleDelay(delayMs);                  // the video's own subtitles move too
         refreshPop();
     }
@@ -747,6 +808,11 @@
         } });
         if (mode === "vod" && TV.learn && TV.learn.can()) { var ln = TV.learn.item(), lr = ln.run; ln.run = function () { closePop(); lr(); }; items.push(ln); }          // (2.6)
         items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
+        if (ext && ext.cues.length && ext.of && TV.subtools) items.push({ label: T("Automatic Timing"), lock: !TV.supporter(), sub: T("From the video's own lines"), run: function () {
+            closePop();
+            if (!TV.supporter()) { TV.becomeSupporter(T("Automatic subtitle timing")); return; }
+            TV.subtools.begin(true);
+        } });
         if (ext && ext.cues.length) items.push({ label: T("Sync to a Line"), sub: T("OK the moment you hear it"), keep: true, run: function () { openPop("line"); } });
         items.push({ label: T("Subtitle Style"), run: function () { closePop(); styleMenu(); } });
         // (2.5) js/phonesubs.js: right under Off, a phone's own subtitles
@@ -770,14 +836,16 @@
                 TV.player.selectTrack("AUDIO", a.index); TV.log("audio track " + a.index + " (" + a.lang + ")"); closePop(); setTimeout(TV.quality.refresh, 400);
             } };
         });
+        // (3.0) a computer: the file's Dolby tracks, which the browser does not list, looked for when asked (desktop/sound/page.js)
+        if (mode === "vod" && global.APLSound && global.APLSound.more()) items.push({ label: T("Look for Dolby Tracks"), icon: "search", keep: true, run: function () { global.APLSound.more(true); } });
         // the language you hear now, for the next movies and episodes
         var now = null;
         audio.forEach(function (a) { if (a.index === curA) now = a; });
         var l = now && norm(now.lang);
         if (audio.length > 1 && l && LANG_NAMES[l] && wantLang(TV.pref("audioLang")) !== l) {
             items.push({ head: T("Settings") });
-            items.push({ label: T("Always Start in {lang}", { lang: LANG_NAMES[l] }), sub: T("Movies and series that have it"), run: function () {
-                TV.setPref("audioLang", l); TV.toast(T("Audio language: {lang}", { lang: LANG_NAMES[l] })); closePop();
+            items.push({ label: T("Always Start in {lang}", { lang: langName(l, true) }), sub: T("Movies and series that have it"), run: function () {
+                TV.setPref("audioLang", l); TV.toast(T("Audio language: {lang}", { lang: langName(l, true) })); closePop();
             } });
         }
         // (2.5) Night Mode and, on a channel, its own volume (js/audiofx.js)
@@ -812,8 +880,7 @@
         if (!best) return;
         versionAsked[key] = 1;
         var c = D.catOf(best), q = (String(best.name || "").match(/\b(4K|UHD|FHD|HD|MULTI|VFF|VFQ|VF|TRUEFRENCH|FRENCH)\b/gi) || []).join(" ");
-        var what = [c.tag, q].filter(Boolean).join(" · ") || c.name || best.name, L = LANG_NAMES[want];
-        if (TV.lang === "fr" && want === "fr") L = "français";
+        var what = [c.tag, q].filter(Boolean).join(" · ") || c.name || best.name, L = langName(want, true);
         TV.log("no " + want + " sound in this version: " + what + " offered");
         TV.alert({ title: T("No {lang} sound in this version", { lang: L }),
             message: T("“{title}” also exists in {lang} ({version}). Switch to it, at the same moment?", { title: o.title, lang: L, version: what }),
@@ -901,7 +968,7 @@
                 if (all.length > 6 && !(pop && pop.all && pop.all[g.name])) g.list = all.filter(function (e, n) { return n < 5 || isOn(e); });
             g.list.forEach(function (e) {
                 var x = e.x, i = e.i, on = as.from && (cur ? x.link === cur : i === 0);
-                items.push({ label: e.label, check: on, run: function () {
+                items.push({ label: e.label, value: x.ready ? T("Ready") : "", check: on, run: function () {
                     closePop();
                     if (on) return;
                     var pos = TV.player.position(), it = vod.item, ep = vod.ep;
@@ -969,7 +1036,7 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", pip: "pip", info: "info", more: "more" };
+    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", pip: "pip", info: "info", more: "more", startover: "restart" };
     /* (2.3) buttons other files put in the player's bar and its menu: Watch on TV (js/remote.js), AirPlay and Cast
        (js/cast.js). { id, icon (a name, or a function), label (a function), show(mode): there now, run() } */
     var extras = [], liveKinds = null;
@@ -982,7 +1049,7 @@
     function nameOfIcon(k) {
         var x = extraOf(k);
         if (x) { try { return String(x.label() || ""); } catch (e) { return ""; } }
-        return { subs: T("Subtitles"), audio: T("Audio"), quality: T("Quality"), picture: T("Picture Size"), pip: T("Picture in Picture"), info: T("Stream Info"), more: T("More"), ts: tsh && tsh.paused ? T("Play") : T("Pause") }[k] || "";
+        return { subs: T("Subtitles"), audio: T("Audio"), quality: T("Quality"), picture: T("Picture Size"), pip: T("Picture in Picture"), info: T("Stream Info"), more: T("More"), startover: T("Start Over"), ts: tsh && tsh.paused ? T("Play") : T("Pause") }[k] || "";
     }
     function iconOf(k) { var x = extraOf(k); return x ? (typeof x.icon === "function" ? x.icon() : x.icon) : BTN_ICON[k]; }
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
@@ -1109,6 +1176,17 @@
 
     /* ---------- live ---------- */
     function simple() { return mode === "live" && !!(TV.simple && TV.simple.on()); }      // (2.3) js/simpletv.js
+    /* The programme on now, when it can be watched from its start (the channel's replay, or another version's of it) */
+    function startOverOf() {
+        if (tsBehind() || !TV.catchup) return null;
+        var n = TV.epg.now(ch), c = n && n.cur;
+        return c && TV.catchup.can(ch, c[0]) ? c : null;
+    }
+    function startOver() {
+        var p = startOverOf(), c = ch, ctx0 = ctx;
+        if (!p) return;
+        finish(); TV.catchup.play(c, p, function () { TV.live.play(c, ctx0); });
+    }
     function liveIcons() {
         if (simple()) return [];                              // (2.3) Simple TV: the picture alone, no buttons
         var s = TV.player.tracks().filter(function (t) { return t.type === "TEXT"; }).length, out = [];
@@ -1120,9 +1198,12 @@
         if (hasQuality()) out.push("quality");
         out.push("picture");
         if (pipCan()) out.push("pip");                       // (2.4, #142) from Live TV and the Guide too
+        if (startOverOf()) out.push("startover");            // (#207) its button too, it was only in the menu
         out = out.concat(extraIds("live"));
         out.push("info");
         if (TOUCHY) out.push("more");
+        // a phone upright has room for ten: Start Over is in More too
+        if (TV.PHONE && out.length > 10 && out.indexOf("startover") >= 0) out.splice(out.indexOf("startover"), 1);
         return out;
     }
     /* (2.0) "more": the player's menu (the remote's OK held: Playback Speed, Watch Together, Sleep Timer, the episode
@@ -1148,7 +1229,7 @@
         if (zone === "icons" && liveKinds && liveKinds[iconIndex] && icons.indexOf(liveKinds[iconIndex]) >= 0) iconIndex = icons.indexOf(liveKinds[iconIndex]);
         liveKinds = icons;
         if (icons.length) {
-            var box = el("div", "pv__icons osd__liveicons");
+            var box = el("div", "pv__icons osd__liveicons" + (icons.length > 7 ? " is-many" : ""));
             if (iconIndex >= icons.length) iconIndex = icons.length - 1;
             icons.forEach(function (k, i) {
                 var on = zone === "icons" && i === iconIndex ? " is-focused" : "";
@@ -1169,14 +1250,16 @@
         if (!lastLive && !prevCh) { var rc = D.recentChannels(); for (var i = 0; i < rc.length; i++) if (!sameChannel(rc[i], c) && !(rc[i].key && rc[i].key === c.key && rc[i].cat === c.cat)) { prevCh = rc[i]; break; } }
         ch = c; lastLive = c; ctx = context && context.length ? context : [c]; onClose = closeCb; onZap = zapCb;
         vod = null;
-        openOsd("live");
         // the spinner as the channel is now (it may have started while the preview was loading), not the last time
-        stateBox.classList.toggle("is-on", !!(TV.player.isBuffering() && TV.player.state() !== "PLAYING"));
+        var there = !document.body.classList.contains("is-tuning"), tuning = !!(TV.player.isBuffering() && TV.player.state() !== "PLAYING");          // (is-tuning: js/live.js fullScreen)
+        openOsd("live");
+        stateBox.classList.toggle("is-on", tuning);
+        if (there) { root.classList.add("is-fresh"); void root.offsetWidth; setTimeout(function () { root.classList.remove("is-fresh"); }, 420); }
         drawLive();
         show();
         TV.epg.ensure([c]);
     }
-    function zapTo(c) {
+    function zapTo(c, d) {
         if (!c || (ch && c.id === ch.id)) return;
         if (tsh) tsLive(true);
         if (!sameChannel(ch, c)) prevCh = ch;
@@ -1185,6 +1268,7 @@
         drawLive(); show();
         TV.epg.ensure([c]);
         clearTimeout(zapTimer);
+        if (TV.instant) TV.instant.zap(c, d ? ctx[(indexIn(ctx, c) + d + ctx.length) % ctx.length] : null, function () { return open && mode === "live" && ch === c; });      // (3.0)
         // A short wait: pressing ▲ three times quickly opens only the third channel
         zapTimer = setTimeout(function () { if (!tsAuto(c)) TV.live.playChannel(c, TV.player.FULL); if (onZap) onZap(c); }, 380);
         if (root.classList.contains("has-list")) { vlist.refresh(); }
@@ -1195,7 +1279,7 @@
         var n = ctx.length;
         if (n < 2) { TV.sound.edge(); return; }
         TV.sound.tick();
-        zapTo(ctx[(i + d + n) % n]);
+        zapTo(ctx[(i + d + n) % n], d);
     }
     function indexIn(arr, c) { for (var i = 0; i < arr.length; i++) if (arr[i].id === c.id || (arr[i].variants && arr[i].variants.some(function (v) { return v.id === c.id; }))) return i; return -1; }
     /* (2.4) favChannels() makes a new list at each call: the list over the picture said the category of the first
@@ -1262,9 +1346,7 @@
            time): only Live TV's and the Guide's menus had it, and a channel now opens full screen from them */
         if (TV.rec && !simple()) items.splice.apply(items, [1, 0].concat(TV.rec.items(ch, pcur && pcur[1] > Date.now() ? pcur : null)));
         if (!tsBehind()) items.unshift({ label: T("Jump to Live"), icon: "fwd10", sub: T("Opens the channel again, as close to live as your provider allows."), run: jumpLive });
-        if (!tsBehind() && pcur && TV.catchup && TV.catchup.can(ch, pcur[0])) items.unshift({ label: T("Start Over"), icon: "restart", run: function () {
-            var c = ch, ctx0 = ctx; finish(); TV.catchup.play(c, pcur, function () { TV.live.play(c, ctx0); });
-        } });
+        if (startOverOf()) items.unshift({ label: T("Start Over"), icon: "restart", run: startOver });
         if (prevOk()) items.unshift({ label: T("Previous Channel: {ch}", { ch: prevCh.name }), icon: "recall", run: function () { if (!tsAsk(K.PREV_CH)) recall(); } });
         if (tsBehind()) items.unshift({ label: T("Back to Live"), icon: "fwd10", run: function () { tsCatchUp(); } });
         else if (tsOn()) items.unshift({ label: T("Pause Live TV"), icon: "pause", run: function () { tsPause(); } });
@@ -1582,6 +1664,7 @@
         segs = null; skipOn = null; skipDone = {}; srvSegs = null; chapters = null;
         var keptDelay = o.ep && o.item ? (TV.load("subDelay", {}) || {})[o.item.id] : 0;
         if (keptDelay) { delayMs = keptDelay; setTimeout(function () { if (vod === o) { TV.player.subtitleDelay(delayMs); TV.log("subtitle delay " + delayMs + " ms, kept for this series"); } }, 2500); }
+        if (TV.motion) TV.motion.play(o);
         openOsd("vod");
         // an episode's intro and recap (IntroDB): offered to skip, or skipped (Settings › Skip Intros)
         if (o.ep && o.imdb && TV.pref("skipIntro") !== "off" && TV.meta.segments) TV.meta.segments(o.imdb, o.ep.season, o.ep.episode).then(function (s) {
@@ -1606,15 +1689,15 @@
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length),
             lengthNow: o.lengthNow || null,                     // (2.0) a recording still being written: its length so far
-            live: false, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
+            live: false, src: o.item && o.item.src, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
             onReconnect: function () { stateBox.classList.add("is-on"); tracksDone = false; },
             onBuffering: function (b) { stateBox.classList.toggle("is-on", !!b); },
             // the picture moves: no spinner and no error left over it (a slow start had shown "timeout" first)
-            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); tell("start"); trakt("start"); if (TV.learn) TV.learn.playing(o);
+            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); setTimeout(function () { if (vod === o) restoreOS(); }, 1500); tell("start"); trakt("start"); if (TV.learn) TV.learn.playing(o);
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; } },
-            onTime: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); },
-            onSubtitle: function (s) { if (lineFn) lineFn(s); if (TV.learn && TV.learn.heard(s)) return; if (!subsOn) return; if (TV.findLine) TV.findLine.heard(o, s); if (!ext) showSub(s); else if (dualOn()) showSub2(s); },
+            onTime: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (vod === o && vb && !vb.timed && TV.player.duration()) { vb.timed = true; drawVod(); } },
+            onSubtitle: function (s) { if (lineFn) lineFn(s); if (TV.subtools) TV.subtools.heard(s, nowMs() - delayMs); if (TV.learn && TV.learn.heard(s)) return; if (!subsOn) return; if (TV.findLine) TV.findLine.heard(o, s); if (!ext) showSub(s); else if (dualOn()) showSub2(s); },
             onEnded: function () { o.ended = true; save(true); var wn = TV.party && TV.party.endedHere ? TV.party.endedHere() : null; if (wn) { finish(); wn(); } else if (o.next && o.onEpisode && TV.pref("autoNext") && !pip) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
             onError: function (e) {
                 stateBox.classList.remove("is-on");
@@ -1739,7 +1822,8 @@
         var done = ended || vod.ended || (D.finished ? D.finished(pos, dur, !vod.ep) : pos > dur * 0.94), base = { item: vod.item.id, ep: vod.ep ? vod.ep.id : null };
         if (done) D.setResume(vod.resumeKey, { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true });
         else D.setResume(vod.resumeKey, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "" });
-        if (vod.ep) {
+        // an episode picked at random (js/detail.js): the series stays where you are in it
+        if (vod.ep && !vod.shuffle) {
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
             else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
             else {
@@ -1765,22 +1849,40 @@
     }
     /* "What did they say?" (2.0, like Siri on Apple TV): 15 s back, with subtitles in your language for those 15 s only
        when none are on (the full ones, else the forced ones, else the first there is); then as they were. */
-    var saidTimer = null;
+    var said = null, saidTimer = null;
     function whatSaid() {
         var pos = TV.player.position(), back = Math.max(0, pos - 15);
-        clearTimeout(saidTimer);
-        if (!subsOn && !ext) {
+        if (!sayAgain(pos + 3) && !subsOn && !ext) TV.toast(T("This video has no subtitles."));
+        TV.player.seekTo(back);
+        TV.log("what did they say: back " + Math.round(pos - back) + " s" + (subsOn ? ", subtitles on" : ""));
+    }
+    /* The video's subtitles until that second, when none are on (also after a short jump back, commitSeek: Settings > Playback >
+       Subtitles When Going Back, as on Apple TV); then as they were */
+    function sayAgain(until) {
+        clearInterval(saidTimer);
+        if (said && vod === said.vod && subsOn && !ext) said.until = Math.max(said.until, until);          // back again while they show
+        else {
+            said = null;
+            if (ext) return false;
+            // only the forced ones are on (signs, other languages): the full ones take their place, then they come back
+            var now = subsOn ? TV.player.tracks().filter(function (t) { return t.type === "TEXT" && t.index === TV.player.currentTrack("TEXT"); })[0] : null;
+            if (subsOn && !(now && isForced(now))) return false;
             var subs = TV.player.tracks().filter(function (t) { return t.type === "TEXT"; }), lang = wantLang(TV.pref("subLang") === "off" || !TV.pref("subLang") ? "auto" : TV.pref("subLang"));
             var full = subs.filter(function (t) { return !isForced(t); }), hit = null;
             [full, subs].forEach(function (l) { l.forEach(function (t) { if (!hit && norm(t.lang) === lang) hit = t; }); });
             hit = hit || full[0] || subs[0];
-            if (hit) {
-                TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", hit.index); subsOn = true;
-                saidTimer = setTimeout(function () { if (vod && subsOn) { TV.player.subtitlesOff(true); subsOn = false; putSub(""); } }, (pos - back + 3) * 1000);
-            } else TV.toast(T("This video has no subtitles."));
+            if (!hit || (now && isForced(hit))) return false;
+            TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", hit.index); subsOn = true;
+            said = { vod: vod, until: until, at: Date.now(), back: now ? now.index : -1 };
         }
-        TV.player.seekTo(back);
-        TV.log("what did they say: back " + Math.round(pos - back) + " s" + (subsOn ? ", subtitles on" : ""));
+        saidTimer = setInterval(function () {
+            if (!said || vod !== said.vod || !subsOn || ext) { clearInterval(saidTimer); said = null; return; }
+            if (scrub || Date.now() - said.at < 2500 || TV.player.position() < said.until) return;       // (the player still says the old place while it seeks)
+            var was = said.back;
+            clearInterval(saidTimer); said = null; putSub("");
+            if (was >= 0) TV.player.selectTrack("TEXT", was); else { TV.player.subtitlesOff(true); subsOn = false; }
+        }, 400);
+        return true;
     }
     function buildVodBar() {
         var tabs = vodTabs(), kinds = vodIcons();
@@ -1819,11 +1921,15 @@
         if (!vod) return;
         if (!vb || vb.root.parentNode !== bar) buildVodBar();
         var dur = TV.player.duration(), now = TV.player.position(), paused = TV.player.state() === "PAUSED";
+        // (2.6) until the player knows them: the place you resume at and the length kept with it (the bar came with 0:00, then jumped)
+        if (now >= 1) vb.began = true;
+        if (!vb.began && vod.start > 1) now = vod.start;
+        if (!dur && !vb.began && vod.resumeKey) { if (vb.known === undefined) vb.known = (D.resumeOf(vod.resumeKey) || {}).dur || 0; dur = vb.known; }
         var pos = scrub ? scrub.target : now, pct = dur ? TV.clamp(pos / dur, 0, 1) * 100 : 0, nowPct = dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
         put("pp", paused, function (p) { vb.pp.innerHTML = p ? TV.icon("pause", 22) : ""; if (tc) tc.querySelector(".is-pp").innerHTML = TV.icon(p ? "play" : "pause", 76); });
         if (!vb.bAt || Date.now() - vb.bAt > 3000) { vb.bAt = Date.now(); put("badges", badgesOf().join("|"), function (b) { vb.badges.innerHTML = b ? b.split("|").map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") : ""; }); }
         put("now", TV.duration(pos), function (t) { vb.now.textContent = t; });
-        put("left", "-" + TV.duration(Math.max(0, dur - pos)), function (t) { vb.left.textContent = t; });
+        put("left", dur ? "-" + TV.duration(Math.max(0, dur - pos)) : "", function (t) { vb.left.textContent = t; });
         put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
         put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
         if (!vb.w) vb.w = vb.dot.parentNode.offsetWidth || 1700;
@@ -1852,7 +1958,7 @@
     function seek(dir, big) {
         var dur = TV.player.duration();
         if (!dur || (scrub && scrub.pending)) return;
-        if (!scrub) { scrub = { target: TV.player.position() }; holdFrom = 0; }
+        if (!scrub) { scrub = { target: TV.player.position(), from: TV.player.position() }; holdFrom = 0; }
         var step;
         if (TV.isHeld()) {                                 // held: faster the longer it is held
             if (!holdFrom) holdFrom = Date.now();
@@ -1895,6 +2001,9 @@
             stateBox.classList.remove("is-on");
             if (!ok) TV.toast(T("This video does not let you move forward or back."));
             if (ext) ext.at = 0;
+            // (2.6) a few seconds back: something was not heard, those seconds come with their subtitles
+            var gone = s.from - s.target;
+            if (ok && gone >= 4 && gone <= 35 && mode === "vod" && TV.pref("subBack") && !(TV.party && TV.party.active()) && !(TV.learn && TV.learn.on())) sayAgain(s.from + 1);
             if (TV.DEV) TV.log("seek to " + Math.round(s.target) + " s took " + (Date.now() - t0) + " ms");
             if (ext && ext.tick) { clearTimeout(ext.poll); ext.t0 = Date.now(); ext.tick(); }      // (2.0) the file's subtitles of the new place
             drawVod(); show();
@@ -1916,11 +2025,12 @@
        the next one waits for an answer (a TV left on all night used the provider's connection for hours) */
     var autoRun = 0;
     function autoNext() {
-        if (autoRun >= 3) {
+        // (3.0, #208) Settings > Playback > Ask If You Are Still Watching, or its last button
+        if (autoRun >= 3 && TV.pref("stillAsk") !== false) {
             TV.alert({ title: T("Are you still watching?"), message: vod.next.label, buttons: [
                 { label: T("Continue Watching"), run: function () { autoRun = 0; goEpisode(vod.next); } },
                 { label: T("Stop"), run: function () { autoRun = 0; finish(); TV.player.stop(); } }
-            ] });
+            ].concat(TV.profiles.isKid() ? [] : [{ label: T("Don't Ask Again"), run: function () { autoRun = 0; TV.setPref("stillAsk", false); goEpisode(vod.next); } }]) });
             return;
         }
         autoRun++;
@@ -1944,6 +2054,7 @@
             count.textContent = T("in {n} s", { n: nextLeft });
             clearInterval(nextTimer);
             nextTimer = setInterval(function () {
+                if (TV.opinions && TV.opinions.inside()) return;          // (3.0) saying how it was: it waits
                 if (--nextLeft <= 0) { clearInterval(nextTimer); autoNext(); return; }
                 count.textContent = T("in {n} s", { n: nextLeft });
             }, 1000);
@@ -2032,7 +2143,7 @@
     }
     function hidePause() { pauseOn = false; pausedFor = 0; root.classList.remove("is-pausing"); }
     function leaveSkip() { if (skipOn) skipDone[skipOn] = true; skipOn = null; skipEl.classList.remove("is-on"); if (zone === "skip") zone = "track"; drawVod(); show(); }
-    function dismissNext() { clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track"; drawVod(); show(); }
+    function dismissNext() { clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track"; drawVod(); show(); if (TV.opinions) TV.opinions.drop(vod); }
 
     /* (2.3) the file's chapters: your media server's (js/media.js markers), else the .mkv's own (js/mkv.js, Samsung) */
     var chapters = null;
@@ -2158,6 +2269,7 @@
     }
     function pipStart() {
         if (!pipCan()) return;
+        if (TV.matchview) TV.matchview.left();
         closePop(true); hideBar(); clearTimeout(nextTimer);
         if (pauseOn) hidePause();
         root.classList.remove("has-list");
@@ -2243,12 +2355,13 @@
         if (pip) { TV.toast(title, true); finish(); return; }
         errBox.innerHTML = "<h3>" + esc(title) + "</h3><p>" + esc(hint || T("Try another channel, or try again later.")) + (detail ? "<br><small style='opacity:.6'>" + esc(detail) + "</small>" : "") + "</p>";
         errBox.classList.add("is-on");
+        if (TV.motion) TV.motion.stop();                       // (2.6) the message is not left behind the dark nor a theme's curtain
         stateBox.classList.remove("is-on");
     }
     // (the ring not turned under a message already there: it showed through it)
     function buffering(b) { stateBox.classList.toggle("is-on", !!b && !errBox.classList.contains("is-on")); if (!b) errBox.classList.remove("is-on"); }
     function finish(keepPlayer) {
-        var last = ch;
+        var last = ch, asks = mode === "vod" && TV.opinions ? TV.opinions.leaving(vod, keepPlayer || pip) : null;          // (3.0) how was it?
         if (TV.PHONE && TV.videoTurn) TV.videoTurn(false);  // the phone turns as it is held again
         if (tsh) tsLive();                                // the picture under Live TV is live again
         try {
@@ -2265,6 +2378,7 @@
         var cb = onClose; onClose = null;
         if (mode === "vod" && vod && vod.onClose) vod.onClose();
         if (cb) cb(last);
+        if (asks) asks();
     }
 
     /* Number keys: the channel number grows as you type, then it opens */
@@ -2398,11 +2512,13 @@
         }
         if (TV.isBack(code)) {
             if (scrub) { cancelSeek(); return; }
+            // (2.6) not started yet (its page still fades, or the theme's curtain is closed): Back leaves at once, nothing to lose
+            if (document.body.classList.contains("is-coming")) { finish(); return; }
             // (2.2) Settings › Playback › Back Keeps Playing: into the corner, nothing stops (the bar first goes, as now)
             if (cornerOnBack()) { if (shown && TV.player.state() !== "PAUSED") { hideBar(); return; } pipStart(); return; }
             /* (2.0) Back with nothing on the screen no longer leaves at once: the bar shows and says so; Back again
                within 3 s leaves (a press by mistake stopped the movie) */
-            if (Date.now() - backArmed <= 3000) { backArmed = 0; finish(); return; }
+            if (Date.now() - backArmed <= 3000) { backArmed = 0; TV.toastOff(); finish(); return; }
             // (2.1) a phone: its back gesture or button leaves at once (Netflix, YouTube); a TV's remote is pressed by mistake
             if (TV.PHONE) { finish(); return; }
             if (shown && TV.player.state() !== "PAUSED") { hideBar(); return; }
@@ -2701,6 +2817,7 @@
             if (pauseOn) { hidePause(); if (TV.isBack(code) || code === K.DOWN || code === K.UP) { show(); return; } }
             if (pop) { popKey(code); return; }
             if (simple() && TV.simple.osdKey(code)) return;             // (2.3) Simple TV: its own few keys
+            if (mode === "vod" && TV.opinions && TV.opinions.key(code, zone, root.classList.contains("is-shown"))) return;          // (3.0) beside the Next Episode card
             if (mode === "live") liveKey(code); else vodKey(code);
         },
         ok: function () {
@@ -2710,7 +2827,7 @@
             if (pop) { popOk(); return; }
             if (simple()) { TV.simple.showList(); return; }             // (2.3) Simple TV: OK shows its channels
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (k === "startover") { startOver(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     var c = vlist.current();
@@ -2720,6 +2837,7 @@
                 openList();
                 return;
             }
+            if (TV.opinions && TV.opinions.ok()) return;               // (3.0)
             if (zone === "next") { goEpisode(vod.next); return; }
             if (zone === "skip") { doSkip(); return; }                 // "Skip Intro" (IntroDB)
             if (zone === "icons") { if (vb && vb.kinds[iconIndex] === "pip") { pipStart(); return; } if (vb && vb.kinds[iconIndex] === "more") { vodMenu(); return; } if (vb && extraRun(vb.kinds[iconIndex])) return; openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }
@@ -2800,6 +2918,8 @@
         },
         // (2.0) picture in picture: playing() is true in the corner too (isOpen() is the full screen player only)
         playing: function () { return open; }, pipYield: pipYield,
+        // (3.0) js/player.js: what a menu lists has changed while it is open
+        popChanged: function (kind) { if (pop && pop.kind === kind) refreshPop(); },
         // (2.0) js/party.js: the movie or episode playing ({ item, ep }), in the corner too
         vodNow: function () { return open && mode === "vod" && vod ? { item: vod.item, ep: vod.ep || null } : null; },
         // (2.3) a button of another file in the bar and the menu (js/remote.js, js/cast.js); iconsChanged(): drawn again
@@ -2847,7 +2967,7 @@
         found: function () { return os; }, find: function () { if (os.state === "idle") findOS(); },
         read: function (o) { return TV.fetchText(o.url, { timeout: 20000 }).then(function (txt) { var c = parseSubs(txt), k = o.exact || !c.length ? 1 : speedOf(o, c); if (k !== 1) c.forEach(function (x) { x.s = Math.round(x.s * k); x.e = Math.round(x.e * k); }); return c; }); },
         // what is drawn here by APL TV, as js/phonesubs.js names it, and its delay
-        drawn: function () { return ext ? (ext.file !== undefined ? "file:" + ext.file : "os:" + ext.id) : ""; }, delay: function () { return delayMs; }, clean: cleanSub
+        drawn: function () { return ext ? (ext.file !== undefined ? "file:" + ext.file : "os:" + ext.id) : ""; }, delay: function () { return delayMs; }, clean: function (t) { return said1(cleanSub(t)); }
     };
     var silentOn = -1;
     /* (2.6) for js/findline.js (Find the Scene) and js/showtime.js: the movie or episode that plays, its lines, its place.
@@ -2855,7 +2975,7 @@
     TV.osd.film = {
         now: function () { return open && mode === "vod" ? vod : null; },
         lines: function () { return ext && ext.cues.length ? { id: ext.id, name: ext.name, cues: ext.cues, part: ext.file !== undefined } : null; },
-        delay: function () { return delayMs; }, chapters: function () { return vod ? chaptersNow() : []; }, engine: fileSubs,
+        move: moveExt, delay: function () { return delayMs; }, chapters: function () { return vod ? chaptersNow() : []; }, engine: fileSubs,
         find: function () { if (os.state === "idle" || os.state === "error") findOS(); }, found: function () { return os; }, speed: speedOf,
         wants: subWants, norm: norm, langName: langName, isForced: isForced,
         error: function () { return !!errBox && errBox.classList.contains("is-on"); }, quiet: function () { hidePause(); closePop(true); hideBar(); },

@@ -427,13 +427,13 @@
     }
     /* The backdrop of a banner title, only once its rating is known to be fine; an adult-rated one leaves */
     function heroBg(item, url) {
-        if (!TV.meta.bannerSafe) { if (upright()) tallPic(item, url); else if (url) TV.bg(url); return; }
+        if (!TV.meta.bannerSafe) { if (upright()) tallPic(item, url); else if (url) TV.bg(url, "", true); return; }
         TV.meta.bannerSafe(item).then(function (ok) {
             if (ok === false) { dropFeatured(item); return; }
             if (featured[heroIndex] === item) heroEl.classList.remove("is-checking");
             if (!ok) return;                                                             // no answer: the title stays, without its picture
             if (upright()) { if (featured[heroIndex] === item) tallPic(item, url); return; }
-            if (url && visible && zone === -1 && featured[heroIndex] === item) TV.bg(url);
+            if (url && visible && zone === -1 && featured[heroIndex] === item) TV.bg(url, "", true);
         });
     }
     /* (iPhone 08/12) A phone held upright, as the Apple TV app: the featured title's picture is the top of Home itself,
@@ -618,7 +618,7 @@
     // (2.4, #126) what the banner shows: drawn again only when it changes (js/home.js render)
     var heroSig = "";
     function heroSigOf(item) { return item ? homeGen + "|" + stateOf(item) + "|" + featured.length + "|" + heroIndex + "|" + D.inMyList(item.id) : ""; }
-    // (2.4.7) the banner's words come in one after the other when it turns to another title, not each time it is drawn (css/tv2.css .is-lively)
+    // (2.4.7) the banner's words come up when it turns to another title, not each time it is drawn (css/motion.css)
     var turnTimer = null, checkTimer = null;
     function turning() { heroEl.classList.add("is-turning"); clearTimeout(turnTimer); turnTimer = setTimeout(function () { heroEl.classList.remove("is-turning"); }, 900); }
     function drawHero(item) {
@@ -959,6 +959,11 @@
         if (rowQueue.length) rowTimer = setTimeout(nextRow, 30);
         else oldRows = null;                         // (2.4) the rows that went are let go
     }
+    function historyCard(it, land) {
+        var c = el("div", "card card--" + (land ? "wide" : "poster") + " card--nav", "<div class='card__art'>" + TV.icon("clock", 84) + (land ? "<span>" + esc(it.name) + "</span></div>" : "</div><div class='card__cap'>" + esc(it.name) + "</div>"));
+        c._item = it;
+        return c;
+    }
     function makeRow(title, items, kind, opts) {
         opts = opts || {};
         // (2.4, #126) the same row as before: kept as it is (see oldRows)
@@ -972,11 +977,11 @@
         }
         // (2.0) js/look.js: the rows of movies and series in wide pictures (the rows that draw their own covers keep them)
         var land = kind === "poster" && !opts.make && TV.card.land();
-        var rowH = opts.height ? opts.height : kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : kind === "ytchannel" ? 250 : 300;
+        var rowH = opts.height ? opts.height : kind === "poster" && !land ? 440 : kind === "channel" ? 290 : kind === "platform" ? 256 : kind === "ytchannel" ? 250 : kind === "podcast" ? 236 : 300;
         var s = new TV.Strip({
             // (08/12) the streaming services' tiles have no caption under them: no room kept for one
             title: title, sub: opts.sub, items: items, kind: kind, height: rowH,
-            make: opts.make || function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.title(it); },
+            make: opts.make || function (it) { return kind === "channel" ? TV.card.channel(it) : it.kind === "history" ? historyCard(it, land) : TV.card.title(it); },
             onFocus: function (i, it) { focusItem(it, kind); }
         });
         s.kindOf = kind; s.opts = opts; s.rowKey = key; s.sig = sig;
@@ -993,14 +998,28 @@
         rowsEl.appendChild(s.root);
     }
     var bgSoon = TV.debounce(function (it) {
+        // (3.0) a card is opening (js/opencard.js): the page's picture just after, never the two movements at once
+        if (TV.openCard && TV.openCard.moving()) setTimeout(function () { if (rowTitle() === it) bgOf(it); }, 420); else bgOf(it);
+    }, 800);
+    function bgOf(it) {
         if (!visible || !it || upright()) return;              // (iPhone) upright, the page's backdrop stays plain
         if (it.kind === "movie" || it.kind === "series") {
             if (it.backdrop) TV.bg(it.backdrop);
-            TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
+            TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && rowTitle() === it) TV.bg(m.backdrop); });
         }
-    }, 800);
+    }
+    function rowTitle() { var it = zone >= 0 && strips[zone] ? strips[zone].current() : null; return it ? it.item || it : null; }
+    /* (2.6) Back from a title opened from a row: the picture of the title you are on, at once (the page went to its plain
+       background, and the picture came back more than a second later) */
+    function rowPicture() {
+        var it = upright() ? null : rowTitle(), known = false;
+        if (!it || (it.kind !== "movie" && it.kind !== "series")) { TV.bg(""); return; }
+        TV.meta.lookup(it).then(function (m) { known = true; if (visible && rowTitle() === it) TV.bg((m && m.backdrop) || it.backdrop || "", "", true); });
+        setTimeout(function () { if (!known && visible && rowTitle() === it) TV.bg(it.backdrop || ""); }, 150);
+    }
     function focusItem(it, kind) {
-        if (kind === "channel" || kind === "platform" || kind === "ytchannel") return;
+        readySoon();
+        if (kind === "channel" || kind === "platform" || kind === "ytchannel" || kind === "podcast") return;
         if (kind === "universe") { var u0 = it.list && it.list[0]; if (u0) bgSoon(u0.item); return; }      // (2.4) js/universes.js
         if (kind === "collection") { var c0 = it.cover && D.fromRef(it.cover) || collectionItems(it)[0]; if (c0) bgSoon(c0); return; }
         bgSoon(it.item || it);
@@ -1016,8 +1035,20 @@
     }
     function previewSoon() {
         if (!TV.preview) return;
-        var it = previewNow();
-        TV.preview.want("home", it, function () { return previewNow() === it; });
+        var it = previewNow(), s = strips[zone], still = function () { return previewNow() === it; };
+        // (3.0) js/opencard.js: a poster opens into a wide card, its trailer plays in it
+        if (TV.openCard && TV.openCard.want("home", it, still, s && s.cards[s.index], s)) { TV.preview.leave("home"); return; }
+        TV.preview.want("home", it, still);
+    }
+
+    /* (3.0) js/instant.js: what OK plays from here (a channel, a movie, Continue Watching) made ready once you stay on it */
+    function readySoon() {
+        if (!TV.instant || TV.PHONE) return;
+        function now() { return visible && TV.shell.focusOn() === "view" && TV.topNav() === TV.shell.screen ? zone === -1 ? featured[heroIndex] : (strips[zone] && strips[zone].current()) : null; }
+        var it = now(), ch = it && zone >= 0 && strips[zone].kindOf === "channel", of = it && (it.item || it), se = it && it.item && of.kind === "series";
+        TV.instant.want("home", !it ? "" : ch ? it.id : se ? of.id + "|page" : of.kind === "movie" && (it.item || zone === -1) ? of.id : "", function () {
+            return ch ? { url: D.streamUrl(it), item: it } : se ? { series: of } : { url: TV.detail.urlOf(D.ownCopy(of)), item: of, begun: !!it.item, home: true };
+        }, function () { return now() === it; });
     }
 
     var titleH = 0;
@@ -1064,6 +1095,8 @@
             make: cwTall ? TV.card.resumePoster : TV.card.resume
         });
         cwCheck(cw);
+        // (3.0) js/year.js: your year, from December 15 to January 31, until you have seen it
+        if (TV.year && !rowHidden("year")) addRow(T("Your Year"), TV.year.items(), "year", { rid: "year", make: TV.year.card });
         var favs = D.favChannels();
         if (favs.length) addRow(T("Favorite Channels"), favs.slice(0, 40), "channel", { sub: T("Live now"), rid: "channels" });
         else {
@@ -1077,7 +1110,9 @@
         if (TV.learn && !rowHidden("words")) addRow(T("My Words"), TV.learn.due().slice(0, 20), "word", { rid: "words", height: 290, make: TV.learn.card });
         var ml = D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist"));
         addRow(T("My List"), ml, "poster", { rid: "mylist" });
-        addRow(T("Recently Watched"), D.recentlyWatched().slice(0, 30), "poster", { rid: "watched" });
+        // (3.0, #209) the whole Watch History (Settings > Privacy) one press away, at the end of the row (not on a kids profile, whose Settings are closed)
+        var rw = D.recentlyWatched().slice(0, 30);
+        addRow(T("Recently Watched"), rw.length && !TV.profiles.isKid() ? rw.concat([{ id: "nav:history", kind: "history", name: T("Watch History") }]) : rw, "poster", { rid: "watched" });
         // (2.0, #80) your recordings, the newest first (on the drive plugged into this screen)
         if (TV.rec) addRow(T("Recordings"), TV.rec.shown().slice(0, 30), "recording", { rid: "recordings", make: function (r) {
             return TV.card.wide({ id: "rec:" + r.id, title: r.title, name: r.title, kind: "recording" }, { title: r.title, sub: TV.rec.label(r) });
@@ -1133,6 +1168,8 @@
         if (TV.meta.enabled() && TV.pref("platformRow") !== false) addRow(T("Streaming Services"), platformsShown(), "platform", { make: platformCard, rid: "platforms" });
         // (2.4.3, #128) your YouTube channels (js/ytchannels.js), once you added one
         if (TV.ytChannels) { var yts = TV.ytChannels.mine(); if (yts.length) addRow(T("YouTube Channels"), yts, "ytchannel", { make: TV.ytChannels.card, rid: "youtube" }); }
+        // (3.0) podcasts: begun, and the new episodes of the shows followed (js/podcastpages.js)
+        if (TV.podcastPages) addRow(T("Podcasts"), TV.podcastPages.home(), "podcast", { make: TV.podcastPages.epCard, rid: "podcasts" });
         /* (2.5, #147) a row of a service's movies or of its series ("Netflix Movies"), each one you turned on (Settings >
            Streaming Services; none at first): the first titles of its catalog (js/catalog.js), drawn once they are found */
         if (TV.catalog && TV.meta.enabled()) platformsAll().forEach(function (p) {
@@ -1236,14 +1273,14 @@
         document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view" && (featured.length > 0 || zone > 0));
         if (!inRows) { page.style.transform = "translateY(0)"; return; }
         var top = strips[zone].root.offsetTop;
-        page.style.transform = "translateY(" + Math.min(0, -(top - (TV.PORTRAIT ? 120 : featured.length ? 360 : 170))) + "px)";   // (iPhone) under the status bar
+        page.style.transform = "translateY(" + Math.min(0, -(top - (TV.PORTRAIT ? 120 : featured.length ? TV.rowTop() : 170))) + "px)";   // (iPhone) under the status bar
     }
     function paint(active) {
         if (active === undefined) active = TV.shell && TV.shell.focusOn() === "view" && visible;
         strips.forEach(function (s, i) { s.setActive(active && i === zone); });
         if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
         scrollTo();
-        previewSoon();
+        previewSoon(); readySoon();
         if (active && zone === -1 && featured[heroIndex]) { var fi = featured[heroIndex]; TV.meta.lookup(fi).then(function (m) { if (m && m.backdrop) heroBg(fi, m.backdrop); }); }
     }
 
@@ -1252,12 +1289,15 @@
         if (kind === "channel") { TV.live.play(it, strips[zone].items); return; }
         if (kind === "platform") { TV.person.openPlatform(it); return; }
         if (kind === "ytchannel") { TV.ytChannels.channel(it); return; }          // (2.4.3)
+        if (kind === "podcast") { TV.podcastPages.open(it); return; }          // (3.0)
         if (kind === "universe") { TV.universes.open(it.u); return; }      // (2.4) a universe's page, in story order
         if (kind === "collection") { TV.person.openCollection(it); return; }
         if (kind === "recording") { TV.rec.play(it); return; }
         if (kind === "download") { TV.downloads.activate(it); return; }          // (2.5) js/downloads.js
         if (kind === "tonight") { TV.tonight.open(it); return; }          // (2.3) js/tonight.js
         if (kind === "word") { TV.learn.open(it); return; }               // (2.6) js/learn.js
+        if (kind === "year") { TV.year.open(it.year); return; }           // (3.0) js/year.js
+        if (it.kind === "history") { TV.views.settings.openPage("history"); TV.shell.go("settings"); TV.shell.toView(); return; }      // (3.0, #209)
         if (it.item) {                                // continue watching
             if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos);
             else TV.detail.open(it.item, { resume: true });
@@ -1272,7 +1312,7 @@
             visible = true;
             // (2.4, #126) made again where you were (back from a title's page that changed something)
             if (!strips.length) render(); else if (dirty) redraw(); else { strips.forEach(function (s) { s.cards.forEach(function (c) { if (c._update) c._update(); }); }); paint(); }
-            TV.bg("");
+            rowPicture();
             heroPicture();
             vet();
             if (!backTimer) backTimer = setTimeout(lookBack, 40000);                    // (2.4.7, #169)
@@ -1284,9 +1324,16 @@
             // (2.4) and in your Nuvio account (js/nuvio.js)
             if (TV.nuvio && TV.nuvio.fresh) TV.nuvio.fresh();
         },
-        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); if (TV.preview) TV.preview.leave("home"); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
+        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); if (TV.openCard) TV.openCard.leave("home"); if (TV.preview) TV.preview.leave("home"); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
-        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } }); },   // (2.1) js/ui.js
+        pointAt: function (el) {
+            // Setup buttons have no strip. Pick the touched tile even if Home lost focus on a tab change.
+            if (heroNav && el && el.closest && el.closest(".empty")) {
+                var i = heroNav.tiles.indexOf(el);
+                if (i >= 0) { zone = -1; heroNav.focus(i); return true; }
+            }
+            return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(true); } });
+        },
         /* (iPhone 08/12) back on the featured title: its picture too (Home left from a row by a tab, then come back to by
            a tab: show() asked for it while a row still had the focus, and the page stayed black behind the title) */
         blur: function () {
@@ -1321,12 +1368,13 @@
             if (!s) { zone = strips.length ? Math.min(zone, strips.length - 1) : -1; paint(true); return; }
             activate(s.current(), s.kindOf);
         },
-        canHold: function () { return zone >= 0 && strips[zone] && (strips[zone].kindOf === "channel" || strips[zone].kindOf === "poster" || strips[zone].kindOf === "wide" || strips[zone].kindOf === "platform" || strips[zone].kindOf === "ytchannel" || strips[zone].kindOf === "recording" || strips[zone].kindOf === "collection"); },
+        canHold: function () { return zone >= 0 && strips[zone] && (strips[zone].kindOf === "channel" || strips[zone].kindOf === "podcast" || strips[zone].kindOf === "poster" || strips[zone].kindOf === "wide" || strips[zone].kindOf === "platform" || strips[zone].kindOf === "ytchannel" || strips[zone].kindOf === "recording" || strips[zone].kindOf === "collection"); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();
             if (!it) return;
             if (s.kindOf === "platform") { platformMenu(it); return; }
             if (s.kindOf === "ytchannel") { TV.ytChannels.menu(it, function () { view.invalidate(true); }); return; }
+            if (s.kindOf === "podcast") { TV.podcastPages.epMenu(it); return; }
             if (s.kindOf === "collection") { collectionMenu(it); return; }
             if (s.kindOf === "recording") { TV.rec.menu(it, function () { view.invalidate(true); }); return; }
             if (s.kindOf === "channel") {
@@ -1335,6 +1383,7 @@
                     { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } }
                 ].concat(TV.multiview.items(it)).concat([TV.channelHideItem(it)]));
             } else {
+                if (it.kind === "history") { activate(it); return true; }
                 TV.titleMenu(it.item || it, function () { view.invalidate(true); }, { continueRow: !!it.item, resume: it.resume });
             }
         },
@@ -1446,8 +1495,10 @@
                         ["topseries", T("Top Rated Series")], ["live", T("Live Channels")], ["genres", T("Genres")]];
             if (!traktOn()) base = base.filter(function (r) { return r[0] !== "trakt"; });      // (2.3) only with Trakt linked
             if (TV.learn && TV.learn.count()) base.splice(3, 0, ["words", T("My Words")]);      // (2.6) once a word is kept
+            if (TV.year && TV.year.offered()) base.splice(1, 0, ["year", T("Your Year")]);      // (3.0) in its season
             if (TV.downloads && TV.downloads.shown()) base.splice(6, 0, ["downloads", T("Downloads")]);     // (2.5) once something is downloaded
             if (TV.ytChannels && TV.ytChannels.mine().length) base.forEach(function (r, i) { if (r[0] === "platforms" && base[i + 1][0] !== "youtube") base.splice(i + 1, 0, ["youtube", T("YouTube Channels")]); });
+            if (TV.podcastPages && TV.podcastPages.home().length) base.forEach(function (r, i) { if (r[0] === "universes" && base[i - 1][0] !== "podcasts") base.splice(i, 0, ["podcasts", T("Podcasts")]); });      // (3.0)
             // (2.4.9, #172) a kids profile arranges its own Home: its two rows too, and of the grown-ups' collections and of
             // the genres only those with something for it (their names said more than a child should read)
             var kid = TV.profiles.isKid();

@@ -21,10 +21,14 @@
      d   { "261222": { "m603": [minutes, episodes ended] } }, for 45 days
      t   { "m603": [name, year, countries, genres, minutes, first day,
          last day, times or episodes ended, most episodes in a day,
-         the last episode counted, or the day a movie's end was seen] }
+         the last episode counted, or the day a movie's end was seen,
+         (3.0) "27:340/6": 340 minutes and 6 times before its first day of 2027] }
      m   { "2612": "live,movies,series,days,movies ended,episodes" }: the
          months older than that, packed
      a   what no longer fits: how many titles, by country, decade, genre
+     b   (3.0) the same for each year ("26"), this one and the last: js/year.js
+     h   (3.0) { "26": "minutes of each hour;of each day of the week" }: the
+         days whose minutes (i) went, this year's and the last's
    A title is named by TMDB's number (m603, s1396), else by its name; a
    channel "l" and its name. What another app was asked for (Trakt,
    a file) is a part of its own ("+trakt").
@@ -133,6 +137,8 @@
     var wait = [], waitOf = "", carry = 0, lastTick = 0, savedAt = 0, playingNow = null, ended = {};
     function playing() {
         var cur = TV.player && TV.player.current && TV.player.current();
+        // (3.0) a child whose minutes are counted: those of a story listened to are too, without its title
+        if (limited() && TV.podcasts && TV.podcasts.playing()) return { k: "" };
         if (!cur || !cur.opts || TV.player.state() !== "PLAYING" || TV.player.isBuffering()) return null;
         var v = TV.osd && TV.osd.vodNow && TV.osd.vodNow();
         if (v) return describe(v, null);
@@ -187,6 +193,8 @@
         if (f && !s.t[k]) rename(s, w.k + ":" + short(fold(w.item.title || w.item.name), 40) + (w.item.year ? "|" + w.item.year : ""), k);
         var r = s.t[k] || (s.t[k] = [w.name || short((f && f.name) || w.item.title || w.item.name, 44), (f && f.y) || (w.item && +w.item.year) || 0, "", "", 0, day, day, 0, 0, ""]), e = dd[k] || (dd[k] = [0]);
         if (f) { if (f.name) r[0] = short(f.name, 44); if (f.y) r[1] = f.y; if (f.c) r[2] = f.c.join("."); r[3] = f.g.join("."); }
+        // (3.0) its first day of another year: what it had until then, so that each year has its own (js/year.js)
+        if (r[6] && r[6].slice(0, 2) < day.slice(0, 2)) r[10] = (r[10] ? r[10] + "," : "") + day.slice(0, 2) + ":" + before(s, k, r, day.slice(0, 2)).join("/");
         r[6] = day;
         if (!x.end) { r[4]++; e[0]++; return; }
         // the same episode, or a movie whose end was seen yesterday already
@@ -194,6 +202,18 @@
         r[7]++; r[9] = w.k === "s" ? x.end : day;
         e[1] = (e[1] || 0) + 1;
         if (e[1] > r[8]) r[8] = e[1];
+    }
+    /* (3.0) What a title had before the year yy: [minutes, times]. Noted when that year began for it (r[10]); in a part of
+       an older APL TV that did not note it, from its days when they still go back to January 1st; else null: not known */
+    function before(s, k, r, yy) {
+        var own = String(r[10] || "").split(",").filter(Boolean).map(function (x) { var p = x.split(/[:\/]/); return [p[0], +p[1] || 0, +p[2] || 0]; }).filter(function (p) { return p[0] >= yy; })[0];
+        if (String(r[5]).slice(0, 2) >= yy) return [0, 0];
+        if (own) return [own[1], own[2]];
+        if (String(r[6]).slice(0, 2) < yy) return [r[4] || 0, r[7] || 0];
+        if (yy + "0101" < dayOf((s.at || now()) - (DAYS - 1) * 86400000)) return null;
+        var m = 0, n = 0;
+        Object.keys(s.d || {}).forEach(function (d) { var x = d.slice(0, 2) >= yy && s.d[d][k]; if (x) { m += x[0] || 0; n += x[1] || 0; } });
+        return [Math.max(0, (r[4] || 0) - m), Math.max(0, (r[7] || 0) - n)];
     }
     // a title noted by its name before TMDB's number was known
     function rename(s, a, b) {
@@ -233,7 +253,21 @@
     function minuteSet(slots, day) { var o = {}; slots.forEach(function (s) { spans(s.i && s.i[day]).forEach(function (p) { for (var n = 0; n < p[1] && n < 1500; n++) o[p[0] + n] = 1; }); }); return o; }
     function pack(w, s) {
         var old = dayOf(now() - DAYS * 86400000), older = dayOf(now() - 2 * DAYS * 86400000);
-        Object.keys(s.i).forEach(function (d) { if (d < older) delete s.i[d]; });
+        // (3.0) begun last year, gone on with this year in an older APL TV: noted while its days still say it (before)
+        Object.keys(s.t).forEach(function (k) {
+            var r = s.t[k], y = String(r[6]).slice(0, 2), b = !r[10] && r[5] && String(r[5]).slice(0, 2) < y && before(s, k, r, y);
+            if (b) r[10] = y + ":" + b.join("/");
+        });
+        // (3.0) at what hours, which days of the week: kept in numbers for the year, this one and the last
+        var last = pad(+dayOf(now()).slice(0, 2) - 1);
+        Object.keys(s.i).forEach(function (d) {
+            if (d >= older) return;
+            var y = d.slice(0, 2), c = clockOf((s.h || (s.h = {}))[y]);
+            hours(spans(s.i[d]), c);
+            s.h[y] = c[0].join(",") + ";" + c[1].join(",");
+            delete s.i[d];
+        });
+        ["h", "b"].forEach(function (k) { Object.keys(s[k] || {}).forEach(function (y) { if (y < last) delete s[k][y]; }); });
         Object.keys(s.d).filter(function (d) { return d < old; }).sort().forEach(function (d) {
             // the minutes another screen had too are counted by the one whose name comes first
             var own = minuteSet([s], d), all = Object.keys(own).length, others = minuteSet(Object.keys(w).filter(function (k) { return k < sid && k.charAt(0) !== "+"; }).map(function (k) { return w[k]; }), d), both = 0;
@@ -245,20 +279,43 @@
             delete s.d[d];
         });
     }
+    function clockOf(t) { var p = String(t || "").split(";"); return [[p[0], 24], [p[1], 7]].map(function (x) { var l = String(x[0] || "").split(","), o = []; for (var i = 0; i < x[1]; i++) o.push(+l[i] || 0); return o; }); }
+    /* The minutes of these spans by hour and by day of the week, Sunday first. A day ends at 5 in the morning: a film that goes
+       on after midnight is Friday evening's, as people say it */
+    function hours(l, c) {
+        l.forEach(function (p) {
+            var a = p[0], end = p[0] + Math.min(p[1], 1500);
+            while (a < end) {
+                var ms = (a + BASE) * MIN, d = new Date(ms), n = Math.min(end - a, 60 - d.getMinutes());
+                c[0][d.getHours()] += n; c[1][new Date(ms - 5 * 3600000).getDay()] += n;
+                a += n;
+            }
+        });
+    }
     function monthOf(t) { var l = String(t || "").split(",").map(Number), out = []; for (var i = 0; i < 6; i++) out.push(l[i] || 0); return out; }
     // a title into numbers: { m: movies, s: series, c: { US: 12 }, y: { 199: 3 }, g: { 28: 4 } }
     function fold1(s, k) {
-        var r = s.t[k], a = s.a || (s.a = { m: 0, s: 0, c: {}, y: {}, g: {} });
+        var r = s.t[k];
         delete s.t[k];
         if (!r || k.charAt(0) === "l") return;
-        a[k.charAt(0)]++;
-        String(r[2] || "").split(".").forEach(function (c) { if (c) a.c[c] = (a.c[c] || 0) + 1; });
-        if (r[1]) { var y = Math.floor(r[1] / 10); a.y[y] = (a.y[y] || 0) + 1; }
-        String(r[3] || "").split(".").forEach(function (g) { if (g) a.g[g] = (a.g[g] || 0) + 1; });
+        function into(o, n) { return o[n] || (o[n] = { m: 0, s: 0, c: {}, y: {}, g: {} }); }
+        [into(s, "a"), into(s.b || (s.b = {}), String(r[6]).slice(0, 2))].forEach(function (a) {
+            a[k.charAt(0)]++;
+            String(r[2] || "").split(".").forEach(function (c) { if (c) a.c[c] = (a.c[c] || 0) + 1; });
+            if (r[1]) { var y = Math.floor(r[1] / 10); a.y[y] = (a.y[y] || 0) + 1; }
+            String(r[3] || "").split(".").forEach(function (g) { if (g) a.g[g] = (a.g[g] || 0) + 1; });
+        });
+    }
+    // (3.0) what was watched most these last twelve months stays named to the end of the year: ten titles, two channels
+    function best(s) {
+        var from = dayOf(now() - 396 * 86400000), n = { l: 0, m: 0 }, o = {};
+        Object.keys(s.t).filter(function (k) { return s.t[k][6] >= from; }).sort(function (a, b) { return s.t[b][4] - s.t[a][4]; }).forEach(function (k) { var q = k.charAt(0) === "l" ? "l" : "m"; if (n[q]++ < (q === "l" ? 2 : 10)) o[k] = 1; });
+        return o;
     }
     function trim(s, max) {
-        var n = JSON.stringify(s).length, recent = {};
+        var n = JSON.stringify(s).length, recent;
         if (n <= max) return n;
+        recent = best(s);
         Object.keys(s.d || {}).forEach(function (d) { Object.keys(s.d[d]).forEach(function (k) { recent[k] = 1; }); });
         // the oldest first, the channels before the titles
         var ks = Object.keys(s.t).filter(function (k) { return !recent[k]; }).sort(function (x, y) { return (x.charAt(0) === "l" ? 0 : 1) - (y.charAt(0) === "l" ? 0 : 1) || (s.t[x][6] < s.t[y][6] ? -1 : 1); });
@@ -318,6 +375,49 @@
         });
         var f = Object.keys(out.months).map(function (m) { return m + "01"; }).concat(Object.keys(out.days)).sort()[0];
         out.since = f || "";
+        return out;
+    }
+    /* (3.0) A year of a profile, "26" (js/year.js): { min: [live, movies, series], days, months: [12 numbers], movies, eps, hours: [24], week: [7,
+       Sunday first], titles: as read()'s, with that year's own minutes and times (min is null: not known), more, since: the first day noted } */
+    function yearOf(yy, pid) {
+        var r = read(pid), w = load(pid), next = pad(+yy + 1), by = {}, names = {}, seen = {}, c = clockOf("");
+        var out = { min: [0, 0, 0], days: 0, months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], movies: 0, eps: 0, hours: c[0], week: c[1], titles: [], more: { m: 0, s: 0, c: {}, y: {}, g: {} }, since: r.since };
+        function add(m, a, days) { out.min[0] += a[0]; out.min[1] += a[1]; out.min[2] += a[2]; out.months[+m - 1] += a[0] + a[1] + a[2]; out.days += days; }
+        Object.keys(r.months).forEach(function (m) { var a = r.months[m]; if (m.slice(0, 2) !== yy) return; add(m.slice(2), a, a[3]); out.movies += a[4]; out.eps += a[5]; });
+        Object.keys(r.days).forEach(function (d) {
+            var o = r.days[d];
+            if (d.slice(0, 2) !== yy) return;
+            add(d.slice(2, 4), o.min, o.all > 0 ? 1 : 0);
+            Object.keys(o.t).forEach(function (t) { var q = kindOf(t); if (q) out[q === 1 ? "movies" : "eps"] += o.t[t][1]; });
+        });
+        Object.keys(w).forEach(function (k) {
+            var s = w[k];
+            if (!s || typeof s !== "object") return;
+            var h = clockOf((s.h || {})[yy]), b = (s.b || {})[yy];
+            h[0].forEach(function (n, i) { c[0][i] += n; }); h[1].forEach(function (n, i) { c[1][i] += n; });
+            Object.keys(s.i || {}).forEach(function (d) { if (d.slice(0, 2) === yy) (seen[d] = seen[d] || []).push(s); });
+            if (b) { out.more.m += b.m || 0; out.more.s += b.s || 0; ["c", "y", "g"].forEach(function (f) { Object.keys(b[f] || {}).forEach(function (x) { out.more[f][x] = (out.more[f][x] || 0) + b[f][x]; }); }); }
+            Object.keys(s.t || {}).forEach(function (t) {
+                var x = s.t[t], kind = t.charAt(0), yF = String(x[5]).slice(0, 2), yL = String(x[6]).slice(0, 2);
+                if (!x[6] || yF > yy || yL < yy) return;
+                var a = before(s, t, x, yy), z = before(s, t, x, next), min = a && z ? z[0] - a[0] : null, n = a && z ? z[1] - a[1] : null;
+                // begun before and gone on with after: not watched in that year
+                if (min !== null && !(min > 0 || n > 0) && k.charAt(0) !== "+") return;
+                var n2 = kind + fold(x[0]) + "|" + (x[1] || ""), o = by[t] || (kind !== "l" && names[n2]);
+                if (!o) { o = { k: kind, key: t, id: 0, name: x[0], y: x[1] || 0, c: [], g: [], min: 0, first: "", last: "", n: 0, best: 0, from: "" }; out.titles.push(o); names[n2] = o; }
+                by[t] = o;
+                if (!o.id && /^[ms]\d+$/.test(t)) { o.id = +t.slice(1); o.key = t; }
+                if (!o.c.length && x[2]) o.c = String(x[2]).split(".");
+                if (!o.g.length && x[3]) o.g = String(x[3]).split(".").map(Number);
+                o.min = o.min === null || min === null ? null : o.min + min;
+                if (k.charAt(0) === "+") { o.n = Math.max(o.n, x[7] || 0); o.from = k.slice(1); } else { o.n += n || 0; o.here = true; }
+                if (yF === yy && yL === yy) o.best = Math.max(o.best, x[8] || 0);
+                if (x[5] && yF === yy && (!o.first || x[5] < o.first)) o.first = x[5];
+                if (yL === yy && x[6] > o.last) o.last = x[6];
+            });
+        });
+        // two screens at once: those minutes are counted once
+        Object.keys(seen).forEach(function (d) { hours(seen[d].length < 2 ? spans(seen[d][0].i[d]) : Object.keys(minuteSet(seen[d], d)).map(function (n) { return [+n, 1]; }), c); });
         return out;
     }
     // the minutes watched between two moments, on every screen, each once (js/family.js)
@@ -386,7 +486,7 @@
 
     TV.watchlog = {
         on: on, now: now, setTime: setTime, sure: function () { return sure; }, onJump: function (f) { jumps.push(f); }, onChange: function (f) { fns.push(f); },
-        dayOf: dayOf, dateOf: dateOf, read: read, minutes: minutes, flush: flush, playing: playing, outside: outside, imported: imported, complete: complete, erase: erase,
+        dayOf: dayOf, dateOf: dateOf, read: read, year: yearOf, clock: function (from, n, h, w) { hours([[Math.floor(from / MIN) - BASE, n]], [h, w]); }, minutes: minutes, flush: flush, playing: playing, outside: outside, imported: imported, complete: complete, erase: erase,
         has: function (from) { return !!load()["+" + from]; }, learn: learn, countries: countries, row: row, fold: fold,
         // tests: a tick at once, a minute at a given time
         _tick: tick, _add: function (w, at, end) { waitOf = pid0(); wait.push({ at: at, w: w, end: end }); }, _sid: sid, _pack: function () { packedOn = ""; }

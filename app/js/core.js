@@ -147,7 +147,7 @@
        what the tabs take at the bottom of a phone held upright (css/tv2.css --bar-room) */
     TV.safe = { top: 0, right: 0, bottom: 0, left: 0 };
     // (2.1) the bar across the bottom, its height over the home bar's room (css/tv2.css --bar-room)
-    TV.barRoom = function () { return !TV.PORTRAIT ? 0 : TV.WIDE ? 80 + Math.max(10, TV.safe.bottom - 18) + 10 : 108 + Math.max(14, TV.safe.bottom - 14) + 10; };
+    TV.barRoom = function () { return !TV.PORTRAIT ? 0 : (TV.WIDE ? 80 + Math.max(10, TV.safe.bottom - 18) + 10 : 108 + Math.max(14, TV.safe.bottom - 14) + 10) + (TV.podRoom || 0); };
     var turnFns = [];
     TV.turned = function (fn) { turnFns.push(fn); };
     if (TV.PHONE) {
@@ -506,7 +506,7 @@
     })();
     /* (2.0) Profiles: these are kept for each profile ("resume@p2"); the first profile ("main") keeps the names it
        always had, so nothing moves for a screen with one profile */
-    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
+    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, subOS: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1, waiting: 1, feels: 1, podcasts: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
     var profileId = "main";
     try { profileId = JSON.parse(global.localStorage.getItem(PFX + "profileNow")) || "main"; } catch (e) {}
     function sk(key) { return PER_KEY[key] && profileId !== "main" ? key + "@" + profileId : key; }
@@ -562,24 +562,30 @@
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
     DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
+    DEFAULTS.themeMusic = true; DEFAULTS.hiddenWords = [];           // (2.6) js/thememusic.js, js/data.js wordHit
+    DEFAULTS.subNeat = false; DEFAULTS.subBack = true; DEFAULTS.subSync = true;                   // (2.6) js/subtools.js, js/osd.js sayAgain
     DEFAULTS.qualityMarks = true;                    // (2.5) js/quality.js: what really plays, under the title in the player's bar
     DEFAULTS.liveKeep = true;                       // (2.4.9, #177) the channel goes on behind the list of channels
+    DEFAULTS.opinions = "on";                       // (3.0) js/opinions.js: on, "react" (only the reactions) or "off"
     DEFAULTS.watchLog = true;                       // (2.5) js/watchlog.js: the minutes watched, noted on the screen
     DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
     DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
+    DEFAULTS.podcastsTab = true; DEFAULTS.podSpeed = 1;              // (3.0) js/podcasts.js
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
        start page, last channel, lists' sorts, teams… (their defaults). A kids profile never sees adult content. */
-    var PER_PREF = { audioLang: 1, audioLang2: 1, subLang: 1, subLang2: 1, subSize: 1, subColor: 1, subBg: 1, subPos: 1,
-                     startTab: 2, lastChannel: 2, startPlay: 2, moviesCat: 2, seriesCat: 2, moviesSort: 2, seriesSort: 2, moviesHideWatched: 2, seriesHideWatched: 2,
-                     liveCat: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
+    var PER_PREF = { audioLang: 1, audioLang2: 1, subLang: 1, subLang2: 1, subSize: 1, subColor: 1, subBg: 1, subPos: 1, subNeat: 1, subBack: 1,
+                     opinions: 1, startTab: 2, lastChannel: 2, startPlay: 2, moviesCat: 2, seriesCat: 2, moviesSort: 2, seriesSort: 2, moviesHideWatched: 2, seriesHideWatched: 2,
+                     liveCat: 2, liveStart: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
                      language: 1, titleArt: 1, sportsTab: 1,                     // (2.1.3) #116 its interface's language (js/i18n.js), #114 its Sports tab
                      homeRows: 1, platformOrder: 1, platformOff: 1, platformRow: 1, platformMore: 1,   // (2.4, #137) its own Home: rows, order, services
                      picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1,                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
                      learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js
-                     cardShape: 1, cwCards: 1, cardEdge: 1, coverMarks: 1, watchLog: 1,
+                     yearSeen: 2,                                   // (3.0) js/year.js: the year it has seen, on any of its screens
+                     podcastsTab: 1, podSpeed: 2,                   // (3.0) js/podcasts.js
+                     cardShape: 1, cwCards: 1, cardEdge: 1, coverMarks: 1, openCards: 1, watchLog: 1,
                      sportsChannels: 1, sportsLang: 1, sportsCcs: 1 };            // (#119) its own sports channels                    // (2.4.9, #172) its cards: a child's choice stays on its profile
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }
@@ -825,7 +831,8 @@
     var ROOMS = [
         { name: "title pages", room: TV.SMALL || TV.LOW_RAM ? 8e6 : (TV.TIZEN || TV.WEBOS || (TV.ANDROID && !TV.TOUCH)) ? 24e6 : 48e6, share: 0.1,
           pre: ["meta:", "cert:", "uname:", "season2:", "airing:", "extras:", "similar2:", "saga:", "theme2:", "person2:", "genre:", "genres3:", "top:", "trend:", "trendday:", "certlist:"] },
-        { name: "channel pictures", room: TV.SMALL || TV.LOW_RAM ? 3e6 : 8e6, share: 0.03, pre: ["shot:"] }
+        { name: "channel pictures", room: TV.SMALL || TV.LOW_RAM ? 3e6 : 8e6, share: 0.03, pre: ["shot:"] },
+        { name: "podcasts", room: TV.SMALL || TV.LOW_RAM ? 2e6 : 8e6, share: 0.03, pre: ["pod:"] }                       // (3.0) js/podcasts.js
     ];
     // (2.4.2) not named "cut": that replaced cut() below (the same scope), and every refused or cut request failed with "cut is not a function"
     var lowered = TV.load ? TV.load("idbRooms", null) : null;            // limits lowered by a full storage in the last 7 days
@@ -1570,7 +1577,7 @@
     };
 
     /* ---------- sounds (APL Launcher's: sounds/*.wav decoded once, else short synthesized clicks) ---------- */
-    var actx = null, buffers = {}, FILES = { navigate: "sounds/navigate.wav", click: "sounds/click.wav", back: "sounds/back.wav" };
+    var actx = null, buffers = {}, own = null, FILES = { navigate: "sounds/navigate.wav", click: "sounds/click.wav", back: "sounds/back.wav" };
     function ctx() {
         if (actx) return actx;
         var AC = global.AudioContext || global.webkitAudioContext;
@@ -1609,7 +1616,7 @@
     }
     function play(k, rate, vol) {
         if (!TV.pref("sounds")) return true;
-        var buf = buffers[k];
+        var buf = (own && own[k]) || buffers[k];
         if (!buf) return false;
         try {
             if (actx.state === "suspended" && actx.resume) actx.resume();
@@ -1627,6 +1634,14 @@
         select: function () { if (!play("click")) blip(1250, 0.06, 0.07); },
         back: function () { if (!play("back")) blip(900, 0.05, 0.06); },
         edge: function () { if (!play("navigate", 0.72, 0.6)) blip(420, 0.05, 0.05); },
+        // (2.6) a theme's own sounds (js/worlds.js): { navigate, click, back... } as sound files in memory, null for the app's
+        own: function (files) {
+            var got = own = files ? {} : null, c = files && ctx();
+            if (c) Object.keys(files).forEach(function (k) {
+                try { var pr = c.decodeAudioData(files[k], function (b) { got[k] = b; }, function () {}); if (pr && pr.then) pr.then(null, function () {}); } catch (e) {}
+            });
+        },
+        play: function (k, vol) { play(k, 0, vol); },
         // (2.3) a friend's invitation (js/friends.js): two soft notes
         chime: function () { blip(880, 0.22, 0.05); setTimeout(function () { blip(1320, 0.34, 0.04); }, 150); }
     };
@@ -1645,6 +1660,7 @@
         if (!t) return;
         t.style.bottom = b && b.offsetHeight ? o.offsetHeight - b.offsetTop + 24 + "px" : "";
         t.style.left = t.style.maxWidth = "";
+        if (!b) return;                       // no bar: nothing to measure (the whole page was laid out for it when a film stopped)
         // (2.5) a menu of the player is open (sound, subtitles...): beside it on a TV, over it on a phone, never on its lines
         var p = b && o.querySelector(".osd__pop.is-on"), W = o ? o.offsetWidth : 0, x0, x1;
         if (!p || !p.offsetHeight) return;
@@ -1660,6 +1676,8 @@
         clearTimeout(toastTimer);
         toastTimer = setTimeout(function () { t.classList.remove("is-visible"); }, long ? 5200 : 3000);
     };
+    // (2.6) what it asked for is done: no more to be read
+    TV.toastOff = function () { clearTimeout(toastTimer); TV.$("toast").classList.remove("is-visible"); };
 
     /* ---------- icons (SF Symbols style, drawn as SVG) ---------- */
     function svg(d, size, extra) {
@@ -1698,6 +1716,11 @@
         trash: '<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12.5A2 2 0 0 0 8.5 21h7a2 2 0 0 0 2-1.5L18.5 7M9 7V4.5h6V7"/>',
         refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
         list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+        // (3.0) js/podcastpages.js: Lucide's podcast, headphones, rotate-ccw and rotate-cw
+        podcast: '<path d="M12 17v4M18 11a6 6 0 0 0-3-5.197M2 11a10 10 0 0 1 5-8.662M22 11a10 10 0 0 0-5-8.662M6 11a6 6 0 0 1 3-5.197M9 21h6"/><rect x="10" y="9" width="4" height="8" rx="2"/>',
+        headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+        rotateBack: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+        rotateFwd: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
         sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
         aspect: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6 9.5V8h2.5M18 14.5V16h-2.5"/>',
         info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
@@ -1713,6 +1736,7 @@
         film: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21"/>',
         pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
         restart: '<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5"/>',
+        shuffle: '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',        // Feather's (MIT)
         recall: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
         eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
         thumbUp: '<path d="M7 10.5V20H3.5v-9.5z"/><path d="M7 10.5L11 3c1.6 0 2.6 1.1 2.3 2.7L12.7 9.5H19a2 2 0 0 1 2 2.3l-1.2 6.6A2 2 0 0 1 17.8 20H7"/>',
@@ -1747,13 +1771,27 @@
         cup: '<path d="M7.5 4h9v5a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 5.5H4.2c0 3 1.2 4.8 3.6 5.2M16.5 5.5h3.3c0 3-1.2 4.8-3.6 5.2"/><path d="M12 13.5V17M8.5 20.2h7M9.8 20.2c0-1.9.9-3.2 2.2-3.2s2.2 1.3 2.2 3.2"/>',
         radio: '<path d="M4.5 9.5h15a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19v-8a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M6 9.5 16.5 4"/><circle cx="8.2" cy="15" r="2.4"/><path d="M13.5 13.2h4.2M13.5 16.8h4.2"/>',
         less: '<path d="M5 12h14"/>',
+        // (3.0) js/matchview.js: a picture with the match beside and under it, its moments, its lineups, its numbers (Lucide)
+        matchview: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h12M15 3v18"/>',
+        clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+        shirt: '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>',
+        bars: '<path d="M18 20V10M12 20V4M6 20v-6"/>',
+        swap: '<path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/>',
         globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c3 2.8 4.4 6 4.4 9.5S15 18.7 12 21.5C9 18.7 7.6 15.5 7.6 12S9 5.3 12 2.5z"/>',
         // (2.3) js/friends.js and js/reactions.js
         friends: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19c.9-3 3.2-4.6 6-4.6s5.1 1.6 6 4.6"/><circle cx="16.6" cy="9.4" r="2.6"/><path d="M15.8 14.6c2.4 0 4.3 1.3 5.2 3.9"/>',
         // (2.6) js/ask.js, js/learn.js
         ask: '<path d="M10.5 4.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M18.5 3.5v4M16.5 5.5h4M18.5 16.5v4M16.5 18.5h4"/>',
         words: '<path d="M4 5.5h10M9 3.5v2M12 5.5c-1 4-4 7-8 8.5M6.5 9c1.2 2.2 3 3.8 5.5 4.7"/><path d="M12.5 20.5l4-10 4 10M14 17h5"/>',
-        smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8 14.2c1 1.5 2.4 2.3 4 2.3s3-.8 4-2.3"/><circle cx="9" cy="9.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.6" r="1.1" fill="currentColor" stroke="none"/>'
+        smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8 14.2c1 1.5 2.4 2.3 4 2.3s3-.8 4-2.3"/><circle cx="9" cy="9.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="15" cy="9.6" r="1.1" fill="currentColor" stroke="none"/>',
+        // (3.0) js/opinions.js: Lucide's (ISC licence)
+        heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+        laugh: '<circle cx="12" cy="12" r="10"/><path d="M18 13a6 6 0 0 1-6 5 6 6 0 0 1-6-5h12Z"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
+        sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
+        frown: '<circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
+        ghost: '<path d="M9 10h.01"/><path d="M15 10h.01"/><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/>',
+        annoyed: '<circle cx="12" cy="12" r="10"/><path d="M8 15h8"/><path d="M8 9h2"/><path d="M14 9h2"/>',
+        quote: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 12a2 2 0 0 0 2-2V8H8"/><path d="M14 12a2 2 0 0 0 2-2V8h-2"/>'
     };
     TV.icon = function (name, size, extra) {
         if (name === "chevron" && TV.RTL) return svg('<path d="M15 5l-7 7 7 7"/>', size, extra);       // Arabic: onward is to the left

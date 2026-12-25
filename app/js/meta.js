@@ -194,7 +194,17 @@
         return fileOf(item.poster);
     }
     // this title's cover in the playlist is Quebec's, or in another language, and TMDB has a right one: ours is shown (js/ui.js)
-    function wrongCover(item, m) { return !!(m && m.bad && m.poster && coverFile(item) === m.bad); }
+    // (3.0, #209) also the cover of a copy of another language's category (Arabic in My List on a French profile), when the
+    // title is surely this one: by its number, or the same name and year
+    function wrongCover(item, m) { return !!(m && m.poster && (m.bad && coverFile(item) === m.bad || otherCover(item, m))); }
+    function otherCover(item, m) {
+        var d = TV.data;
+        if (!item || !item.poster || item.virtual || !d || !d.foreign || (item.kind !== "movie" && item.kind !== "series") || (d.ownInfo && d.ownInfo(item)) || !d.foreign(item)) return false;
+        var id = +(item._ref && item._ref.id) || +item.tmdb || 0;
+        if (id) return id === +m.tmdbId;
+        var t = S.fold(S.title(item.name || item.title).title), y = +item.year || 0;
+        return !!t && (t === S.fold(m.title || "") || t === S.fold(m.original || "")) && !!y && Math.abs(y - (parseInt(m.year, 10) || 0)) <= 1;
+    }
     // the cover to show at once
     function cover(item) { var m = item && known(item); return m && wrongCover(item, m) ? m.poster : item && item.poster || ""; }
     // what is known of it at once, without asking
@@ -1160,6 +1170,34 @@
         }).catch(function () { return []; });
     }
 
+    /* (2.6) js/releases.js: the movies to come, with their dates. id: a saga's (its movies not out yet); "": the ones your
+       country waits for most, in theaters in the coming three months. Kept 12 hours */
+    function coming(id) {
+        if (!on()) return Promise.resolve([]);
+        var cc = watchRegion(), key = "coming:" + (id || cc) + ":" + TV.langKey, day = function (n) { return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10); };
+        function film(r) { var b = brief(r); return { id: b.id, t: b.t, o: b.o, y: b.y, d: r.release_date || "", p: img(r.poster_path, "w342"), v: String(r.overview || "").slice(0, 700), n: r.popularity || 0 }; }
+        return TV.idb.get(key).then(function (saved) {
+            if (saved && Date.now() - saved.at < 12 * 3600000) return saved.list;
+            var q = "language=" + TV.locale + "&region=" + cc + "&include_adult=false&with_release_type=2%7C3&release_date.gte=" + day(-2) + "&release_date.lte=" + day(92) + "&sort_by=popularity.desc&page=";
+            return (id ? tmdb("/collection/" + id, "language=" + TV.locale).then(function (c) { return c.parts || []; })
+                       : Promise.all([tmdb("/discover/movie", q + 1), tmdb("/discover/movie", q + 2)]).then(function (l) { return (l[0].results || []).concat(l[1].results || []); })).then(function (l) {
+                // an old film back in theaters is not one to come
+                var list = l.map(film).filter(function (r) { return r.t && r.d >= day(-3) && (id || r.p); });
+                if (id || list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                return list;
+            });
+        }).catch(function () { var none = []; none.failed = true; return none; });           // js/releases.js asks again
+    }
+    // the day it comes to theaters and home (digital, else disc) in your country, else the first of the big ones: { theater, home }
+    function releaseDays(id) {
+        return tmdb("/movie/" + id + "/release_dates").then(function (j) {
+            var by = {}, cc = watchRegion();
+            (j && j.results || []).forEach(function (r) { by[r.iso_3166_1] = r.release_dates || []; });
+            function first(l, types) { var d = ""; (l || []).forEach(function (x) { var k = String(x.release_date || "").slice(0, 10); if (types.indexOf(x.type) >= 0 && k && (!d || k < d)) d = k; }); return d; }
+            return { theater: first(by[cc], [3, 2]) || first(by.US, [3, 2]), home: first(by[cc], [4]) || first(by[cc], [5]) || first(by.US, [4]) };
+        });
+    }
+
     /* ---------- themes you can hide (Settings > Hidden Themes) ----------
        Each theme is a set of TMDB keywords (horror for movies: its genre). Titles tagged with one of them are
        found two ways: TMDB's best known titles of the theme, matched in your catalog at start-up; and any
@@ -1426,7 +1464,7 @@
     function testKey(k) {
         return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, forAll: forAll, trailerOk: trailerOk, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
+    TV.meta = { episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, coming: coming, releaseDays: releaseDays, pause: function () { return Math.max(0, tmdbDownUntil - Date.now()); }, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, forAll: forAll, trailerOk: trailerOk, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
     // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
     TV.meta.ask = tmdb;
     TV.meta.known = known; TV.meta.cover = cover; TV.meta.wrongCover = wrongCover; TV.meta.artIn = ART_IN; TV.meta.artHere = artHere;          // (2.5.3, #188) js/ui.js, js/settings.js

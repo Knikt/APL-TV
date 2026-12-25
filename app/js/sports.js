@@ -19,12 +19,14 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, S = TV.smart;
     var API = "https://site.api.espn.com/apis/site/v2/sports/";
     var US = /^en-us/i.test(String((global.navigator && global.navigator.language) || ""));
+    // (#204, thanks weaponj) "Football" is the NFL in American English only: the other languages translate that word as soccer
+    var US_WORDS = US && TV.lang === "en";
 
     /* The leagues, in the order of the page, grouped by country or region (the choice of favourites shows the groups).
        [ESPN's name, the name shown, kind: i national teams, w women, f friendlies, n new in 2.4.2 (only when chosen, or
        followed where you live: NEW_HERE), the group] */
     var SPORTS = [
-        { id: "soccer", label: US ? "Soccer" : "Football", leagues: [
+        { id: "soccer", label: US_WORDS ? "Soccer" : "Football", leagues: [
             ["uefa.champions", "Champions League", "", "European Cups"], ["uefa.europa", "Europa League", "", "European Cups"],
             ["uefa.europa.conf", "Conference League", "", "European Cups"], ["uefa.super_cup", "UEFA Super Cup", "", "European Cups"],
             ["fifa.cwc", "Club World Cup", "", "European Cups"], ["fifa.intercontinental_cup", "Intercontinental Cup", "", "European Cups"],
@@ -101,7 +103,7 @@
         { id: "volleyball", label: "Volleyball", leagues: [["s365:5712", "Ligue A"], ["s365:5723", "SuperLega"], ["s365:5772", "Tauron Liga"], ["s365:5706", "CEV Champions League"],
             ["s365:5715", "Ligue A Women", "w"], ["s365:8093", "Tauron Liga Women", "w"]] },
         // college football: ESPN's FBS games (about 60 on a Saturday of the season)
-        { id: "football", label: US ? "Football" : "American Football", leagues: [["nfl", "NFL"], ["college-football", "College Football"], ["cfl", "CFL", "n"], ["ufl", "UFL", "n"]] },
+        { id: "football", label: US_WORDS ? "Football" : "American Football", leagues: [["nfl", "NFL"], ["college-football", "College Football"], ["cfl", "CFL", "n"], ["ufl", "UFL", "n"]] },
         { id: "hockey", label: "Hockey", leagues: [["nhl", "NHL"], ["s365:636", "KHL"], ["s365:373", "SHL"], ["s365:370", "Liiga"], ["s365:379", "DEL"],
             ["s365:381", "National League"], ["s365:6180", "Champions Hockey League"], ["mens-college-hockey", "NCAA Men's Hockey", "n"], ["pwhl", "PWHL", "wn"]] },
         // (2.3) baseball: ESPN's MLB, its games read like the NBA's
@@ -3336,6 +3338,8 @@
         if (list.length) {
             btn(TV.icon("play", 28) + "<span class='btn__t'>" + esc(T("Watch on {name}", { name: list[0].ch.name })) + "</span>", function () { play(0); }, true);
             btn(TV.icon("speaker", 28) + esc(T("Versions") + " · " + langName(sheet.lang)), versions);
+            // (3.0) js/matchview.js: the channel with the match beside it
+            if (isLive(m) && !m.ev && TV.matchview && TV.matchview.on()) btn(TV.icon(TV.supporter() ? "matchview" : "lock", 28) + esc(T("Match View")), function () { TV.matchview.fromPage(m, function () { play(0); }); });
             if (sheet.qAll && sheet.qAll.length > 6) btn(TV.icon("quality", 28) + esc(T("Quality") + " · " + (sheet.qf ? qBandName(sheet.qf) : T("All"))), qualityFilter);
             if (isLive(m) && liveWithTv().some(function (x) { return x.id !== m.id; })) { var mi = mvItem(m); btn(TV.icon("grid", 28) + esc(mi.label), mi.run); }
         }
@@ -4569,9 +4573,11 @@
                          sports: SPORTS, chosen: chosen, follows: follows, shownSport: shownSport, sportOf: sportOf, evCheck: evCheck, teamLeagues: teamLeagues, evLeagues: evLeagues, schedule: schedule, month: month, league: league,
                          range365: range365, is365: is365, known: function () { return Object.keys(store).map(function (k) { return store[k]; }); }, keep: keep, keepSoft: keepSoft, wants: followed, mine: isFavMatch, fav: favTeam, stale: stale, alertable: alertable,
                          twin: function (m, l) { var x = espnTwin(m, [l]); if (x) twinFav[x.id] = 1; return x; }, rank: leagueRank, byTime: byTime, sides: sides, shown: shown, crest: crest, bg: crestBg, logo: function (k) { return logos[k] || ""; },
-                         status: statusOf, title: evTitle, big: evBig, label: names2, kit: function (t) { var k = kit(t); return lum(rgbOf(k[0])) < 30 && k[1] ? k[1] : k[0]; }, rgba: rgba, dayStart: dayStart, dayKey: dayKey, days: espnDaysIn, longDay: longDay, dayLabel: dayLabel,
+                         icon: sportIcon, status: statusOf, title: evTitle, big: evBig, label: names2, kit: function (t) { var k = kit(t); return lum(rgbOf(k[0])) < 30 && k[1] ? k[1] : k[0]; }, rgba: rgba, dayStart: dayStart, dayKey: dayKey, days: espnDaysIn, longDay: longDay, dayLabel: dayLabel,
                          chans: chansOf, tv: whereShort, prog: function (m) { var w = where[m.id], x = w && w.n ? w.langs[w.order[0]][0] : null; return x && x.prog; }, menu: matchMenu, setup: openSetup, back: function () { paint(); }, show: showDay, watch: function (m) { var l = chansOf(m); behindTake(); TV.live.play(l[0], l); },
                          find: function (l) { var had = {}, more; calPool.forEach(function (m) { had[m.id] = 1; }); more = l.some(function (m) { return !had[m.id] && m.state !== "post" && m.start < Date.now() + 17 * 86400000; }); calPool = l; if (more) { officialTv(l); findSoon(300); } } },
+                  // (3.0) js/matchview.js: Hide Scores: this match's score was asked for (its page's Show the Score too)
+                  shown: function (id, yes) { if (yes) revealed[id] = 1; return !!revealed[id]; },
                   pulse: pulse, channels: channelsOf, behindOk: behindOk, behindOff: function () { if (TV.pref("sportsNoBehind")) behindStop(); else { behind.off = false; behindCheck(300); } } };
     /* Development builds: the test bench (other favourites, another country, a tab by name), nothing saved */
     if (TV.DEV) {

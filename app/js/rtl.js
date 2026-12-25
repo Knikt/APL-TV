@@ -18,7 +18,7 @@
     var TV = global.TV = global.TV || {}, H = document.documentElement;
     var RTL = TV.RTL = TV.lang === "ar";
     // the parts that keep left to right: by the start of their class names (their rules are left as they are), and in the page
-    var KEEP = /(^|[\s,>+~(])\.(osd|crow|pv|ytp|mv|mvt|mvui|rmt__pad|rmt__a|qr|lookprev|tpv|st|pz|wh|vsf|vsx|vs__neon|shp|shpc|boot__logo|boot__arrow|boot__mark|boot__tv)([_\-.\s:>,)]|$)/;
+    var KEEP = /\.wld|(^|[\s,>+~(])\.(osd|podbar|crow|pv|ytp|mv|mvt|mvui|rmt__pad|rmt__a|qr|lookprev|tpv|st|pz|wh|vsf|vsx|vs__neon|shp|shpc|boot__logo|boot__arrow|boot__mark|boot__tv)([_\-.\s:>,)]|$)/;
     var ZONE = "#osd, .osd, .pv, #mv, .mvui, .rmt__pad, .ltr";
     function ltr(e) { return !RTL || !!(e && e.closest && e.closest(ZONE)); }
     TV.ltr = ltr;
@@ -155,7 +155,6 @@
         ".is-rtl .hero__title, .is-rtl .lv__title, .is-rtl .guide__title, .is-rtl .detail__title, .is-rtl .sh__title, .is-rtl .sh__team, .is-rtl .vod__ititle, .is-rtl .pv__title, .is-rtl .phead__title, .is-rtl .pz__title, .is-rtl .sfav__name, .is-rtl .lv__logo { line-height: 1.34; }\n" +
         ".is-rtl .is-sliding { box-shadow: 18px 0 44px rgba(0,0,0,0.5); }\n" +
         ".is-rtl .osd__tclose svg { transform: none; }\n" +
-        ".is-rtl.is-lively .row .card--wide .card__bar i { transform-origin: 100% 50%; }\n" +
         // Live TV on a phone: Back is at the right, the clock goes to the left
         ".is-rtl.is-phone .osd:not(.osd--vod) .osd__clock { right: auto; left: 60px; }";
     (document.head || H).appendChild(own);

@@ -34,7 +34,9 @@
         return !!document.hidden || away || late >= 3 || Date.now() < restUntil || !!TV.ytPlaying || document.body.classList.contains("has-video") ||
             !!(TV.osd && TV.osd.pip && TV.osd.pip.on && TV.osd.pip.on()) || !!(TV.helper && TV.helper.down && TV.helper.down());
     }
-    function on() { return !!TV.pref("trailerPreviews") && can() && !!(TV.meta && TV.meta.enabled && TV.meta.enabled()); }
+    /* (3.0) in an opening card (js/opencard.js): with that setting, unless you turned Trailer Previews off yourself */
+    function asked(w) { return !!TV.pref("trailerPreviews") || (!!w && w.owner === "card" && (TV.load("prefs", {}) || {}).trailerPreviews !== false); }
+    function on(w) { return asked(w) && can() && !!(TV.meta && TV.meta.enabled && TV.meta.enabled()); }
 
     /* want(owner, item, still, host): on the page "owner", this title is the one highlighted now; still() says whether it
        still is (the same title, the page in front, nothing over it). host: where it plays (the backdrop #bg, or a page with
@@ -43,14 +45,14 @@
         if (!item) { leave(owner); return; }
         if (cur && cur.item === item && cur.owner === owner) { cur.still = still; return; }
         stop();
-        if (item === ended || !on() || (item.kind !== "movie" && item.kind !== "series")) return;
+        if (item === ended || !on({ owner: owner }) || (item.kind !== "movie" && item.kind !== "series")) return;
         ended = null;
         var w = { owner: owner, item: item, still: still, host: host || null };
         cur = w;
-        timer = setTimeout(function () { timer = null; start(w); }, delay());
+        timer = setTimeout(function () { timer = null; start(w); }, owner === "card" ? TV.openCard.delay() : delay());
     }
     function leave(owner) { if (cur && cur.owner === owner) stop(); }
-    function ok(w) { return cur === w && on() && !busy() && w.still(); }
+    function ok(w) { return cur === w && on(w) && !busy() && w.still(); }
     function start(w) {
         if (!ok(w)) { if (cur === w) cur = null; return; }
         TV.meta.lookup(w.item).then(function (m) {
@@ -79,8 +81,8 @@
         if (!b) {
             b = document.createElement("div");
             // (2.4.7, #166) a title's page: in its own backdrop, under the shade the page already has
-            b.className = "tpv" + (w.host ? w.owner === "detail" ? " tpv--detail" : " tpv--page" : "");
-            if (w.owner === "detail") host.appendChild(b); else host.insertBefore(b, w.host ? host.firstChild : host.querySelector(".bg__scrim"));
+            b.className = "tpv" + (w.host ? w.owner === "detail" ? " tpv--detail" : w.owner === "card" ? " tpv--card" : " tpv--page" : "");
+            if (w.owner === "detail" || w.owner === "card") host.appendChild(b); else host.insertBefore(b, w.host ? host.firstChild : host.querySelector(".bg__scrim"));
         }
         return b;
     }
@@ -89,7 +91,8 @@
        YouTube's 16:9) still as tall as the screen. Made at the screen's size, not bigger: YouTube picks its quality from
        the frame's size (1080p here, not 1440p for a TV to decode behind its page) */
     function fit(f, b) {
-        var bw = b.offsetWidth || 1920, bh = b.offsetHeight || 1080, wd = Math.max(bw, Math.round(bh * 16 / 9)), ht = Math.round(wd * 9 / 16);
+        var big = b.classList.contains("tpv--card") ? 1.35 : 1;           // (3.0) small: made bigger itself, so that YouTube sends a sharp enough picture
+        var bw = (b.offsetWidth || 1920) * big, bh = (b.offsetHeight || 1080) * big, wd = Math.max(bw, Math.round(bh * 16 / 9)), ht = Math.round(wd * 9 / 16);
         f.style.width = wd + "px"; f.style.height = ht + "px";
         f.style.marginLeft = -Math.round(wd / 2) + "px"; f.style.marginTop = -Math.round(ht / 2) + "px";
     }
@@ -145,7 +148,7 @@
         return null;
     }
     function cmd(w, c) { fcmd(w.f, c); }
-    function show(w, yes) { var b = w.f && w.f.parentNode; if (b) { if (yes) fit(w.f, b); b.classList.toggle("is-on", yes); } }
+    function show(w, yes) { var b = w.f && w.f.parentNode; if (b) { if (yes) fit(w.f, b); b.classList.toggle("is-on", yes); if (w.owner === "card") TV.openCard.playing(yes); } }
     global.addEventListener("message", function (ev) {
         var w = cur;
         if (!w || !w.f || ev.source !== w.f.contentWindow) return;

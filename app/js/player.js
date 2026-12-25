@@ -17,10 +17,12 @@
     var AV0 = useAv;           // the screen's own player, when there is one (useAv can leave it for one video: engineFor)
     var video = null;
     var cur = null;            // { url, opts, token }
+    var held = null;                   // (3.0) hold() below
     var token = 0, rect = null, watchdog = null, lastTime = 0, buffering = false;
     var FULL = [0, 0, 1920, 1080];
 
     function emit(name, a) { if (name === "onPlaying" && TV.tidy && document.body.classList.contains("is-fullscreen")) TV.tidy("behind the video", 12000);          // (2.5)
+        if (name === "onPlaying" && TV.motion) TV.motion.shown();
         if (cur && cur.opts && cur.opts[name]) { try { cur.opts[name](a); } catch (e) { TV.log("player cb " + name + ": " + e.message); } } }
     function setVideoState() { document.body.classList.toggle("has-video", !!cur); }
 
@@ -46,7 +48,7 @@
         video.addEventListener("playing", function () {
             if (!mine()) return;
             buffering = false;
-            if (!started) { started = true; goodSince = Date.now(); TV.log("picture " + video.videoWidth + "x" + video.videoHeight); }
+            if (!started) { started = true; goodSince = Date.now(); TV.log("picture " + video.videoWidth + "x" + video.videoHeight); startLog(); }
             tickAt = Date.now();
             emit("onBuffering", false); emit("onPlaying");
         });
@@ -63,7 +65,7 @@
                 tickAt = Date.now();
                 // LG does not always say "playing" again after a short wait: the picture moving is enough
                 if (buffering && lastTime > 0 && !video.paused) { buffering = false; emit("onBuffering", false); }
-                if (!started && ms > 0 && !video.paused) { started = true; goodSince = Date.now(); emit("onPlaying"); }
+                if (!started && ms > 0 && !video.paused) { started = true; goodSince = Date.now(); emit("onPlaying"); startLog(); }
             }
             lastTime = ms; emit("onTime", ms);
         });
@@ -72,6 +74,7 @@
             if (!mine() || !video.error) return;
             var why = "video error " + video.error.code + (video.error.message ? " " + video.error.message : "");
             TV.log(why);
+            if (global.APLSound && global.APLSound.failed(video)) return;      // (3.0) its Dolby sound's way to the file (below): the file itself instead
             // (2.1, #97) a computer: a link that is not what its player was chosen for is first played the right way
             if (deskRescue(why, video.error.code)) return;
             videoFailed(why, video.error.code);
@@ -81,6 +84,7 @@
     /* What a <video> error does (known: the HTTP status a computer's check of the link already found, deskRescue) */
     function videoFailed(why, code, known) {
         if (!cur || cur.failed) return;
+        if (askAgain(why)) return;                             // (3.0)
         // LG refuses some MPEG-TS streams (4K HEVC channels): the same channel in HLS goes through LG's
         // own player, which reads them. Tried at once, and remembered for that channel.
         if (TV.WEBOS && code === 4 && !started && !cur.opts._hls && /\.ts(\?|$)/i.test(cur.url)) {
@@ -114,7 +118,7 @@
     /* (2.0) a computer (desktop/): Chromium plays MP4, WebM and many .mkv files itself; HLS goes through hls.js and a
        live MPEG-TS stream (most IPTV channels) through mpegts.js, loaded with the page (desktop/build.js) */
     var desk = null;
-    function deskStop() { detach(desk); desk = null; }
+    function deskStop() { detach(desk); desk = null; if (global.APLSound) global.APLSound.stop(); }
     /* (2.1, #97) Which of the three a link goes to is read from its address (.m3u8, .ts, .mp4…). A link whose address
        says nothing (a broadcaster's link that sends the player on to an HLS playlist, a panel's channel without an
        extension) goes to mpegts.js when it is a channel, to the <video> when it is a movie; when that way finds
@@ -173,8 +177,9 @@
         if (TV.MSE_PLAYER) {
             var H = global.Hls, M = global.mpegts, way = deskWay(url, opts);
             if (way === "hls") {
+                var AH = global.APLSound, look = function (c) { return AH && AH.hlsConfig ? AH.hlsConfig(c) : c; };      // (3.0) a channel in Dolby Digital
                 var h = new H(opts.small ? { maxBufferLength: 10, startLevel: -1, capLevelToPlayerSize: true, enableWorker: true, subtitleDisplay: false }
-                                         : { maxBufferLength: 30, startLevel: -1, capLevelToPlayerSize: false, enableWorker: true });
+                                         : look({ maxBufferLength: 30, startLevel: -1, capLevelToPlayerSize: false, enableWorker: true }));
                 h.on(H.Events.ERROR, function (ev, d) {
                     if (!d || !d.fatal) return;
                     TV.log("hls.js: " + d.type + " " + d.details + (d.reason ? " (" + d.reason + ")" : ""));
@@ -187,8 +192,10 @@
                 return { way: way, hls: h };
             }
             if (way === "ts") {
-                var p = M.createPlayer({ type: "mpegts", isLive: !!opts.live, url: url }, { enableWorker: true, liveBufferLatencyChasing: false, lazyLoad: false });
-                p.on(M.Events.ERROR, function (type, detail) { TV.log("mpegts.js: " + type + " " + detail); onErr("TS " + detail); });
+                var set = { enableWorker: true, liveBufferLatencyChasing: false, lazyLoad: false }, AS = global.APLSound;
+                if (AS && AS.config && !opts.small) set = AS.config(set, soundKeys(url, opts));          // (3.0) a channel in Dolby Digital
+                var p = M.createPlayer({ type: "mpegts", isLive: !!opts.live, url: url }, set);
+                p.on(M.Events.ERROR, function (type, detail, info) { TV.log("mpegts.js: " + type + " " + detail); if (AS && AS.dropped && !opts.small && /MSEError/.test(detail) && AS.dropped(String((info && info.msg) || ""))) return; onErr("TS " + detail); });
                 p.attachMediaElement(v); p.load();
                 return { way: way, ts: p };
             }
@@ -210,11 +217,24 @@
         if (!d) return;
         try { if (d.hls) d.hls.destroy(); if (d.ts) { d.ts.unload(); d.ts.detachMediaElement(); d.ts.destroy(); } } catch (e) {}
     }
+    // (3.0) what a film, a series or a channel is remembered by as being in Dolby Digital: short fingerprints, never the address
+    function soundKeys(url, opts) { return [fp(url)].concat(opts.shapeKey ? [fp(opts.shapeKey)] : []); }
     function setSource(v, url, opts) {
         deskStop();
+        /* (3.0, #96, #122) a computer: a movie's Dolby Digital sound, which Chromium can't decode, is decoded by the app itself
+           (desktop/sound/page.js): the address given here is then the relay's, which passes the same bytes on */
+        var S = global.APLSound, from = url, hs = S && TV.MSE_PLAYER && {
+            keys: soundKeys(url, opts),
+            // a channel, a .ts film: opened again the same way, now that it is known to be in Dolby Digital
+            again: function () { if (cur && cur.url === url && video === v) { var k = v.paused; setSource(v, url, opts); if (!k) try { var y = v.play(); if (y && y.catch) y.catch(function () {}); } catch (e) {} } },
+            ready: function () { if (cur && cur.url === url) { emit("onReady"); if (TV.osd && TV.osd.popChanged) TV.osd.popChanged("audio"); } },
+            silent: function (names) { if (cur && cur.url === url) noSound(names.join(", ")); }
+        };
+        if (hs && !opts.live && deskWay(url, opts) === "file") from = S.source(v, url, hs);
         // (2.1.3, #97) a format this computer can't decode is given up at once: trying it again after the start timeout
         // only played the same refusal again, 25 s later, behind the message
-        var d = desk = attach(v, url, opts, function (msg) { if (/^CODECS/.test(msg)) fail(msg); else if (!deskRescue(msg, undefined, d)) emit("onError", msg); });
+        var d = desk = attach(v, from, opts, function (msg) { if (/^CODECS/.test(msg)) fail(msg); else if (!deskRescue(msg, undefined, d)) emit("onError", msg); });
+        if (hs && S.stream) S.stream(v, url, d, hs);
         if (TV.audiofx && TV.MSE_PLAYER) TV.audiofx.source(v, url, d && d.way);       // (2.5) Channel Volume and Night Mode (js/audiofx.js)
     }
     function freshVideo() {
@@ -322,8 +342,19 @@
        turns one on: a movie whose sound is only in those plays without sound, and those tracks are not even listed.
        When a movie's picture has moved for three checks in a row (6 s) with no sound decoded at all, the next audio
        track it lists is tried; with none left, it is said once, so nobody waits for a sound that won't come. Not for a
-       channel, and not while it waits, is paused or seeks. */
+       channel, and not while it waits, is paused or seeks.
+       (3.0) Dolby Digital plays since: desktop/sound/. DTS and TrueHD do not (an app installed before 3.0: none of them) */
     var soundSaid = "";
+    function noSound(what, why) {
+        var c = cur;
+        if (!c || soundSaid === c.url) return;                 // (said once for a movie, not again at each reconnection)
+        soundSaid = c.url;
+        TV.log("no sound this computer can play in the video (" + what + (why ? "; " + why : "") + ")");
+        // (the other player's row is in Settings only when one is installed; the Flatpak can't start one)
+        var X = TV.external && TV.external.names ? TV.external.names() : [], D = global.APLDesktop || {};
+        // a web browser, or a computer's program from before 3.0 (its pages are newer than it): the one of today has the decoder
+        TV.toast([TV.t("{format} sound doesn't play here.", { format: what }), !global.APLSound ? TV.t("The newest APL TV app for computers plays Dolby: {link}", { link: "aplsuite.com/download" }) : X.length ? TV.t("{name} can play it: Settings > Playback > Player.", { name: X[0] }) : D.flatpak ? "" : TV.t("Install VLC, then choose it in Settings > Playback > Player.")].join(" ").trim(), true);
+    }
     function deskSound() {
         var c = cur, v = video;
         if (!TV.MSE_PLAYER || useAv || !c || !v || c.opts.live || c.sound === "ok" || v.paused || v.seeking || buffering) return;
@@ -344,10 +375,9 @@
             return;
         }
         s.said = true;
-        if (soundSaid === c.url) return;                       // (said once for a movie, not again at each reconnection)
-        soundSaid = c.url;
-        TV.log("no sound decoded in 6 s of picture (" + (t ? t.length : 0) + " audio tracks the computer reads): its sound is in a format a computer does not play (Dolby Digital, DTS, TrueHD)");
-        TV.toast(TV.t("No sound on a computer for this video: its audio format (Dolby Digital, DTS…) is not supported there. It plays with sound on a TV."), true);
+        // (3.0) Dolby Digital: decoded by the app (desktop/sound/page.js, which says itself when it can't)
+        if (global.APLSound && global.APLSound.rescue(v)) return;
+        noSound(global.APLSound ? "DTS / Dolby TrueHD" : "Dolby / DTS", "no sound decoded in 6 s of picture, " + (t ? t.length : 0) + " audio tracks the computer reads");
     }
     /* (2.0) The sound on or off without stopping the picture: the multiview gives the sound to another tile at once
        (a <video> on LG and computers, Android's player). Samsung's AVPlay has no such switch: false there. */
@@ -386,7 +416,7 @@
         return [at[0] + Math.round((at[2] - w) / 2), at[1] + Math.round((at[3] - h) / 2), w, h];
     }
     function place(r) {
-        rect = r || FULL;
+        rect = held || r || FULL;
         if (useAv) {
             // (2.3) the screen's own picture in a window (Live TV, the Guide, the corner) inside the margins (js/margins.js)
             var at = shaped(TV.margins ? TV.margins.rect(rect, FULL) : rect);
@@ -489,6 +519,7 @@
        error could keep the TV's decoder, and every app failed to play until the TV was restarted (#27). */
     function fail(why) {
         if (cur && cur.failed) return;                         // one message for one stream given up
+        if (askAgain(why)) return;
         if (cur) cur.failed = true;
         clearTimeout(watchdog); clearTimeout(retryTimer);
         closeAv();
@@ -613,6 +644,7 @@
         // Samsung's player says one failure two or three times (an error, then the prepare failing): one try (#27: the five
         // tries were used up in 8 s)
         if (retrying === c || c.failed) return;               // and once given up, the rest of its errors are not said again
+        if (askAgain(why)) return;
         /* The best picture through the helper (#54) that never showed a picture here: back to the stream as it is, at once,
            not five more tries of the same copy under a spinner (Reddit: a Samsung "waiting for the picture" on HLS) */
         if (c.opts && c.opts._orig && c.url !== c.opts._orig && !started) {
@@ -818,8 +850,31 @@
         im.onerror = function () { cb(null); };
         im.src = a.img;
     }
+    /* (3.0) How long a start took, in the log: the link asked, then the player */
+    function startLog() {
+        var o = cur && cur.opts, now = Date.now();
+        if (!o || !o._t0) return;
+        TV.log("start: picture after " + (now - o._t0) + " ms" + (o._t1 ? " (its link " + (o._t1 - o._t0) + (o._early ? ", ready before OK" : "") + ", the player " + (now - o._t1) + ")" : ""));
+        if (o._again) { o._again = false; TV.instant.spoil(o._via); }          // the new one plays: that server's links do not wait
+        o._t0 = o._t1 = 0; o._early = false;
+    }
+    /* (3.0) js/instant.js: a link asked before OK and refused before any picture (a portal's can be good for seconds, or
+       once): a new one at once, without the wait of a reconnection. Not for a video that never answered: it is not the link */
+    function askAgain(why) {
+        var c = cur, o = c && c.opts;
+        if (!o || !o._early || !o._via || started || /^(NOT_SUPPORTED|UHD_BLOCKED)/.test(String(why)) || Date.now() - o._t1 > 15000) return false;
+        o._early = false; o._again = true;
+        TV.log("the link asked before OK was refused (" + why + "): a new one");
+        closeAv();
+        clearTimeout(watchdog); clearTimeout(retryTimer);
+        // (a new number: Samsung's player says one failure two or three times; a tick later: it has finished telling it)
+        c = cur = { url: c.url, opts: o, token: ++token };
+        setTimeout(function () { if (cur === c) play(o._via, o); }, 0);
+        return true;
+    }
     function play(url, opts) {
         opts = opts || {};
+        if (/^(stalker|media|stremio|free):/.test(url) || !(opts._via || opts._hop)) { opts._t0 = Date.now(); opts._t1 = 0; }
         if (TV.audiofx && !opts.live) TV.audiofx.channel(null);          // (2.5) only a channel has its own volume
         // (2.0) a video in the corner (picture in picture, js/osd.js): another picture closes it first, its own stays there
         if (TV.osd && TV.osd.pipYield) TV.osd.pipYield(opts);
@@ -837,7 +892,7 @@
             opts._via = url;                                   // a portal's link is asked again after a while in the background (unshelve)
             cur = { url: url, opts: opts, token: my };
             buffering = true; emit("onBuffering", true);
-            via.resolve(url).then(function (real) { if (cur && cur.token === my) play(real, opts); },
+            (TV.instant ? TV.instant.resolve(via, url, opts) : via.resolve(url)).then(function (real) { if (cur && cur.token === my) play(real, opts); },
                 function (e) { if (cur && cur.token === my) { TV.log("link: " + e.message); emit("onError", e.cancel ? "cancelled" : e.message); } });
             return;
         }
@@ -849,7 +904,7 @@
             cur = { url: url, opts: opts, token: hm };
             buffering = true; emit("onBuffering", true);
             opts._hop = url;
-            hop(url).then(function (r) { if (cur && cur.token === hm) { opts._adaptive = r.hls; play(r.to || url, opts); } });
+            ((TV.instant && TV.instant.take(url)) || hop(url)).then(function (r) { if (cur && cur.token === hm) { opts._adaptive = r.hls; play(r.to || url, opts); } });
             return;
         }
         // (2.4.2) the address itself now: what was noted about another one's helper copy (a portal's link asked again, a
@@ -986,6 +1041,7 @@
         closeAv();
         shelved = null;
         cur = { url: url, opts: opts, token: my };
+        if (opts._t0 && !opts._t1) opts._t1 = Date.now();
         if (!again) lastTime = 0;
         buffering = true; started = false; tickAt = Date.now(); goodSince = 0; bufAt = 0; userPaused = false;
         if (!again) wide169 = false;                       // (2.4) samsungPicture
@@ -1083,6 +1139,7 @@
                         started = true; goodSince = Date.now();
                         var si = streamInfo();
                         if (si) TV.log("picture " + si.w + "x" + si.h + " " + si.codec + " " + si.fps + "fps");
+                        startLog();
                         samsungPicture(si);                        // (2.4)
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
                         if (opts._best && opts._orig && si && si.h) rememberBest(opts._orig, opts, true);      // (2.5, #134)
@@ -1283,6 +1340,7 @@
         // an .mp4's tracks often carry the name of the program that made them ("SoundHandler", "Core Media Audio"): no name
         function nm(x) { x = x || ""; return /^(sound|video|subtitle|text)\s*(media\s*)?handler$|^core media|^iso media|^gpac|^l-smash|^mainconcept|^apple (sound|video)/i.test(x) ? "" : x; }
         for (i = 0; a && i < a.length; i++) out.push({ index: i, type: "AUDIO", lang: a[i].language || "", name: nm(a[i].label), codec: "", channels: "" });
+        if (global.APLSound) out = out.concat(global.APLSound.tracks());           // (3.0) the Dolby ones, decoded by the app
         for (i = 0; t && i < t.length; i++) if (t[i].kind === "subtitles" || t[i].kind === "captions") { out.push({ index: i, type: "TEXT", lang: t[i].language || "", name: nm(t[i].label), codec: "", channels: "" }); n++; }
         // LG's own: numbered after the page's (100, 101…), drawn by the TV
         if (!n) lgSubs.forEach(function (s, j) { out.push({ index: 100 + j, type: "TEXT", lang: s.lang || "", name: s.label || "", codec: "", channels: "", tv: true }); });
@@ -1290,7 +1348,11 @@
     }
     function htmlCurrent(type) {
         var i, a = video && video.audioTracks, t = video && video.textTracks;
-        if (type === "AUDIO") { for (i = 0; a && i < a.length; i++) if (a[i].enabled) return i; return -1; }
+        if (type === "AUDIO") {
+            if (global.APLSound && global.APLSound.on()) return global.APLSound.current();
+            for (i = 0; a && i < a.length; i++) if (a[i].enabled) return i;
+            return -1;
+        }
         if (lgOn >= 0) return 100 + lgOn;
         for (i = 0; t && i < t.length; i++) if (t[i] === textOn) return i;
         return -1;
@@ -1298,6 +1360,7 @@
     function htmlSelect(type, index) {
         var i, a = video && video.audioTracks, t = video && video.textTracks;
         if (type === "AUDIO") {
+            if (global.APLSound && global.APLSound.select(index)) return true;
             if (!a || !a[index]) return false;
             for (i = 0; i < a.length; i++) a[i].enabled = i === index;
             return true;
@@ -1422,6 +1485,8 @@
             if (vt) { s.vcodec = vt.codec || ""; s.vbitrate = vt.bitRate || 0; if (!s.fps) s.fps = vt.frameRate || 0; }
             if (at) { s.acodec = at.codec || ""; s.channels = at.channels || 0; s.rate = at.sampleRate || 0; s.abitrate = at.bitRate || 0; }
             if (!s.format && lgInfo.container) s.format = lgInfo.container;
+            var ds = global.APLSound && global.APLSound.stats();           // (3.0)
+            if (ds) { s.acodec = ds.acodec; s.channels = ds.channels; s.rate = ds.rate; }
         }
         return s;
     }
@@ -1627,6 +1692,9 @@
 
     /* The video plane under the page: setting the window does not restart the stream */
     function setRect(r) { if (cur) cur.opts.rect = r; place(r); }
+    /* (3.0) js/matchview.js: the picture small beside the match. While it is held there, whatever opens the channel again (a
+       zap, a pause, another server) goes to that place too; null: back where the page wants it */
+    function hold(r) { held = r; place(r || (cur && cur.opts.rect)); }
 
     /* Android: a live channel back from standby, or from another app after a while, starts again live. The stream
        paused for minutes or hours came back as a still picture, and the frozen picture made APL TV take HLS for the
@@ -1712,10 +1780,11 @@
     });
 
     TV.player = {
+        hop: hop, looksHop: function (u) { return !!AV0 && (TV.TIZEN || TV.ANDROID) && looksHop(u); },          // (3.0) js/instant.js
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         // (2.5) js/phonesubs.js: the picture's time (ms) asked now, not the last one the player told
         exact: function () { try { return (useAv ? av.getCurrentTime() : video && mine() ? video.currentTime * 1000 : 0) || lastTime; } catch (e) { return lastTime; } },
-        tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture, setShape: setShape, shape: function () { return shape; }, canZoom: canZoom,
+        tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, hold: hold, setPicture: setPicture, setShape: setShape, shape: function () { return shape; }, canZoom: canZoom,
         current: function () { return cur; }, isBuffering: function () { return buffering; }, codecInfo: codecInfo, FULL: FULL, native: useAv,
         // (2.4, #139) the same stream opened again (a live channel's new cushion, js/live.js), on the screen's own player
         // (2.5, #134) a relinker's link asked again first: the address it led to carries a token that runs out in minutes

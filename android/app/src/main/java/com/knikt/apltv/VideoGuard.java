@@ -43,7 +43,7 @@ final class VideoGuard {
     /* Development builds (MainActivity videoFake): 1 the chip's decoder fails on any small picture, 2 the emulator's is taken for a Realtek */
     static volatile int fake = 0;
 
-    static void load(Context c) {
+    static synchronized void load(Context c) {
         if (prefs != null) return;
         prefs = c.getApplicationContext().getSharedPreferences("video", Context.MODE_PRIVATE);
         known.addAll(prefs.getStringSet("small", Collections.<String>emptySet()));

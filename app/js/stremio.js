@@ -603,181 +603,15 @@
     function ownEngine() { return !TV.NO_TORRENTS && (TV.TIZEN || TV.WEBOS || TV.ANDROID || TV.DESKTOP) && !!TV.helper && !!TV.helper.base && TV.helper.hasBt() !== false && TV.pref("torrentEngine") !== "stremio"; }
     function isOwnLink(u) { return /^http:\/\/[^\/]+:876\d\/bt\//.test(String(u || "")); }
 
-    /* ---------- your debrid service: every addon's torrents as direct links ----------
-       TorBox, Real-Debrid, AllDebrid or Premiumize, with your key (Settings › Stremio › Debrid Service). A torrent one
-       of your addons finds becomes a version that plays at once: the service gives the TV a direct link when it already
-       has the file (no Stremio app on the TV, no computer); one it does not have yet is fetched by the service first.
-       TorBox and Premiumize say beforehand which torrents they have ("TB+", "PM+"). The key goes only to the service
-       and is never written in the log. */
-    var DEBRID = {
-        torbox: { name: "TorBox", tag: "TB", site: "torbox.app/settings", api: "https://api.torbox.app/v1/api" },
-        realdebrid: { name: "Real-Debrid", tag: "RD", site: "real-debrid.com/apitoken", api: "https://api.real-debrid.com/rest/1.0" },
-        alldebrid: { name: "AllDebrid", tag: "AD", site: "alldebrid.com/apikeys", api: "https://api.alldebrid.com" },
-        premiumize: { name: "Premiumize", tag: "PM", site: "premiumize.me/account", api: "https://www.premiumize.me/api" }
-    };
-    var VIDEO = /\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|wmv|mpe?g|flv)$/i;
-    function dGet() { var d = TV.NO_TORRENTS ? null : TV.load("debrid", null); return d && DEBRID[d.svc] ? d : null; }
-    function debrid() { var d = dGet(); return d && d.key ? d : null; }
-    var cachedOf = {}, dLinks = {};
-    function dSet(svc, key) {
-        TV.save("debrid", svc && DEBRID[svc] ? { svc: svc, key: String(key || "").trim() } : null);
-        cachedOf = {}; dLinks = {}; cache = {};               // the versions are asked again with it
-    }
-    function dName(d) { return DEBRID[(d || dGet() || {}).svc] ? DEBRID[(d || dGet()).svc].name : ""; }
-    /* One request to the service: its key as Bearer (TorBox, Real-Debrid, AllDebrid) or apikey (Premiumize); a form
-       or FormData body. A GET the screen may not read goes through the helper. */
-    function dReq(d, method, url, o) {
-        o = o || {};
-        var hd = {}, body = null, svc = DEBRID[d.svc];
-        if (d.svc !== "premiumize") hd.Authorization = "Bearer " + d.key;
-        if (o.form) {
-            body = Object.keys(o.form).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o.form[k]); }).join("&");
-            hd["Content-Type"] = "application/x-www-form-urlencoded";
-        } else if (o.data) body = o.data;
-        return TV.http(url, { method: method, headers: hd, body: body, timeout: o.timeout || 15000 }).then(function (r) {
-            if (r.status === 0 && method === "GET" && TV.helper && TV.helper.sget) return TV.helper.sget(url, hd, o.timeout || 15000).then(function (t) { return { status: 200, text: t }; }, function () { return r; });
-            return r;
-        }).then(function (r) {
-            var j = null;
-            try { j = r.text ? JSON.parse(r.text) : null; } catch (e) {}
-            var said = j && (j.error && (j.error.message || j.error) || j.detail || j.message);
-            if (r.status === 401 || r.status === 403 || (j && /bad_token|AUTH_BAD_APIKEY|AUTH_MISSING|BAD_TOKEN|invalid api key|not logged in|NO_AUTH/i.test(JSON.stringify([j.error, j.error_code, j.detail, j.message])))) {
-                var e = new Error(T("{name} refused your key. Check it in Settings › Stremio › Debrid Service.", { name: svc.name })); e.auth = true; throw e;
-            }
-            if (r.status === 0) throw new Error(T("{name} can't be reached from this TV right now.", { name: svc.name }));
-            if (r.status >= 300 || (j && (j.success === false || j.status === "error"))) throw new Error(svc.name + ": " + (typeof said === "string" ? said : "HTTP " + r.status));
-            return j || {};
-        });
-    }
-    /* Which of these torrents the service already has (TorBox, Premiumize): kept for the session */
-    function dCheck(hashes) {
-        var d = debrid();
-        hashes = hashes.filter(function (h) { return cachedOf[h] === undefined; });
-        if (!d || !hashes.length || (d.svc !== "torbox" && d.svc !== "premiumize")) return Promise.resolve();
-        hashes = hashes.slice(0, 80);
-        var ask = d.svc === "torbox"
-            ? dReq(d, "GET", DEBRID.torbox.api + "/torrents/checkcached?hash=" + hashes.join(",") + "&format=list&list_files=false").then(function (j) {
-                var have = {}; (Array.isArray(j.data) ? j.data : j.data ? Object.keys(j.data).map(function (k) { return j.data[k]; }) : []).forEach(function (x) { if (x && x.hash) have[String(x.hash).toLowerCase()] = 1; });
-                hashes.forEach(function (h) { cachedOf[h] = !!have[h]; });
-            })
-            : dReq(d, "GET", DEBRID.premiumize.api + "/cache/check?apikey=" + encodeURIComponent(d.key) + hashes.map(function (h) { return "&items[]=" + h; }).join("")).then(function (j) {
-                hashes.forEach(function (h, i) { cachedOf[h] = !!(j.response && j.response[i]); });
-            });
-        return ask.then(null, function (e) { TV.log("debrid: cache check: " + e.message); });
-    }
-    /* The file of a torrent a stream means: its name first (the addon's), then its place in the torrent, then the biggest video */
-    function pickFile(files, idx, name, oneBased) {
-        var base = function (p) { return String(p || "").split("/").pop().toLowerCase(); };
-        var vids = files.filter(function (f) { return VIDEO.test(f.name); });
-        if (name) { var byName = files.filter(function (f) { return base(f.name) === String(name).toLowerCase(); })[0]; if (byName) return byName; }
-        if (idx >= 0) { var byIdx = files.filter(function (f) { return f.id === (oneBased ? idx + 1 : idx); })[0]; if (byIdx && VIDEO.test(byIdx.name)) return byIdx; }
-        return vids.sort(function (a, b) { return b.size - a.size; })[0] || null;
-    }
+    /* ---------- your debrid services (js/debrid.js, 3.0): every addon's torrents as direct links ----------
+       A torrent one of your addons finds becomes a version that plays at once: a service that has the file gives the TV a
+       direct link (no Stremio app on the TV, no computer). The key goes only to the service and is never in the log. */
+    function debrid() { return !!TV.debrid && TV.debrid.on(); }
+    function hashOf(x) { return x.link.slice(7, 47); }
     function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-    function notReady(d, pct) {
-        var e = new Error(T("{name} is getting this torrent ({n} %). It plays once it's ready: try again in a few minutes.", { name: DEBRID[d.svc].name, n: Math.max(0, Math.min(99, Math.round(pct || 0))) }));
-        e.notReady = true; return e;
-    }
-    function noFile(d) { return new Error(T("{name} found no video in this torrent.", { name: DEBRID[d.svc].name })); }
-    /* The direct link of a torrent's file, from the service (asked once in half an hour) */
-    function dLink(marker) {
-        var d = debrid(), m = /^debrid:([0-9a-f]{40}):(-?\d+):(.*)$/i.exec(marker || "");
-        if (!d) return Promise.reject(new Error(T("Choose a debrid service in Settings › Stremio first.")));
-        if (!m) return Promise.reject(new Error("bad debrid link"));
-        var hash = m[1].toLowerCase(), idx = +m[2], name = decodeURIComponent(m[3] || ""), k = d.svc + ":" + hash + ":" + idx + ":" + name, magnet = "magnet:?xt=urn:btih:" + hash;
-        if (dLinks[k] && Date.now() - dLinks[k].at < 30 * 60000) return Promise.resolve(dLinks[k].url);
-        var A = DEBRID[d.svc].api, t0 = Date.now(), p;
-        if (d.svc === "torbox") {
-            var fd = new FormData(); fd.append("magnet", magnet); fd.append("allow_zip", "false");
-            p = dReq(d, "POST", A + "/torrents/createtorrent", { data: fd }).then(function (j) {
-                var id = j.data && (j.data.torrent_id || j.data.id);
-                if (!id) throw new Error("TorBox: " + (j.detail || "no torrent"));
-                return (function look(n) {
-                    return dReq(d, "GET", A + "/torrents/mylist?id=" + id + "&bypass_cache=true").then(function (l) {
-                        var t = l.data || {};
-                        if (!(t.download_finished || t.download_present)) {
-                            if (n < 4) return wait(1500).then(function () { return look(n + 1); });
-                            throw notReady(d, (t.progress || 0) * 100);
-                        }
-                        var f = pickFile((t.files || []).map(function (x) { return { id: x.id, name: x.name || x.short_name || "", size: x.size || 0 }; }), idx, name, false);
-                        if (!f) throw noFile(d);
-                        return dReq(d, "GET", A + "/torrents/requestdl?token=" + encodeURIComponent(d.key) + "&torrent_id=" + id + "&file_id=" + f.id + "&zip_link=false&redirect=false").then(function (r) { return r.data; });
-                    });
-                })(0);
-            });
-        } else if (d.svc === "realdebrid") {
-            p = dReq(d, "POST", A + "/torrents/addMagnet", { form: { magnet: magnet } }).then(function (j) {
-                var id = j.id, chosen = false;
-                if (!id) throw new Error("Real-Debrid: no torrent");
-                return (function look(n) {
-                    return dReq(d, "GET", A + "/torrents/info/" + id).then(function (t) {
-                        if (t.status === "waiting_files_selection" && !chosen) {
-                            var f = pickFile((t.files || []).map(function (x) { return { id: x.id, name: x.path || "", size: x.bytes || 0 }; }), idx, name, true);
-                            if (!f) throw noFile(d);
-                            chosen = true;
-                            return dReq(d, "POST", A + "/torrents/selectFiles/" + id, { form: { files: String(f.id) } }).then(function () { return wait(800).then(function () { return look(n + 1); }); });
-                        }
-                        if (t.status === "downloaded" && t.links && t.links.length) return dReq(d, "POST", A + "/unrestrict/link", { form: { link: t.links[0] } }).then(function (u) { return u.download; });
-                        if (/error|dead|virus/.test(t.status || "")) throw new Error("Real-Debrid: " + t.status);
-                        if (n < 8) return wait(1500).then(function () { return look(n + 1); });
-                        throw notReady(d, t.progress);
-                    });
-                })(0);
-            });
-        } else if (d.svc === "alldebrid") {
-            var ag = "agent=apltv";
-            p = dReq(d, "POST", A + "/v4/magnet/upload?" + ag, { form: { "magnets[]": magnet } }).then(function (j) {
-                var mg = j.data && j.data.magnets && j.data.magnets[0], id = mg && mg.id;
-                if (!id) throw new Error("AllDebrid: " + ((mg && mg.error && mg.error.message) || "no torrent"));
-                return (function look(n) {
-                    return dReq(d, "POST", A + "/v4.1/magnet/status?" + ag, { form: { id: String(id) } }).then(function (s) {
-                        var st = s.data && s.data.magnets, x = Array.isArray(st) ? st[0] : st;
-                        if (!x || x.statusCode !== 4) {
-                            if (x && x.statusCode > 4) throw new Error("AllDebrid: " + (x.status || "error"));
-                            if (n < 6) return wait(1500).then(function () { return look(n + 1); });
-                            throw notReady(d, x && x.size ? (x.downloaded || 0) / x.size * 100 : 0);
-                        }
-                        return dReq(d, "POST", A + "/v4/magnet/files?" + ag, { form: { "id[]": String(id) } }).then(function (fj) {
-                            var out = [], i = 0;
-                            (function walk(list, dir) { (list || []).forEach(function (e) { if (e.e) walk(e.e, dir + e.n + "/"); else if (e.l) out.push({ id: i++, name: dir + e.n, size: e.s || 0, link: e.l }); }); })(fj.data && fj.data.magnets && fj.data.magnets[0] && fj.data.magnets[0].files, "");
-                            var f = pickFile(out, idx, name, false);
-                            if (!f) throw noFile(d);
-                            return dReq(d, "GET", A + "/v4/link/unlock?" + ag + "&link=" + encodeURIComponent(f.link)).then(function (u) {
-                                if (u.data && u.data.link) return u.data.link;
-                                throw notReady(d, 0);
-                            });
-                        });
-                    });
-                })(0);
-            });
-        } else {
-            p = dReq(d, "POST", A + "/transfer/directdl", { form: { src: magnet, apikey: d.key } }).then(function (j) {
-                var files = (j.content || []).map(function (x, i) { return { id: i, name: x.path || "", size: +x.size || 0, link: x.link }; });
-                var f = pickFile(files, idx, name, false);
-                if (!f) throw noFile(d);
-                return f.link;
-            }, function (e) {
-                if (e.auth) throw e;
-                // not in its cache: Premiumize fetches it first
-                return dReq(d, "POST", A + "/transfer/create", { form: { src: magnet, apikey: d.key } }).then(function () { throw notReady(d, 0); }, function () { throw notReady(d, 0); });
-            });
-        }
-        return p.then(function (url) {
-            if (!url || !/^https?:\/\//i.test(url)) throw new Error(DEBRID[d.svc].name + ": no link");
-            dLinks[k] = { at: Date.now(), url: url };
-            TV.log("debrid: " + DEBRID[d.svc].name + " link in " + (Date.now() - t0) + " ms");
-            return url;
-        }, function (e) { if (!e.notReady && !e.auth) TV.log("debrid: " + e.message); throw e; });
-    }
-    /* Your key checked once when you type it: the service's account */
-    function dTest(svc, key) {
-        var d = { svc: svc, key: String(key || "").trim() }, A = DEBRID[svc].api;
-        var u = svc === "torbox" ? A + "/user/me" : svc === "realdebrid" ? A + "/user" : svc === "alldebrid" ? A + "/v4/user?agent=apltv" : A + "/account/info?apikey=" + encodeURIComponent(d.key);
-        return dReq(d, "GET", u);
-    }
     /* What the screen plays for a version: a debrid file's link asked now, the engine started for a local torrent */
     function finalLink(link) {
-        if (/^debrid:/.test(link || "")) return dLink(link);
+        if (/^debrid:/.test(link || "")) return TV.debrid.link(link);
         // APL TV's own engine: its helper started first (the base that answers may have changed port)
         if (isOwnLink(link)) return TV.helper.ready().then(function () { return link.replace(/^http:\/\/[^\/]+:876\d/, TV.helper.base()); }, function () { return link; });
         return isLocalLink(link) ? engine().then(function () { return link; }) : Promise.resolve(link);
@@ -785,7 +619,7 @@
     /* The link the screen plays for a stream, or "" when it cannot play it */
     function linkOf(src, s) {
         var srv = serverOf(src), h = s.behaviorHints || {};
-        // a torrent with your debrid service: its file's link is asked when it plays (dLink)
+        // a torrent with your debrid service: its file's link is asked when it plays (js/debrid.js)
         if (s.infoHash && !s.url && debrid() && /^[0-9a-f]{40}$/i.test(String(s.infoHash))) {
             return "debrid:" + String(s.infoHash).toLowerCase() + ":" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + ":" + encodeURIComponent(h.filename || "");
         }
@@ -853,7 +687,7 @@
         var got = list.map(function () { return []; }), failed = 0;
         function sortOut(all) {
             var out = [], others = [];
-            all.forEach(function (l) { l.forEach(function (x) { x.link = linkOf(src, x.s); if (x.link) out.push(x); else if (x.s.infoHash) { x.why = "torrent"; others.push(x); } else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); } }); });
+            all.forEach(function (l) { l.forEach(function (x) { x.link = linkOf(src, x.s); if (x.link) out.push(x); else if (x.s.infoHash) { x.why = "torrent"; if (!TV.NO_TORRENTS) others.push(x); } else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); } }); });
             out.sort(function (a, b) { return a.order - b.order; });
             return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
         }
@@ -879,7 +713,7 @@
                 l.forEach(function (x) {
                     x.link = linkOf(src, x.s);
                     if (x.link) { out.push(x); ok++; return; }
-                    if (x.s.infoHash) { x.why = "torrent"; tor++; others.push(x); }
+                    if (x.s.infoHash) { x.why = "torrent"; if (TV.NO_TORRENTS) return; tor++; others.push(x); }          // (3.0) a store's package: not a word about torrents
                     else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); }
                 });
                 // what each addon gave (names and counts only: no address, no key)
@@ -923,7 +757,7 @@
         n += (x.lang = langScore(t));                                                      // (2.0) your audio and subtitle languages
         n += { "1080p": 15, "2160p": 11, "1440p": 12, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
         if (x.s.url && !(x.s.behaviorHints || {}).proxyHeaders) n += 20;                    // plays at once (a debrid service's cached link…)
-        if (/^debrid:/.test(x.link || "")) { var hc = cachedOf[x.link.slice(7, 47)]; n += hc === true ? 20 : hc === false ? -25 : 8; }   // your debrid service has it, or fetches it first
+        if (/^debrid:/.test(x.link || "")) { var hc = x.ready = TV.debrid.ready(hashOf(x)); n += hc === true ? 20 : hc === false ? -25 : 8; }   // your debrid service has it, or fetches it first
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
         n += TV.codecBonus(t);                     // (2.1.3) Settings > Playback > Video Format; AV1 or HEVC this screen cannot decode: last
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
@@ -1003,7 +837,7 @@
         if (l.length) bits.push(l.slice(0, 4).join(" "));
         if (z) bits.push(z);
         var from = String(x.s.name || x.addon || "").replace(/\s*\n\s*/g, " ").replace(/\b(2160p|4k|uhd|1080p|720p|480p)\b/ig, "").replace(/\s{2,}/g, " ").trim();
-        if (/^debrid:/.test(x.link || "")) { var dd = dGet(); from = (from ? from + " " : "") + (dd ? DEBRID[dd.svc].tag : "") + (cachedOf[x.link.slice(7, 47)] ? "+" : ""); }
+        if (/^debrid:/.test(x.link || "")) from = (from ? from + " " : "") + TV.debrid.tag(hashOf(x));
         else if (x.s.infoHash && !x.s.url) from = (from ? from + " " : "") + "(torrent)";
         bits.push(from || x.addon || "Stremio");
         return bits.join(" · ");
@@ -1103,9 +937,9 @@
             f.last = finish(p, u.type, u.id, u.src);
             f.cbs.forEach(function (cb) { try { cb(f.last); } catch (e) {} });
         }); }).then(function (r) {
-            var hs = r.playable.filter(function (x) { return /^debrid:/.test(x.link); }).map(function (x) { return x.link.slice(7, 47); });
+            var hs = r.playable.filter(function (x) { return /^debrid:/.test(x.link); }).map(hashOf);
             if (!hs.length) return r;
-            return Promise.race([dCheck(hs), wait(3500)]).then(function () { return r; });
+            return Promise.race([TV.debrid.check(hs), wait(3500)]).then(function () { return r; });
         }).then(function (r) {
             finish(r, u.type, u.id, u.src);
             if (flying[url] !== f) return r;                       // left before its end: not all of them, not kept
@@ -1211,6 +1045,17 @@
         });
     }
 
+    /* (3.0) js/instant.js: what resolve() above will need, before OK: the versions found, and for a title you started
+       already, your debrid service's link of the one Play takes (a new title only looked at adds nothing to your account
+       there). Nothing is chosen or remembered here, no engine starts. Answers with the link when it is a plain one, else "" */
+    function ahead(url, part, begun) {
+        return versions(url, part).then(function (r) {
+            var p = pickFor(r, url), same = p && sameAs(r.playable, p), x = same && r.playable[0].lang <= same.lang + 5 ? same : r.playable[0], l = chosen[url] || (x && x.link) || "";
+            if (/^debrid:/.test(l)) return begun ? finalLink(l) : "";
+            return /^https?:/.test(l) && !isLocalLink(l) && !isOwnLink(l) ? l : "";
+        });
+    }
+
     /* (2.0) the torrent engine changed (Settings): the versions and what plays are asked again */
     function reset() { cache = {}; Object.keys(has).forEach(function (k) { if (!has[k][0]) delete has[k]; }); keepSoon(); }
     /* (2.1.1, #84) a title's streams asked again (Search Your Addons Again: a link gone since), and the ones already found
@@ -1293,13 +1138,13 @@
         }).catch(function (e) { libAt = Date.now() + LIB_FAIL_MS - LIB_MS; TV.log("stremio library: not read (" + ((e && e.message) || e) + ")"); return false; });
     }
 
-    TV.stremio = { byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, leave: leave, choose: choose, chosen: chosenOf,
+    TV.stremio = { ahead: ahead, byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, leave: leave, choose: choose, chosen: chosenOf,
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,
                    account: account, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
-                   debrid: { services: DEBRID, get: dGet, set: dSet, name: dName, test: dTest, link: dLink }, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, isReason: function (s) { return !!said && s === said; }, mayPlay: mayPlay,
+                   wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, isReason: function (s) { return !!said && s === said; }, mayPlay: mayPlay,
                    // (2.4, #128) an addon's own JSON (js/ytaddon.js: the YouTube addon's channels and videos)
                    addonJSON: function (a, path, ms) { return getJSON(addonBase(a.url) + path, ms || 15000); } };
 })(window);

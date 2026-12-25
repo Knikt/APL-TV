@@ -628,9 +628,10 @@
             return TV.helper.editStart({ card: url });
         }).then(function (s) { if (!s || !s.urls || !s.urls.length) throw new Error("no address"); return s; });
     }
-    function toPhone(url, side) {
+    function toPhone(url, side, box) {
         viaHelper(url).then(function (s) {
-            var q = side.querySelector(".ppt__qr");
+            var q = side.querySelector(box || ".ppt__qr");
+            if (!q) return;
             q.innerHTML = ""; q.appendChild(TV.qr.canvas(s.urls[0], 300));
         }).catch(function (e) {
             TV.log("passport: the card's page: " + e.message);
@@ -673,6 +674,7 @@
         return { label: T("Cinema Passport"), acc: "chevron", icon: "film", desc: T("Your movies and series on a world map, your decades, your actors, your hours, and stamps to earn. It fills up as you watch."), run: open };
     }
     TV.passport = { took: took, open: open, close: close, row: row, isOpen: function () { return !!view; },
+                    map: map, country: country, card: { save: saveCard, phone: toPhone, photo: photo },          // (3.0) js/year.js
                     // tests
                     _stamp: stamp, _country: country, _stats: function () { return loadFacts().then(stats); }, _card: drawCard, _turn: turn, _trakt: fromTrakt, _share: shareCard, _view: function () { return view; } };
 })(window);

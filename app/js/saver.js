@@ -203,7 +203,8 @@
         if (!TV.WEBOS) {
             blackOn();
             var A = global.APLAndroid;
-            if (TV.ANDROID && !TV.IOS && A && typeof A.keepScreenOn === "function") { try { A.keepScreenOn(false); } catch (e) {} }
+            // (3.0) a podcast goes on under the black screen (js/podcasts.js): Android's own sleep would stop it
+            if (TV.ANDROID && !TV.IOS && A && typeof A.keepScreenOn === "function" && !(TV.podcasts && TV.podcasts.playing())) { try { A.keepScreenOn(false); } catch (e) {} }
             if (!offSaid) { offSaid = true; TV.log("screen off" + (why ? " (" + why + ")" : "") + ": a black screen" + (TV.ANDROID ? ", Android's own sleep allowed" : "")); }
             return;
         }

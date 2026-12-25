@@ -93,9 +93,9 @@
     function groupsOf() {
         return [
             { id: "lang", label: T("Languages and Subtitles"), icon: "cc", desc: T("The language of the sound and of the subtitles, and how they look."),
-              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitle Style", "My Words"] },
+              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitles When Going Back", "Subtitles Without [Sounds]", "Automatic Subtitle Timing", "Subtitle Style", "My Words"] },
             { id: "cinema", label: T("My Cinema"), icon: "film", desc: T("Your passport, with the countries, the decades and the people of what you watched, and the tickets of your shows."),
-              has: ["Cinema Passport", "My Tickets"] },
+              has: ["Cinema Passport", "Your Year", "My Tickets"] },
             { id: "live", label: T("Live TV"), icon: "tv", desc: TV.NO_HELPER ? T("The order and the names of the channels, the preview, the stream's format.") : T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
               has: ["Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
@@ -104,7 +104,7 @@
             { id: "sports", label: T("Sports"), icon: "star", desc: T("Your sports channels and competitions, the scores, the reminders."),
               has: ["Hide Scores", "Sports Channels", "Countries First", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match", "Stadium Mode", "Radio Commentary", "Couch Cup"] },
             { id: "hidden", label: T("Hidden Content"), icon: "eyeOff", desc: T("What you hid, to bring it back: countries, categories, themes, titles, channels, adult content."),
-              has: ["Adult Content", "Countries and Categories", "Hidden Themes", "Hidden Titles", "Hidden Channels"] }
+              has: ["Adult Content", "Countries and Categories", "Hidden Themes", "Hidden Words", "Hidden Titles", "Hidden Channels"] }
         ];
     }
     function inGroup(g, r) { return g.has.some(function (l) { return T(l) === r.label; }); }
@@ -125,12 +125,12 @@
         return { title: g.label, icon: g.icon, desc: g.desc, rows: mainPage().rows.filter(function (r) { return !r.section && inGroup(g, r); }), rebuild: function () { return groupPageOf(id); } };
     }
     function typeLabel(s) {
-        return s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
+        return s.type === "debrid" ? T("Debrid Service") : s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
                s.type === "stremio" ? (s.local && !s.authKey ? T("Stremio addons, no account") : T("Stremio account")) : s.type === "free" ? T("Free of rights, from Wikidata") :
                s.type === "jellyfin" ? (s.kind === "emby" ? T("Emby server") : T("Jellyfin server")) : T("M3U playlist");
     }
     function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free"; }
-    function typeIcon(s) { return s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
+    function typeIcon(s) { return s.type === "debrid" ? "cloud" : s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
     /* (2.4.9, #172) A kids profile: what Settings shows there. Its Home and its look, kept on its profile, and the way to
        another profile (a grown-up's asks its code). No playlist, no account, nothing that changes the others' screens.
        asKid: as the profile was when Settings opened (a grown-up who has just made this one a kids profile stays here) */
@@ -142,7 +142,7 @@
             { label: T("Profile Picture"), acc: "chevron", icon: "person", value: TV.faceName(TV.profiles.current()), desc: T("The picture of your profile."),
               run: function () { TV.pickFace({ p: TV.profiles.current(), photo: false, onPick: function (x) { TV.profiles.update(TV.profiles.current().id, { pic: x }); if (TV.paintProfile) TV.paintProfile(); redraw(); } }); } },
             { label: T("Change Profile"), acc: "chevron", icon: "restart", value: TV.profiles.current().name || T("Me"), desc: T("Another person on this screen."), run: function () { TV.askWho(true); } }
-        ].concat((TV.family && TV.family.kidRow()) || [], TV.passport ? [TV.passport.row()] : []) };       // (2.5) js/family.js, js/passport.js
+        ].concat((TV.family && TV.family.kidRow()) || [], TV.passport ? [TV.passport.row()] : [], TV.year ? [TV.year.row()] : []) };       // (2.5) js/family.js, js/passport.js
     }
     function mainPage() {
         if (asKid) return kidPage();
@@ -168,6 +168,7 @@
         }
         // (2.5) js/passport.js, js/showtime.js: what is left of the movies you watched, one page of their own (groupsOf)
         if (TV.passport) rows.push(TV.passport.row());
+        if (TV.year) rows.push(TV.year.row());                    // (3.0) js/year.js
         var tk = TV.showtime && TV.showtime.row(); if (tk) rows.push(tk);
         // (2.0, n°128) everything of this screen to a new one, playlists included
         if (TV.account && TV.account.moveOut) rows.push({ label: T("Move to Another Screen"), acc: "chevron", icon: "tv",
@@ -225,7 +226,8 @@
                 rows.push(choiceRow(T("Preview Delay"), "previewDelay", [2, 3, 5, 10].map(function (n) { return [n, T("{n} seconds", { n: n })]; }), T("How long a title stays highlighted before its trailer starts.")));
                 rows.push(choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
                 rows.push(toggleRow(T("Full-Screen Trailers"), "previewFull", T("After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.")));
-            }
+            // (3.0) the trailers inside the opening cards (js/opencard.js) have the same choice
+            } else if (TV.openCard && TV.openCard.wanted()) rows.push(choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
         }
         if (TV.rec && TV.HELPED) rows.push({ label: T("Recordings"), acc: "chevron", icon: "rec", desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records."),
             run: function () { TV.rec.refresh().then(function () { push(recordingsPage()); }); } });
@@ -251,6 +253,16 @@
         rows.push({ label: T("Second Subtitle Language"), value: langLabel(TV.pref("subLang2"), true), acc: "chevron", desc: ownDesc(T("Used when the first subtitle language is not in the video.")),
             run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
         if (TV.learn) rows.push(TV.learn.row());
+        // (2.6) js/thememusic.js: only with a Jellyfin, Emby or Plex server
+        if (TV.themeMusic && TV.themeMusic.can()) rows.push(TV.supporter && TV.supporter() ? toggleRow(T("Theme Music"), "themeMusic", T("The page of a series plays its music, softly, when your Jellyfin, Emby or Plex server has it."))
+            : { label: T("Theme Music"), icon: "lock", acc: "chevron", desc: T("The page of a series plays its music, softly, when your Jellyfin, Emby or Plex server has it."), run: function () { TV.becomeSupporter(T("Theme music"), redraw); } });
+        // (2.6) js/subtools.js, js/osd.js sayAgain
+        rows.push(toggleRow(T("Subtitles When Going Back"), "subBack", T("Go back a few seconds in a movie or an episode, and those seconds play again with their subtitles. Then they go away.")));
+        rows.push(toggleRow(T("Subtitles Without [Sounds]"), "subNeat", T("Only what is said: no [door slams], no (tense music), no name before a line. For the subtitles APL TV draws.")));
+        var syncOn = !!(TV.supporter && TV.supporter());
+        rows.push(syncOn ? toggleRow(T("Automatic Subtitle Timing"), "subSync", T("Subtitles found online that come too early or too late are set in time by themselves, from the video's own lines."))
+            : { label: T("Automatic Subtitle Timing"), icon: "lock", acc: "chevron", desc: T("Subtitles found online that come too early or too late are set in time by themselves, from the video's own lines."),
+                run: function () { TV.becomeSupporter(T("Automatic subtitle timing"), redraw); } });
         rows.push(toggleRow(T("Two Subtitles at Once"), "subDual", T("For two people watching together: the video's own subtitles stay on when you choose OpenSubtitles', and show above them. In the player: Subtitles, choose both.")));
         rows.push({ label: T("Subtitle Style"), acc: "chevron", icon: "cc", desc: ownDesc(T("Size, color, background and position of the subtitles.")), run: function () { push(subStylePage()); } });
         // (2.0) a channel when APL TV opens
@@ -286,6 +298,12 @@
         rows.push(choiceRow(T("Clock Over the Video"), "videoClock", [["", T("Off")], ["left", T("Top Left")], ["right", T("Top Right")]],
             T("A small dim clock that stays in a corner while a video plays full screen. It moves by a few pixels, so it never marks the screen.")));
         rows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
+        // (3.0, #208) js/osd.js autoNext
+        if (TV.pref("autoNext")) rows.push({ label: T("Ask If You Are Still Watching"), value: TV.pref("stillAsk") === false ? T("Off") : T("On"), desc: T("After three episodes in a row without a key, the next one waits for your answer. Off: they go on by themselves."),
+            run: function () { TV.setPref("stillAsk", TV.pref("stillAsk") === false); redraw(); } });
+        // (3.0) js/opinions.js
+        if (TV.opinions && !TV.profiles.isKid()) rows.push(choiceRow(T("Opinions"), "opinions", [["on", T("On")], ["react", T("Only Reactions")], ["off", T("Off")]],
+            T("At the end of an episode or a movie: how it felt, in one press, and what people say about it. Only its title is sent, never who you are.")));
         // (2.3) js/idle.js: a channel left on for hours with nobody there
         rows.push(choiceRow(T("Stop Live TV When Idle"), "idleStop", [[0, T("Off")], [2, T("2 Hours")], [4, T("4 Hours")], [6, T("6 Hours")]],
             T("After this long without the remote, APL TV asks if you are still watching. No answer within a minute: the channel stops, which spares your connection and your screen.")));
@@ -324,8 +342,9 @@
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
         if (TV.sharper) rows.push(TV.sharper.row(redraw));                    // a computer or a browser: js/sharper.js
         // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
-        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
-            desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
+        // (3.0) a computer: the Dolby sound the app decodes itself (desktop/sound/page.js); the browser's own can't be shifted
+        if ((TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) || global.APLSound) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
+            desc: global.APLSound ? T("For Dolby sound. Later if you hear the words before the lips move, earlier if after.") : T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
             run: function () { choose(T("Sound Delay (AV Sync)"), "audioDelay", delaySteps().map(function (n) { return [n, delayLabel(n)]; })); } });
         // (2.0.1) Android: the TV's chip shows the picture in step with the sound (Player.java), where a decoder can
         if (TV.ANDROID && (canTunnel() || TV.pref("tunnel"))) rows.push(toggleRow(T("Smoother Video (Tunneling)"), "tunnel", T("The TV's own chip shows each picture in step with the sound: smoother movies on some Android TVs, 24 fps movies above all. Playback speed and Sound Delay don't work with it. If a video stays black or silent, turn it off.")));
@@ -393,7 +412,7 @@
             rows.push({ label: T("Sports Competitions"), value: spn ? String(spn) : T("Suggested"), acc: "chevron", icon: "list",
                 desc: T("The competitions Sports shows, from every country: tick the ones you follow, or search for one."), run: function () { TV.sports.competitions(); } });
         }
-        rows.push({ label: T("Streaming Services"), value: TV.pref("platformRow") === false ? T("Off") : T("On"), acc: "chevron", icon: "film",
+        rows.push({ label: T("Streaming Services"), value: platformsOn() ? T("On") : T("Off"), acc: "chevron", icon: "film",
             desc: ownDesc(T("Netflix, Prime Video, Disney+ and the others on Home: each one opens its series and movies that your playlists have.")), run: function () { push(platformsPage()); } });
         // (2.4.3, #128) YouTube channels found by name and kept (js/ytchannels.js)
         if (TV.ytChannels && TV.ytChannels.can()) rows.push({ label: T("YouTube Channels"), value: TV.ytChannels.mine().length ? String(TV.ytChannels.mine().length) : T("None"), acc: "chevron", icon: "play",
@@ -410,7 +429,15 @@
             desc: T("When a match you follow is live on one of your channels, it plays without sound behind the banner of Sports. Watch, or its page: with sound."),
             run: function () { TV.setPref("sportsNoBehind", !TV.pref("sportsNoBehind")); TV.sports.behindOff(); redraw(); } });
         // #48: the Guide tab can go too; Live TV and the player keep showing what's on
-        rows.push(toggleRow(T("Guide Tab"), "guideTab", T("The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on."), function () { TV.shell.retab(); }));
+        /* (3.0, #159) in Light Mode the tab goes with the TV Guide itself (js/app.js buildTabs), and this row still said On:
+           the tab as it is, and On brings the TV Guide back with it */
+        var gtab = TV.pref("guideTab") !== false && !(TV.SMALL && TV.pref("tvGuide") === false);
+        rows.push({ label: T("Guide Tab"), value: gtab ? T("On") : T("Off"), desc: T("The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on."), run: function () {
+            TV.setPref("guideTab", !gtab);
+            if (!gtab && TV.pref("tvGuide") === false) { TV.setPref("tvGuide", true); TV.epg.loadAll(true); }
+            TV.shell.retab(); redraw();
+        } });
+        if (TV.podcasts) rows.push(toggleRow(T("Podcasts Tab"), "podcastsTab", ownDesc(T("Podcasts in the top bar and on Home. Off: they go away, and nothing is loaded for them.")), function () { TV.shell.retab(); if (TV.homeRows) TV.homeRows.changed(); }));      // (3.0)
         rows.push({ label: T("Adult Content"), value: TV.pref("showAdult") ? T("Shown") : T("Hidden"), desc: T("Categories and channels for adults are hidden everywhere."),
             run: function () {
                 if (TV.pref("showAdult")) { TV.setPref("showAdult", false); D.rebuild(); redraw(); return; }
@@ -424,6 +451,8 @@
             desc: T("Hide the countries and categories of your playlists you never watch: their channels, movies and series disappear everywhere."), run: function () { push(countriesPage()); } });
         rows.push({ label: T("Hidden Themes"), value: String(D.themesOn().length), acc: "chevron", icon: "eyeOff",
             desc: T("Choose themes you never want to see: the movies and series TMDB tags with them disappear everywhere."), run: function () { push(themesPage()); } });
+        rows.push({ label: T("Hidden Words"), value: String(D.words().length), acc: "chevron", icon: "eyeOff",
+            desc: T("Movies, series and channels with one of your words in their name disappear everywhere."), run: function () { push(wordsPage()); } });          // (2.6)
         rows.push({ label: T("Hidden Titles"), value: String(D.hiddenList().length), acc: "chevron", icon: "eyeOff", desc: T("Movies and series you chose to hide. OK to see them and bring one back."),
             run: function () { push(hiddenPage()); } });
         rows.push({ label: T("Hidden Channels"), value: String(D.hiddenChanList().length), acc: "chevron", icon: "eyeOff", desc: T("Channels you chose to hide. OK to see them and bring one back."),
@@ -476,7 +505,8 @@
             desc: T("Your reminders on your phone too: install the free ntfy app, subscribe to a topic of your own (a long name nobody can guess), and type it here."),
             run: function (row) { edit(row, { value: TV.pref("ntfyTopic") || "", onDone: function (v) { v = String(v || "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64); TV.setPref("ntfyTopic", v); if (v) TV.notifyPhone(T("APL TV will send your reminders here."), "APL TV"); redraw(); } }); } });
         rows.push(toggleRow(T("TV Guide"), "tvGuide", T("Off: no programs are downloaded or shown. Lighter on a slow TV, where a large guide keeps the processor busy for minutes."),
-            function () { if (TV.pref("tvGuide")) TV.epg.loadAll(true); else TV.epg.clear(); if (TV.SMALL && TV.shell && TV.shell.retab) TV.shell.retab(); }));
+            // (3.0, #159) turned on: its tab too, whatever hid it before
+            function () { if (TV.pref("tvGuide")) { TV.setPref("guideTab", true); TV.epg.loadAll(true); } else TV.epg.clear(); if (TV.shell && TV.shell.retab) TV.shell.retab(); }));
         // (2.4, #84) a channel without a logo of its own: one of the public lists' (js/epg.js guideLogo), by its name
         rows.push({ label: T("Logos for Channels Without One"), value: TV.pref("logoLibrary") === false ? T("Off") : T("On"),
             desc: T("A channel your provider gives no logo gets the one of the public TV guides or of iptv-org's list of channels, found by its name and its country. Off: its name is shown instead."),
@@ -874,10 +904,18 @@
         return page();
     }
     /* ---------- (2.0, #76) Streaming Services on Home: the row, and which services it shows ---------- */
+    /* (3.0, #159) On: the row is really on Home. It can also be hidden in Settings > Home; On here shows it again there
+       too, and Home is made again (it kept its rows of before until the next start) */
+    function platformsOn() { return TV.pref("platformRow") !== false && !(homePrefsCopy().hidden || {}).platforms; }
+    function homeAgain() { if (TV.homeRows) TV.homeRows.changed(); }
     function platformsPage() {
         var rows = [], off = TV.pref("platformOff") || {};
-        rows.push({ label: T("On Home"), value: TV.pref("platformRow") === false ? T("Off") : T("On"), desc: T("The Streaming Services row on Home."),
-            run: function () { TV.setPref("platformRow", TV.pref("platformRow") === false); redraw(); } });
+        rows.push({ label: T("On Home"), value: platformsOn() ? T("On") : T("Off"), desc: T("The Streaming Services row on Home."), run: function () {
+            var on = !platformsOn(), q = homePrefsCopy();
+            TV.setPref("platformRow", on);
+            if (on && q.hidden.platforms) { delete q.hidden.platforms; TV.setPref("homeRows", q); }
+            homeAgain(); redraw();
+        } });
         // (#159) js/home.js platformsMore
         rows.push({ label: T("The Services of Your Playlists"), value: TV.pref("platformMore") === false ? T("Off") : T("On"), desc: T("Hulu, Crunchyroll, Globoplay, Movistar Plus+ and some sixty others: the ones your playlists have a category for show here and on Home, with its titles."),
             run: function () { TV.setPref("platformMore", TV.pref("platformMore") === false); if (TV.homeRows) TV.homeRows.changed(); redraw(); } });
@@ -886,7 +924,7 @@
                 var o = {}, k, now = TV.pref("platformOff") || {};
                 for (k in now) o[k] = now[k];
                 if (o[p.id]) delete o[p.id]; else o[p.id] = 1;
-                TV.setPref("platformOff", o); redraw();
+                TV.setPref("platformOff", o); homeAgain(); redraw();
             } });
         });
         /* (2.5, #147) a row on Home for a service's movies, another for its series ("Netflix Movies"): none at first. Not
@@ -982,7 +1020,9 @@
     }
     /* A page with a code to scan or to type on a service's own page, its steps beside it (Trakt).
        o: { title, log, start() -> { code, url, site (the address shown, else url), expires, wait(), check() }, one, two (the
-       steps), scan (said when the page can't be opened here), open (the button), linked() and failed(e) (what is said) } */
+       steps), scan (said when the page can't be opened here), open (the button), linked() and failed(e) (what is said);
+       (3.0) three (the third step), other { label, run } (another button), taken(what check() gave), a Promise: the
+       caller keeps it and shows the next page itself } */
     var codeLink = null;
     function codePage(o) { return { title: o.title, custom: function () { drawCodeLink(o); }, onLeave: stopCodeLink, rows: [] }; }
     function stopCodeLink() { if (codeLink) { clearTimeout(codeLink.timer); codeLink.stop = true; } codeLink = null; }
@@ -998,17 +1038,21 @@
         steps.innerHTML =
             "<div class='step'><b>1</b><span>" + esc(o.one) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(o.two) + "</span></div>" +
-            "<div class='step'><b>3</b><span>" + esc(T("This screen links by itself: My List, your history and your ticks follow.")) + "</span></div>";
+            "<div class='step'><b>3</b><span>" + esc(o.three || T("This screen links by itself: My List, your history and your ticks follow.")) + "</span></div>";
+        var other = o.other ? el("div", "btn", esc(o.other.label)) : null;
         var open = here ? el("div", "btn", esc(o.open)) : null, back = el("div", "btn", esc(T("Cancel"))), btns = el("div", "steps__btns"), link = "";
         if (open) btns.appendChild(open);
-        btns.appendChild(back);
+        if (other) btns.appendChild(other);
+        if (other && TV.PHONE) back = null;                          // (3.0) three don't fit on a phone, whose page has its Back arrow
+        if (back) btns.appendChild(back);
         steps.appendChild(btns);
         root.appendChild(qr); root.appendChild(steps);
         nav = new TV.Nav({ onSelect: function (i, t) {
             if (t === open) { if (!link || !openPage(link)) TV.toast(o.scan); return; }
-            stopCodeLink(); pop();
+            stopCodeLink();
+            if (other && t === other) o.other.run(); else pop();
         } });
-        nav.setTiles(open ? [open, back] : [back]);
+        nav.setTiles([open, other, back].filter(Boolean));
         if (TV.shell.focusOn() !== "view") nav.blur();
         o.start().then(function (L) {
             if (me.stop) return;
@@ -1026,6 +1070,7 @@
                         if (me.stop) return;
                         if (!st) { poll(); return; }
                         stopCodeLink();
+                        if (o.taken) { state.innerHTML = "<i></i>" + esc(T("Received! Loading…")); o.taken(st).then(null, function (e) { TV.toast(e.message, true); pop(); }); return; }
                         TV.toast(o.linked());
                         pop();
                     }, function (e) {
@@ -1079,7 +1124,7 @@
         rows.push({ label: T("Sync Now"), value: syncedLabel(), icon: "refresh", desc: A.lastError() || T("Your screens sync by themselves: as soon as a video stops and when APL TV opens. Stop on the TV, go on on your phone."),
             run: function () { busyToast(T("Syncing…")); A.syncNow().then(function () { TV.toast(T("Synced")); redraw(); }, function (e) { TV.toast(A.why(e), true); redraw(); }); } });
         // (2.1.1) your playlists and accounts on your other screens too, when you ask (js/account.js syncs)
-        rows.push(toggleRow(T("Sync Playlists and Accounts"), "syncSources", T("Your playlists, your Plex, Jellyfin and Stremio accounts and your debrid and TMDB keys on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses. MAC portals stay on their screen."),
+        rows.push(toggleRow(T("Sync Playlists and Accounts"), "syncSources", (TV.NO_TORRENTS ? T("Your playlists and their accounts on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses.") : T("Your playlists, your Plex, Jellyfin and Stremio accounts and your debrid and TMDB keys on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses. MAC portals stay on their screen.")),
             function () { if (TV.pref("syncSources")) { busyToast(T("Syncing…")); A.syncNow().then(function () { TV.toast(T("Synced")); redraw(); }, function (e) { TV.toast(A.why(e), true); redraw(); }); } }));
         rows.push({ label: T("Your Screens"), icon: "tv", acc: "chevron", desc: T("The screens signed in to your account. Sign one out from here."), run: function () { push(screensPage()); } });
         // (2.3) a TV: APL TV on a phone of the account can control it and send it what it plays (js/remote.js)
@@ -1533,6 +1578,23 @@
         return "<div class='subprev subSize-" + TV.pref("subSize") + " subColor-" + TV.pref("subColor") + " subBg-" + TV.pref("subBg") + " subPos-" + TV.pref("subPos") + "'>" +
             "<div class='osd__subs'><span>" + esc(T("This is how subtitles look.")) + "</span></div></div>";
     }
+    /* (2.6) Hidden Words (js/data.js wordHit) */
+    function wordsPage() {
+        var l = D.words();
+        function said(back) { var n = D.wordCount(); TV.toast((back ? T("“{name}” shown again", { name: back }) + " · " : "") + T("Titles and channels hidden by your words: {n}", { n: n })); }
+        var rows = [{ label: T("Add a Word"), icon: "plus", acc: "chevron", desc: T("Only whole words count: “war” hides “War Horse”, not “Wardrobe”. Accents and capitals don't matter."), run: function () {
+            TV.prompt({ title: T("Add a Word"), value: "", placeholder: T("Christmas"), onDone: function (v) {
+                var w = String(v || "").trim().slice(0, 60), now = D.words();
+                if (w.length < 2 && !/[\u3040-\u9fff]/.test(w)) { if (w) TV.toast(T("Two letters at least.")); return; }
+                if (now.some(function (x) { return x.toLowerCase() === w.toLowerCase(); }) || now.length >= 100) return;
+                D.setWords(now.concat([w])); said(); replaceTop(wordsPage());
+            } });
+        } }];
+        l.forEach(function (w) {
+            rows.push({ label: w, icon: "eyeOff", value: T("Hidden"), desc: T("OK takes this word off the list: its titles come back."), run: function () { D.setWords(D.words().filter(function (x) { return x !== w; })); said(w); replaceTop(wordsPage()); } });
+        });
+        return { title: T("Hidden Words"), icon: "eyeOff", desc: T("Movies, series and channels with one of your words in their name disappear everywhere."), rows: rows, rebuild: wordsPage };
+    }
     function themesPage() {
         var on = D.themesOn();
         var rows = TV.meta.themes().map(function (t) {
@@ -1661,6 +1723,7 @@
     function sourcePage(id) {
         var s = D.sources().filter(function (x) { return x.id === id; })[0];
         if (!s) return mainPage();
+        if (s.type === "debrid") return TV.debrid.page(id);            // (3.0) js/debrid.js
         var rows = [];
         /* Off: its channels, movies and series leave APL TV, its catalog stays saved and comes back as it was (#36) */
         rows.push({ label: T("Use This Playlist"), value: s.off ? T("Off") : T("On"),
@@ -1784,28 +1847,15 @@
                 desc: T("The channels and videos of Stremio's YouTube addon, played in APL TV's YouTube player."), run: function () { TV.ytAddon.open(); } });
             // (2.4, #144) your addons asked ahead for the titles of Home's lists: only when you choose it (js/stremio.js wantHas)
             rows.push({ label: T("Check Titles Ahead"), value: TV.pref("addonCheck") === true ? T("On") : T("Off"),
-                desc: T("Off: your addons are asked for a title's streams only when you open or play it, and Home shows the titles of its lists as Stremio does. On: up to 40 titles a day are checked ahead, one at a time, never with an aggregator or a debrid addon, and the ones your addons don't have leave the lists."),
+                desc: (TV.NO_TORRENTS ? T("Off: your addons are asked only when you open or play a title. On: up to 40 titles a day are checked ahead, and the ones your addons don't have leave the lists.") : T("Off: your addons are asked for a title's streams only when you open or play it, and Home shows the titles of its lists as Stremio does. On: up to 40 titles a day are checked ahead, one at a time, never with an aggregator or a debrid addon, and the ones your addons don't have leave the lists.")),
                 run: function () { TV.setPref("addonCheck", TV.pref("addonCheck") !== true); redraw(); } });
-            // your debrid service: the torrents of every addon as direct links (stremio.js)
+            // your debrid services: the torrents of every addon as direct links
             // (2.0) none of it in the iPhone and iPad App Store build (TV.NO_TORRENTS)
             if (!TV.NO_TORRENTS) {
-            var dbs = TV.stremio.debrid.get(), DS = TV.stremio.debrid.services;
-            rows.push({ label: T("Debrid Service"), value: dbs ? DS[dbs.svc].name : T("None"), acc: "chevron",
+            // (3.0) js/debrid.js: they have their own pages, in Settings > Playlists too
+            rows.push({ label: T("Debrid Service"), value: TV.debrid.names(), icon: "cloud", acc: "chevron",
                 desc: T("TorBox, Real-Debrid, AllDebrid or Premiumize: the torrents of all your addons play as direct links, without Stremio's app."),
-                run: function () {
-                    TV.menu(T("Debrid Service"), [{ label: T("None"), check: !dbs, focus: !dbs, run: function () { TV.stremio.debrid.set(null); redraw(); } }].concat(Object.keys(DS).map(function (k) {
-                        var on = !!dbs && dbs.svc === k;
-                        return { label: DS[k].name, check: on, focus: on, run: function () { if (!on) TV.stremio.debrid.set(k, ""); redraw(); } };
-                    })));
-                } });
-            if (dbs) rows.push({ label: T("Debrid Key"), value: dbs.key ? "••••" + dbs.key.slice(-4) : T("Not Set"), acc: "chevron",
-                desc: T("Your {name} API key, from {site}. It stays on this TV and goes only to {name}.", { name: DS[dbs.svc].name, site: DS[dbs.svc].site }),
-                // (2.0) a long key: pasted on the phone (QR code) rather than typed with the remote
-                run: function (row) {
-                    if (TV.WEB) return edit(row, { value: "", secret: true, onDone: function (v) { takeDebridKey(dbs.svc, v); } });   // (2.3) a browser: typed or pasted here
-                    TV.menu(T("Debrid Key"), [{ label: T("From Your Phone"), icon: "phone", sub: T("Paste it, no typing"), run: function () { push(phonePage(null, { svc: dbs.svc, name: DS[dbs.svc].name })); } },
-                        { label: T("With the Remote"), icon: "keyboard", run: function () { edit(row, { value: "", secret: true, onDone: function (v) { takeDebridKey(dbs.svc, v); } }); } }]);
-                } });
+                run: function () { push(TV.debrid.list().length ? TV.debrid.listPage() : TV.debrid.addPage()); } });
             // torrents play only through a Stremio streaming server (Stremio's app on a computer of your network)
             // Samsung: the torrents play through Stremio's app (its engine), which APL TV opens in the background
             // (2.0) APL TV's own torrent engine (its helper service), or Stremio's app when it is on this TV
@@ -1975,7 +2025,11 @@
         var head = !here ? [phone, typed, file] : TV.DESKTOP ? [typed, phone, file] : [typed, file];
         return { title: T("Add a Playlist"), icon: "plus", desc: here ? T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex).") : T("Scan the code with your phone to type or paste your playlist there, or use the remote."), rows: head.concat([
             { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } },
-            { label: T("Stremio and Nuvio Addons"), icon: "film", acc: "chevron", desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."), run: addLocalStremio },
+            { label: T("Stremio and Nuvio Addons"), icon: "film", acc: "chevron", desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."), run: addLocalStremio }
+        ], TV.NO_TORRENTS ? [] : [
+            // (3.0) js/debrid.js
+            { label: T("Debrid Service"), icon: "cloud", acc: "chevron", desc: T("Real-Debrid, AllDebrid, Premiumize or TorBox: your addons' torrents as direct links, and your cloud as a library."), run: function () { push(TV.debrid.addPage()); } }
+        ], [
             { label: T("Public Domain Movies"), icon: "film", acc: "chevron", desc: T("Hundreds of movies, shorts and cartoons free of rights, from the Internet Archive and Wikimedia Commons. One press."), run: addFree }
         ]) };
     }
@@ -2445,10 +2499,10 @@
            : T("To start: Stremio Addons, below. No account needed: Cinemeta and OpenSubtitles come first, then Add an Addon in its page."),
          here ? T("Or use its link, from Stremio, Nuvio or a website: its install link (stremio://…) or its manifest's address (…/manifest.json). Copy it, then Add an Addon › Type or Paste the Link.")
               : T("Or use its link, from Stremio, Nuvio or a website: its install link (stremio://…) or its manifest's address (…/manifest.json). Send it from your phone with the code on the screen, or type it with the remote."),
-         openable() ? T("Some addons ask for settings (languages, quality, your debrid service): APL TV opens their settings page in your browser. Copy the link it gives you at the end, then paste it in APL TV.")
+         TV.NO_TORRENTS ? T("Some addons ask for settings first: open their page, then paste the link it gives you.") : openable() ? T("Some addons ask for settings (languages, quality, your debrid service): APL TV opens their settings page in your browser. Copy the link it gives you at the end, then paste it in APL TV.")
                     : T("Some addons ask for settings (languages, quality, your debrid service): APL TV shows a code that opens their settings page on your phone, then you paste the link it gives you."),
          T("The streams your addons find for a title are its versions: Play takes the best one in your language, Versions on its page lets you choose another. The order of your addons is the order of their streams."),
-         TV.NO_TORRENTS ? "" : TV.NO_HELPER ? T("On this TV, torrents play through a debrid service: its key goes in the settings of your addons' source.") : T("Torrents play with APL TV's own engine, on every screen, with nothing to install. A debrid service (in the settings of your addons' source) can make them start faster.")
+         TV.NO_TORRENTS ? "" : TV.NO_HELPER ? T("On this TV, torrents play through a debrid service: Settings › Add a Playlist › Debrid Service.") : T("Torrents play with APL TV's own engine, on every screen, with nothing to install. A debrid service (Settings › Add a Playlist) can make them start faster.")
         ].filter(Boolean).forEach(function (t, i) { steps.appendChild(el("div", "step", "<b>" + (i + 1) + "</b><span>" + esc(t) + "</span>")); });
         var row = el("div", "steps__btns"), tiles;
         if (s) tiles = [el("div", "btn", esc(T("Add an Addon"))), el("div", "btn", esc(T("Your Addons")))];
@@ -2476,7 +2530,7 @@
             run: function () { push(addonsPhonePage(s.id)); } });
         // a computer, a phone: the list copied here, then pasted in Type or Paste the Link on the other screen
         if ((TV.DESKTOP || TV.TOUCH) && (s.addons || []).length) rows.push({ label: T("Copy the List of Your Addons"), icon: "list",
-            desc: T("To paste in Add an Addon › Type or Paste the Link on another screen. Addons set up with your debrid key carry it: share it only with your family."),
+            desc: (TV.NO_TORRENTS ? T("To paste in Add an Addon › Type or Paste the Link on another screen. Share it only with your family.") : T("To paste in Add an Addon › Type or Paste the Link on another screen. Addons set up with your debrid key carry it: share it only with your family.")),
             run: function () {
                 var list = addonsPhoneList(s);
                 function copy(all) {
@@ -2775,22 +2829,11 @@
 
     /* ---------- from the phone (QR code) ---------- */
     /* addonFor: a Stremio source's id, to paste an addon's link (in the phone page's M3U field) instead of a playlist */
-    /* keyFor { svc, name }: a debrid service's key, pasted in the phone page's M3U field */
+    /* (3.0) keyFor { title, step, take(text) }: something else pasted in the phone page's M3U field (a debrid service's key,
+       a magnet link: js/debrid.js); take gives a Promise, false when it was not good: asked again */
     /* list { id }: a playlist's file, chosen on the phone (2.5.5); id: the playlist it is for, "" for a new one */
     function phonePage(addonFor, keyFor, list) {
-        return { title: list ? T("From a File") : keyFor ? T("Your {name} Key", { name: keyFor.name }) : addonFor ? T("Paste an Addon's Link") : T("From Your Phone"), custom: function () { drawPhone(addonFor, keyFor, list); }, onLeave: stopPhone, rows: [] };
-    }
-    /* (2.0) A debrid service's key, typed or pasted on the phone: checked with the service, then kept */
-    function takeDebridKey(svc, v, done) {
-        v = String(v || "").trim();
-        if (!v) return;
-        var name = TV.stremio.debrid.services[svc].name;
-        TV.toast(T("Checking your key…"));
-        TV.stremio.debrid.test(svc, v).then(function () {
-            TV.stremio.debrid.set(svc, v);
-            TV.toast(T("{name} is ready: the torrents of your addons play through it.", { name: name }));
-            if (done) done(true); else redraw();
-        }, function (e) { TV.toast(e.message); if (done) done(false); });
+        return { title: list ? T("From a File") : keyFor ? keyFor.title : addonFor ? T("Paste an Addon's Link") : T("From Your Phone"), custom: function () { drawPhone(addonFor, keyFor, list); }, onLeave: stopPhone, rows: [] };
     }
     /* A TMDB key from the phone: checked with TMDB, then kept like one typed in Settings (not over APL Launcher Setup's) */
     function takeTmdbKey(v) {
@@ -2813,7 +2856,7 @@
             // (2.5.9) without a helper, the page is on APL TV's site (samsung/js/nohelper.js): any connection will do
             "<div class='step'><b>1</b><span>" + esc(TV.NO_HELPER ? T("Take your phone: on Wi-Fi or on mobile data, both work.") : T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(T("Open the camera and point it at the code. Tap the link that appears.")) + "</span></div>" +
-            "<div class='step'><b>3</b><span>" + esc(list ? T("Tap “Or choose a file on this phone”, then Send to the screen.") : keyFor ? T("Choose M3U, paste your {name} key in the address field, then tap Send to the screen.", { name: keyFor.name }) : addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
+            "<div class='step'><b>3</b><span>" + esc(list ? T("Tap “Or choose a file on this phone”, then Send to the screen.") : keyFor ? keyFor.step : addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
                 : T("Type or paste your Xtream details, your M3U link, or your Jellyfin, Emby or Plex server, then tap Send to the screen.")) + "</span></div>";
         var back = el("div", "btn", esc(addonFor || keyFor || list ? T("Back") : T("Use the Remote Instead")));
         steps.appendChild(back);
@@ -2853,12 +2896,16 @@
                     if (!r.items || !r.items.length) return;
                     stopPhone();
                     var it = r.items[r.items.length - 1];
-                    // a debrid key asked for: what was pasted in the address field
+                    // what was asked for, pasted in the address field
                     if (keyFor) {
+                        var mine = pages[pages.length - 1];
                         state.innerHTML = "<i></i>" + esc(T("Received! Checking…"));
-                        takeDebridKey(keyFor.svc, it.url || "", function (ok) { if (ok) pop(); else drawPhone(addonFor, keyFor); });
+                        keyFor.take(it.url || "").then(function (ok) { if (pages[pages.length - 1] !== mine) return; if (ok) pop(); else drawPhone(addonFor, keyFor); });
                         return;
                     }
+                    // (3.0) a magnet link pasted as a playlist: for your debrid service
+                    var mg = it.type === "m3u" && TV.debrid ? TV.debrid.fromPhone(it.url) : null;
+                    if (mg) { state.innerHTML = "<i></i>" + esc(T("Received! Checking…")); mg.then(function (id) { if (id) replaceTop(sourcePage(id)); else drawPhone(); }); return; }
                     if (it.file) {
                         if (it.tmdb) takeTmdbKey(it.tmdb);
                         if (!it.text) { TV.toast(T("The file did not arrive whole. Try again."), true); drawPhone(addonFor, keyFor, list); return; }
@@ -3090,6 +3137,13 @@
         addons: function (id) { push(addonsPage(id)); },              // (2.5, #84) the list your Nuvio account's addons are in
         redraw: function () { var p = pages[pages.length - 1]; if (visible && root && p && p._nv) redraw(); }
     };
+    // (3.0) js/debrid.js's pages (_db), the same way; code and phone: the pages with a code to scan
+    if (TV.debrid) TV.debrid.kit({
+        push: function (p) { push(p); }, pop: function () { pop(); }, replaceTop: function (p) { replaceTop(p); }, edit: function (row, o) { edit(row, o); },
+        code: codePage, phone: function (o) { return phonePage(null, o); }, load: function (s, done) { loadWithProgress(s, done); }, open: openPage, openable: openable,
+        show: function (id) { pages = [mainPage(), sourcePage(id)]; redraw(0); },
+        redraw: function () { var p = pages[pages.length - 1]; if (visible && root && p && p._db) redraw(); }
+    });
     function replaceTop(p, shift) { var idx = (nav ? nav.index : 0) + (shift || 0); pages[pages.length - 1] = p; redraw(Math.max(0, idx)); }
     var swWas = {};                                     // (2.1) each switch's last state, to slide it when it changes
     var drawnKey = "", scrolls = {};                    // (2.1) a phone: where each page's list was scrolled

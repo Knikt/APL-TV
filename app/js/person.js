@@ -285,7 +285,7 @@
         (o.buttons || []).forEach(function (b) { addBtn(bar, b.label, b.icon, b.run); });
         (o.rows || []).forEach(function (r) {
             if (!r.items.length) return;
-            var s = new TV.Strip({ title: r.title, sub: r.sub, items: r.items, height: r.height || 440, make: r.make || function (it) { return TV.card.poster(it); } });
+            var s = new TV.Strip({ title: r.title, sub: r.sub, items: r.items, height: r.height || 440, onEnd: r.onEnd, make: r.make || function (it) { return TV.card.poster(it); } });
             strips.push(s); rows.appendChild(s.root);
         });
         if (!strips.length && o.empty) rows.appendChild(el("div", "person__empty", esc(o.empty)));
@@ -342,7 +342,8 @@
         btns.forEach(function (b, i) { if (zone === -1 && i === btnIndex) TV.grow(b.el); b.el.classList.toggle("is-focused", zone === -1 && i === btnIndex); });
         strips.forEach(function (s, i) { s.setActive(i === zone); });
         var s = strips[zone];
-        var top = s ? Math.max(0, s.root.offsetTop - 430) : 0;
+        // (2.6) the first row stays where it is when it is whole on the screen; the others come to the top, as on Home
+        var top = !s ? 0 : zone === 0 ? Math.max(0, s.root.offsetTop + s.root.offsetHeight - 1056) : Math.max(0, s.root.offsetTop - TV.rowTop());
         inner.style.transform = "translateY(" + -top + "px)";
     }
     var pageOk = null, pageBack = null;        // pageBack (2.4.3): the page this one was opened from, Back shows it again

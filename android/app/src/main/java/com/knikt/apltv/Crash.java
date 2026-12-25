@@ -4,6 +4,8 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,12 +32,37 @@ final class Crash {
 
     /* At start-up, before anything else (MainActivity.onCreate); the helper once it exists (use) */
     static void use(Helper h) { helper = h; }
+    static void note(String line) { Helper h = helper; if (h != null) h.note(line); }
     static void install(Context ctx) {
         final Context app = ctx.getApplicationContext();
         leftBefore(app);
         final Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
         if (before instanceof Writer) return;
         Thread.setDefaultUncaughtExceptionHandler(new Writer(app, before));
+    }
+    /* (3.0, crash report #404: a Shield, Android 11) A media key that Android passes on without saying which app sent it:
+       media3's session (NowPlaying.java) refuses the empty name with an exception on the main thread, before any code of
+       ours, and Android closed APL TV. media3's newest version still does. So the main thread's loop runs inside this
+       one, which lets go of that one exception (the key does nothing) and passes every other on as before. */
+    private static boolean looping;
+    static void letNamelessKeysGo() {
+        if (looping || Build.VERSION.SDK_INT < 28) return;
+        looping = true;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            for (;;) {
+                try { Looper.loop(); return; }
+                catch (IllegalArgumentException e) {
+                    if (!nameless(e)) throw e;
+                    Helper h = helper;
+                    if (h != null) h.note("a media key without a sender: let go");
+                }
+            }
+        });
+    }
+    private static boolean nameless(Throwable e) {
+        if (!String.valueOf(e.getMessage()).contains("packageName")) return false;
+        for (StackTraceElement s : e.getStackTrace()) if (s.getClassName().startsWith("androidx.media3.session.")) return true;
+        return false;
     }
     private static final class Writer implements Thread.UncaughtExceptionHandler {
         private final Context app; private final Thread.UncaughtExceptionHandler before;
@@ -65,18 +92,35 @@ final class Crash {
        closed the app from its recent apps right after leaving it kept the note "on screen", and the next start took
        it for a stop on screen (likely in crash reports #308 #262: phones, no reason from Android, opened again 0 to 2
        min later). */
-    private static long leftAt = 0;                  // the last run's, read when this one starts
-    private static void leftBefore(Context c) {
-        SharedPreferences sp = c.getSharedPreferences("crash", Context.MODE_PRIVATE);
-        leftAt = sp.getLong("leftAt", 0);
-        if (leftAt > 0) sp.edit().remove("leftAt").apply();
+    /* (3.0, crash report #409) On a thread of its own, one note after the other: written on the main thread, leaving APL TV
+       waited for the disk, and the disk of a small TV that saves a list of 83,000 movies at that moment answers seconds
+       later ("not responding, in the background"; 1.2 s on a PC's fast disk kept busy). Android's own way to write it
+       later (apply) makes the app wait too, when it leaves the screen. The start no longer waits to read it either. */
+    private static final java.util.concurrent.ExecutorService notes = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "apl-notes"); t.setDaemon(true); return t; });
+    private static volatile java.util.concurrent.Future<Long> leftAt;           // the last run's, read when this one starts
+    private static volatile long answeredAt = 0;                                // done(): the stop the person answered about, in this run
+    private static void leftBefore(final Context c) {
+        leftAt = notes.submit(() -> {
+            SharedPreferences sp = c.getSharedPreferences("crash", Context.MODE_PRIVATE);
+            long t = sp.getLong("leftAt", 0);
+            if (t > 0) sp.edit().remove("leftAt").commit();
+            return t;
+        });
     }
-    static void onScreen(Context c, boolean on) {
-        try {
-            SharedPreferences.Editor e = c.getSharedPreferences("crash", Context.MODE_PRIVATE).edit();
-            if (on) e.remove("leftAt").apply();
-            else e.putLong("leftAt", System.currentTimeMillis()).commit();       // written now: Android may end the app next
-        } catch (Exception ignored) {}
+    private static long left() {
+        java.util.concurrent.Future<Long> f = leftAt;
+        try { return f == null ? 0 : f.get(4, java.util.concurrent.TimeUnit.SECONDS); } catch (Exception e) { return 0; }
+    }
+    static void onScreen(Context ctx, final boolean on) {
+        final Context c = ctx.getApplicationContext();
+        final long now = System.currentTimeMillis();
+        notes.execute(() -> {
+            try {
+                SharedPreferences.Editor e = c.getSharedPreferences("crash", Context.MODE_PRIVATE).edit();
+                if (on) e.remove("leftAt").commit();
+                else e.putLong("leftAt", now).commit();                         // written at once: Android may end the app next
+            } catch (Exception ignored) {}
+        });
     }
 
     /* MainActivity.pageGone, when the app was on screen */
@@ -97,7 +141,8 @@ final class Crash {
             if (page != null) o.put("page", page);
             JSONObject x = lastExit(c);
             if (x != null) o.put("exit", x);
-            if (leftAt > 0) o.put("left", leftAt);         // (2.4.2) when the last run left the screen, never to come back
+            long left = left();
+            if (left > 0) o.put("left", left);         // (2.4.2) when the last run left the screen, never to come back
             // (2.5) when the device started: after the last run's end, that run ended with the device (its plug, a restart)
             o.put("boot", System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime());
             o.put("memory", memory(c));
@@ -110,8 +155,10 @@ final class Crash {
     static void done(Context c) {
         new File(c.getFilesDir(), FILE).delete();
         page = null;
-        leftAt = 0;
-        c.getSharedPreferences("crash", Context.MODE_PRIVATE).edit().putLong("exitSeen", System.currentTimeMillis()).apply();
+        leftAt = null;
+        final long now = answeredAt = System.currentTimeMillis();
+        final Context app = c.getApplicationContext();
+        notes.execute(() -> { try { app.getSharedPreferences("crash", Context.MODE_PRIVATE).edit().putLong("exitSeen", now).commit(); } catch (Exception ignored) {} });
     }
 
     /* Android 11 and later: why the app's last process ended, when it was not a normal end */
@@ -123,7 +170,7 @@ final class Crash {
             List<android.app.ApplicationExitInfo> list = am.getHistoricalProcessExitReasons(null, 0, 8);
             for (android.app.ApplicationExitInfo x : list) {
                 if (!c.getPackageName().equals(x.getProcessName())) continue;     // the app itself, not its page's processes
-                if (x.getTimestamp() <= sp.getLong("exitSeen", 0)) return null;
+                if (x.getTimestamp() <= Math.max(answeredAt, sp.getLong("exitSeen", 0))) return null;
                 String r = reason(x.getReason());
                 if (r == null) {
                     // its last end was a normal one: said, so the page does not take it for a stop on screen (an update
@@ -141,7 +188,7 @@ final class Crash {
                 if (x.getDescription() != null) o.put("desc", x.getDescription());
                 o.put("importance", x.getImportance());                           // 100: on screen
                 o.put("pss", x.getPss());
-                if (x.getReason() == 6) { String t = anrTrace(x); if (t != null) o.put("trace", t); }   // REASON_ANR
+                if (x.getReason() == 6) { String t = anrTrace(x), w = Stuck.before(c, x.getTimestamp()); if (t != null || w != null) o.put("trace", (w != null ? w + "\n\n" : "") + (t != null ? t : "")); }   // REASON_ANR
                 if (x.getReason() == 5 && Build.VERSION.SDK_INT >= 31) { String t = tombstone(x); if (t != null) o.put("trace", t); }   // (2.4) REASON_CRASH_NATIVE
                 return o;
             }

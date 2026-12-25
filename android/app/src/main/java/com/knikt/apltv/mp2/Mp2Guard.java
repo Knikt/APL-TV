@@ -41,7 +41,7 @@ public final class Mp2Guard {
     public static final String FAKE_SILENT = "fake.silent.mp2.decoder";
     public static volatile int fake = 0;
 
-    public static void load(Context c) {
+    public static synchronized void load(Context c) {
         if (prefs != null) return;
         prefs = c.getApplicationContext().getSharedPreferences("mp2", Context.MODE_PRIVATE);
         silent.addAll(prefs.getStringSet("silent", Collections.<String>emptySet()));

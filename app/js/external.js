@@ -6,8 +6,9 @@
      one: MX Player, Just Player). Back in APL TV, where you stopped is kept when the player says it (MX Player,
      VLC, Just Player).
    - A computer (Windows, macOS, Linux): VLC or mpv where they are installed (desktop/main.js finds them), started
-     with the title, the start and the next episodes after it. Their sound has Dolby Digital and DTS, which a
-     computer's APL TV can't play (#96, #122). Not in the Flatpak: it can't start a program of the computer.
+     with the title, the start and the next episodes after it. Their sound has DTS and Dolby TrueHD, which a
+     computer's APL TV can't play (#96, #122; Dolby Digital plays since 3.0: desktop/sound/). Not in the Flatpak: it
+     can't start a program of the computer.
    - Samsung, LG, iPhone and iPad, a browser: no other player can be handed a video there; the setting isn't shown.
    A link made at play time (a Stalker portal's, Plex, Jellyfin and Emby's, Stremio's) is asked first, as APL TV's
    player does. Nothing is kept on the account: each screen has its own players.
@@ -129,5 +130,5 @@
                  } };
     }
 
-    TV.external = { vod: vod, live: live, back: back, row: row, on: function () { return !!chosen(); } };
+    TV.external = { vod: vod, live: live, back: back, row: row, names: function () { return players().map(function (p) { return p.name; }); }, on: function () { return !!chosen(); } };
 })(window);

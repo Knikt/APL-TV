@@ -24,11 +24,13 @@
     var CATALOG_V = 2;          // raise it when smart.js reads names differently: catalogs are then refreshed
 
     /* ---------- sources ---------- */
-    function sources() { return TV.load("sources", []) || []; }
+    // (3.0) a store's package has no debrid service: one the account brings from another screen is kept, never shown
+    function notDebrid(s) { return !s || s.type !== "debrid"; }
+    function sources() { var l = TV.load("sources", []) || []; return TV.NO_TORRENTS ? l.filter(notDebrid) : l; }
     /* Watched: 94 % of an episode; a movie in its last 10 minutes or past 90 % (#42: leaving a movie in its end credits,
        9 minutes long, kept it in Continue Watching) */
     function finished(pos, dur, movie) { return !!dur && (pos > dur * (movie ? 0.9 : 0.94) || (movie && dur > 40 * 60 && dur - pos <= 10 * 60)); }
-    function saveSources(list) { TV.save("sources", list); }
+    function saveSources(list) { TV.save("sources", TV.NO_TORRENTS ? list.concat((TV.load("sources", []) || []).filter(function (s) { return !notDebrid(s); })) : list); }
     /* (2.4, #119, Reddit 19/12: two subscriptions, two profiles) A profile's own playlists: "srcs" on the profile (Manage
        Profiles > Playlists, or a playlist's Profiles), synced with the profiles. None: every playlist, as before. Only
        those are read, shown and searched on that profile, with its own hidden categories and their order (core.js); a
@@ -616,8 +618,8 @@
 
     /* ---------- media servers (Jellyfin, Emby, Plex: js/media.js), Stremio (js/stremio.js) and the Public Domain
        Movies (js/freefilms.js): libraries of their own, in the same catalog shape ---------- */
-    function isMedia(src) { return !!src && (src.type === "jellyfin" || src.type === "plex" || src.type === "stremio" || src.type === "free"); }
-    function modOf(src) { return src.type === "stremio" ? TV.stremio : src.type === "free" ? TV.freeFilms : TV.media; }
+    function isMedia(src) { return !!src && (src.type === "jellyfin" || src.type === "plex" || src.type === "stremio" || src.type === "free" || src.type === "debrid"); }
+    function modOf(src) { return src.type === "stremio" ? TV.stremio : src.type === "free" ? TV.freeFilms : src.type === "debrid" ? TV.debrid : TV.media; }
     function loadMedia(src, progress) {
         if (!modOf(src)) return Promise.reject(new Error("no media server support"));
         return modOf(src).load(src, progress, { id: src.id, v: CATALOG_V, at: Date.now(), type: src.type, live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} });
@@ -780,7 +782,7 @@
     }
     function rebuild() {
         clearTimeout(soonT); soonT = 0;
-        var list = sources(), many = list.length > 1;
+        var list = sources(), many = list.filter(notDebrid).length > 1;           // (My Cloud is one tab of its own: no other name changes for it)
         // Settings > Sort the Categories / Tidy the Names (asked at the first start): off = your playlist as it is
         var tidyNames = TV.pref("tidyNames") !== false, tidyCats = TV.pref("tidyCats") !== false;
         var vod = vodOf(list, many, tidyNames, tidyCats), keep = !!merged && sameVod(vod, vodWas), kinds = keep ? ["live"] : ["live", "movies", "series"];
@@ -800,7 +802,7 @@
                 part.cats.forEach(function (ct) {
                     /* A media server's libraries are yours: their own group, named after the server, and their names as
                        they are. Hiding a country or Other Categories of an IPTV playlist left a Jellyfin tab empty (#21). */
-                    if (media) { ct.media = src.id; ct.name = ct.raw || ct.name; ct.tag = ""; ct.lang = ""; ct.adult = false; ct.group = "srv:" + src.id; }
+                    if (media) { ct.media = src.id; ct.name = src.type === "debrid" ? (list.length - list.filter(notDebrid).length > 1 ? src.name : T("My Cloud")) : ct.raw || ct.name; ct.tag = ""; ct.lang = ""; ct.adult = false; ct.group = "srv:" + src.id; }
                     else if (ct.raw) { var info = S.category(ct.raw); ct.name = info.name; ct.tag = info.tag; ct.lang = info.lang; ct.adult = info.adult; ct.group = info.group; }
                     ct.ctag = ct.tag;                                  // the country, for the guides, whatever is shown
                     if (!tidyNames && ct.raw) { ct.name = ct.raw; ct.tag = ""; }
@@ -966,7 +968,7 @@
         ["movies", "series"].forEach(function (k) {
             if (skipped(now, k)) return;
             var had = prev && prev[k] && prev[k].items && prev[k].items.length || 0;
-            if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio")) {
+            if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio" && src.type !== "debrid")) {
                 missed.push(k);
                 // (2.4.8) grown (grower): the ones from before are in it, with the new ones
                 // (or as many came all the same: a portal's series found among its movies, its series section refused)
@@ -2401,7 +2403,32 @@
     }
     // (2.4.2) a small title (js/titles.js) keeps its name and year once (_vk), not this text too
     function hideKey(x) { if (x._hk) return x._hk; var k = (x.kind === "series" ? "s:" : "m:") + vkOf(x); if (!TV.titles.isSmall(x)) x._hk = k; return k; }
-    function anyTitleHidden() { if (themeCount || themesOn().length) return true; for (var k in hiddenMap()) return true; return false; }
+    /* (2.6) Settings > Hidden Words: a title or a channel with one of these words in its name is hidden like the others.
+       Whole words, whatever their accents and capitals; the name in the playlist counts too ("XMAS| Elf") */
+    var wordRe = null, wordFrom = "";
+    function wordsOn() { var l = TV.pref("hiddenWords"); return Array.isArray(l) ? l : []; }
+    function wordTest() {
+        var l = wordsOn(), sig = l.join("\n");
+        if (sig === wordFrom) return wordRe;
+        wordFrom = sig;
+        var safe = l.map(function (w) { return S.fold(w).trim(); }).filter(Boolean).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s:._-]+"); });
+        // no spaces between words in Chinese, Japanese, Thai: found anywhere there
+        wordRe = safe.length ? new RegExp(safe.map(function (w) { return /[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(w) ? w : "(?:^|[^a-z0-9\u00df-\u024f\u0370-\u06ff])" + w + "(?![a-z0-9\u00df-\u024f\u0370-\u06ff])"; }).join("|"), "i") : null;
+        return wordRe;
+    }
+    function wordHit(x) {
+        var re = wordTest();
+        if (!re) return false;
+        return re.test(x.kind ? vkNow(x) : S.fold(x.name || "")) || re.test(x.raw || x.name || "");
+    }
+    // how many titles and channels these words hide (for Settings)
+    function wordCount() {
+        var n = 0;
+        if (merged && wordTest()) [merged.live.chans, merged.movies.items, merged.series.items].forEach(function (l) { (l || []).forEach(function (x) { if (wordHit(x)) n++; }); });
+        return n;
+    }
+    function setWords(l) { TV.setPref("hiddenWords", l); groupCache = {}; fire("hidden"); }
+    function anyTitleHidden() { if (themeCount || themesOn().length || wordTest()) return true; for (var k in hiddenMap()) return true; return false; }
     function anyHidden() { return TV.profiles.isKid() || offCount > 0 || anyTitleHidden() || !!chanHiddenIds(); }
     function isHidden(x) {
         if (!x) return false;
@@ -2420,6 +2447,7 @@
         if (offCount && catOf(x).off) return true;
         if (!x.kind && chanHiddenIds() && chanHiddenIds()[x.id]) return true;      // a channel you hid
         if (!anyTitleHidden()) return false;
+        if (wordHit(x)) return true;
         var k = hideKey(x); return !!(hiddenMap()[k] || themeKeys[k] || catHidden(x));
     }
 
@@ -3213,6 +3241,8 @@
         return list.map(function (x, i) { return { x: x, s: (pref[prefKey(x)] === x.id ? 1e6 : 0) + versionScore(x, memo), i: i }; })
             .sort(function (a, b) { return (b.s - a.s) || (a.i - b.i); }).map(function (r) { return r.x; });
     }
+    // (3.0, #209) a copy of another language's category (neither yours, nor MULTI, nor one that says none)
+    function foreign(x) { var l = catOf(x).lang; return !!l && l !== "multi" && l !== TV.lang; }
     // what played and what did not when Play went from one version to the next by itself (js/detail.js play)
     function workedMemo() { return TV.load("verWorked", {}) || {}; }
     function versionWorked(item, okId, badIds) {
@@ -3990,7 +4020,7 @@
             }
             return "";
         },
-        sources: sources, ownInfo: ownInfo, addSource: addSource, changeFile: changeFile, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
+        sources: sources, ownInfo: ownInfo, foreign: foreign, addSource: addSource, changeFile: changeFile, removeSource: removeSource, updateSource: updateSource, normServer: normServer, xtreamFromUrl: xtreamFromUrl,
         servers: servers, serverInUse: baseOf, useServer: useServer, urlAgain: urlAgain,
         forProfile: forProfile, profileSrcs: profileSrcsHere, setProfileSrcs: setProfileSrcs,          // (2.4, #119)
         setSkip: setSkip, loadSource: loadSource, busy: function () { return busyN > 0; }, onBusy: function (fn) { busyFns.push(fn); }, finished: finished, start: start, refresh: refresh, prefold: prefold, nextChars: nextChars, perfFlush: perfFlush, big: function () { return Object.keys(cats).some(function (k) { return big(cats[k]); }); }, loadingOf: function (id) { return loading[id] || null; }, catalogOf: function (id) { return cats[id] || null; }, readSaved: readSaved, onChange: onChange, rebuild: rebuild, xAuth: xAuth, regroup: function () { groupCache = {}; },
@@ -4008,7 +4038,7 @@
         versionInfo: versionInfo, newestFitting: newestFitting, rankVersions: rankVersions, versionWorked: versionWorked,      // (2.4, #143)
         forgetGenre: function (kind, gid) { delete genreLists[kind + ":" + gid]; delete genreLoading[kind + ":" + gid]; },
         BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, seasonAt: seasonAt, watchedTitles: watchedTitles,
-        isHidden: isHidden, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
+        isHidden: isHidden, words: wordsOn, setWords: setWords, wordCount: wordCount, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds
         itemsIn: itemsIn, versionsOf: versionsOf, ownCopy: ownCopy, reRank: function () { groupCache = {}; fire("hidden"); }, vodUrl: vodUrl, vodInfo: vodInfo, seriesInfo: seriesInfo, search: search,

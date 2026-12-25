@@ -103,7 +103,8 @@
     /* ---------- the row ---------- */
     function esc(s) { return TV.esc(s); }
     function render(m, force) {
-        var el = m.el, key = m.marks.map(function (x) { return x.t; }).join("|") + "@" + el.clientWidth;
+        // nothing to write yet: not measured (at Play, the page was laid out once more for an empty row)
+        var el = m.el, key = m.marks.length ? m.marks.map(function (x) { return x.t; }).join("|") + "@" + el.clientWidth : "";
         if (!force && key === m.shownKey) return;
         m.shownKey = key;
         el.innerHTML = m.marks.map(function (x, i) { return "<span data-i='" + i + "'>" + esc(x.t) + "</span>"; }).join("");

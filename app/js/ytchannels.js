@@ -9,7 +9,8 @@
    YouTube's own public pages are read, as Sports does for a match's
    summary (js/sports.js ytSearch): its search kept to channels, a
    channel's Videos and Live pages; its public feed (the 15 latest)
-   when a page can't be read. Nothing on a kids profile.
+   when a page can't be read. (3.0, #159) All its videos, 30 more each
+   time the end of the row comes near. Nothing on a kids profile.
    ============================================================ */
 (function (global) {
     "use strict";
@@ -65,6 +66,61 @@
             return out.slice(0, 30);
         });
     }
+    // the videos under o, as YouTube's pages of now write them
+    function lockups(o, out) {
+        each(o, "lockupViewModel", function (v) {
+            if (!VID.test(v.contentId || "") || (v.contentType && !/VIDEO/.test(v.contentType))) return;
+            var md = v.metadata && v.metadata.lockupMetadataViewModel || {}, parts = [], len = "", live = false, soon = false;
+            each(md.metadata, "metadataParts", function (l) { l.forEach(function (p) { var s = textOf(p.text); if (s) parts.push(s); }); });
+            each(v.contentImage, "thumbnailBadgeViewModel", function (b) { if (/LIVE/.test(b.badgeStyle || "")) live = true; else if (/^[\d:.]+$/.test(b.text || "")) len = b.text; else if (b.text) soon = true; });
+            out.push({ id: v.contentId, title: textOf(md.title), sub: parts.slice(-1)[0] || "", len: len, live: live, soon: soon && !live });
+        });
+        return out;
+    }
+    /* (3.0, #159) The next 30 of a list: the word YouTube leaves at the end of a page ("" at the last one), sent back to it
+       as its own site does. Only what a card shows is asked for (150 KB instead of 470). Through the helper: a browser may
+       not send it (the web version keeps the first 30). */
+    var FIELDS = "onResponseReceivedActions(appendContinuationItemsAction(continuationItems(richItemRenderer(content(lockupViewModel(contentId,contentType," +
+        "metadata(lockupMetadataViewModel(title,metadata)),contentImage(thumbnailViewModel(overlays))))),continuationItemRenderer(continuationEndpoint(continuationCommand)))))";
+    function nextOf(o) {
+        var t = "";
+        each(o, "continuationItemRenderer", function (c) { var q = c.continuationEndpoint && c.continuationEndpoint.continuationCommand; t = t || (q && q.token) || ""; });
+        return t;
+    }
+    function canMore() { return !!(TV.HELPED && TV.helper && TV.helper.nvFetch && !TV.helper.WEB); }
+    function nextPage(token, ver) {
+        var body = { context: { client: { clientName: "WEB", clientVersion: ver, hl: TV.lang, gl: region() } }, continuation: token };
+        return TV.helper.nvFetch({ url: "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", method: "POST", t: 15000, body: JSON.stringify(body),
+            headers: { "Content-Type": "application/json", "User-Agent": UA, "X-Goog-FieldMask": FIELDS } }).then(function (r) {
+            if (!r || r.status !== 200) throw new Error("HTTP " + (r && r.status) + " for the next videos");
+            var d = JSON.parse(r.body), out = lockups(d, []);
+            out.next = nextOf(d); out.ver = ver;
+            return out;
+        });
+    }
+    /* A row's onEnd: list is the row's own (kept with what came, for the page drawn again); seen: the videos of both rows */
+    function loader(list, from, seen) {
+        if (!from || !from.next || !from.ver || !canMore()) return null;
+        var next = from.next, busy = false, fails = 0, empty = 0;
+        list.more = true;
+        return function (strip) {
+            if (busy || !next) return;
+            busy = true;
+            nextPage(next, from.ver).then(function (l) {
+                var add = l.filter(function (v) { if (v.live || v.soon || seen[v.id]) return false; seen[v.id] = 1; return true; });
+                empty = add.length ? 0 : empty + 1;
+                next = empty < 3 ? l.next : ""; list.more = !!next; busy = false; fails = 0;
+                strip.add(add, count(list, add.length));
+                TV.log("youtube: " + add.length + " more videos" + (next ? "" : ", the last ones"));
+                if (!add.length && next) strip.onEnd(strip);
+            }).then(null, function (e) {
+                TV.log("youtube: " + (e && e.message));
+                if (++fails >= 3) { next = ""; list.more = false; strip.add([], count(list, 0)); }
+                setTimeout(function () { busy = false; }, 4000);
+            });
+        };
+    }
+    function count(list, plus) { return (list.length + plus) + (list.more ? "+" : ""); }
     // a channel's page (Videos or Live): its videos in YouTube's order
     function tab(id, which) {
         return page("https://www.youtube.com/channel/" + id + "/" + which + "?hl=" + encodeURIComponent(TV.lang) + "&gl=" + region()).then(function (html) {
@@ -74,15 +130,10 @@
             var tabs = [], on = null;
             each(d, "tabRenderer", function (t) { tabs.push(t); });
             tabs.forEach(function (t) { if (t.selected) on = t; });
+            out.next = nextOf(on || d); out.ver = (/"INNERTUBE_CLIENT_VERSION":"([\d.]+)"/.exec(html) || [])[1] || "";
             var url = on && on.endpoint && on.endpoint.commandMetadata && on.endpoint.commandMetadata.webCommandMetadata && on.endpoint.commandMetadata.webCommandMetadata.url || "";
-            if (on && url && url.split("/").pop() !== which) return out;
-            each(on || d, "lockupViewModel", function (v) {
-                if (!VID.test(v.contentId || "") || (v.contentType && !/VIDEO/.test(v.contentType))) return;
-                var md = v.metadata && v.metadata.lockupMetadataViewModel || {}, parts = [], len = "", live = false, soon = false;
-                each(md.metadata, "metadataParts", function (l) { l.forEach(function (p) { var s = textOf(p.text); if (s) parts.push(s); }); });
-                each(v.contentImage, "thumbnailBadgeViewModel", function (b) { if (/LIVE/.test(b.badgeStyle || "")) live = true; else if (/^[\d:.]+$/.test(b.text || "")) len = b.text; else if (b.text) soon = true; });
-                out.push({ id: v.contentId, title: textOf(md.title), sub: parts.slice(-1)[0] || "", len: len, live: live, soon: soon && !live });
-            });
+            if (on && url && url.split("/").pop() !== which) { out.next = ""; return out; }
+            lockups(on || d, out);
             each(on || d, "videoRenderer", function (v) {            // YouTube's page of before
                 if (!VID.test(v.videoId || "")) return;
                 var live = /BADGE_STYLE_TYPE_LIVE_NOW/.test(JSON.stringify(v.badges || [])) || /"LIVE"/.test(JSON.stringify(v.thumbnailOverlays || []));
@@ -110,7 +161,9 @@
             // its past broadcasts count too: a news channel has little else
             (r[0] || []).concat(r[0] && r[0].length ? [] : (r[1] || [])).forEach(function (v) { if (!v.live && !v.soon && !seen[v.id]) { seen[v.id] = 1; list.push(v); } });
             var past = r[0] && r[0].length ? (r[1] || []).filter(function (v) { return !v.live && !v.soon && !seen[v.id]; }) : [];
-            if (live.length || list.length || past.length) return { live: live, list: list, past: past };
+            past.forEach(function (v) { seen[v.id] = 1; });
+            if (live.length || list.length || past.length) return { live: live, list: list, past: past,
+                moreList: loader(list, r[0] && r[0].length ? r[0] : r[1], seen), morePast: past.length ? loader(past, r[1], seen) : null };
             return feed(id).then(function (l) { return { live: [], list: l, past: [] }; });
         });
     }
@@ -150,8 +203,8 @@
             var mineNow = has(it.ch), rows = [];
             if (r) {
                 if (r.live.length) rows.push({ title: T("Live Now"), items: r.live, height: 300, make: videoCard });
-                if (r.list.length) rows.push({ title: T("Latest Videos"), sub: String(r.list.length), items: r.list, height: 300, make: videoCard });
-                if (r.past.length) rows.push({ title: T("Past Broadcasts"), sub: String(r.past.length), items: r.past, height: 300, make: videoCard });
+                if (r.list.length) rows.push({ title: r.moreList ? T("Videos") : T("Latest Videos"), sub: count(r.list, 0), items: r.list, height: 300, make: videoCard, onEnd: r.moreList });
+                if (r.past.length) rows.push({ title: T("Past Broadcasts"), sub: count(r.past, 0), items: r.past, height: 300, make: videoCard, onEnd: r.morePast });
             }
             TV.person.page({ key: it.id, keep: keep, title: it.name, meta: it.sub ? "YouTube  ·  " + it.sub : "YouTube", pic: picture(it.img, 480), round: true,
                 buttons: [{ label: mineNow ? T("Remove from Home") : T("Add to Home"), icon: mineNow ? "check" : "plus", run: function () { if (has(it.ch)) remove(it); else add(it); draw(r, true); } }],

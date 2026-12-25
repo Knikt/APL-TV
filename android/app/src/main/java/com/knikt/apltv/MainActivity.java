@@ -92,8 +92,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // (3.0) development builds: each wait for the disk on the main thread is said in Android's log, with its length
+        if (BuildConfigDebug.on(this)) android.os.StrictMode.setThreadPolicy(new android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build());
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
-        Downloads.get(this).sink = json -> pageEvent("dl", json);          // (2.5) js/downloads.js: a download's state and progress
+        Stuck.watch(this);                // (3.0) a main thread that stops answering: what holds the device, for the report
+        /* (2.5) js/downloads.js: a download's state and progress. (3.0) Off the main thread, as what the player reads on the
+           disk the first time (its classes, what it learned about this device): the start and the first channel waited
+           for a disk busy with the lists (crash reports #26 #174 #244) */
+        new Thread(() -> {
+            Downloads.get(getApplicationContext()).sink = json -> pageEvent("dl", json);
+            Player.warm(getApplicationContext());
+        }, "apl-warm").start();
         takeRequest(getIntent());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -118,7 +127,10 @@ public class MainActivity extends Activity {
         });
 
         this.stage = stage;
+        // (Reddit, LazyPerspective7454) Zoom to Fill on a phone wider than 16:9: the picture goes past the stage (Player.placeView)
+        if (touch) { root.setClipChildren(false); stage.setClipChildren(false); }
         player = new Player(this, stage);
+        player.past = touch;
         nowPlaying = new NowPlaying(this, (name, arg) -> runOnUiThread(() -> {
             if (web != null) web.evaluateJavascript("window.TV&&TV.mediaSession&&TV.mediaSession.native&&TV.mediaSession.native(" + JSONObject.quote(name) + "," + arg + ")", null);
         }));
@@ -740,7 +752,8 @@ public class MainActivity extends Activity {
         /* Development builds only: an error on purpose, to try the "Oops" box ("java": in a thread, "page": the page's process) */
         @JavascriptInterface public void crashTest(String kind) {
             if (!BuildConfigDebug.on(MainActivity.this)) return;
-            if ("page".equals(kind)) runOnUiThread(() -> { WebView w = web; if (w != null) w.loadUrl("chrome://crash"); });
+            if ("stuck".equals(kind)) runOnUiThread(() -> android.os.SystemClock.sleep(6000));      // (3.0) Stuck.java
+            else if ("page".equals(kind)) runOnUiThread(() -> { WebView w = web; if (w != null) w.loadUrl("chrome://crash"); });
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
         @JavascriptInterface public void restore() { player.restore(); }

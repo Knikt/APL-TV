@@ -39,15 +39,17 @@
         try { fn(d || {}); } catch (e) { TV.log("media session: " + e.message); }
     }; }
     function offset(d) { var n = +d.seekOffset; return n > 0 && n < 600 ? n : 10; }
+    // (3.0) a podcast listened to while you browse (js/podcasts.js), when no video or channel plays
+    function pod() { return TV.podcasts && TV.podcasts.now() && !(TV.osd && TV.osd.info && TV.osd.info()) ? TV.podcasts : null; }
     var ACTIONS = {
-        play: act(function () { TV.osd.voice.play(true); }),
-        pause: act(function () { TV.osd.voice.play(false); }),
+        play: act(function () { if (pod()) pod().toggle(true); else TV.osd.voice.play(true); }),
+        pause: act(function () { if (pod()) pod().toggle(false); else TV.osd.voice.play(false); }),
         nexttrack: act(function () { TV.osd.voice.step(1); }),
         previoustrack: act(function () { TV.osd.voice.step(-1); }),
-        stop: act(function () { TV.osd.close(); }),
-        seekbackward: act(function (d) { TV.osd.seekMedia(-offset(d)); }),
-        seekforward: act(function (d) { TV.osd.seekMedia(offset(d)); }),
-        seekto: act(function (d) { if (isFinite(+d.seekTime)) TV.osd.seekMedia(+d.seekTime, true); })
+        stop: act(function () { if (pod()) pod().stop(); else TV.osd.close(); }),
+        seekbackward: act(function (d) { if (pod()) pod().seek(-offset(d)); else TV.osd.seekMedia(-offset(d)); }),
+        seekforward: act(function (d) { if (pod()) pod().seek(offset(d)); else TV.osd.seekMedia(offset(d)); }),
+        seekto: act(function (d) { if (!isFinite(+d.seekTime)) return; if (pod()) pod().seek(+d.seekTime, true); else TV.osd.seekMedia(+d.seekTime, true); })
     };
     var ALL = ["play", "pause", "nexttrack", "previoustrack", "stop", "seekbackward", "seekforward", "seekto"];
     function handle(name, on) {
@@ -97,7 +99,8 @@
 
     var keyChanged = false;
     function update() {
-        var i = TV.osd && TV.osd.info ? TV.osd.info() : null, st = i ? TV.player.state() : "NONE";
+        var i = TV.osd && TV.osd.info ? TV.osd.info() : null, st = i ? TV.player.state() : "NONE", po = !i && pod();
+        if (po) { i = po.info(); st = po.playing() ? "PLAYING" : "PAUSED"; }
         var paused = st === "PAUSED", w = i ? wanted(i) : null;
         var key = i ? [i.id, i.title, i.sub, i.art, i.next, i.prev, paused, w.seekBtn, w.trackBtn, w.seekto].join("|") : "";
         if (key !== last) {

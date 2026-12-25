@@ -101,7 +101,7 @@ function zipDir(dir, base, file) {
         // the Mac: its id, its place in Launchpad, and why it talks to the Wi-Fi (macOS asks the first time)
         appBundleId: "com.knikt.apltv", appCategoryType: "public.app-category.entertainment", darwinDarkModeSupport: true,
         extendInfo: { NSLocalNetworkUsageDescription: "APL TV talks to your media server and to your phone on your network.", LSMinimumSystemVersion: "11.0" },
-        ignore: [/^\/out($|\/)/, /^\/pack\.js$/, /^\/icon\.ico$/, /^\/build\.js$/, /^\/gamepad\.js$/, /^\/touch\.js$/, /^\/keyboard\.js$/, /^\/node_modules\/(hls\.js|mpegts\.js)($|\/)/]
+        ignore: [/^\/out($|\/)/, /^\/pack\.js$/, /^\/icon\.ico$/, /^\/build\.js$/, /^\/gamepad\.js$/, /^\/touch\.js$/, /^\/keyboard\.js$/, /^\/sound\/(page|worker|player|ts)\.js$/, /^\/node_modules\/(hls\.js|mpegts\.js)($|\/)/]
     });
     const dir = dirs[0];
     fs.mkdirSync(DIST, { recursive: true });

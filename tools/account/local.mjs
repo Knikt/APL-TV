@@ -23,6 +23,7 @@ function memory() {
     const fasks = new Map();      // (2.5)
     const restarts = new Map();   // (2.5.9)
     const says = [], cards = new Map(), flinks = new Map(), invites = new Map(), fticks = new Map(), memo = new Map();      // (2.3) (2.6)
+    const feels = new Map();      // (3.0)
     let sayId = 0;
     const lg = leagues(cards);                 // (2.5) Couch Cup
     const find = (m, f) => { for (const v of m.values()) if (f(v)) return v; return null; };
@@ -93,7 +94,7 @@ function memory() {
         setPlan: async (u, x) => { plans.set(u, Object.assign({}, x)); },
         // aplsuite-pay's side (users.plan and billing), written by the tests as that Worker would
         _billing: billing,
-        paid: async (u) => { const us = users.get(u); if (!us) return null; const b = billing.get(u); return { plan: us.plan, until: b ? b.until : null }; },
+        paid: async (u) => { const us = users.get(u); if (!us) return null; const b = billing.get(u); return { plan: us.plan, until: b ? b.until : null, kind: b ? b.kind : null }; },
         // (2.3) Watch Together's reactions and messages
         addSay: async (s) => { says.push(Object.assign({ id: ++sayId }, s)); },
         says: async (c, since) => says.filter((x) => x.code === c && x.id > since).slice(0, 20).map((x) => Object.assign({}, x)),
@@ -150,7 +151,13 @@ function memory() {
         wordMemo: async (k) => (memo.has(k) ? { v: memo.get(k).v } : null),
         keepWord: async (k, v, t) => { memo.set(k, { v, t }); },
         oldWords: async (t) => { for (const [k, x] of memo) if (x.t < t) memo.delete(k); },
-        league: lg
+        league: lg,
+        // (3.0) Opinions
+        _feels: feels,
+        feels: async (k) => { const n = new Map(); for (const x of feels.values()) if (x.k === k) for (const w of ["e:" + x.e].concat(x.b ? ["b:" + x.b] : [])) n.set(w, (n.get(w) || 0) + 1); return [...n].map(([w, c]) => ({ w, n: c })); },
+        felt: async (k, v) => { const x = feels.get(k + "|" + v); return x ? { e: x.e, b: x.b } : null; },
+        feel: async (k, v, e, b, t) => { feels.set(k + "|" + v, { k, v, e, b, t }); },
+        oldFeelTries: async (t) => { for (const [k, x] of tries) if (k.indexOf("feel:") === 0 && x.t < t) tries.delete(k); }
     };
 }
 /* (2.5) Couch Cup, in memory (the same calls as leagueStore in worker.js) */
@@ -745,6 +752,8 @@ if (test) {
     expect(fks[5] === 200 && fks.indexOf(429) >= 10, "family: 20 questions an hour, then 429");
     // (2.5) Couch Cup
     await (await import("./league-test.mjs")).leagueTest(worker, env, expect);
+    // (3.0) Opinions
+    await (await import("./feel-test.mjs")).feelTest(worker, env, expect);
 
     // (2.0) to another screen: a sealed box by the code's fingerprint, given once
     const mid = "A".repeat(43);
@@ -823,6 +832,13 @@ if (test) {
     us.plan = "lifetime";
     pl = await call("GET", "/v1/plan", null, tokP);
     expect(pl.j.plan === "lifetime", "plan: Lifetime bought on the site");
+    // a year paid once (Alipay, WeChat Pay): it ends on its date, without the 7 days of a late renewal
+    us.plan = "supporter"; env.__store._billing.set(uidP, { until: Date.now() + 200 * 86400000, kind: "yearly_once" });
+    pl = await call("GET", "/v1/plan", null, tokP);
+    expect(pl.j.plan === "supporter", "plan: a year paid once, Supporter");
+    env.__store._billing.set(uidP, { until: Date.now() - 1000, kind: "yearly_once" });
+    pl = await call("GET", "/v1/plan", null, tokP);
+    expect(pl.j.plan === "free" && pl.j.token === null, "plan: a year paid once has ended, free");
     us.plan = "free"; env.__store._billing.delete(uidP);
     pl = await call("GET", "/v1/plan", null, tokP);
     expect(pl.j.plan === "free" && pl.j.token === null, "plan: a subscription ended (users.plan free), free");

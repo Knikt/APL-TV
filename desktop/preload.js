@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("APLDesktop", {
     deck: (() => { try { return /jupiter|galileo/i.test(require("fs").readFileSync("/sys/class/dmi/id/product_name", "utf8")); } catch (e) { return false; } })(),
     // the Steam Deck OLED (its board is "Galileo"; the LCD one "Jupiter")
     oled: (() => { try { return /galileo/i.test(require("fs").readFileSync("/sys/class/dmi/id/product_name", "utf8")); } catch (e) { return false; } })(),
+    flatpak: !!process.env.FLATPAK_ID,           // (3.0) it can't start another player (main.js findPlayers)
     steamKeyboard: () => ipcRenderer.send("apl:steam-keyboard"),
     fullscreen: (on) => ipcRenderer.send("apl:fullscreen", on),
     minimize: () => ipcRenderer.send("apl:minimize"),
@@ -36,6 +37,13 @@ contextBridge.exposeInMainWorld("APLDesktop", {
         list: () => ipcRenderer.invoke("apl:dl-list"),
         space: () => ipcRenderer.invoke("apl:dl-space"),
         on: (fn) => { ipcRenderer.removeAllListeners("apl:dl"); ipcRenderer.on("apl:dl", (e, ev) => fn(ev)); }
+    },
+    // (3.0, #96, #122) the Dolby sound of movies (js/sound.desktop.js, desktop/sound/): a movie through the relay, and what it finds in it
+    sound: {
+        open: (o) => ipcRenderer.sendSync("apl:sound-open", { url: String(o && o.url || ""), just: !!(o && o.just) }),
+        close: (id) => ipcRenderer.send("apl:sound-close", String(id)),
+        look: (url) => ipcRenderer.invoke("apl:sound-look", String(url || "")),
+        on: (fn) => { ipcRenderer.removeAllListeners("apl:sound"); ipcRenderer.on("apl:sound", (e, m) => fn(m)); }
     },
     quit: () => ipcRenderer.send("apl:quit")
 });

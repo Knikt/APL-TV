@@ -189,7 +189,7 @@
        beside a card, between two buttons; about 3 mm on a phone) that is on top there. A featured title's or a title
        page's picture, title, logo and text press nothing (only their buttons play it). None: nothing to press (a row's
        title, a gap, the background: pressing what had the focus elsewhere opened the wrong thing, or played the film). */
-    var ITEMS = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, " +
+    var ITEMS = ".card, .pode, .schip, .lcard, .ep, .pcard, .opc, .opf, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, " +
                 ".sfav__tile, .sfav__key, .setup__row, .tab, .chip, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard, .mvt, " +
                 ".kb__key, .search__field, .who__p, .who__manage, .rate__b, .pin__k";
     var LEARNED = {}, itemSel = null;
@@ -289,7 +289,7 @@
     // what goes back: a page over the tabs (the top one), or Settings' own pages (a tab of its own: js/settings.js)
     function edgeLayer() {
         if (onTabsScreen()) return TV.shell.current && TV.shell.current() === "settings" && TV.shell.canBack && TV.shell.canBack() ? "settings" : null;
-        var ids = ["sheet", "person", "sfav", "match", "scal", "stab", "detail", "catalog"], best = null, bz = -1;      // (2.4.2) js/catalog.js
+        var ids = ["opinions", "podlisten", "podshow", "sheet", "person", "sfav", "match", "scal", "stab", "detail", "catalog"], best = null, bz = -1;      // (2.4.2) js/catalog.js
         for (var i = 0; i < ids.length; i++) {
             var e = document.getElementById(ids[i]), cs = e && getComputedStyle(e);
             if (!cs || cs.display === "none") continue;
@@ -554,7 +554,7 @@
         }, 600);
         e.preventDefault();
     }, true);
-    var MENU_ITEMS = ".card, .lcard, .gcell, .ep, .mvt";
+    var MENU_ITEMS = ".card, .pode, .lcard, .gcell, .ep, .mvt";
     function unpress(d) { if (!d) return; clearTimeout(d.pressT); if (d.pressed) { d.pressed.classList.remove("is-pressed"); d.pressed = null; } }
     function okHeld(item) {
         bringFocus(item, function () {
@@ -709,7 +709,7 @@
 
     /* (2.0) The mouse over the screen (a computer, a Steam Deck's trackpad): what is under it takes the focus, as in a
        computer's app; the page stays where it is meanwhile. Not the tabs nor the category chips (their focus opens them). */
-    var HOVER = ".card, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row";
+    var HOVER = ".card, .pode, .schip, .lcard, .ep, .pcard, .btn, .srow, .menu__item, .alert__btn, .gcell, .crow, .lrow, .osd__popitem, .dk__k, .sfav__tile, .setup__row";
     var hoverAt = 0, hoverEl = null, hoverTimer = null, mouseX = -1, mouseY = -1;
     function hoverFocus(t) {
         if (down || drag || glide || (wheel && wheel.anim)) return;

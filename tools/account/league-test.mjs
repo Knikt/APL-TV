@@ -9,7 +9,9 @@ export async function leagueTest(worker, env, expect) {
         return { status: r.status, j: await r.json() };
     };
     const real = Date.now, adminWas = env.ADMIN_KEY, fetchWas = env.__fetch;
-    let shift = 0, up = true, asked = 0;
+    // from noon UTC, whatever the hour: late in the evening, a start said 5 h too late fell on the next day's board
+    const NOON = 12 * 3600000 - real() % 86400000;
+    let shift = NOON, up = true, asked = 0;
     Date.now = () => real() + shift;
     env.ADMIN_KEY = "league-admin";
     const board = {};                       // the scores source: "sport/league": [events]
@@ -62,13 +64,13 @@ export async function leagueTest(worker, env, expect) {
         r = await L(ben, "look", { ids: ["soccer:7001"] });
         let g = r.j.games["soccer:7001"];
         expect(g.me.a === 3 && g.n.length === 3 && g.picks.length === 0 && JSON.stringify(r.j.games).indexOf('"a":2,"b":1') < 0, "look: before the kickoff, who has predicted, never what");
-        shift = 2 * H + 1000;
+        shift = NOON + 2 * H + 1000;
         r = await L(ben, "pick", { game: Object.assign({}, g1, { start: Date.now() + H }), a: 9, b: 9 });
         expect(r.status === 409 && r.j.error === "closed", "pick: after the kickoff, refused (409), whatever start the screen says");
         g = (await L(ben, "look", { ids: ["soccer:7001"] })).j.games["soccer:7001"];
         expect(g.picks.length === 3 && g.state === "open", "look: from the kickoff on, everyone's score");
         // one member says a wrong final score: nothing moves
-        shift = 2 * H + 100 * 60000;
+        shift = NOON + 2 * H + 100 * 60000;
         board["soccer/fra.1"] = [ev("7001", kick, "in", 2, 1)];
         r = await L(ben, "look", { ids: ["soccer:7001"], saw: [{ id: "soccer:7001", a: 3, b: 2 }] });
         expect(r.j.games["soccer:7001"].state === "open" && r.j.leagues[0].table.every((x) => x.s === 0), "result: Ben alone says 3-2, not taken");

@@ -569,7 +569,7 @@
     }
     function build() {
         root = TV.$("dlpage");
-        if (!root) { root = el("section", "dlp"); root.id = "dlpage"; document.body.appendChild(root); }
+        if (!root) { root = el("section", "dlp"); root.id = "dlpage"; document.body.appendChild(root); if (TV.motionWatch) TV.motionWatch(root); }
         root.innerHTML = "";
         headEl = el("div", "dlp__head");
         headEl.appendChild(el("div", "dlp__title", esc(T("Downloads"))));

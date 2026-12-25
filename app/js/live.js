@@ -244,6 +244,8 @@
             TV.epg.ensure(cards.items.slice(Math.max(0, i - 3), i + 8));
         }, 260);
         schedulePreview(ch);
+        // (3.0) js/instant.js: its link asked before OK
+        if (TV.instant && !TV.PHONE) TV.instant.want("live", ch && ch.id, function () { return { url: D.streamUrl(ch), item: ch }; }, function () { return visible && zone === "cards" && cards.items[cards.index] === ch && !TV.osd.isOpen(); });
     }
 
     /* ---------- the programme, at the top left ---------- */
@@ -425,7 +427,7 @@
         // (2.4, #139) Samsung: the cushion this channel needs, and what tells it comes unevenly (timeshift's copy aside)
         var even = TV.TIZEN && (!url || more.ts || more.srv);
         TV.player.play(addr, playOpts = { shapeKey: "live:" + ch.id,
-            live: !own, start: own ? own.start : 0, rect: rect || FULL, uhd: ch.q === "4K",
+            live: !own, src: ch.src, start: own ? own.start : 0, rect: rect || FULL, uhd: ch.q === "4K",
             onEnded: own ? function () { TV.own.ended(ch, own); } : null,
             buf: even ? LIVE_BUF[bufLevel(ch)] : null,
             onHiccup: even ? function (why) { hiccup(ch, why, rect); } : null,
@@ -497,6 +499,8 @@
             if (quiet === ch) { quiet = null; D.pushRecent(ch.id); if (!TV.privateSession) TV.setPref("lastChannel", ch.id); }      // (2.3)
         }
         if (!ctx) ctx = visible && cards.items.length ? cards.items : (D.isFav(ch.id) ? D.favChannels() : D.channelsIn(ch.cat));
+        // (2.6) no picture yet: the page leaves at once for the player's loading sign (css/tv.css). It plays already: it fades off it
+        document.body.classList.toggle("is-tuning", !wait.classList.contains("is-hidden"));
         TV.osd.live(ch, ctx, function onClose(last) {
             // (2.4) the corner closed with Stop (js/osd.js pipEnd): nothing plays any more, nothing is kept playing
             if (TV.player.state() === "NONE") { playing = null; markPlaying(); if (last) select(last.id); return; }
@@ -752,6 +756,14 @@
         } });
         TV.menu(T("Add to a Group"), items);
     }
+    /* (#206) OK held on a category: Live TV always opens on it, or on the last one used again */
+    function startItem(c) {
+        var on = TV.pref("liveStart") === c.id;
+        return [{ label: on ? T("Open Live TV on the Last Category Used") : T("Always Open Live TV Here"), icon: "tv", run: function (done) {
+            TV.setPref("liveStart", on ? "" : c.id);
+            TV.toast(on ? T("Live TV opens on the last category used") : T("Live TV opens on “{name}”", { name: c.name })); done();
+        } }];
+    }
     /* (2.2.1, asked by mail) OK held on a category: all its channels in Favorites at once, or out again */
     function catFavItem(c) {
         var ids = D.channelsIn(c.id).map(function (x) { return x.id; });
@@ -769,8 +781,9 @@
         } }];
     }
     function groupChipMenu(c) {
-        var gid = c.id.replace(/^grp:/, "");
+        var gid = c.id.replace(/^grp:/, ""), st = startItem(c)[0];
         TV.menu(c.name, [
+            { label: st.label, icon: st.icon, run: function () { st.run(function () {}); } },
             { label: T("Rename"), icon: "keyboard", run: function () { TV.prompt({ title: T("Rename"), value: c.name, onDone: function (v) { D.renameChanGroup(gid, v); afterGroups(); } }); } },
             { label: T("Delete the Group"), icon: "trash", danger: true, run: function () {
                 TV.alert({ title: T("Delete “{group}”?", { group: c.name }), message: T("Its channels stay in their categories."), buttons: [
@@ -803,7 +816,9 @@
             document.body.classList.add("in-live");
             cats = categories();
             buildChips();
-            var want = TV.pref("liveCat");
+            // (#206) the category you chose to open Live TV on, while it is there and nothing plays; else the last one used
+            var want = TV.pref("liveStart"), there = want && !playing && (want !== "fav" || D.favIds().length) && cats.some(function (c) { return c.id === want; });
+            if (!there) want = TV.pref("liveCat");
             if (want === "fav" && !D.favIds().length) want = null;
             /* after Categories: Favorites, or your first category. (2.5) Never Your Channels by itself: Live TV opened for the
                first time started on a movie, not on a channel of the playlist */
@@ -891,18 +906,20 @@
             if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].own) { TV.own.manage(function () { afterGroups(); }); return; }
             if (zone === "chips" && !lens) {                 // OK held on a category: pin it to the front (#48), hide it, or its whole country
                 var hc = cats[catIndex];
+                // (#206) Favorites, Recent, All Channels: only where Live TV opens
+                if (hc && !hc.kind) { if (hc.id !== "pick") TV.menu(hc.name, startItem(hc).map(function (x) { return { label: x.label, icon: x.icon, run: function () { x.run(function () {}); } }; })); return; }
                 TV.categoryMenu(hc, function () {
                     var keep = hc && hc.id;
                     cats = categories();
                     catIndex = Math.min(catIndex, cats.length - 1);
                     for (var i = 0; i < cats.length; i++) if (cats[i].id === keep) { catIndex = i; break; }
                     buildChips(); paintChips(); loadCategory();
-                }, [{ label: isPinned(hc) ? T("Unpin") : T("Pin to the Front"), icon: "pin", run: function (done) {
+                }, startItem(hc).concat([{ label: isPinned(hc) ? T("Unpin") : T("Pin to the Front"), icon: "pin", run: function (done) {
                     var on = !isPinned(hc);
                     setPinned(hc, on);
                     TV.toast(on ? T("“{name}” is pinned to the front", { name: hc.name }) : T("“{name}” is no longer pinned", { name: hc.name }));
                     done();
-                } }].concat(catFavItem(hc)));
+                } }], catFavItem(hc)));
                 return;
             }
             var ch = cards.current(); if (ch) channelMenu(ch);

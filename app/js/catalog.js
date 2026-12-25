@@ -109,7 +109,7 @@
         if (!root) {
             // made here: a TV that updates its pages from GitHub keeps its installed index.html
             root = el("section", "catalog");
-            root.id = "catalog";
+            root.id = "catalog"; if (TV.motionWatch) TV.motionWatch(root);
             var after = TV.$("person");
             if (after && after.parentNode) after.parentNode.insertBefore(root, after.nextSibling); else document.body.appendChild(root);
         }

@@ -82,6 +82,7 @@
             infoEl.innerHTML = "<div class='vod__ititle'>" + esc(it.title || it.name || "") + "</div><div class='vod__imeta'>" +
                 (it.year ? "<span>" + esc(String(it.year)) + "</span>" : "") + "</div><div class='vod__iplot'>" + esc(it.plot || "") + "</div>";
             var meta = infoEl.children[1], plot = infoEl.children[2];
+            if (TV.motion) TV.motion.fresh(infoEl);
             TV.meta.lookup(it).then(function (m) {
                 if (!m || infoFor !== it) return;
                 var bits = [];
@@ -215,7 +216,7 @@
     function make(kind, viewId) {
         var root, chipsEl, chipStrip, gridClip, countEl, infoEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true, lens = false, lensEl = null;
         var genreList = null, coverStale = false, showInfo = null;
-        var key = kind === "movies" ? "movies" : "series";
+        var key = kind === "movies" ? "movies" : "series", soon = kind === "movies";          // soon: its calendar is js/releases.js's
 
         function build() {
             root = TV.$(viewId);
@@ -239,11 +240,12 @@
                 // (2.0) Top 100: each cover with its rank
                 make: function (it, i) {
                     // (2.0, n°80) the Calendar: each cover with the day of its episode
-                    var f = catId === "calendar" && cal.info[it.id];
+                    var f = catId === "calendar" && (soon ? TV.releases.info(it) : cal.info[it.id]), said = f && (soon ? TV.releases.label(it) : calLabel(f));
                     if (f) {
-                        if (TV.card.land()) return TV.card.wide(it, { sub: calLabel(f) });
+                        if (TV.card.land() && !it.soon) return TV.card.wide(it, { sub: said });
                         var p = TV.card.poster(it), s = p.querySelector(".card__sub");
-                        if (s) { s.textContent = calLabel(f); s.className += " is-cal" + (f.isNew ? " is-new" : ""); }
+                        if (it.soon && TV.releases.isWaiting(it.soon.id)) p.querySelector(".card__art").appendChild(el("div", "card__wait", TV.icon("bell", 24)));
+                        if (s) { s.textContent = said; s.className += " is-cal" + (f.isNew ? " is-new" : ""); }
                         return p;
                     }
                     var c = TV.card.title(it); if (catId === "top") c.querySelector(".card__art").appendChild(el("b", "card__no" + (i < 3 ? " is-p" + (i + 1) : ""), String(i + 1))); return c; } });
@@ -302,6 +304,7 @@
                 chips = [{ id: "sort", name: sortName }, { id: "filter", name: filterName() }, listChip,
                          { id: "all", name: T("All") }, { id: "recent", name: T("New") }, { id: "top", name: T("Top 100") }, { id: "mylist", name: T("My List") }];
                 if (kind === "series" && (TV.meta.enabled() || (TV.trakt && TV.trakt.list && TV.trakt.list("cal")))) chips.push({ id: "calendar", name: T("Calendar") });
+                if (kind === "movies" && TV.releases && TV.releases.can()) chips.push({ id: "calendar", name: T("Calendar") });          // (2.6) js/releases.js
                 if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
                 chips.push({ id: "surprise", name: T("Surprise Me") });
                 if (TV.choose && TV.room.can()) chips.push({ id: "together", name: T("Choose Together") });      // (2.5) js/choose.js
@@ -446,8 +449,10 @@
         function previewNow() { return visible && zone === "grid" && TV.shell.focusOn() === "view" && TV.topNav() === TV.shell.screen && grid.current() || null; }
         function previewSoon() {
             if (!TV.preview) return;
-            var it = previewNow();
-            TV.preview.want(key, it, function () { return previewNow() === it; });
+            var it = previewNow(), still = function () { return previewNow() === it; };
+            // (3.0) js/opencard.js, as on Home
+            if (TV.openCard && TV.openCard.want(key, it, still, grid.cards[grid.index], grid)) { TV.preview.leave(key); return; }
+            TV.preview.want(key, it, still);
         }
         // the provider's category you are on, when the list's chip is the one focused (OK held: hide it)
         function provCat() {
@@ -468,8 +473,8 @@
             catId = id;
             TV.setPref(key + "Cat", id);
             var isCal = id === "calendar";
-            if (isCal) calendar(function () { if (visible && catId === "calendar") load("calendar", true); });
-            var t0 = Date.now(), raw = isCal ? cal.items.slice() : filterOn() && (id === "recent" || id === "new") && D.newestFitting ? D.newestFitting(key, id, fitsOne) : D.itemsIn(key, id), t1 = Date.now(), items = isCal ? raw : sorted(raw, id);
+            if (isCal) (soon ? TV.releases.load : calendar)(function () { if (visible && catId === "calendar") load("calendar", true); });
+            var t0 = Date.now(), raw = isCal ? (soon ? TV.releases.items() : cal.items.slice()) : filterOn() && (id === "recent" || id === "new") && D.newestFitting ? D.newestFitting(key, id, fitsOne) : D.itemsIn(key, id), t1 = Date.now(), items = isCal ? raw : sorted(raw, id);
             if (Date.now() - t0 > 150 || TV.DEV) TV.log("vod " + key + " " + id + ": " + items.length + " titles, found in " + (t1 - t0) + " ms, sorted (" + sortNow() + ") in " + (Date.now() - t1) + " ms");
             // Hide Watched (2.0): the titles you watched are left out, but never from Recently Watched or My List
             if (TV.pref(key + "HideWatched") && id !== "watched" && id !== "mylist" && !isCal) items = items.filter(function (x) { return !D.watched(x); });
@@ -488,8 +493,9 @@
 
         function emptyText(id) {
             if (id === "mylist") return T("Nothing here yet: hold OK on a title to add it to My List.");
-            if (id === "g:x:premium") return T("Your playlists name no title in IMAX or Dolby. Stremio addons with a debrid service (Torrentio, Comet, MediaFusion) give such versions: they show on a title's page, in Versions.");
+            if (id === "g:x:premium") return (TV.NO_TORRENTS ? T("Your playlists name no title in IMAX or Dolby.") : T("Your playlists name no title in IMAX or Dolby. Stremio addons with a debrid service (Torrentio, Comet, MediaFusion) give such versions: they show on a title's page, in Versions."));
             if (id === "watched") return T("What you watch will appear here.");
+            if (id === "calendar" && soon) return TV.releases.asking() ? T("Finding the movies to come…") : T("No movie to come was found. Try again later.");
             if (id === "calendar") return cal.asking ? T("Finding the next episodes of your series…") : T("No episode of your series in the coming two months. The series you watch or keep in My List show here.");
             if (filterOn()) return T("No title here fits the filter. Filter > Any Quality and Any Language show them all.");
             var cat = D.catalog();
@@ -536,7 +542,7 @@
                 coverStale = false;
                 TV.bg("", "dark");
             },
-            hide: function () { visible = false; if (TV.preview) TV.preview.leave(key); TV.meta.clearQueue(); TV.$("bg").classList.remove("is-dark"); },
+            hide: function () { visible = false; if (TV.openCard) TV.openCard.leave(key); if (TV.preview) TV.preview.leave(key); TV.meta.clearQueue(); TV.$("bg").classList.remove("is-dark"); },
             enter: function () { zone = grid.items.length ? "grid" : "chips"; lens = false; paintChips(); grid.setActive(zone === "grid"); },
             /* Back (#56): deep in the grid, to its first row; on the first row, up to the categories (My List, New…);
                there, out to the tabs as before */
@@ -605,6 +611,7 @@
                 if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "store") { TV.store3d.open(key); return; }
                 if (zone === "chips") { clearTimeout(loadTimer); lens = false; load(chips[chipIndex].id); if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); } return; }
                 var it = grid.current();
+                if (it && it.soon) { TV.releases.open(it, function () { load(catId, true); grid.refreshCard(grid.index); }); return; }
                 if (it) TV.detail.open(it);
             },
             canHold: function () { return zone === "grid" ? !!grid.current() : zone === "chips" && !lens && !!provCat(); },
@@ -616,6 +623,7 @@
                     return;
                 }
                 var it = grid.current();
+                if (it && it.soon) { TV.releases.open(it, function () { load(catId, true); grid.refreshCard(grid.index); }); return; }
                 TV.titleMenu(it, function () { load(catId, true); grid.refreshCard(grid.index); grid.draw(); });
             },
             // (2.4, #84) a refreshed catalog drawn again once the remote is still: the covers never move under a press

@@ -196,6 +196,14 @@ served on the home network comes from two static pages here. The other versions 
   key nor what is in the boxes. Nothing new is stored.
 - `GET /yt`: YouTube's own player, for the trailers. A packaged app has no http address, and YouTube's frame wants one.
 
+## Opinions (3.0)
+
+`GET /v1/feel/<title>` and `POST /v1/feel/<title>`: how an episode or a film felt, in six feelings, and who was the best.
+No account, and no text can be written: nothing to moderate. A vote is kept under a fingerprint made from the title and
+a number the profile made for this only, hashed again here: two votes of one person cannot be put together, by nobody.
+Under 5 votes only their number is given. Limits: 60 votes an hour a connection, 20 new voters a day a connection for one
+title. Until this is deployed the app keeps the votes and sends them later (any answer but a 200 means "not yet").
+
 ## Try it on a PC
 
 `node local.mjs --test` runs every step a device takes, with the real cryptography, against a database in memory.

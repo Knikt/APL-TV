@@ -173,6 +173,7 @@ final class Helper {
         pool.shutdownNow();
     }
 
+    void note(String line) { log(line); }          // (3.0) Crash.java
     private void log(String line) {
         synchronized (logs) {
             logs.add(new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date()) + " [svc] " + line);

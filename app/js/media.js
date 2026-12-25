@@ -359,9 +359,35 @@
             return { seasons: seasons, info: { plot: item.plot || "", tmdb: item.tmdb || "" } };
         });
     }
+    /* (#205) An item that is a .strm (a small file with an address in it): Emby refuses its static stream ("HTTP 400"), so
+       the address inside is played, as Emby's own apps do. Emby is asked what the item is made of before it plays (once
+       per item, 4 s at most); no answer, or a file of the server: its stream, as before. An address of the server itself
+       (127.0.0.1) is asked on the server's own name. Jellyfin gives these through its static stream: nothing changes. */
+    var strm = {};
+    function strmUrl(src, ms) {
+        var p = String((ms && ms.Path) || "").trim(), host = (/^https?:\/\/(\[[^\]]+\]|[^\/:?#]+)/i.exec(src.base) || [])[1];
+        if (!/^https?:\/\//i.test(p)) return "";
+        return host ? p.replace(/^(https?:\/\/)(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])(?=[:\/?#]|$)/i, function (all, a) { return a + host; }) : p;
+    }
+    function strmOf(src, id) {
+        var k = src.id + "|" + id;
+        if (src.kind !== "emby") return Promise.resolve("");
+        if (strm[k] !== undefined) return Promise.resolve(strm[k]);
+        return new Promise(function (resolve) {
+            var t = setTimeout(function () { resolve(""); }, 4000);
+            function end(u, sure) { clearTimeout(t); if (sure) strm[k] = u; if (u) TV.log("emby: a .strm item, the address inside it is played"); resolve(u); }
+            jfGet(src, "/Users/" + src.userId + "/Items?" + qs({ Ids: id, Fields: "MediaSources" }), 4000).then(function (j) {
+                var x = (j && j.Items && j.Items[0]) || {}, ms = (x.MediaSources || [])[0], u = strmUrl(src, ms);
+                if (u || !ms || !/\.strm$/i.test(String(ms.Path || ""))) return end(u, !!x.Id);
+                // the .strm file itself named, not what is in it: asked as for a playback
+                return jfGet(src, "/Items/" + encodeURIComponent(id) + "/PlaybackInfo?" + qs({ UserId: src.userId }), 4000).then(function (p) { end(strmUrl(src, (p && p.MediaSources || [])[0]), true); });
+            }).catch(function () { end("", false); });
+        });
+    }
     function jfStream(src, id) {
-        function link() { return src.base + "/Videos/" + encodeURIComponent(id) + "/stream?" + qs({ static: "true", MediaSourceId: id, api_key: src.token, ApiKey: src.kind === "jellyfin" ? src.token : "", DeviceId: deviceId() }); }
-        return src.token ? Promise.resolve(link()) : jfRelogin(src).then(link);
+        return (src.token ? Promise.resolve() : jfRelogin(src)).then(function () { return strmOf(src, id); }).then(function (u) {
+            return u || src.base + "/Videos/" + encodeURIComponent(id) + "/stream?" + qs({ static: "true", MediaSourceId: id, api_key: src.token, ApiKey: src.kind === "jellyfin" ? src.token : "", DeviceId: deviceId() });
+        });
     }
     /* Where you are, told to the server: started, every 10 s, stopped. Other clients then show the same
        resume point, and the server decides with its own resume settings when a video counts as watched.
@@ -805,6 +831,7 @@
         return lf ? lf.then(function (f) { return f || remote(url); }) : remote(url);
     }
     function remote(url) {
+        if (/^media:[^:]+:db:/.test(url)) return TV.debrid.resolve(url);          // (3.0) js/debrid.js: a file of My Cloud
         var m = String(url).match(/^media:([^:]+):(jf|plex):(.+)$/);
         if (!m) return Promise.reject(new Error("bad media address"));
         var src = src0(m[1]);
@@ -820,7 +847,23 @@
         return (src && src.type === "jellyfin" ? jfMovie(src, item) : src && src.type === "plex" ? plexMovie(src, item) : Promise.resolve(false)).then(function () { return d; });
     }
 
-    TV.media = { quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played, markers: markers, textSubs: textSubs, scrub: scrub,
+    /* (2.6) js/thememusic.js: the address of the music this server keeps for a series ("" when it has none) */
+    function themeOf(item) {
+        var src = item && src0(item.src);
+        if (!src || !src.token || !item.seriesId) return Promise.resolve("");
+        var id = encodeURIComponent(item.seriesId);
+        if (src.type === "plex") return (src.base ? Promise.resolve() : plexBase(src)).then(function () {
+            return getJSON(src.base + "/library/metadata/" + id + "?" + plexQ(src.token), JSONH, 6000);
+        }).then(function (j) {
+            var x = j && j.MediaContainer && (j.MediaContainer.Metadata || [])[0];
+            return x && /^\/library\//.test(x.theme || "") ? src.base + x.theme + "?" + qs({ "X-Plex-Token": src.token }) : "";
+        });
+        return jfGet(src, "/Items/" + id + "/ThemeSongs?" + qs({ UserId: src.userId, InheritFromParent: "true" }), 6000).then(function (j) {
+            var x = j && (j.Items || [])[0];
+            return x && x.Id ? src.base + "/Audio/" + encodeURIComponent(x.Id) + "/stream?" + qs({ "static": "true", api_key: src.token }) : "";
+        });
+    }
+    TV.media = { themeOf: themeOf, quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played, markers: markers, textSubs: textSubs, scrub: scrub,
                  plex: { pin: plexPin, check: plexCheck, servers: plexServers },
                  // (2.5) what js/downloads.js needs of the above (phones and computers only; a TV never calls it)
                  x: { src0: src0, getJSON: getJSON, jfGet: jfGet, jfAuth: jfAuth, jfRelogin: jfRelogin, plexGet: plexGet, plexQ: plexQ, plexBase: plexBase, qs: qs, deviceId: deviceId } };

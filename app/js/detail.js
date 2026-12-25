@@ -75,7 +75,7 @@
 
     /* (2.0) A phone: the picture at 780 px (as the page's own, ui.js TV.bg), decoded in 270 ms on a Galaxy S7 at 1280.
        Only the last one asked is put: the playlist's picture then TMDB's a moment later were both decoded and drawn. */
-    var bgTok = 0, bgUrl = "";
+    var bgTok = 0, bgUrl = "", openAt = 0;
     function setBg(url) {
         url = TV.sized(url, TV.PHONE ? "w780" : "w1280");
         var mine = ++bgTok;
@@ -83,6 +83,7 @@
         var im = new Image();
         im.onload = function () {
             if (mine !== bgTok) return;
+            if (!bgUrl && TV.motion && !TV.PORTRAIT) TV.motion.settle(bgEl, Date.now() - openAt > 120);      // (2.6) js/motion.js
             bgUrl = url;
             bgEl.style.backgroundImage = TV.cssUrl(url); var c = bgEl.querySelector("canvas"); if (c) bgEl.removeChild(c);
             // (iPhone 08/12) upright, the picture is a banner at the top of the page that scrolls with it (css/tv2.css .detail__in::before)
@@ -134,7 +135,9 @@
         if (!it.backdrop && it.poster) posterBg(TV.meta.cover(it), my);
         inner.scrollTop = 0;
         draw();
+        openAt = Date.now();
         TV.pushNav(screen);
+        if (TV.themeMusic) TV.themeMusic.start(it);         // (2.6) js/thememusic.js
         // (2.4.7, #166) its trailer behind the page, as on Home (js/preview.js: Trailer Previews, its delay and its sound)
         if (TV.preview) TV.preview.want("detail", it, function () { return isOpen && item === it && TV.topNav() === screen; }, bgEl);
         var t0 = Date.now();
@@ -158,7 +161,7 @@
             loadExtras(my);
             if (TV.DEV) TV.log("detail complete in " + (Date.now() - t0) + " ms");
         });
-        var provider = it.kind === "movie" ? D.vodInfo(it) : D.seriesInfo(it);
+        var provider = it.kind === "movie" ? D.vodInfo(it) : (TV.instant && TV.instant.info(it)) || D.seriesInfo(it);      // (3.0) asked before OK
         // (2.1) the provider did not answer (HTTP 502...): TMDB's page all the same, and for a series, why there are no
         // episodes and a button to ask again (the page stayed without them, nothing said)
         provider = provider.catch(function (e) {
@@ -214,7 +217,9 @@
         stopSearch();
         lastClosed = item;
         isOpen = false;
+        if (TV.themeMusic) TV.themeMusic.stop();
         if (TV.preview) TV.preview.leave("detail");
+        if (TV.instant) TV.instant.leave("detail");
         root.classList.remove("is-open");
         TV.popNav(screen);
         if (onCloseCb) onCloseCb();
@@ -309,7 +314,11 @@
         // (2.1.3) a phone: where the page was scrolled (each new detail drew it again, and it went back to its top)
         var keepY = TV.NATIVE ? inner.scrollTop : 0;
         // (2.4.7) drawn again while its lines come in (its logo, its age rating): they go on from where they were
-        if (arriveAt) inner.style.setProperty("--late", Math.round(arriveAt - Date.now()) + "ms");
+        if (arriveAt) {
+            var left = TV.motion ? TV.motion.words(root) : 0;
+            if (left > 0) arriveAt = Date.now() + left;
+            inner.style.setProperty("--late", Math.round(arriveAt - Date.now()) + "ms");
+        }
         inner.innerHTML = "";
 
         // ---- the first screen: everything one under the other, anchored at the bottom ----
@@ -384,6 +393,11 @@
         } else if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl && (it._hidden || []).length)) {
             add("", TV.icon("quality", 28) + esc(T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () { versionsMenu(it, plVers, stVers, stOthers); });
         }
+        // the most wished for of all on Reddit (r/television): a long series you know by heart, any of its episodes
+        if (it.kind === "series" && allEps().length >= MANY_EPS) add("", TV.icon("shuffle", 28) + esc(T("Random Episode")), function () {
+            var e = randomEp(null);
+            if (e) playEp(e, -1, null, { shuffle: true });
+        });
         // (2.3) a phone: what Play starts, on the TV of the account (js/remote.js), at this phone's resume point
         if (TV.remote && TV.remote.canSend({ item: it })) {
             var tvEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null, tvPos = it.kind === "movie" ? (r && r.pos > D.BEGUN && !r.done ? r.pos : 0) : (start && !start.next && start.pos > D.BEGUN ? start.pos : 0);
@@ -418,6 +432,7 @@
             if (!TV.supporter()) { TV.becomeSupporter(T("The map of episode ratings")); return; }
             ratingsMap(it, m);
         });
+        if (TV.opinions) TV.opinions.offer(add, it, it.kind === "series" ? allEps() : null, mainEl);          // (3.0) js/opinions.js: what people say, once it is watched
         var inl = D.inMyList(it.id);
         add("", TV.icon(inl ? "check" : "plus", 28) + esc(T("My List")), function () {
             var on = D.toggleMyList(it.id);
@@ -470,7 +485,7 @@
             });
             sectionEl.appendChild(seasonRow);
             var eps = seasons[seasonKeys[seasonIndex]] || [];
-            epStrip = new TV.Strip({ items: eps, height: 400, left: 0, width: 1728, gap: 32, make: makeEp, onFocus: function () {} });
+            epStrip = new TV.Strip({ items: eps, height: 400, left: 0, width: 1728, gap: 32, make: makeEp, onFocus: function () { readySoon(); } });
             epStrip.root.className = "detail__eps";
             sectionEl.appendChild(epStrip.root);
             if (keep.eps >= 0 && keep.eps !== undefined) epStrip.focus(Math.min(keep.eps, eps.length - 1), true);
@@ -504,9 +519,10 @@
         /* (2.4.6) every button there can be (Resume, Start Over, Versions, Trailer, a friend, the list, watched, rate) is
            wider than a TV: on two lines then, the arrows go from one to the other (key) */
         if (!TV.PORTRAIT && !TV.WIDE) (function fit() {
-            var last = btns[btns.length - 1], w = last ? last.offsetLeft + last.offsetWidth : 0;
+            // measured from the first button to the last, against the page (1728): the row itself grows with its buttons
+            var last = btns[btns.length - 1], w = last ? last.offsetLeft - btns[0].offsetLeft + last.offsetWidth : 0;
             if (!w) return;
-            if (w > (btnsEl.clientWidth || 1728) + 2) { btnsEl.classList.add("is-two"); btnNav.setTiles(btns, btnNav.index); if (zone !== "btns") btnNav.blur(); }
+            if (w > 1730) { btnsEl.classList.add("is-two"); btnNav.setTiles(btns, btnNav.index); if (zone !== "btns") btnNav.blur(); }
         })();
         if (seasonRow) zones.push("seasons");
         if (epStrip && epStrip.items.length) zones.push("eps");
@@ -646,10 +662,11 @@
         // the age rating too: it came 100 to 300 ms after the rest, and the line under the title grew to two lines
         if (Date.now() >= holdUntil || (metaTried && certTried && (!lg || logoSeen[lg]))) {
             inner.classList.remove("is-waiting");
-            // (2.4.7) its lines come in one after the other, once
-            arriveAt = Date.now(); inner.style.setProperty("--late", "0ms"); inner.classList.add("is-arriving");
+            // (2.4.7) its words come up, once (css/motion.css)
+            var wait = TV.motion ? Math.round(TV.motion.words(root)) : 0;
+            arriveAt = Date.now() + wait; inner.style.setProperty("--late", wait + "ms"); inner.classList.add("is-arriving");
             clearTimeout(arriveTimer);
-            arriveTimer = setTimeout(function () { arriveAt = 0; inner.classList.remove("is-arriving"); }, 900);
+            arriveTimer = setTimeout(function () { arriveAt = 0; inner.classList.remove("is-arriving"); }, 900 + wait);
         }
     }
     function drawSoon() {
@@ -710,6 +727,15 @@
            the episodes went up under the Back button, over an empty screen */
         if (TV.PORTRAIT && y > 0) y = Math.min(y, Math.max(0, inner.offsetHeight - root.clientHeight));
         inner.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
+        readySoon();
+    }
+    /* (3.0) js/instant.js: what Play (or the episode you are on) plays, made ready while you read the page */
+    function readySoon() {
+        if (!TV.instant || !isOpen || !item || (item.kind === "series" && !seasonKeys.length)) return;
+        var it = item, st = it.kind !== "series" ? null : zone === "eps" && epStrip ? { ep: epStrip.current() } : startEp() || { ep: firstEp() }, ep = st && st.ep;
+        if (it.kind === "series" && !ep) return;
+        TV.instant.want("detail", it.id + (ep ? "|" + ep.id : ""), function () { return { url: ep ? epUrl(it, ep) : playUrl(it), item: it, begun: !!D.resumeOf(it.id) }; },
+            function () { return isOpen && item === it && TV.topNav() === screen; });
     }
 
     // a season chosen: its episodes in the row under it
@@ -724,6 +750,18 @@
     function findEp(id) { for (var i = 0; i < seasonKeys.length; i++) { var l = seasons[seasonKeys[i]]; for (var j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; } return null; }
     // (2.3) a resume point kept with another playlist: its episode by season and number
     function epByNum(sn, en) { if (sn === undefined) return null; var l = seasons[sn] || seasons[String(sn)] || []; for (var j = 0; j < l.length; j++) if (+l[j].episode === +en) return l[j]; return null; }
+    /* Random Episode: never one of the last ones it gave (kept while the app runs), specials left out, nor one that isn't
+       out yet. The next one is picked at random too, and the place you are at in the series doesn't move (js/osd.js save) */
+    var MANY_EPS = 20, lastRandom = [];
+    function randomEp(now) {
+        var all = allEps().filter(function (e) { return +e.season > 0 && !(e.released && Date.parse(e.released) > Date.now()); }), l;
+        if (!all.length) all = allEps();
+        l = all.filter(function (e) { return e !== now && lastRandom.indexOf(e.id) < 0; });
+        if (!l.length) l = all.filter(function (e) { return e !== now; });
+        var ep = l[Math.floor(Math.random() * l.length)] || null;
+        if (ep) { lastRandom.push(ep.id); if (lastRandom.length > Math.min(40, all.length / 2)) lastRandom.shift(); }
+        return ep;
+    }
     function nextEp(ep) { var all = allEps(), i = all.indexOf(ep); return i >= 0 ? all[i + 1] || null : null; }
 
     /* ---------- the whole synopsis (2.4.6) ---------- */
@@ -791,6 +829,8 @@
         // (2.3) this episode in a multiview tile (js/multiview.js); a Stremio episode plays from Stremio there too
         var mvi = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(item, { ep: ep, url: ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(item) && epStremioUrl(ep) || "" }, function () { close(); }) : null;
         if (mvi) items.push(mvi);
+        var opi = TV.opinions && TV.opinions.item(item, ep);          // (3.0) js/opinions.js
+        if (opi) items.push(opi);
         if (TV.downloads) TV.downloads.epItems(item, ep, drawSoon).forEach(function (x) { items.push(x); });          // (2.5) js/downloads.js
         // its versions: the playlist's, then the streams of your Stremio addons (the next episodes then take the same)
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
@@ -873,7 +913,7 @@
         var cur = st.length ? TV.stremio.chosen(sUrl) : null;
         addonItems(items, st, others, function (x, i) {
             var on = pref && (cur ? x.link === cur : i === 0);
-            return { label: x.label, check: on, focus: on, run: function () {
+            return { label: x.label, tag: x.ready ? T("Ready") : "", check: on, focus: on, run: function () {
                 TV.stremio.choose(sUrl, x);
                 if (fromPl) setSeriesPrefers(it, true);
                 TV.toast(T("Version changed: {name}", { name: x.label }));
@@ -960,7 +1000,7 @@
         return list.map(function (x) {
             return { label: x.label + " · " + (x.why === "torrent" ? (TV.NO_HELPER ? T("Debrid Service") : T("Install Stremio")) : T("Needs a Streaming Server")), run: function () {
                 TV.alert({ title: x.why === "torrent" ? T("A Torrent") : T("A Protected Link"),
-                           message: TV.NO_HELPER ? T("On this TV, torrents play through a debrid service: its key goes in the settings of your addons' source.") : T("To play torrents, install the Stremio app on this TV (APL TV then uses its torrent engine), or set a debrid service in this addon's settings.") });
+                           message: TV.NO_HELPER ? T("On this TV, torrents play through a debrid service: Settings › Add a Playlist › Debrid Service.") : T("To play torrents, install the Stremio app on this TV (APL TV then uses its torrent engine), or add a debrid service in Settings › Add a Playlist.") });
             } };
         });
     }
@@ -1010,7 +1050,7 @@
         });
         addonItems(items, st, others, function (x, i) {
             var on = pref ? TV.stremio.isPick(url, x) : !pl.length && i === 0;
-            return { label: x.label, check: on, focus: on, run: function () {
+            return { label: x.label, tag: x.ready ? T("Ready") : "", check: on, focus: on, run: function () {
                 // chosen, not played: Play then plays it (and next time too)
                 TV.stremio.choose(url, x);
                 TV.toast(T("Version changed: {name}", { name: x.label }));
@@ -1039,6 +1079,8 @@
         if (it._sUrl && (TV.stremio.prefers(it._sUrl) || !playlistVersions(it).length)) return it._sUrl;
         return D.vodUrl(it);
     }
+    // (3.0) an episode's address: Stremio chosen for this series (or an episode only Stremio has), else the playlist's
+    function epUrl(it, ep) { return (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep); }
     /* A series of the playlist: an episode's Stremio address, and whether Stremio was chosen for this series */
     function epStremioUrl(ep) {
         if (isStremio(ep)) return ep.url;
@@ -1101,20 +1143,19 @@
     function playEp(ep, start, via, more) {
         var it = item, title = (meta && meta.title) || it.title || it.name;
         var sub = T("S{s} E{e}", { s: ep.season, e: ep.episode }) + ((ep._name || ep.title) ? " · " + (ep._name || ep.title) : "");
-        var key = it.id + "|" + ep.id, n = nextEp(ep), all = allEps(), p = all[all.indexOf(ep) - 1] || null;
+        var any = !!(more && more.shuffle), key = it.id + "|" + ep.id, n = any ? randomEp(ep) : nextEp(ep), all = allEps(), p = any ? null : all[all.indexOf(ep) - 1] || null;
         function label(e) { return T("S{s} E{e}", { s: e.season, e: e.episode }) + ((e._name || e.title) ? " · " + (e._name || e.title) : ""); }
         // -1: from the very beginning, whatever the resume point says (Continue Watching, Start Over)
         if (start === -1) start = 0;
         else if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > D.BEGUN) start = r.pos; }
-        // Stremio chosen for this series (or an episode only Stremio has): from Stremio
-        var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep);
-        TV.osd.vod({ external: more && more.external, url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
+        var url = via || epUrl(it, ep);
+        TV.osd.vod({ external: more && more.external, shuffle: any, nextWord: any ? T("Random Episode") : "", url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
             imdb: (meta && meta.imdbId) || it._imdb || (/^tt\d+$/.test(it.seriesId || "") ? it.seriesId : ""),
             next: n ? { ep: n, label: label(n) } : null,
             prev: p ? { ep: p, label: label(p) } : null,
             // (2.4, #122) another player (js/external.js): the next episodes as its playlist, from the playlist's own files
-            rest: function () { return all.slice(all.indexOf(ep) + 1).filter(function (e) { return !e.fromStremio && !isStremio(e); }).map(function (e) { return { url: D.vodUrl(it, e), title: title + " · " + label(e) }; }); },
-            onEpisode: function (e) { playEp(e, 0); },
+            rest: function () { return any ? [] : all.slice(all.indexOf(ep) + 1).filter(function (e) { return !e.fromStremio && !isStremio(e); }).map(function (e) { return { url: D.vodUrl(it, e), title: title + " · " + label(e) }; }); },
+            onEpisode: function (e) { if (any) playEp(e, -1, null, { shuffle: true }); else playEp(e, 0); },
             // (2.0) 2 minutes before the end: the next episode's Stremio versions asked, and its file's start fetched by
             // the torrent engine, so it starts at once (it waited for every addon, 15 s for a slow one)
             onNearEnd: n ? function () { prepareEp(it, n); } : null,
@@ -1122,6 +1163,7 @@
     }
     function prepareEp(it, ep) {
         var url = ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep);
+        if ((!url || !TV.stremio) && TV.instant) TV.instant.next(D.vodUrl(it, ep), it);      // (3.0) a portal's, your server's
         if (!url || !TV.stremio) return;
         TV.log("next episode prepared: S" + ep.season + "E" + ep.episode);
         TV.stremio.resolve(url).then(function (link) { if (TV.mkv && TV.mkv.wanted(link, {})) TV.mkv.read(link); }, function () {});
@@ -1188,7 +1230,7 @@
     // your Stremio addons were found to play more titles: the rows under the title are made again
     D.onChange(function (w) { if (w === "virtual" && isOpen && meta) { extraLists = {}; loadExtras(token); } });
 
-    TV.detail = { open: open, close: close, isOpen: function () { return isOpen; },
+    TV.detail = { open: open, close: close, urlOf: playUrl, isOpen: function () { return isOpen; },
         play: function (it, start, more) { if (it.kind === "movie") { it = D.ownCopy(it); item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start, more); } else open(it); },
         /* Another version of what is playing (its sound in your language): the movie, or the same episode, at that moment */
         playVersion: function (v, ep, pos) {

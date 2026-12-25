@@ -101,6 +101,9 @@
             return { id: it.id + "|" + (v.ep ? v.ep.id : ""), item: it, ep: v.ep, pos: pos, rem: dur > 60 && !/^rec:/.test(String(it.id)) ? Math.max(0, dur - pos) / 60 : null,
                      title: (it.title || it.name || "") + (v.ep && v.ep.season !== undefined ? " · " + T("S{s} E{e}", { s: v.ep.season, e: v.ep.episode }) : ""), len: dur / 60 };
         }
+        // (3.0) a story listened to counts as a film does: its end may be heard
+        var pod = !cur && TV.podcasts && TV.podcasts.playing() ? TV.podcasts.now() : null;
+        if (pod) return { id: pod.id, item: null, rem: pod.len > 60 ? Math.max(0, pod.len - pod.pos) / 60 : null, title: pod.ep.t, pos: pod.pos, len: pod.len / 60 };
         if (!cur) return null;
         var ch = (TV.osd && TV.osd.playing() && TV.osd.current()) || (TV.live && TV.live.playingNow && TV.live.playingNow()) || null;
         return { id: "live", ch: ch, rem: null, title: ch ? ch.name : "", pos: 0, len: 0 };
@@ -111,6 +114,7 @@
             if (TV.multiview && TV.multiview.isOpen()) TV.multiview.close();
             if (TV.osd.playing()) TV.osd.close();
             TV.player.stop();
+            if (TV.podcasts) TV.podcasts.stop();                      // (3.0)
         } catch (e) { TV.log("family: " + e.message); }
         W.flush();
     }

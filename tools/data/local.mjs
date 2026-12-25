@@ -129,7 +129,8 @@ if (!test) {
     ok(r.status === 200 && ages(r) === 21600, "a day gone: kept 6 hours (" + ages(r) + " s)");
     ok((await get("/v1/boards?d=x&l=soccer/eng.1")).status === 400 && (await get("/v1/boards?d=" + day)).status === 400, "a wrong set: 400");
     const geo = [].concat(...["soccer/eng.1"].map((k) => (r.j.r[k] || { events: [] }).events)).some((e) => (e.competitions[0].geoBroadcasts || []).some((g) => g.region === "us" && g.media.shortName));
-    ok(geo, "ESPN's broadcasters with their country (Premier League, " + old + ")");
+    const played = ((r.j.r["soccer/eng.1"] || {}).events || []).length;          // (a day without a match says nothing about it)
+    ok(geo || !played, "ESPN's broadcasters with their country (Premier League, " + old + (played ? ")" : ": no match that day)"));
     r = await get("/v1/rights");
     ok(r.status === 200 && r.j.rights && r.j.rights.TR && r.j.rights.TR.some((x) => / tur\.1 |^tur\.1 /.test(" " + x.leagues + " ") || x.leagues.split(" ").indexOf("tur.1") >= 0) && ages(r) === 86400,
         "the rights: " + Object.keys(r.j.rights).length + " countries, " + (r.t.length / 1024).toFixed(1) + " KB, kept a day");

@@ -27,7 +27,7 @@
 
     /* ---------- what is synced: the person's own data, not this screen's (caches, picture mode, light mode…) ---------- */
     // (the playlists, "sources", and the keys, "debrid", "tmdbKey", "plexTv", stay on each screen)
-    var SYNC = /^(prefs|profiles|names|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick|learnWords|tickets|impSeen|chanVol|watchlog|family)(@[A-Za-z0-9_-]+)?$/;
+    var SYNC = /^(prefs|profiles|names|favs|resume|resumeForgot|mylist|likes|recent|recentSearches|reminders|subDelay|hidden|hiddenChans|chanGroups|stremioPicks|stremioLib|kidsPick|learnWords|tickets|impSeen|chanVol|watchlog|family|waiting|podcasts)(@[A-Za-z0-9_-]+)?$/;
     var RELOAD = /^(profiles|hidden|hiddenChans|chanGroups|sources|debrid|tmdbKey)(@|$)/;    // read at start: a restart shows them
     /* (2.1.1) Your playlists, accounts and keys, only on the screens where Sync Playlists and Accounts is on (a setting of
        each screen, off at first). A screen with it off neither sends nor takes them: what the others sent stays on the
@@ -346,7 +346,8 @@
     function once(list) { var seen = {}; return list.filter(function (x) { var id = isObj(x) ? x.id : null; if (!id) return true; if (seen[id]) return false; seen[id] = 1; return true; }); }
     function marks() {
         var toMark = [], toLocal = [];
-        ((TV.data && TV.data.sources && TV.data.sources()) || []).forEach(function (s) {
+        // (3.0) all of them, the ones this package does not show too (js/data.js sources)
+        (TV.load("sources", []) || []).forEach(function (s) {
             if (!s || !s.id || String(s.id).length < 6) return;
             var m = markOf(s);
             toMark.push([String(s.id), m]); toLocal.push([m, String(s.id)]);
@@ -909,6 +910,7 @@
         var src = [], prof = [];
         try { src = JSON.parse(pk.keys.sources || "[]") || []; } catch (e) {}
         try { prof = JSON.parse(pk.keys.profiles || "[]") || []; } catch (e) {}
+        if (TV.NO_TORRENTS) src = src.filter(function (s) { return s.type !== "debrid"; });
         return { from: pk.from || "", at: pk.at || 0, playlists: src.length, names: src.map(function (s) { return s.name || ""; }).filter(Boolean).slice(0, 4), profiles: Array.isArray(prof) ? prof.length : 0 };
     }
     function unpackAll(pk) {
@@ -997,4 +999,9 @@
     };
     // (2.0) Supporter or Lifetime: profiles 4 to 6, kids profiles, the map of episode ratings (js/core.js, ui.js, detail.js)
     TV.supporter = function () { var p = planNow().plan; return p === "supporter" || p === "lifetime"; };
+    // (2.6) the themes that dress the whole app (js/worlds.js, there before this file): put on, or taken off, with the plan
+    if (TV.worlds) {
+        planListeners.push(TV.worlds.apply);
+        if (document.readyState !== "loading") TV.worlds.apply();
+    }
 })(window);

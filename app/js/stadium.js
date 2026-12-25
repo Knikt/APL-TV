@@ -400,7 +400,7 @@
     function page() { return { title: title(), icon: "bell", desc: about(), rows: rows(), rebuild: page }; }
 
     TV.stadium = {
-        pass: pass, scored: scored, lights: lightsOn,
+        pass: pass, scored: scored, lights: lightsOn, late: late,          // (3.0) late: js/matchview.js
         // the scores asked every 25 s: a delay of this channel, or The Goal Is Now waiting, with a match in play; the lights, your team in play
         fast: function () { return !!asking || (liveN > 0 && late() !== null) || (favLive && lightsOn()); },
         // js/osd.js: in the player's menu, during a match

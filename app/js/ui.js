@@ -13,7 +13,7 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t;
 
     /* ---------- backdrop ---------- */
-    var bgFlip = false, bgUrl = "", bgTimer = null, bgDark = false;
+    var bgFlip = false, bgUrl = "", bgTimer = null, bgDark = false, bgDrop = null;
     /* (2.0) A phone: the backdrop's shade is baked into its picture (one layer to draw instead of four: the screen's
        own backdrop, two pictures crossfading and the shade over them); a smaller picture, the shade hiding its detail */
     var SHADE = "linear-gradient(" + (TV.RTL ? 270 : 90) + "deg, rgba(6,7,11,0.92) 0%, rgba(6,7,11,0.70) 35%, rgba(6,7,11,0.15) 70%, rgba(6,7,11,0.05) 100%), " +
@@ -30,7 +30,11 @@
     }
     // turned: the picture on screen takes the shade of its new shape
     if (TV.turned) TV.turned(function () { var on = TV.$(bgFlip ? "bgImgB" : "bgImgA"); if (on && bgUrl && on.classList.contains("is-on")) on.style.backgroundImage = bgPicture(bgUrl); });
-    TV.bg = function (url, mode) {
+    // (2.6) the rows of Home and of a library: the one you are on comes to the top, the one before is quite out (it was cut in two there)
+    TV.rowTop = function () { return TV.worlds && TV.worlds.on() ? 92 : 44; };
+    // soon (2.6): the picture goes with words that arrive now (the banner's, a row you come back to): it does not wait for the remote
+    TV.bg = function (url, mode, soon) {
+        var calm = soon ? 60 : 380;
         url = TV.sized(url, TV.PHONE ? "w780" : "w1280");
         var b = TV.$("bg"), dark = mode === "dark";
         b.classList.toggle("is-dark", dark);
@@ -39,12 +43,15 @@
             var on = TV.$(bgFlip ? "bgImgB" : "bgImgA");         // the picture on screen: its shade follows
             if (bgUrl && on.classList.contains("is-on")) on.style.backgroundImage = bgPicture(bgUrl);
         }
+        if (TV.worlds && !document.body.classList.contains("in-rows")) TV.worlds.light(url);             // (2.6) the film's light on a theme's hall
         if (url === bgUrl) return;
+        // under a theme the rows and the grids are in the lobby: their pictures are not seen. The banner's stays, and is there when you come back up
+        if (!TV.PHONE && TV.worlds && TV.worlds.on() && (dark || document.body.classList.contains("in-rows"))) return;
         bgUrl = url;
         TV.uncalm(bgTimer);
         bgTimer = TV.calm(function () {
             var a = TV.$(bgFlip ? "bgImgA" : "bgImgB"), o = TV.$(bgFlip ? "bgImgB" : "bgImgA");
-            if (!url) { a.classList.remove("is-on"); o.classList.remove("is-on"); b.classList.remove("has-img"); return; }
+            if (!url) { clearTimeout(bgDrop); a.classList.remove("is-on"); o.classList.remove("is-on"); b.classList.remove("has-img"); return; }
             var im = new Image();
             im.onload = function () {
                 var swap = function () {
@@ -53,15 +60,20 @@
                         if (bgUrl !== url) return;
                         if (TV.mark) TV.mark("bg");
                         a.style.backgroundImage = bgPicture(url);
-                        a.classList.add("is-on"); o.classList.remove("is-on");
+                        /* (2.6) only one of the two fades, over the other: the one on top comes in, or goes out. Both at once let
+                           the dark behind them through, half-way */
+                        clearTimeout(bgDrop);
+                        if (a.id === "bgImgB" && o.classList.contains("is-on")) { a.classList.add("is-on"); bgDrop = setTimeout(function () { o.classList.remove("is-on"); }, 480); }
+                        else { a.classList.toggle("is-under", o.classList.contains("is-on")); void a.offsetWidth; a.classList.add("is-on"); o.classList.remove("is-on"); }
                         b.classList.add("has-img");
+                        if (TV.motion && !TV.PORTRAIT) TV.motion.settle(a);       // (2.6) it comes to rest (a phone's banner drifts already)
                         bgFlip = !bgFlip;
-                    }, 380);
+                    }, calm);
                 };
                 if (im.decode) im.decode().then(swap, swap); else swap();
             };
             im.src = url;
-        }, 380);
+        }, url ? calm : 0);               // (2.6) no picture: gone with the page it was behind
     };
 
     /* (2.1) A phone or a tablet (TV.NATIVE): a list scrolls with the phone's own scrolling, its glide and its bounce,
@@ -344,6 +356,7 @@
         this.onFocus = opts.onFocus || function () {};
         this.onSelect = opts.onSelect || function () {};
         this.onLong = opts.onLong || null;
+        this.onEnd = opts.onEnd || null;
         this.index = 0; this.scroll = 0; this.active = false;
         /* (2.0, iPhone 08/12) a phone held upright: the rows in its 760 (TV.PW), from the page's margin, closer together */
         var tall = TV.PORTRAIT;
@@ -388,10 +401,19 @@
     };
     /* Cards are made as the row is scrolled: a Home with 15 rows does not make 400 cards at once */
     Strip.prototype.grow = function (upTo) {
+        // (3.0, #159) onEnd: a row whose next items are asked for as its end comes near (js/ytchannels.js)
+        if (this.onEnd && this.cards.length && upTo >= this.items.length) this.onEnd(this);
         for (var i = this.cards.length; i < Math.min(this.items.length, upTo); i++) {
             var c = this.make(this.items[i], i);
             this.cards.push(c); this.strip.appendChild(c);
         }
+    };
+    // items put after the last one, their count beside the row's title; the focus and the place stay
+    Strip.prototype.add = function (list, sub) {
+        for (var i = 0; i < list.length; i++) this.items.push(list[i]);
+        var n = this.root.querySelector(".row__title small");
+        if (n && sub !== undefined) n.textContent = sub;
+        if (list.length) { this.grow(Math.max(this.index + 9, this.cards.length + 6)); this.lazy(); }
     };
     Strip.prototype.cardW = function () {         // measured once: reading it on every press made the screen lay out again
         if (!this._cw && this.cards[0]) this._cw = this.cards[0].offsetWidth;
@@ -526,9 +548,8 @@
     Grid.prototype.draw = function () {
         var row = Math.floor(this.index / this.cols), y = row * this.ch;
         if (!this.nat && !this.free) {                     // (a phone: where the finger left it; the mouse: below)
-            if (y - this.scroll > this.viewH - this.ch * 1.1) this.scroll = y - this.viewH + this.ch * 1.1;
-            if (y - this.scroll < 0) this.scroll = y;
-            this.scroll = Math.max(0, this.scroll);
+            // (2.6) whole rows: the one you are on at the top, the last ones together at the end (the row above was cut in two)
+            this.scroll = Math.max(0, Math.min(y, (Math.ceil(this.items.length / this.cols) - Math.max(1, Math.floor(this.viewH / this.ch))) * this.ch));
         }
         /* The rows on screen are made now; the spare rows above and below a moment later, once the move is drawn */
         var viewH = this.nat ? Math.max(this.natH || 0, this.viewH) : this.viewH;
@@ -541,6 +562,7 @@
         if (this.cards[this.marked]) this.cards[this.marked].classList.remove("is-focused");
         if (this.cards[this.index]) this.cards[this.index].classList.toggle("is-focused", this.active);
         this.marked = this.index;
+        if (TV.openCard) TV.openCard.moved(this, this.cards[this.index]);      // (3.0) js/opencard.js: its card made again
         if (!this.nat) this.inner.style.transform = "translateY(" + (-this.scroll) + "px)";
         // (2.1) told where the grid is and which way it went (js/vod.js: a phone's categories go away going down)
         if (this.onScroll && this.scroll !== this._sAt) { var d = this.scroll - (this._sAt || 0); this._sAt = this.scroll; this.onScroll(this.scroll, d); }
@@ -1244,6 +1266,7 @@
         if (title) panel.appendChild(el("div", "menu__title", esc(title)));
         var list = el("div", "menu__list");
         panel.appendChild(list);
+        // (3.0) tag: a word at the right of the choice ("Ready")
         // { header: "…" }: a heading between the choices (a playlist's name, Stremio), never focused
         var tiles = [], open = true;
         /* (2.4.9, #174) items as a function: the menu stays open on a choice marked keep (Move Up, Move Down). It is run,
@@ -1256,7 +1279,7 @@
         items.forEach(function (it) {
             if (it.header) { list.appendChild(el("div", "menu__head", esc(it.header))); return; }
             // (2.4.2, #151) img: a picture at the left of the choice (a logo found for a channel)
-            var r = el("div", "menu__item" + (it.off ? " is-off" : "") + (it.danger ? " is-danger" : "") + (it.img ? " menu__item--pic" : ""), (it.img ? "<span class='menu__pic'></span>" : "") + "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            var r = el("div", "menu__item" + (it.off ? " is-off" : "") + (it.danger ? " is-danger" : "") + (it.img ? " menu__item--pic" : "") + (it.tag ? " menu__item--tag" : ""), (it.img ? "<span class='menu__pic'></span>" : "") + "<span class='menu__label'>" + esc(it.label) + (it.sub ? "<small class='menu__sub'>" + esc(it.sub) + "</small>" : "") + "</span>" + (it.tag ? "<em class='menu__tag'>" + esc(it.tag) + "</em>" : "") + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
             if (it.img) (function (pic) { loadLogo(it.img, function (a) { if (!a) return; var im = new Image(); im.alt = ""; im.src = a; pic.appendChild(im); }); })(r.firstChild);
             list.appendChild(r);
             tiles.push(r);
@@ -1336,6 +1359,12 @@
        on the site (its QR code on a TV), with the APL TV account of the screen: js/account.js then turns it on here by
        itself (or at once with Check Again). what: the feature that was asked for; after: called when it closes. */
     var SUPPORT_URL = "https://aplsuite.com/supporter";
+    // (2.6) China pays in yuan, once a year or once for good (WeChat Pay, Alipay when Stripe opens it: no monthly payment there).
+    // YUAN: the site takes yuan since 12/25/2026 (CN_PAY of its payment server); false: dollars for all, as when it is closed there
+    var YUAN = true;
+    function yuan() { return YUAN && TV.lang === "zh" && !TV.hant; }
+    // the page opens on the prices this window says, wherever the screen is
+    function supportLink() { return SUPPORT_URL + (yuan() ? "?pay=cn" : ""); }
     function usd(n) { try { return new Intl.NumberFormat(TV.locale, { style: "currency", currency: "USD" }).format(n); } catch (e) { return "$" + n; } }
     function openSite(link) {
         try {
@@ -1348,10 +1377,13 @@
     // what it adds, by the names these things have in the app; the ones this screen cannot do are left out
     function supports() {
         return [["film", T("Showtime")], ["grid", T("Video Store"), !TV.store3d], ["tv", T("Your Channels"), !TV.own], ["thumbUp", T("Choose Together")], ["mic", T("Talk While You Watch")], ["phone", T("Subtitles on Your Phone")],
-                ["findline", T("Find the Scene")], ["person", T("Who Is That?")], ["ask", T("Ask APL TV")], ["words", T("Learn with Your Series")], ["bell", T("Stadium Mode")], ["radio", T("Radio Commentary"), TV.NO_HELPER], ["cup", "Couch Cup"],
-                ["globe", T("Cinema Passport")], ["moon", T("Family Mode")], ["ticket", T("Lobby Poster")], ["quality", T("Sharper Picture"), !TV.sharper], ["friends", T("Six Profiles, Kids Profiles")], ["starLine", T("Map of Episode Ratings")]
+                ["findline", T("Find the Scene")], ["person", T("Who Is That?")], ["ask", T("Ask APL TV")], ["words", T("Learn with Your Series")], ["bell", T("Stadium Mode")], ["matchview", T("Match View"), !TV.matchview], ["radio", T("Radio Commentary"), TV.NO_HELPER], ["cup", "Couch Cup"],
+                ["globe", T("Cinema Passport")], ["moon", T("Family Mode")], ["ticket", T("Lobby Poster")], ["quality", T("Sharper Picture"), !TV.sharper], ["friends", T("Six Profiles, Kids Profiles")], ["starLine", T("Map of Episode Ratings")], ["cc", T("Automatic Subtitle Timing")], ["speaker", T("Theme Music"), !TV.themeMusic || TV.PHONE], ["star", T("3D Themes"), !(TV.worlds && TV.worlds.can)]
         ].filter(function (x) { return !x[2]; });
     }
+    // the six shown first (those this screen has, then the next ones of the list)
+    var FIRST = ["star", "film", "bell", "mic", "friends", "ask"];
+    function few(all) { return FIRST.map(function (k) { return all.filter(function (x) { return x[0] === k; })[0]; }).filter(Boolean).concat(all.filter(function (x) { return FIRST.indexOf(x[0]) < 0; })).slice(0, 6); }
     TV.becomeSupporter = function (what, after) {
         var A = TV.account, inn = !!(A && A.signedIn()), here = TV.DESKTOP || TV.TOUCH;
         /* a store's package (Google Play, Amazon, the App Store): what it is, and that an account which has it turns it on
@@ -1363,16 +1395,15 @@
                           { label: T("Later"), run: function () { if (after) after(); } }], onCancel: function () { if (after) after(); } });
             return;
         }
-        // (2.5) what it adds, then its price and its address side by side
-        var node = el("div", "supn", "<div class='supn__l'>" + supports().map(function (x) { return "<span>" + TV.icon(x[0], 30) + "<b>" + esc(x[1]) + "</b></span>"; }).join("") + "</div>"), side = el("div", "supn__r"), words = el("div", "supn__t",
-            "<p>" + esc(T("Supporter: {month} a month or {year} a year. Lifetime: {life}, once. Plus your country's VAT.", { month: usd(2.49), year: usd(14.99), life: usd(29.99) })) + "</p><p class='is-soft'>" +
-            esc(inn ? T("On the site, sign in with this screen's account ({email}): Supporter then turns on here by itself.", { email: A.email() })
-                    : T("Supporter goes with an APL TV account: sign in on this screen too, with the same account as on the site.")) + "</p>");
-        if (!here) side.appendChild(TV.qr.canvas(SUPPORT_URL, 196));
-        words.appendChild(el("div", "sup__url", esc(SUPPORT_URL.replace(/^https:\/\//, ""))));
-        side.appendChild(words);
+        /* (3.0) few words: six of the things it adds, the prices in large, the code to scan. The whole list is one press away */
+        var all = supports(), node = el("div", "supn", "<div class='supn__l is-few'>" + few(all).map(line).join("") + "</div>"), side = el("div", "supn__r");
+        function line(x) { return "<span>" + TV.icon(x[0], 30) + "<b>" + esc(x[1]) + "</b></span>"; }
+        function price(n, l) { return "<span><b dir='ltr'>" + esc(String(n).replace(/[\u200e\u200f]/g, "")) + "</b><i>" + esc(l) + "</i></span>"; }
+        if (!here) side.appendChild(TV.qr.canvas(supportLink(), 176));
+        side.appendChild(el("div", "supn__t", "<div class='supn__p'>" + (yuan() ? price("¥100", T("a year")) + price("¥200", T("for life")) : price(usd(2.49), T("a month")) + price(usd(14.99), T("a year")) + price(usd(29.99), T("for life"))) + "</div><p class='is-soft'>" +
+            esc(SUPPORT_URL.replace(/^https:\/\//, "")) + (yuan() ? "" : " <span class='dot'></span> " + esc(T("VAT not included"))) + "</p>" + (inn ? "<p class='is-soft'>" + esc(T("Sign in there with {email}.", { email: A.email() })) + "</p>" : "")));
         node.appendChild(side);
-        var msg = (what ? T("{what} comes with Supporter.", { what: what }) + " " : "") + T("APL TV stays free for everyone. Supporter adds all this, and keeps APL TV going.");
+        var msg = what ? T("{what} comes with Supporter.", { what: what }) : T("APL TV stays free. Supporter adds more.");
         function back() { if (after) after(); }
         var buttons = [];
         if (inn) buttons.push({ label: T("Check Again"), run: function () {
@@ -1383,7 +1414,11 @@
             }, function (e) { TV.toast(A.why(e), true); back(); });
         } });
         else buttons.push({ label: T("Sign In"), run: function () { if (TV.setup && TV.setup.account) TV.setup.account(); else back(); } });
-        if (here) buttons.push({ label: T("Open the Site"), run: function () { if (!openSite(SUPPORT_URL)) TV.toast(SUPPORT_URL.replace(/^https:\/\//, "")); back(); } });
+        if (here) buttons.push({ label: T("Open the Site"), run: function () { if (!openSite(supportLink())) TV.toast(SUPPORT_URL.replace(/^https:\/\//, "")); back(); } });
+        function again() { TV.becomeSupporter(what, after); }
+        if (all.length > 6) buttons.push({ label: T("See Everything"), run: function () {
+            TV.alert({ title: T("Supporter"), cls: "is-sup", node: el("div", "supn", "<div class='supn__l'>" + all.map(line).join("") + "</div>"), buttons: [{ label: T("Back"), run: again }], onCancel: again });
+        } });
         buttons.push({ label: T("Later"), run: back });
         TV.alert({ title: T("Become a Supporter"), cls: "is-sup", message: msg, node: node, buttons: buttons, onCancel: back });
     };

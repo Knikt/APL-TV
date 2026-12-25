@@ -51,6 +51,20 @@
 
     function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i][0] === id) return list[i]; return list[0]; }
     function theme() { return find(THEMES, TV.pref("theme")); }
+    // (2.6) the themes that dress the whole app first, then the plain colors (js/worlds.js)
+    function themes() { return (TV.worlds && TV.worlds.can ? TV.worlds.list.map(function (w) { return [w.id, w.name]; }) : []).concat(THEMES); }
+    /* they come with Supporter: a lock on them without it, and its window says what it is; taken there, the theme that
+       was asked for is put on. A kids profile (own) sees only what it can have */
+    function pickTheme(redraw, own) {
+        var fan = !!(TV.worlds && TV.worlds.fan()), cur = TV.pref("theme") || "night";
+        if (!fan && TV.worlds && TV.worlds.find(cur)) cur = "night";
+        TV.menu(T("Theme"), themes().filter(function (t) { return fan || !own || !TV.worlds || !TV.worlds.find(t[0]); }).map(function (t) {
+            var w = !fan && TV.worlds && TV.worlds.find(t[0]);
+            function put() { TV.setPref("theme", t[0]); redraw(); }
+            return { label: t[1], icon: w ? "lock" : undefined, sub: w ? "Supporter" : "", check: cur === t[0], focus: cur === t[0],
+                run: w ? function () { TV.becomeSupporter(t[1], function () { if (TV.worlds.fan()) put(); else redraw(); }); } : put };
+        }));
+    }
     function accent() { return find(ACCENTS, TV.pref("accent")); }
     function glass() { return find(GLASS, TV.pref("glass") || "normal")[0]; }
     function anim() { return find(ANIM, TV.pref("animBg"))[0]; }
@@ -77,8 +91,9 @@
         if (th[0] !== "night") {
             h.style.setProperty("--theme-a", th[2][0]); h.style.setProperty("--theme-b", th[2][1]); h.style.setProperty("--theme-c", th[2][2]);
         }
-        h.style.setProperty("--blue", ac[2]);
-        h.style.setProperty("--accent-fg", ac[3]);
+        // (2.6) a theme that dresses the whole app (js/worlds.js) brings its own color: yours when you chose one
+        if (TV.worlds && TV.worlds.on() && ac[0] === "blue") { h.style.removeProperty("--blue"); h.style.removeProperty("--accent-fg"); }
+        else { h.style.setProperty("--blue", ac[2]); h.style.setProperty("--accent-fg", ac[3]); }
         h.classList.toggle("has-accent", ac[0] !== "blue");            // the progress bars in the colour (white with the default blue)
         h.classList.toggle("focus-accent", !!TV.pref("focusAccent"));
         GLASS.forEach(function (x) { h.classList.toggle("glass-" + x[0], x[0] === g && g !== "normal"); });
@@ -118,7 +133,7 @@
             "<div class='lookprev__prog'><i></i></div></div>";
     }
     // own: (2.4.9, #172) a kids profile's page: only what is kept on its profile, nothing the others would see change
-    var OWN = { theme: 1, accent: 1, coverMarks: 1, cardShape: 1, cwCards: 1, cardEdge: 1 };
+    var OWN = { theme: 1, accent: 1, coverMarks: 1, openCards: 1, cardShape: 1, cwCards: 1, cardEdge: 1 };
     function page(push, choose, redraw, own) {
         function row(label, key, list, desc, def) {
             var cur = TV.pref(key) == null ? def : TV.pref(key);
@@ -126,7 +141,9 @@
                 run: function () { choose(label, key, list.map(function (o) { return [o[0], o[1]]; })); } };
         }
         var rows = [
-            row(T("Theme"), "theme", THEMES, T("The color of the background behind the pages. Each profile can have its own."), "night"),
+            { key: "theme", label: T("Theme"), value: find(TV.worlds && TV.worlds.fan() ? themes() : THEMES, TV.pref("theme") || "night")[1], acc: "chevron",
+              desc: T("The first ones dress the whole app: their own scenery, covers, buttons and sounds. The others are colors for the background. Each profile can have its own."),
+              run: function () { pickTheme(redraw, own); } },
             row(T("Accent Color"), "accent", ACCENTS, T("Ticks, progress bars, the keyboard's cursor and, if you like, the selection."), "blue"),
             { key: "focusAccent", label: T("Selection in the Accent Color"), value: TV.pref("focusAccent") ? T("On") : T("Off"),
               desc: T("The row, button or tab you are on in your accent color instead of white."),
@@ -137,6 +154,10 @@
             { key: "coverMarks", label: T("Watch Status"), value: TV.pref("coverMarks") === false ? T("Off") : T("On"),
               desc: T("At the bottom of a cover: Watched on a movie; on a series Completed, Up to Date, New Season, New Episode, or the episode you are at with a bar of what you watched."),
               run: function () { TV.setPref("coverMarks", TV.pref("coverMarks") === false); redraw(); } },
+            // (3.0) js/opencard.js
+            { key: "openCards", label: T("Opening Cards"), value: TV.openCard && TV.openCard.wanted() ? T("On") : T("Off"),
+              desc: T("A poster you stay on opens into a wide picture and plays its trailer."),
+              run: function () { TV.setPref("openCards", !TV.openCard.wanted()); redraw(); } },
             row(T("Card Borders"), "cardEdge", EDGE, T("White: a white line around the card you are on, and a thin one around the others. Dark posters and logos stand out more, also from far away."), "soft"),
             row(T("Continue Watching"), "cwCards", CONT, T("In the Continue Watching row: the picture of the episode or the movie, or its poster."), "wide"),
             row(T("Top Bar"), "topBar", BAR, T("The tabs at the top in words, in icons (the name shows on the tab you are on), or both."), "words"),
@@ -144,6 +165,7 @@
                 ? T("A slow movement behind the pages, never under a video. Off for now: Reduce Motion or Light Mode is on.")
                 : T("A slow movement behind the pages, never under a video. Only on this screen."), "off")
         ];
+        if (TV.PHONE || TV.PORTRAIT) rows = rows.filter(function (r) { return r.key !== "openCards"; });      // (no title is "selected" there)
         if (own) rows = rows.filter(function (r) { return OWN[r.key] || r.key === "focusAccent"; });
         return { title: T("Appearance"), icon: "star", desc: own ? T("Your colors and your cards.") : T("The colors of APL TV, its glass, its cards and its top bar."), preview: preview, rebuild: function () { return page(push, choose, redraw, own); }, rows: rows };
     }

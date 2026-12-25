@@ -75,7 +75,7 @@ Object.values(tables).forEach((t) => Object.keys(t).forEach((k) => { if (!at.has
    in each character, U+4E00 and up: the storage counts characters), and only the language in use is read: the others
    stay packed, English reads none. unpack is written into the file: ES5, for the oldest screens. */
 function unpack(s) {
-    var n = 0, hold = 0, bits = 0, out = [], last, type, i, j, k, c, len, dist, L, D, nl, nd, nc, a, r, text = "";
+    var n = 0, hold = 0, bits = 0, out = new Uint8Array(s.length * 7), size = 0, last, type, i, j, k, c, len, dist, L, D, nl, nd, nc, a, r, fl, fd, text = "";
     var LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258],
         LX = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0],
         DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577],
@@ -87,6 +87,7 @@ function unpack(s) {
         hold >>>= k; bits -= k;
         return v;
     }
+    function more(k) { var o = out; out = new Uint8Array(o.length * 2 + k); out.set(o); }
     function tree(l) {                                   // how many codes of each length, and the symbols in their order
         var count = [], at = [0, 0], sym = [], x;
         for (x = 0; x < 16; x++) count[x] = 0;
@@ -94,10 +95,24 @@ function unpack(s) {
         count[0] = 0;
         for (x = 1; x < 15; x++) at[x + 1] = at[x] + count[x];
         for (x = 0; x < l.length; x++) if (l[x]) sym[at[l[x]]++] = x;
-        return [count, sym];
+        /* (3.0) the codes of 9 bits or less, nearly all of them: read in one go (their bits come the other way round) */
+        var fast = [], code = 0, i = 0, y, b, v;
+        for (x = 0; x < 512; x++) fast[x] = 0;
+        for (x = 1; x < 10; x++) {
+            for (y = 0; y < count[x]; y++, code++) {
+                for (v = 0, b = 0; b < x; b++) v |= (code >> b & 1) << (x - 1 - b);
+                for (; v < 512; v += 1 << x) fast[v] = sym[i] << 4 | x;
+                i++;
+            }
+            code <<= 1;
+        }
+        return [count, sym, fast];
     }
     function next(t) {
         var code = 0, first = 0, index = 0, x, m;
+        while (bits < 9) { hold |= (s.charCodeAt(n++) - 19968) << bits; bits += 14; }
+        x = t[2][hold & 511];
+        if (x) { hold >>>= x & 15; bits -= x & 15; return x >> 4; }
         for (x = 1; x < 16; x++) {
             code |= get(1); m = t[0][x];
             if (code - m < first) return t[1][index + code - first];
@@ -118,14 +133,25 @@ function unpack(s) {
             for (k = c === 16 ? 3 + get(2) : c === 17 ? 3 + get(3) : 11 + get(7); k > 0; k--) a.push(r);
         }
         L = tree(a.slice(0, nl)); D = tree(a.slice(nl));
-        while ((c = next(L)) !== 256) {
-            if (c < 256) { out.push(c); continue; }
-            c -= 257; len = LB[c] + get(LX[c]);
-            c = next(D); dist = DB[c] + get(DX[c]);
-            for (j = out.length - dist, k = 0; k < len; k++) out.push(out[j + k]);
+        fl = L[2]; fd = D[2];
+        for (;;) {
+            // (3.0) next() and get() written out here: this loop is nearly all of the time
+            while (bits < 15) { hold |= (s.charCodeAt(n++) - 19968) << bits; bits += 14; }
+            c = fl[hold & 511];
+            if (c) { hold >>>= c & 15; bits -= c & 15; c >>= 4; } else c = next(L);
+            if (c < 256) { if (size === out.length) more(1); out[size++] = c; continue; }
+            if (c === 256) break;
+            c -= 257; len = LB[c] + (LX[c] ? get(LX[c]) : 0);
+            while (bits < 9) { hold |= (s.charCodeAt(n++) - 19968) << bits; bits += 14; }
+            c = fd[hold & 511];
+            if (c) { hold >>>= c & 15; bits -= c & 15; c >>= 4; } else c = next(D);
+            dist = DB[c] + (DX[c] ? get(DX[c]) : 0);
+            if (size + len > out.length) more(len);
+            for (j = size - dist, k = size + len; size < k;) out[size++] = out[j++];
         }
     } while (!last);
-    for (a = [], i = 0; i < out.length;) {                // UTF-8
+    try { if (typeof TextDecoder === "function") return new TextDecoder("utf-8").decode(out.subarray(0, size)); } catch (e) {}
+    for (a = [], i = 0; i < size;) {                      // UTF-8, on a screen without TextDecoder
         c = out[i++];
         if (c > 239) { c = ((c & 7) << 18 | (out[i++] & 63) << 12 | (out[i++] & 63) << 6 | out[i++] & 63) - 65536; a.push(55296 + (c >> 10), 56320 + (c & 1023)); }
         else a.push(c < 128 ? c : c < 224 ? (c & 31) << 6 | out[i++] & 63 : (c & 15) << 12 | (out[i++] & 63) << 6 | out[i++] & 63);
@@ -134,11 +160,14 @@ function unpack(s) {
     return text + String.fromCharCode.apply(null, a);
 }
 function pack(list) {
-    const b = zlib.deflateRawSync(Buffer.from(list.join("\u0001"), "utf8"), { level: 9, memLevel: 9 });
+    return packText(list.join("\u0001"));
+}
+function packText(text) {
+    const b = zlib.deflateRawSync(Buffer.from(text, "utf8"), { level: 9, memLevel: 9 });
     let s = "", hold = 0, bits = 0;
     for (const x of b) { hold |= x << bits; bits += 8; if (bits >= 14) { s += String.fromCharCode(19968 + (hold & 16383)); hold >>>= 14; bits -= 14; } }
     s += String.fromCharCode(19968 + (hold & 16383)) + "\u4e00\u4e00";           // (the last bits, and room to read past them)
-    if (unpack(s) !== list.join("\u0001")) throw new Error("the texts are not the same once packed");
+    if (unpack(s) !== text) throw new Error("the texts are not the same once packed");
     return s;
 }
 if ([keys].concat(Object.values(tables).map((t) => Object.values(t))).some((l) => l.some((x) => typeof x !== "string" || /[\u0001\u0002]/.test(x)))) throw new Error("a text is not a text, or holds one of the pack's own marks");
@@ -147,7 +176,9 @@ const packed = "(function (w) {\nvar K = null, P = {\nK: \"" + pack(keys) + "\""
     squeeze(unpack.toString()) +
     "function table(n) { var o = {}, a = unpack(P[n]).split(\"\\u0001\"), i; K = K || unpack(P.K).split(\"\\u0001\"); for (i = 0; i < a.length; i++) if (a[i] !== \"\\u0002\") o[K[i]] = a[i]; return o; }\n" +
     "function put(n) { Object.defineProperty(w, n, { configurable: true, enumerable: true, get: function () { var o = table(n); Object.defineProperty(w, n, { configurable: true, enumerable: true, writable: true, value: o }); return o; } }); }\n" +
-    "for (var n in P) if (n !== \"K\") put(n);\n})(window);\n";
+    "for (var n in P) if (n !== \"K\") put(n);\n" +
+    // (3.0) a packed script: put in the page as js/boot.js does with a plain one, under its own name (a report's line)
+    "w.TV_RUN = function (s, n) { var e = document.createElement(\"script\"); e.text = unpack(s) + \"\\n//# sourceURL=\" + n; document.body.appendChild(e); };\n})(window);\n";
 {
     const w = {};
     vm.runInNewContext(slimText(packed, false), { window: w });
@@ -159,6 +190,11 @@ const packed = "(function (w) {\nvar K = null, P = {\nK: \"" + pack(keys) + "\""
 
 // ---------- the scripts ----------
 // (2.5) "scripts" is a TV's list, "phone_scripts" the whole one (the files only phones and computers load, tools/make-build.py PHONE_ONLY)
+/* (3.0) The scripts packed like the languages: a fifth of their size, and 3.6 of the 3.7 million characters an update may
+   take were used. Each one stays a file of its own, at its place in the list, and runs as soon as it is unpacked.
+   PLAIN: what Home and a channel need at once, and the languages' own reader, are left as they are, so that an old TV's
+   start is hardly longer (measured on a computer slowed 8 times: 2.08 s, 1.97 s with nothing packed). */
+const PLAIN = /^js\/(clock|hant|i18n|rtl|keys\.local|core|ui|look|data|smart|titles|epg|meta|player|osd|live|home|app|helper|updater|crash|imgcache|motion|worlds|icons|nav)\.js$/;
 const out = {}, scripts = [], phone = [], phoneAll = v.phone_scripts || v.scripts;
 const named = {};
 phoneAll.concat(v.scripts).forEach((s) => {
@@ -169,7 +205,7 @@ phoneAll.concat(v.scripts).forEach((s) => {
     // what a screen keeps (js/updater.js takes line ends' spaces and comment lines out) must still be the same code
     if (oneLine(slimText(text, false)) !== oneLine(read(s))) throw new Error(name + " is not the same once kept on a screen");
     new vm.Script(text, { filename: name });
-    out[name] = text;
+    out[name] = PLAIN.test(s) || text.length < 6000 ? text : "TV_RUN(\"" + packText(text) + "\", \"" + name + "\");\n";
     named[s] = name;
 });
 const mapList = (list, into) => list.forEach((s) => { if (langs.indexOf(s) >= 0 && s !== langs[0]) return; into.push(named[s]); });

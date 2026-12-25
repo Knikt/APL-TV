@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "2.5.9";
+    TV.VERSION = "3.0.0";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -21,6 +21,7 @@
         { id: "sports", sym: "sports", label: T("Sports") },
         { id: "movies", sym: "film", label: T("Movies") },
         { id: "series", sym: "series", label: T("Series") },
+        { id: "podcasts", sym: "podcast", label: T("Podcasts") },            // (3.0) js/podcastpages.js
         { id: "search", icon: "search", label: T("Search") },
         { id: "settings", icon: "gear", label: T("Settings") }
     ];
@@ -29,7 +30,7 @@
        Movies, Series, Search (and a media server's). The Guide and Sports go with Live TV, a switch at the top of those
        three pages; Settings and the profiles are behind your picture at the top right of every page (paintHead). Eight
        tabs side by side were too small for a finger, and their names cut. */
-    var BAR = { home: 1, live: 1, movies: 1, series: 1, search: 1 }, LIVE_GROUP = { live: 1, guide: 1, sports: 1 }, BASE_IDS = {};
+    var BAR = { home: 1, live: 1, movies: 1, series: 1, podcasts: 1, search: 1 }, LIVE_GROUP = { live: 1, guide: 1, sports: 1 }, BASE_IDS = {};
     BASE.forEach(function (t) { BASE_IDS[t.id] = 1; });
     function inBar(t) { return !TV.PORTRAIT || !!BAR[t.id] || !BASE_IDS[t.id]; }
     function barTab(id) { return TV.PORTRAIT && LIVE_GROUP[id] ? "live" : id; }
@@ -45,6 +46,8 @@
         if (TV.SMALL && TV.pref("tvGuide") === false) base = base.filter(function (t) { return t.id !== "guide"; });
         // Settings > Display > Guide Tab off (#48)
         if (TV.pref("guideTab") === false) base = base.filter(function (t) { return t.id !== "guide"; });
+        // (3.0) Settings > Display > Podcasts Tab off
+        if (TV.pref("podcastsTab") === false) base = base.filter(function (t) { return t.id !== "podcasts"; });
         var after = base.map(function (t) { return t.id; }).indexOf("series") + 1;
         TABS = base.slice(0, after).concat(media, base.slice(after));
         var nav = TV.$("tabs");
@@ -226,6 +229,7 @@
             e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex && !TV.PORTRAIT);
             e.classList.toggle("is-current", TABS[i].id === cb);
         });
+        if (TV.motion) TV.motion.tab(TV.$("tabs"), focusOn === "tabs" ? tabEls[tabIndex] : null);
         var pd = TV.$("profileDot");
         if (pd) pd.classList.toggle("is-focused", focusOn === "tabs" && tabIndex >= TABS.length && !TV.PORTRAIT);
         paintHead();
@@ -271,6 +275,7 @@
         tabIndex = i;
         if (current !== id) {
             prevTab = current;
+            var old = current ? TV.$("v-" + current) : null, side = TABS.map(function (t) { return t.id; }).indexOf(prevTab);
             // (2.1) another page: the capsule opens again, as iOS's
             if (TV.PORTRAIT) { barMini(false); if (TV.barShow) TV.barShow(); }
             if (current && viewOf(current)) viewOf(current).hide(id);     // the next tab: Live TV and the Guide hand their channel over
@@ -280,6 +285,7 @@
             paintHead();                                  // (2.1) a phone: the page's top first, the page laid out under it
             var t0 = Date.now();
             viewOf(id).show();
+            if (TV.motion) TV.motion.page(TV.$("v-" + id), side < 0 ? 0 : i > side ? 1 : -1, old);          // (2.6) from the side of its tab
             if (TV.DEV) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.log("page " + id + " shown in " + (Date.now() - t0) + " ms"); }); });
             if (id !== "live" && id !== "guide") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
         }
@@ -994,7 +1000,7 @@
             return;
         }
         // (2.1.3, #114) each profile its own Sports tab: the tabs were drawn before the profile was chosen
-        if (TABS.some(function (t) { return t.id === "sports"; }) !== (TV.pref("sportsTab") !== false)) retab();
+        if (["sports", "podcasts"].some(function (id) { return TABS.some(function (t) { return t.id === id; }) !== (TV.pref(id + "Tab") !== false); })) retab();
         paintProfile();
         TV.log("APL TV " + TV.VERSION + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update, installed " + global.TV_UPDATE.installed + ")" : "") + " starting, " + (TV.PREVIEW ? "preview" : "screen") + ", avplay " + (TV.player.native ? "yes" : "no") + (TV.UHD_PAGE ? ", drawn in 4K" : ""));
         if (TV.clock && (TV.clock.said() || TV.clock.how())) TV.log("clock: " + TV.clock.said() + (TV.clock.how() === "hand" ? " (" + TV.clock.shift() + " min chosen by hand)" : ""));   // (2.4.9)
@@ -1021,7 +1027,7 @@
             }
             // a stop without warning last time (js/crash.js): its box comes first
             if (TV.crash) TV.crash.check(offers); else offers();
-            setTimeout(function () { TV.$("boot").classList.add("is-hidden"); document.body.classList.remove("is-booting"); global.TV_BOOT_OK = true; }, 150);
+            setTimeout(function () { TV.$("boot").classList.add("is-hidden"); document.body.classList.remove("is-booting"); if (TV.worlds) TV.worlds.begin(); global.TV_BOOT_OK = true; }, 150);
             // (2.1) a Samsung or LG TV whose helper is still 1.4's (js/helper.js onOld): said once, a while after the start
             if (TV.helper && TV.helper.onOld) TV.helper.onOld(function (v) { setTimeout(function () { tellOldHelper(v); }, 20000); });
             /* (2.1) an Android box whose APL TV app is still 1.4's: the page is new, the app around it is not (a Shield on

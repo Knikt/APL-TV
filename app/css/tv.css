@@ -119,6 +119,12 @@ body.is-preview { cursor: default; }
 .in-live.has-video .views, .in-guide.has-video .views { opacity: 1; }
 .in-live.has-video .top, .in-guide.has-video .top { opacity: 1; }
 .is-fullscreen .views, .is-fullscreen .top, .is-fullscreen .detail { opacity: 0 !important; }
+/* (2.6) a channel full screen: the page fades off the picture that plays; nothing plays yet: black at once, with the spinner
+   (the page's own picture stayed there, brighter without the page's shade, until the first image) */
+.is-fullscreen .views, .is-fullscreen .top { transition: opacity 110ms linear; }
+.is-fullscreen.is-tuning .views, .is-fullscreen.is-tuning .top { transition: none; }
+.osd.is-fresh .osd__bar, .osd.is-fresh .osd__clock, .osd.is-fresh .osd__shade { transition-delay: 110ms; }          /* (its bar once the page's words are gone) */
+body.is-fullscreen:not(.has-pip):not(.is-covering) .bg { opacity: 0; transition: none; }
 
 .empty { position: absolute; left: 0; right: 0; top: 380px; text-align: center; }
 .empty__title { font-size: 46px; font-weight: 700; margin-bottom: 16px; }
@@ -149,8 +155,8 @@ body.is-preview { cursor: default; }
 
 /* ===================== HOME (Apple TV / Netflix style) ===================== */
 .home { position: absolute; left: 0; top: 0; width: 1920px; transition: transform 380ms var(--ease); }
-.hero { position: relative; height: 780px; padding: 220px 0 0 96px; transition: opacity 320ms ease; }
-.home.is-rows .hero { opacity: 0; }
+.hero { position: relative; height: 780px; padding: 220px 0 0 96px; transition: opacity 240ms ease 100ms; }
+.home.is-rows .hero { opacity: 0; transition: opacity 80ms linear; }
 .in-rows .bg__scrim { background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAABICAYAAADRa1RpAAAA2klEQVR42m3IXWuBAQBAYVd24VdrraUkLbW0pLSWVtLSSktKEjYzH8NmPmcYv4Jzdy7ei+dcnFD4IhK10DmXxrgyxrUxYsaIGyNhjKQxboyRMsatMdLGuDNGxhhZY+SMcW+MB2PkjfFojIIxisZ4MkbJGM/GKBvjxRgVY1SNUTNG3RgNYzSN0TJG2xivxnizwNExxrsxusb4MEbPGH1jDIwxNManMUYWOMbGmBjjyxjfxpga48cYM2PMjbGwwLE0xsoYa2P8GmNjjD9jbI2xM8beAse/MQ7GONoJnwbzvbu+pA8AAAAASUVORK5CYII=); } /* top to bottom 0.5 / 0.78 at 45% / 0.92 (tools/make-scrim.py) */
 .hero__logo { max-width: 760px; max-height: 170px; display: block; margin-bottom: 26px; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 20px rgba(0,0,0,0.5)); }
 .hero__title { font-size: 84px; font-weight: 700; letter-spacing: -1.5px; line-height: 1.02; max-width: 1100px; margin-bottom: 22px; text-shadow: 0 4px 30px rgba(0,0,0,0.5);
@@ -211,6 +217,9 @@ html.is-phone.is-touch .view--home .row__title { margin-bottom: 0; }
 .card--poster .card__art { width: 230px; height: 345px; }
 .card--poster { width: 230px; }
 .card--wide .card__art { width: 420px; height: 236px; }
+/* (3.0, #209) the last card of Recently Watched: the way to the whole history */
+.card--nav .card__art { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 26px; font-weight: 600; background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.86); }
+.card--nav .card__art span { margin-top: 18px; }
 .card--wide { width: 420px; }
 .card__wtxt { position: absolute; left: 0; right: 0; bottom: 0; padding: 70px 20px 26px; background: linear-gradient(transparent, rgba(0,0,0,0.82) 60%); }
 .card__wtitle { font-size: 27px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -632,7 +641,7 @@ html.is-rtl.no-gap .qr__state > i { margin-right: 0; margin-left: 14px; }
 /* Sports on a plain near-black ground: the app's gradient background is a full-screen layer of its own (with its
    fades over it), and composing it again with the page made the M8 miss 8 to 10 frames each time the banner was
    left or reached */
-.in-sports .bg { visibility: hidden; }
+.in-sports .bg { visibility: hidden; transition: visibility 0s linear 440ms; }          /* (2.6) once the page has covered it: cut at the press, the screen went black under the page that leaves */
 #v-sports { background: #08090e; }
 .sports__bar { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; height: 92px; padding: 0 80px; transition: opacity 260ms ease; }
 /* the rows above the one you are on go under a dark fade at the top of the screen, as on Apple TV (hiding them made
@@ -755,6 +764,9 @@ html.is-rtl.no-gap .qr__state > i { margin-right: 0; margin-left: 14px; }
 .sfav__check { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; background: var(--blue); color: #fff;
     opacity: 0; transform: scale(0.6); transition: opacity 160ms ease, transform 200ms var(--spring); }
 .sfav__tile.is-on .sfav__check { opacity: 1; transform: scale(1); }
+/* (3.0) a tile of words alone is low: its tick is smaller, in the corner, and no line of the name reaches it ("Men's competitions" touched it) */
+.sfav__tile.is-text .sfav__check { top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 14px; } .sfav__tile.is-text .sfav__check svg { width: 17px; height: 17px; }
+.sfav__tile.is-text .sfav__name { max-width: calc(100% - 44px); }
 .sfav__empty { width: 100%; padding-top: 60px; text-align: center; font-size: 28px; color: var(--dim); }
 .sfav__foot { display: flex; justify-content: flex-end; align-items: center; gap: 22px; padding-top: 20px; }
 .sfav__hint { margin-right: auto; font-size: 22px; color: rgba(255,255,255,0.5); }
@@ -852,9 +864,10 @@ html.is-rtl.no-gap .qr__state > i { margin-right: 0; margin-left: 14px; }
 /* LG: the graphics chip blends each almost transparent picture at every frame (six of them: 7 of the 12 million pixels
    drawn a frame on Sports, counted with the same layers in the PC preview). There only the next one stays ready (and
    the one before while you are on the banner), the others are not drawn at all (Hero.near in sports.js) */
-.is-webos .sh__slide { opacity: 0; }
-.is-webos .sh__slide.is-near { opacity: 0.004; }
-.is-webos .sh__slide.is-on { opacity: 1; }
+/* (3.0) the same in Light Mode, on the small Android TVs and Samsungs (crash reports #405 #411: TVs of 2 GB stopped on Sports) */
+.is-webos .sh__slide, .lite .sh__slide { opacity: 0; }
+.is-webos .sh__slide.is-near, .lite .sh__slide.is-near { opacity: 0.004; }
+.is-webos .sh__slide.is-on, .lite .sh__slide.is-on { opacity: 1; }
 .sh__photo { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: center 35% / cover no-repeat; }
 .sh__slide.has-photo .sh__scrim { background:
         linear-gradient(0deg, rgba(6,7,11,1) 0%, rgba(6,7,11,0.7) 24%, rgba(6,7,11,0) 55%),

@@ -223,4 +223,5 @@ module.exports = function (app, ipcMain, getWin) {
         try { const s = fs.statfsSync(base()); return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch (e) { return {}; }
     });
     load();
+    return { root: base };                 // (3.0) desktop/sound/relay.js reads its videos
 };

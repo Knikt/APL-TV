@@ -46,7 +46,7 @@
     function playing() { return !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen()); }
     // what the remote is on: a window's button, the player's menu, a menu's line, else the page
     function current() {
-        return lastShown(".alert.is-open .is-focused", true) || lastShown(".menu.is-open .is-focused", true) || lastShown(".osd .is-focused", true) || (playing() ? null : lastShown(".is-focused") || lastShown(".is-focused", true));
+        return lastShown(".alert.is-open .is-focused", true) || lastShown(".menu.is-open .is-focused", true) || lastShown(".osd .is-focused", true) || lastShown(".mvw.is-on .is-focused", true) || (playing() ? null : lastShown(".is-focused") || lastShown(".is-focused", true));
     }
     /* Where the remote is, said once when it opens: a window's title and message, a menu's title, a title's page; in the
        player, the channel and its programme (or the movie) each time its bar comes back */

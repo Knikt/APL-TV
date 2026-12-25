@@ -108,6 +108,15 @@ final class Player {
        this device: pictures over 1080 lines are refused here (the page says so and takes an HD copy), until you turn 4K
        back on (Settings > Playback) */
     static volatile boolean noUhd = false;
+    /* (3.0) Read ahead, off the main thread (MainActivity.onCreate): the first channel no longer waits for it */
+    static void warm(android.content.Context c) {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            com.knikt.apltv.mp2.Mp2Guard.load(c); VideoGuard.load(c);
+            for (String s : new String[] { "exoplayer.trackselection.DefaultTrackSelector", "exoplayer.ExoPlayer$Builder", "exoplayer.DefaultRenderersFactory", "exoplayer.audio.DefaultAudioSink",
+                    "exoplayer.source.DefaultMediaSourceFactory", "exoplayer.hls.HlsMediaSource", "extractor.DefaultExtractorsFactory", "ui.PlayerView" }) Class.forName("androidx.media3." + s);
+        } catch (Throwable ignored) { /* then read when needed, as before */ }
+    }
     /* (2.4.2) also the multiview's tiles (Tiles.java): MP2 and Dolby sound there too */
     static final class SyncedRenderers extends DefaultRenderersFactory {
         // (2.4.2, #152) a device MP2 decoder that gives no sound: left out, or listened to (mp2/Mp2Guard.java)
@@ -565,17 +574,45 @@ final class Player {
     private void placeView() {
         if (view == null || web == null || lastRect == null) return;
         float k = pageK(web, act);
+        /* (Reddit, LazyPerspective7454) A phone held sideways is wider than the 16:9 stage the page lives on: a 16:9
+           picture filled it already, so Zoom to Fill changed nothing and the black sides stayed. A zoomed picture that
+           has the whole page takes the whole screen, past the stage (as on the iPhone, Player.swift). */
+        View stage = (View) view.getParent(), whole = stage != null ? (View) stage.getParent() : null;
+        if (past && filled && whole != null && whole.getWidth() > stage.getWidth() && stage.getWidth() > stage.getHeight()
+            && lastRect[0] <= 0 && lastRect[1] <= 0 && lastRect[2] >= pageW - 2 && lastRect[2] * k >= stage.getWidth() - 2 && lastRect[3] * k >= stage.getHeight() - 2) {
+            FrameLayout.LayoutParams f = new FrameLayout.LayoutParams(whole.getWidth(), whole.getHeight());
+            f.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+            f.leftMargin = -stage.getLeft();
+            f.topMargin = -stage.getTop();
+            view.setLayoutParams(f);
+            ui.postDelayed(() -> settle(f), 250);
+            return;
+        }
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.round((float) lastRect[2] * k), Math.round((float) lastRect[3] * k));
         p.leftMargin = Math.round((float) lastRect[0] * k);
         p.topMargin = Math.round((float) lastRect[1] * k);
         view.setLayoutParams(p);
     }
+    /* The size asked for is not there a moment later (seen once in fifteen starts on an emulator: Android had kept an older
+       request to lay the views out as still to come, and dropped this one): asked again from the window down. */
+    private void settle(FrameLayout.LayoutParams f) {
+        if (view == null || view.getLayoutParams() != f || (view.getWidth() == f.width && view.getLeft() == f.leftMargin)) return;
+        for (android.view.ViewParent p = view.getParent(); p instanceof View; p = p.getParent()) ((View) p).forceLayout();
+        view.forceLayout();
+        view.getRootView().requestLayout();
+    }
     void method(String m) {
         // (2.1.2) ZOOM: the whole screen filled, the picture's edges cut off (js/player.js canZoom); FULL_SCREEN: stretched
         int mode = m != null && m.contains("ZOOM") ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                  : m != null && m.contains("FULL_SCREEN") ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT;
-        ui.post(() -> view.setResizeMode(mode));
+        ui.post(() -> {
+            view.setResizeMode(mode);
+            boolean f = mode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
+            if (f != filled) { filled = f; placeView(); }
+        });
     }
+    boolean past;                                  // a phone or a tablet: the picture may go past the stage (MainActivity)
+    private boolean filled;                        // Zoom to Fill
     private DefaultHttpDataSource.Factory http;
     /* (2.0) The picture on screen now, small (384 wide, JPEG), for a channel's card on Home: PixelCopy reads the
        video's surface (Android 7 and later) and scales it on the way; the page gets event "snap" { id, img } */

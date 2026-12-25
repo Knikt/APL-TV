@@ -66,6 +66,8 @@
         subLang: { n: T("Subtitles"), v: "lang", also: ["auto", "off"] },
         audioLang: { n: T("Audio Language"), v: "lang", also: ["auto", "orig"] },
         subDual: { n: T("Two Subtitles at Once"), v: "onoff" },
+        subNeat: { n: T("Subtitles Without [Sounds]"), v: "onoff" },
+        subBack: { n: T("Subtitles When Going Back"), v: "onoff" },
         sounds: { n: T("Interface Sounds"), v: "onoff" },
         motion: { n: T("Animations"), v: "onoff", after: page("motion") },
         reduceMotion: { n: T("Reduce Motion"), v: "onoff", after: body("reduce", "reduceMotion") },

@@ -46,7 +46,7 @@
     function canNow() {
         var e = engine();
         if (e === "android") { try { return typeof A.audioFxPcm !== "function" || !!A.audioFxPcm(); } catch (x) { return false; } }
-        if (e === "web") return !curEl || curEl._fxSafe !== false;
+        if (e === "web") return !curEl || curEl._fxSafe !== false || !!(global.APLSound && global.APLSound.on());      // (3.0) or the app's own Dolby sound (desktop/sound/)
         return e === "ios";
     }
     // iPhone and iPad: the lower steps only; what the sound really does for a kept value
@@ -147,7 +147,7 @@
     var MODE_NUM = { off: 0, night: 1, voice: 2 };
     function push(ramp) {
         var e = engine();
-        if (e === "web") webApply(ramp);
+        if (e === "web") { webApply(ramp); if (global.APLSound) global.APLSound.fx(ramp); }
         else if (e === "android") { try { A.audioFx(Math.round(cur.db * 100), MODE_NUM[nightMode()] || 0); } catch (x) {} }
         else if (e === "ios") { try { A.audioFxLevel(Math.round(eff(cur.db) * 100)); } catch (x) {} }
     }
@@ -200,7 +200,7 @@
     }
 
     TV.audiofx = { can: can, canNow: canNow, nightMode: nightMode, nightRows: nightRows, volOf: volOf, volumeItem: volumeItem, volumeMenu: volumeMenu, volumeShown: volumeShown, nightShown: nightShown,
-                   channel: channel, source: source, silentFor: silentFor, dbText: dbText, levels: levels, makeChain: makeChain, PRESETS: PRESETS, MODES: MODES, wired: function () { return !!chain; } };
+                   channel: channel, source: source, silentFor: silentFor, dbText: dbText, levels: levels, db: function () { return cur.db; }, makeChain: makeChain, PRESETS: PRESETS, MODES: MODES, wired: function () { return !!chain; } };
     // the setting read again after an account sync or a profile change
     if (TV.onPref) TV.onPref(function (k) { if (k === "nightMode") push(false); });
 })(window);

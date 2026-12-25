@@ -766,13 +766,16 @@
                 if (!link) return nextMaker();
                 if (!first) first = link;
                 if (!relay || relayOld) return link;                       // no relay (Android, an old helper): the first link, as before
-                var k = 0;
+                var k = 0, was = tookLink;
+                tookLink = false;
                 function nextSet() {
                     if (k >= sets.length) return nextMaker();
                     var set = sets[k++], id = src.id + "-" + k;
                     return TV.helper.relay(link, id, set[1]).then(function (u) {
                         return status(u).then(function (st) {
                             TV.log("stalker: " + mk.name + ", with " + set[0] + " headers: " + (st > 0 ? "HTTP " + st : st === 0 ? "no answer" : "too slow"));
+                            // (3.0) refused, but it was asked before OK: it may only have run out, the same way with a new link
+                            if (st !== 200 && st !== 206 && was) { was = false; i--; if (first === link) first = ""; return nextMaker(); }
                             if (st !== 200 && st !== 206) return nextSet();
                             if (mk.once) return u;
                             return Promise.resolve().then(mk.make).then(function (fresh) {
@@ -822,13 +825,54 @@
         link = String(c || "").replace(/^(ffmpeg|ffrt\d*|auto)\s+/i, "").trim();
         return /^https?:\/\//i.test(link) && !/localhost/i.test(link) ? link : "";
     }
+    /* (3.0) js/instant.js: a video's first question to the portal, asked a moment before OK. Everything below runs as always:
+       the same question's answer is there already. Taken once (a link can be good for one play only), a link within 8 s of
+       its answer (many portals' run out in seconds), a list of files within 4 minutes. how: "session" (signed in, an
+       episode's files, no link), "list" (those files with the sign-in there is), "link". Answers with what was made ready, "" for nothing. */
+    var early = {}, LINK_LIFE = 8000, LIST_LIFE = 240000, tookLink = false;
+    function linkAsk(kind, c, series) { return "type=" + kind + "&action=create_link&cmd=" + encodeURIComponent(c) + "&series=" + (series || "") + "&forced_storage=0&disable_ad=0&download=0&force_ch_link_check=0"; }
+    function filesAsk(type, mid, sid, eid) { return "type=" + type + "&action=get_ordered_list&movie_id=" + encodeURIComponent(mid) + "&season_id=" + encodeURIComponent(sid) + "&episode_id=" + encodeURIComponent(eid) + "&p=1"; }
+    function put(src, params, life, p) {
+        var e = early[src.id + "?" + params] = { at: 0, life: life, p: p || call(src, params, 30000) };
+        return e.p.then(function (j) { e.at = Date.now(); return j; }, function (x) { e.bad = true; throw x; });
+    }
+    function once(src, params) {
+        var k = src.id + "?" + params, e = early[k];
+        delete early[k];
+        if (!e || e.bad || (e.at && Date.now() - e.at > e.life)) return call(src, params, 30000);
+        if (e.life === LINK_LIFE) tookLink = true;
+        return e.p.then(null, function () { return call(src, params, 30000); });
+    }
+    function ahead(url, how) {
+        var m = /^stalker:([^:]+):(itv|vod|vodep):/.exec(String(url)), v = String(url).split(":").map(function (x) { try { return decodeURIComponent(x); } catch (e) { return x; } });
+        var src = m && TV.data.sources().filter(function (s) { return s.id === m[1]; })[0], was = src && sessions[src.id];
+        var mine = early = {};
+        // (a portal that said once it gets too many requests is asked nothing before OK)
+        if (!src || gateOf(src).max < JOBS || (how === "list" && (m[2] !== "vodep" || !was))) return Promise.resolve("");
+        var files = m[2] === "vodep" ? filesAsk(v[7] || "vod", v[3], v[4], v[5]) : "";
+        // while its episode before plays: with the sign-in there is, never a new one (it could end what you watch)
+        if (how === "list") return put(src, files, LIST_LIFE, req(src, was.api, files, was.token, 15000).then(function (j) { if (!tokenOk(j)) throw new Error("token"); return j; }))
+            .then(function () { return "the portal's files"; });
+        return login(src).then(function (s) {
+            // (mine: the focus moved on meanwhile, nothing more is asked)
+            if ((how === "session" && !files) || mine !== early) return s === was ? "" : "signed in to the portal";
+            if (!files) return put(src, linkAsk(m[2], v[3], v[4]), LINK_LIFE).then(function () { return "the portal's link"; });
+            return put(src, files, LIST_LIFE).then(function (j) {
+                var f = ((j && j.data) || []).filter(function (x) { return x && x.cmd; })[0];
+                if (mine !== early) return "";
+                if (how === "session") return "the portal's files";
+                var c = f && f.id !== undefined && f.id !== "" ? "/media/file_" + f.id + ".mpg" : f ? f.cmd : v[6];
+                return c ? put(src, linkAsk("vod", c, ""), LINK_LIFE).then(function () { return "the portal's link"; }) : "the portal's files";
+            });
+        });
+    }
     function episodeLink(v) {
         var src = TV.data.sources().filter(function (s) { return s.id === v[1]; })[0];
         if (!src) return Promise.reject(new Error(T("This playlist is no longer there.")));
         var mid = decodeURIComponent(v[2]), sid = decodeURIComponent(v[3]), eid = decodeURIComponent(v[4]), own = decodeURIComponent(v[5]), type = decodeURIComponent(v[6]) || "vod";
-        function ask(c) { return call(src, "type=vod&action=create_link&cmd=" + encodeURIComponent(c) + "&series=&forced_storage=0&disable_ad=0&download=0&force_ch_link_check=0", 30000); }
+        function ask(c) { return once(src, linkAsk("vod", c, "")); }
         function noLink(j) { var s = j && (j.error || j.msg) ? " (" + String(j.error || j.msg).slice(0, 80) + ")" : ""; return new Error(T("The portal gave no link for this video.") + s); }
-        return call(src, "type=" + type + "&action=get_ordered_list&movie_id=" + encodeURIComponent(mid) + "&season_id=" + encodeURIComponent(sid) + "&episode_id=" + encodeURIComponent(eid) + "&p=1", 30000)
+        return once(src, filesAsk(type, mid, sid, eid))
             .then(function (j) { return (j && j.data) || []; }, function () { return []; }).then(function (files) {
                 var file = files.filter(function (x) { return x && x.cmd; })[0];
                 fileLog("episode " + eid, files, file);
@@ -839,6 +883,7 @@
             });
     }
     function resolve(url) {
+        tookLink = false;
         var ve = String(url).match(/^stalker:([^:]+):vodep:([^:]*):([^:]*):([^:]*):([^:]*):([^:]*)$/);
         if (ve) return episodeLink(ve);
         var m = String(url).match(/^stalker:([^:]+):(itv|vod):([^:]*)(?::(\d*))?(?::m([^:]+))?$/);     // a movie: its id after "::m"
@@ -847,7 +892,7 @@
         if (!src) return Promise.reject(new Error(T("This playlist is no longer there.")));
         var cmd = decodeURIComponent(m[3]), movieId = m[5] ? decodeURIComponent(m[5]) : "";
         function ask(c, series) {
-            return call(src, "type=" + m[2] + "&action=create_link&cmd=" + encodeURIComponent(c) + "&series=" + (series || "") + "&forced_storage=0&disable_ad=0&download=0&force_ch_link_check=0", 30000);
+            return once(src, linkAsk(m[2], c, series));
         }
         function linkOf(j, c) {
             var link = String((j && j.cmd) || "").replace(/^(ffmpeg|ffrt\d*|auto|rtsp)\s+/i, "").trim();
@@ -919,6 +964,7 @@
         });
     }
 
-    TV.stalker = { MODELS: MODELS, modelOf: modelOf, load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates,
+    TV.stalker = { ahead: ahead, forget: function () { early = {}; }, early: function () { return tookLink; },          // (3.0) js/instant.js
+                   MODELS: MODELS, modelOf: modelOf, load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates,
                    logoAlternatives: logoAlternatives };
 })(window);
