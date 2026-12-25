@@ -18,7 +18,8 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, S = TV.smart;
     var API = "https://site.api.espn.com/apis/site/v2/sports/";
-    var US = /^en-us/i.test(String((global.navigator && global.navigator.language) || ""));
+    // Only US English calls the NFL sport "Football". Other translations use that key for soccer.
+    var US = TV.lang === "en" && /^en-us/i.test(String((global.navigator && global.navigator.language) || ""));
 
     /* The leagues, in the order of the page, grouped by country or region (the choice of favourites shows the groups).
        [ESPN's name, the name shown, kind: i national teams, w women, f friendlies, n new in 2.4.2 (only when chosen, or
