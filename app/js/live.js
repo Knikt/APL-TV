@@ -806,11 +806,18 @@
         catIndex = found; buildChips(); paintChips();
         if (String(cur).indexOf("grp:") === 0) loadCategory(keepId); else { cards.refresh(); showInfo(cards.current()); }
     }
-    /* A typed number: the channel with it in the playlist being watched first (two playlists both have a 3), then in any */
+    /* A typed number: the channel with it in the playlist being watched first (two playlists both have a 3), then in any.
+       Only one the lists show: the number of an adult channel or of a hidden one opened it, on a kids profile too */
     function findNumber(n, src) {
         var cat = D.catalog(), l = cat ? cat.live.chans : [], any = null;
-        for (var i = 0; i < l.length; i++) if (l[i].num === n) { if (!src || l[i].src === src) return l[i]; any = any || l[i]; }
+        for (var i = 0; i < l.length; i++) if (l[i].num === n && listed(l[i])) { if (!src || l[i].src === src) return l[i]; any = any || l[i]; }
         return any;
+    }
+    // a hidden channel stays in your Favorites and your own groups: you put it there (js/data.js channelsIn)
+    function listed(ch) {
+        if (D.catOf(ch).adult && !TV.pref("showAdult")) return false;
+        if (!D.isHidden(ch)) return true;
+        return !TV.profiles.isKid() && (D.isFav(ch.id) || D.chanGroups().some(function (g) { return D.posInGroup(g.ids, ch.id) >= 0; }));
     }
 
     /* ---------- the screen ---------- */
