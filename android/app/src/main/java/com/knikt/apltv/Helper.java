@@ -2855,6 +2855,19 @@ final class Helper {
         }
         return last;
     }
+    /* Sorted by start, and the programmes without their end ("stop": XMLTV lets them come so) given one: the start of the
+       channel's next programme, an hour later for the last one (js: service.js guideEnds) */
+    private static void sortEnds(List<Prog> l) {
+        Collections.sort(l, (a, b) -> Long.compare(a.st, b.st));
+        for (int i = 0, k, n = l.size(); i < n; i++) {
+            Prog p = l.get(i);
+            if (p.sp > p.st) continue;
+            for (k = i + 1; k < n && l.get(k).st == p.st; ) k++;
+            p.sp = k < n ? l.get(k).st : p.st + 3600000L;
+        }
+    }
+    // not kept: over before from, or starting after to (one without its end: started more than a day before from)
+    private static boolean skip(long st, long sp, long from, long to) { return (sp > st ? sp < from : st < from - 86400000L) || st > to; }
     private Epg loadXmltv(String target) throws Exception {
         Epg mine = new Epg(), e = epgCache.putIfAbsent(target, mine);
         if (e != null) {
@@ -2874,7 +2887,7 @@ final class Helper {
                     return;
                 }
                 long st = xmltvTime(grab(START, attrs)), sp = xmltvTime(grab(STOP, attrs));
-                if (st == 0 || sp < from || st > to) return;
+                if (st == 0 || skip(st, sp, from, to)) return;
                 if (room.full) { mine.cut++; return; }
                 String ch = decodeXml(grab(CH, attrs));
                 if (ch.isEmpty()) return;
@@ -2887,7 +2900,7 @@ final class Helper {
                 l.add(p);
                 if ((++mine.count & 2047) == 0) room(room, mine);
             });
-            for (List<Prog> l : mine.chans.values()) Collections.sort(l, (a, b) -> Long.compare(a.st, b.st));
+            for (List<Prog> l : mine.chans.values()) sortEnds(l);
             mine.at = mine.used = System.currentTimeMillis();
             log("epg: " + mine.count + " programmes, " + mine.chans.size() + " channels" + (mine.cut > 0 ? ", " + mine.cut + " more left out (not enough memory)" : ""));
         } catch (Exception x) {
@@ -2983,7 +2996,7 @@ final class Helper {
             List<String> who = idTo.get(decodeXml(grab(CH, attrs)));
             if (who == null) return;
             long st = xmltvTime(grab(START, attrs)), sp = xmltvTime(grab(STOP, attrs));
-            if (st == 0 || sp < from || st > to || room.full) return;
+            if (st == 0 || skip(st, sp, from, to) || room.full) return;
             Prog p = new Prog();
             p.st = st; p.sp = sp; p.title = decodeXml(grab(TITLE, inner));
             if (room.light) p.desc = "";
@@ -2999,10 +3012,10 @@ final class Helper {
         StringBuilder sb = new StringBuilder("{");
         boolean first = true;
         for (Map.Entry<String, List<Prog>> e : out.entrySet()) {
-            Collections.sort(e.getValue(), (a, b) -> Long.compare(a.st, b.st));
+            sortEnds(e.getValue());
             if (!first) sb.append(','); first = false;
             sb.append(JSONObject.quote(e.getKey())).append(':');
-            progs(sb, e.getValue(), Long.MIN_VALUE, Long.MAX_VALUE, Long.MAX_VALUE);
+            progs(sb, e.getValue(), from - 1, Long.MAX_VALUE, Long.MAX_VALUE);
         }
         log("epg match: " + out.size() + " channels, " + count[0] + " programmes");
         return sb.append('}').toString();

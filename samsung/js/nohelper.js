@@ -223,6 +223,18 @@
             return v;
         });
     }
+    /* A programme without its end ("stop": XMLTV lets it come so) lasts until the channel's next one starts, the last one an
+       hour (service.js guideEnds). l: a channel's programmes, as they are in the file; those of from to to are given back. */
+    function ends(l, from, to) {
+        if (l.every(function (r) { return r[1] > r[0]; })) return l;
+        l = l.slice().sort(function (a, b) { return a[0] - b[0]; });
+        return l.map(function (r, i) {
+            if (r[1] > r[0]) return r;
+            for (var k = i + 1; k < l.length && l[k][0] === r[0];) k++;
+            r = r.slice(); r[1] = k < l.length ? l[k][0] : r[0] + HOUR;
+            return r;
+        }).filter(function (r) { return r[1] >= from && r[0] <= to; });
+    }
     function answer(g, ids, from, to, names, plotTo, stale) {
         var idx = g.idx, out = { v: 2, chans: {}, total: idx.total, at: idx.at }, by = {}, many = {};
         if (names) out.names = idx.names;
@@ -234,7 +246,7 @@
                     var l = v[id] || [], o = out.chans[id] = out.chans[id] || [];
                     for (var i = 0; i < l.length; i++) {
                         var r = l[i];
-                        if (r[1] < from || r[0] > to) continue;
+                        if (r[1] > r[0] && (r[1] < from || r[0] > to)) continue;
                         r = r.slice();
                         if (r[0] >= plotTo) r[3] = "";
                         o.push(r);
@@ -243,6 +255,7 @@
             });
         }, Promise.resolve()).then(function () {
             Object.keys(many).forEach(function (id) { if (out.chans[id]) out.chans[id].sort(function (a, b) { return a[0] - b[0]; }); });
+            Object.keys(out.chans).forEach(function (id) { out.chans[id] = ends(out.chans[id], from, to); });
             return out;
         });
     }
@@ -279,7 +292,7 @@
                     return JSON.parse(m.s);
                 });
             });
-        });
+        }).then(function (j) { Object.keys(j.chans).forEach(function (n) { j.chans[n] = ends(j.chans[n], from, to); }); return j; });
     }
 
     /* ---------- the phone page, on APL TV's site ----------

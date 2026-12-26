@@ -104,6 +104,22 @@ async function readGuide(buf, want, from, to, plotTo, sizes, room) {
     assert.strictEqual(m.icons["#id:ch8.fr"], "http://x.example/8.png?a=1&b=2");
     console.log("guides: the helper's rows, names, pictures and plots; cut or wrong files refused");
 
+    // ---- programmes without their end ("stop": XMLTV lets them come so): it is the start of the next one, on both sides
+    const endsOf = new Function("HOUR", /^    function ends\([\s\S]*?\n    \}/m.exec(fs.readFileSync(path.join(ROOT, "samsung/js/nohelper.js"), "utf8"))[0] + "\nreturn ends;")(H);
+    const E = new Function(["guideEnds", "guideSkip"].map(fnOf).join("\n") + "\nreturn { guideEnds, guideSkip };")();
+    const noEnd = Buffer.from(x.toString("utf8").replace(/ stop="[^"]*"/g, "")), og = await readGuide(noEnd, want, from, to, plotTo);
+    assert.deepStrictEqual(Object.keys(og.got).sort(), Object.keys(ref).sort());
+    Object.keys(ref).forEach((id) => { assert(og.got[id].every((r) => r[1] === 0)); assert.deepStrictEqual(endsOf(og.got[id], from, to), ref[id]); });
+    const om = JSON.parse((await R.run(R.pieces([new Uint8Array(noEnd)]), { t: "start", mode: "match", names: ["#id:ch8.fr"], from, to })).s);
+    assert.deepStrictEqual(endsOf(om.chans["#id:ch8.fr"], from, to), reference(x, { "ch8.fr": 1 }, from, to, Infinity)["ch8.fr"]);
+    // [start, end or 0] in hours -> the ends: a gap, two at the same time, one that has its end, the last one
+    const L = [[1, 0], [2, 0], [2, 0], [5, 6], [9, 0], [9, 10], [12, 0]], want2 = [2, 5, 5, 6, 12, 10, 13], s2 = L.map((p) => p[0] * H), e2 = L.map((p) => p[1] * H);
+    assert.deepStrictEqual(endsOf(L.map((p) => [p[0] * H, p[1] * H]), 0, 99 * H).map((p) => p[1] / H), want2);
+    assert.deepStrictEqual(endsOf([[9, 0], [1, 0], [5, 0]].map((p) => [p[0] * H, 0]), 0, 99 * H).map((p) => p[1] / H), [5, 9, 10]);      // a file that is not in order
+    E.guideEnds(s2, e2, L.length, H); assert.deepStrictEqual(e2.map((t) => t / H), want2);
+    assert.deepStrictEqual([[from - 25 * H, 0], [from - 23 * H, 0], [from - 2 * H, from - H], [from - 2 * H, from], [to + 1, 0]].map((p) => E.guideSkip(p[0], p[1], from, to)), [true, false, true, false, true]);
+    console.log("guides without ends: each programme until the next one, the same as the helper");
+
     // ---- lists
     const FIELDS = ["stream_id", "name", "year|releaseDate|release_date", "stream_icon", "category_id", "rating", "added"], NUM = { stream_id: 1, category_id: 1, rating: 1, added: 1, year: 1 }, items = [];
     for (let i = 0; i < 5000; i++) items.push({ num: i, name: i === 7 ? "1917" : 'Film "' + i + '" [x] {y} \\', stream_id: i, stream_icon: "http:\/\/x\/" + i + ".jpg", rating: i % 3 ? "7.5" : "", added: String(1700000000 + i), category_id: "12", releaseDate: "2024-01-0" + (1 + i % 9), more: { a: [1, { b: "}]" }] } });

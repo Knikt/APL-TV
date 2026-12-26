@@ -4526,6 +4526,18 @@ function guideProgs(entry, id, from, to, descUntil) {
     }
     return out;
 }
+/* XMLTV lets a programme come without its end ("stop"): it lasts until the channel's next one starts (not a copy of it at
+   the same time), the last one an hour. Those programmes were left out: a guide without ends was empty. s, e: the starts and
+   the ends, sorted by start. Helper.java and samsung/js/nohelper.js do the same. */
+function guideEnds(s, e, n, hour) {
+    for (var i = 0, k; i < n; i++) {
+        if (e[i] > s[i]) continue;
+        for (k = i + 1; k < n && s[k] === s[i];) k++;
+        e[i] = k < n ? s[k] : s[i] + hour;
+    }
+}
+// not kept: over before from, or starting after to (one without its end: started more than a day before from)
+function guideSkip(st, sp, from, to) { return (sp > st ? sp < from : st < from - 86400000) || st > to; }
 // the parsed lists turned compact (sorted by start)
 function guidePack(tmp, ram) {
     var idx = {};
@@ -4539,6 +4551,7 @@ function guidePack(tmp, ram) {
             c.s[i] = a.s[k]; c.e[i] = a.e[k]; c.t[i] = a.t[k]; c.o[i] = a.o[k]; c.l[i] = a.l[k];
             if (ram) c.d[i] = a.d[k];
         }
+        guideEnds(c.s, c.e, n, 3600);
         idx[id] = c;
     });
     return idx;
@@ -4662,7 +4675,7 @@ function guideFetch(target, name, old, cb) {
                 }
                 var ch = decodeXml((attrs.match(/channel="([^"]*)"/) || [])[1]);
                 var st = xmltvTime((attrs.match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((attrs.match(/stop="([^"]*)"/) || [])[1]);
-                if (!ch || !st || sp < from || st > to) continue;
+                if (!ch || !st || guideSkip(st, sp, from, to)) continue;
                 var title = ownStr(decodeXml((inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]));
                 var desc = withEp(inner, title, decodeXml((inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]));
                 var pic = progPic(inner);                // (2.0) the programme's picture, for the channel cards (2.2: its backdrop first, and its TMDB id)
@@ -4727,7 +4740,7 @@ function matchXmltv(target, names, from, to, cb) {
                 var ch = decodeXml((m[2].match(/channel="([^"]*)"/) || [])[1]), who = idTo[ch];
                 if (!who) continue;
                 var st = xmltvTime((m[2].match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((m[2].match(/stop="([^"]*)"/) || [])[1]);
-                if (!st || sp < from || st > to) continue;
+                if (!st || guideSkip(st, sp, from, to)) continue;
                 var pt = decodeXml((m[3].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]);
                 var pp = progPic(m[3]);
                 var p = [st, sp, pt, withEp(m[3], pt, decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]))].concat(pp ? [pp] : []);
@@ -4739,7 +4752,12 @@ function matchXmltv(target, names, from, to, cb) {
         });
         res.body.on("end", function () {
             if (done) return; done = true;
-            Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return a[0] - b[0]; }); });
+            Object.keys(out).forEach(function (k) {
+                var l = out[k].sort(function (a, b) { return a[0] - b[0]; }), e = l.map(function (p) { return p[1]; });
+                if (l.every(function (p) { return p[1] > p[0]; })) return;
+                guideEnds(l.map(function (p) { return p[0]; }), e, l.length, 3600000);
+                out[k] = l.map(function (p, i) { return [p[0], e[i]].concat(p.slice(2)); }).filter(function (p) { return p[1] >= from; });
+            });
             log("epg match: " + Object.keys(out).length + " channels, " + count + " programmes, " + Object.keys(icons).length + " logos");
             cb(null, out, icons);
         });
