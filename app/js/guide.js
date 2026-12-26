@@ -341,6 +341,8 @@
             playingId = id;
             for (var i = 0; i < chans.length; i++) if (chans[i].id === id) { if (i !== row) { row = i; drawRows(); markFocus(); } break; }
         },
+        // the sleep timer (js/osd.js) stopped it: its mark goes, and no preview starts until you move
+        stopped: function () { clearTimeout(previewTimer); playingId = null; if (visible) { drawRows(); markFocus(); } },
         blur: function () { markFocus(); },
         key: function (code) {
             var K = TV.KEY;

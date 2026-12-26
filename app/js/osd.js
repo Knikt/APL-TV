@@ -2213,8 +2213,21 @@
         clearTimeout(sleepTimer); sleepAt = 0;
         if (!min) { TV.toast(T("Sleep timer off")); return; }
         sleepAt = Date.now() + min * 60000;
-        sleepTimer = setTimeout(function () { sleepAt = 0; if (open) { finish(); TV.player.stop(); } TV.toast(T("Sleep timer: playback stopped")); }, min * 60000);
+        sleepTimer = setTimeout(sleepNow, min * 60000);
         TV.toast(T("Playback stops in {n} min", { n: min }));
+    }
+    /* The time is up: all that plays stops, not only the player. A channel goes on in Live TV's window, the Guide's or Multiview
+       once the player is closed, and it went on there under "playback stopped" */
+    function sleepNow() {
+        sleepAt = 0;
+        if (TV.multiview && TV.multiview.isOpen()) TV.multiview.close();
+        if (open) { if (mode === "live") TV.player.stop(); finish(); }
+        TV.player.stop();
+        if (TV.podcasts) TV.podcasts.stop();
+        // their pages told, once all is closed: with Automatic Preview, the one shown again would start its channel
+        TV.live.stopped();
+        TV.views.guide.stopped();
+        TV.toast(T("Sleep timer: playback stopped"));
     }
 
     /* ---------- (2.0) picture in picture (n°143) ----------
