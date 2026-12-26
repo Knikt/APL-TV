@@ -14,7 +14,7 @@ const saved = {}, asked = [];
 const box = { console, setTimeout, clearTimeout, Promise, btoa: (s) => Buffer.from(s, "latin1").toString("base64"), crypto: { getRandomValues: (a) => crypto.randomFillSync(a) } };
 box.window = box;
 box.TV = {
-    t: (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => v && v[k] !== undefined ? v[k] : m), esc: (s) => String(s), el: () => ({}), icon: () => "", KEY: {}, lang: "en", locale: "en-US", log: () => 0,
+    t: (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => v && v[k] !== undefined ? v[k] : m), esc: (s) => String(s), el: () => ({}), icon: () => "", KEY: {}, lang: "en", locale: "en-US", askLocale: "en-US", log: () => 0,
     kid: false, simple: false, prefs: { opinions: "on" }, pref: (k) => box.TV.prefs[k], load: (k, d) => saved[k] === undefined ? d : JSON.parse(saved[k]), save: (k, v) => { saved[k] = JSON.stringify(v); },
     profiles: { isKid: () => box.TV.kid, isSimple: () => box.TV.simple }, data: { catOf: (i) => ({ adult: !!i.adult }), watched: () => false, finished: (p, d) => p > d * 0.94 },
     tracker: { ls: () => "", server: () => "http://server", tmdbNow: (i) => i.tmdb || 0, tmdbOf: (i) => Promise.resolve(i.tmdb || 0), appId: () => Promise.resolve("x") },

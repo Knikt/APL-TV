@@ -14,9 +14,12 @@
     function isMedia(s) { return !!s && (s.type === "jellyfin" || s.type === "plex"); }
     /* (3.0) js/debrid.js: what your debrid services hold, in one tab for all of them (one each left a phone's bar without its
        names), once there is something, not on a kids profile */
-    var CLOUD = "cloud";
+    var CLOUD = "cloud", FILES = "files";
     function clouds() { return !TV.debrid || TV.profiles.isKid() ? [] : D.sources().filter(function (s) { return s.type === "debrid" && !s.off && !s.noCloud && TV.debrid.hasCloud(s) && D.forProfile(s); }); }
-    function label(s) { return s.type === "debrid" ? T("My Cloud") : s.type === "plex" ? "Plex" : s.kind === "emby" ? "Emby" : "Jellyfin"; }
+    // (3.1) js/folders.js: the folders and drives of this device, one tab for all of them too
+    function folders() { return !TV.folders || !TV.folders.can() || TV.profiles.isKid() ? [] : D.sources().filter(function (s) { return s.type === "folder" && !s.off && s.counts && (s.counts.movies || s.counts.series) && D.forProfile(s); }); }
+    function several(id) { return id === CLOUD ? clouds() : id === FILES ? folders() : null; }
+    function label(s) { return s.type === "debrid" ? T("My Cloud") : s.type === "folder" ? T("My Files") : s.type === "plex" ? "Plex" : s.kind === "emby" ? "Emby" : "Jellyfin"; }
     function firstRow() { return T("Recently Added"); }
     /* The tabs of the media servers: "Plex", "Jellyfin"… (the server's own name when two have the same) */
     function tabs() {
@@ -24,6 +27,7 @@
         list.forEach(function (s) { count[label(s)] = (count[label(s)] || 0) + 1; });
         var out = list.map(function (s) { ensure(s.id); return { id: "m-" + s.id, label: count[label(s)] > 1 ? s.name : label(s) }; });
         if (clouds().length) { ensure(CLOUD); out.push({ id: "m-" + CLOUD, label: T("My Cloud"), short: T("Cloud"), sym: "cloud" }); }
+        if (folders().length) { ensure(FILES); out.push({ id: "m-" + FILES, label: T("My Files"), short: T("Files"), sym: "folder" }); }
         return out;
     }
     function ensure(id) {
@@ -38,9 +42,9 @@
 
     function makeView(srcId) {
         var root, page, picsEl, picUrl = "", heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null;
-        var own = {};                                          // the sources shown here: one server, or every cloud
-        function src() { return srcId === CLOUD ? clouds()[0] : D.sources().filter(function (s) { return s.id === srcId; })[0]; }
-        function whose() { own = {}; if (srcId === CLOUD) clouds().forEach(function (s) { own[s.id] = 1; }); else own[srcId] = 1; }
+        var own = {};                                          // the sources shown here: one server, every cloud, or every folder
+        function src() { return several(srcId) ? several(srcId)[0] : D.sources().filter(function (s) { return s.id === srcId; })[0]; }
+        function whose() { own = {}; if (several(srcId)) several(srcId).forEach(function (s) { own[s.id] = 1; }); else own[srcId] = 1; }
         function mine(x) { return !!own[(x.item || x).src]; }
         function ours(c) { return !!own[c.id.slice(0, c.id.indexOf(":"))]; }
         function build() {
@@ -66,7 +70,7 @@
                     if (items.length) out.push({ kind: k[0], cat: c, items: items });
                 });
             });
-            return srcId === CLOUD ? together(out) : out;
+            return several(srcId) ? together(out) : out;
         }
         // the clouds' movies in one row, their series in another; a title that two services hold, once
         function together(L) {
@@ -111,7 +115,7 @@
             var desc = el("div", "hero__desc", esc(item.plot || ""));
             heroEl.appendChild(desc);
             var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
-            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > 60 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
+            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > D.BEGUN ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
             var more = el("div", "btn", TV.icon("info", 28) + esc(T("More Info")));
             btns.appendChild(play); btns.appendChild(more);
             heroEl.appendChild(btns);
@@ -235,6 +239,7 @@
                 // this server's Continue Watching, as other devices left it (Jellyfin and Emby)
                 if (TV.media && TV.media.fresh) TV.media.fresh(srcId);
                 if (srcId === CLOUD) clouds().forEach(function (s) { TV.debrid.fresh(s.id); });
+                if (srcId === FILES) TV.folders.fresh();
             },
             hide: function () { visible = false; clearInterval(heroTimer); if (TV.preview) TV.preview.leave("library:" + srcId); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },

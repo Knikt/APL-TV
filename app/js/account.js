@@ -49,6 +49,7 @@
            Each screen keeps the one it had (the last one synced); a new screen starts with its own default. A playlist's
            own choice (Settings > the playlist > Live Stream Format) still goes with the playlist. */
         liveFormat: 1, liveFormatMine: 1,
+        keymap: 1,                  // (3.1, #119) Settings > Remote Buttons: each TV has its own remote
         trailerPreviews: 1 };       // (2.4.2, #154) trailers behind the pages: what this screen can carry (its delay and sound follow you)
     var PFX = "apltv.";
 
@@ -327,7 +328,7 @@
         /* (2.5, #182) a Plex server by its own number, not by the address that answered last: its computer off, that address was
            emptied, the mark changed, and each sync took it for another server and added it again, without end */
         var where = s.type === "plex" && s.serverId ? "id " + s.serverId : s.type === "stremio" ? (s.local && !s.authKey ? "local" : String(s.email || s.user || "account")) : s.type === "free" ? "" :
-            s.file ? "file " + s.file : String(s.server || s.url || s.portal || s.base || ""), who = String(s.user || s.userId || s.mac || "");
+            s.file ? "file " + s.file : s.type === "folder" ? String(s.id) : String(s.server || s.url || s.portal || s.base || ""), who = String(s.user || s.userId || s.mac || "");
         return "~" + cyrb53([s.type, where.trim().toLowerCase().replace(/\/+$/, ""), who.trim().toLowerCase()].join("|")).toString(36);
     }
     /* (2.5, #182) What another screen, or this one before 2.5, sent under a mark made the old way: under today's mark, the same
@@ -383,6 +384,38 @@
         });
         return out;
     }
+    /* (3.1, #210) The folders of this device (js/folders.js) stay on it: their numbers begin with "fold", and what names one of
+       them or of their titles (the playlist, a resume point, My List, a like, a hidden title) is not sent, not packed for another
+       screen, and never taken for lost. A profile's own playlists keep theirs, by a mark that says nothing (srcs). */
+    var OWN = /^(?:(?:live|movies|series|srv):)?fold[a-z0-9]{8,}(?=[|:]|$)|^[ms]fold[a-z0-9]{8,}\|/;          // (m, s: a title chosen for a channel of yours, js/ownfind.js keep)
+    // ref, vod: a channel of yours made of one series, a multiview (js/multiview.js) with one of its videos: its name is said next to it, the whole stays
+    function isOwn(x) { return typeof x === "string" ? OWN.test(x) : isObj(x) && (isOwn(String(x.id)) || isOwn(String(x.src)) || isOwn(x.ref) || isOwn(x.vod) || (Array.isArray(x.chans) && x.chans.some(isOwn))); }
+    function hasOwn(v) {
+        if (typeof v === "string" || isOwn(v)) return isOwn(v);
+        return Array.isArray(v) ? v.some(hasOwn) : isObj(v) && Object.keys(v).some(function (k) { return k !== "srcs" && (isOwn(k) || hasOwn(v[k])); });
+    }
+    function noOwn(v) {
+        if (!hasOwn(v)) return v;
+        if (Array.isArray(v)) return v.filter(function (x) { return !isOwn(x); }).map(noOwn);
+        var o = {};
+        Object.keys(v).forEach(function (k) { if (k === "srcs") o[k] = v[k]; else if (!isOwn(k) && !isOwn(v[k])) o[k] = noOwn(v[k]); });
+        return o;
+    }
+    // and back in what comes from the account: the ones this screen has, where they were
+    function keepOwn(v, mine) {
+        if (!hasOwn(mine)) return v;
+        if (Array.isArray(mine)) {
+            v = Array.isArray(v) ? v.slice() : [];
+            mine.forEach(function (x, i) {
+                if (isOwn(x)) { if (!v.some(function (y) { return isObj(x) ? isObj(y) && (x.id === undefined ? same(y, x) : y.id === x.id) : y === x; })) v.splice(Math.min(i, v.length), 0, x); return; }
+                if (isObj(x) && hasOwn(x)) v = v.map(function (y) { return isObj(y) && y.id !== undefined && y.id === x.id ? keepOwn(y, x) : y; });
+            });
+            return v;
+        }
+        v = isObj(v) ? Object.assign({}, v) : {};
+        Object.keys(mine).forEach(function (k) { if (k === "srcs") return; if (isOwn(k) || isOwn(mine[k])) { if (!has(v, k)) v[k] = mine[k]; } else if (hasOwn(mine[k])) v[k] = keepOwn(v[k], mine[k]); });
+        return v;
+    }
     // this screen's synced keys, as the others see them (playlists by their mark, this screen's own settings left out)
     function snapshot(m) {
         var out = {};
@@ -392,7 +425,7 @@
                 if (k.indexOf(PFX) !== 0) continue;
                 var key = k.slice(PFX.length);
                 if (!syncs(key)) continue;
-                var v = JSON.parse(global.localStorage.getItem(k));
+                var v = noOwn(JSON.parse(global.localStorage.getItem(k)));
                 if (v === null) continue;
                 if (key === "sources" && Array.isArray(v)) v = v.filter(function (x) { return x && x.type !== "stalker" && !x.file; });          // (2.5.5) nor a playlist from a file
                 if (/^prefs(@|$)/.test(key) && v && typeof v === "object") { v = Object.assign({}, v); Object.keys(DEVICE_PREFS).forEach(function (p) { delete v[p]; }); }
@@ -452,6 +485,7 @@
         });
     }
     function shape(key, v) {
+        v = noOwn(v);
         if (key === "sources") v = byMark(v);
         var o = { top: entries(v), sub: {} };
         if (deep(key) && isObj(v)) Object.keys(v).forEach(function (f) { if (isObj(v[f]) || Array.isArray(v[f])) o.sub[f] = entries(v[f]); });
@@ -661,6 +695,7 @@
                 Object.keys(DEVICE_PREFS).forEach(function (p) { if (has(mine, p)) v[p] = mine[p]; else delete v[p]; });
                 if (gone && !Object.keys(v).length) v = null;
             }
+            try { v = keepOwn(v, JSON.parse(global.localStorage.getItem(PFX + key) || "null")); } catch (e) {}          // (3.1)
             rawSave(key, v);
             lastShape[key] = shape(key, v);              // (2.4) what the next save here is compared with
         } finally { applying = false; }
@@ -902,6 +937,7 @@
             if (!full || full.indexOf(PFX) !== 0 || !moveKey(full.slice(PFX.length))) continue;
             var k = full.slice(PFX.length), v = global.localStorage.getItem(full);
             if (/^prefs(@|$)/.test(k)) { try { var o = JSON.parse(v) || {}; Object.keys(DEVICE_PREFS).forEach(function (d) { delete o[d]; }); v = JSON.stringify(o); } catch (e) {} }
+            if (/fold/.test(v)) { try { var w0 = JSON.parse(v), w1 = noOwn(w0); if (w1 !== w0) v = JSON.stringify(w1); } catch (e) {} }          // (3.1)
             keys[k] = v; n++;
         }
         return { app: "APL TV", v: 1, at: Date.now(), from: device(), n: n, keys: keys };
@@ -933,6 +969,8 @@
             });
             setTimes(t); writeTimes(); writeGone();
         }
+        var stay = {};                                    // (3.1) this screen's own folders, and what names them
+        drop.forEach(function (f) { try { var v = JSON.parse(global.localStorage.getItem(f)); if (hasOwn(v)) stay[f] = v; } catch (e) {} });
         drop.forEach(function (f) { global.localStorage.removeItem(f); });
         Object.keys(pk.keys).forEach(function (k) {
             if (!moveKey(k)) return;
@@ -940,6 +978,7 @@
             if (here) { try { var o = JSON.parse(v) || {}; Object.keys(DEVICE_PREFS).forEach(function (d) { if (here[d] !== undefined) o[d] = here[d]; }); v = JSON.stringify(o); } catch (e) {} }
             global.localStorage.setItem(PFX + k, v);
         });
+        Object.keys(stay).forEach(function (f) { try { global.localStorage.setItem(f, JSON.stringify(keepOwn(JSON.parse(global.localStorage.getItem(f) || "null"), stay[f]))); } catch (e) {} });
     }
     function moveCode() { var A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", r = rand(10), s = ""; for (var i = 0; i < 10; i++) s += A[r[i] % 32]; return s; }
     function moveId(code) { return S.digest("SHA-256", te.encode("apl-tv-move:" + code)).then(function (h) { return b64u(new Uint8Array(h)); }); }
@@ -995,6 +1034,7 @@
         // (2.3) a call to the server with this screen's sign in (js/friends.js)
         call: function (path, o) { var a = acct(); if (!a) { var e = new Error("signed_out"); e.code = "signed_out"; return Promise.reject(e); } return api(path, o || {}, a.token); },
         onChange: function (f) { listeners.push(f); },
+        x: { snapshot: snapshot, marks: marks, apply: apply },          // tools/folders-check.js
         plan: planNow, refreshPlan: refreshPlan, onPlan: function (f) { planListeners.push(f); }
     };
     // (2.0) Supporter or Lifetime: profiles 4 to 6, kids profiles, the map of episode ratings (js/core.js, ui.js, detail.js)

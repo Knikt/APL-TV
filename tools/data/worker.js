@@ -624,7 +624,7 @@ async function getMatch(req, env) {
     if (t.length > 20000) return err("too_big", 413);
     let b;
     try { b = JSON.parse(t); } catch (e) { return err("bad_json"); }
-    const key = String((b && b.key) || env.TMDB_KEY || ""), locale = String((b && b.locale) || "en-US"), lang = String((b && b.lang) || "en"), art = ART_RE.test(String((b && b.art) || "")) ? String((b && b.art) || "") : "";
+    const key = String((b && b.key) || env.TMDB_KEY || ""), locale = cleanLocale((b && b.locale) || "en-US"), lang = String((b && b.lang) || "en"), art = ART_RE.test(String((b && b.art) || "")) ? String((b && b.art) || "") : "";
     if (!key) return err("no_tmdb_key", 503);
     const items = Array.isArray(b && b.items) ? b.items.slice(0, MATCH_MAX) : [];
     if (!items.length || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
@@ -1024,6 +1024,8 @@ function tooFast(req) {
 }
 
 /* ---------- the requests ---------- */
+// (crash report 413) APL TV up to 3.0.1 asks in Arabic with "ar-EG-u-nu-latn" (Latin digits): refused here, every Arabic screen did without this server
+function cleanLocale(l) { return String(l).replace(/-u-.*$/i, ""); }
 const ART_RE = /^(orig|[A-Z]{2})?$/, LOCALE_RE = /^[a-z]{2}(-[A-Z]{2})?$/, KEY_TMDB_RE = /^[A-Za-z0-9._-]{16,400}$/;
 async function route(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname.replace(/\/+$/, "") || "/", q = url.searchParams;
@@ -1080,14 +1082,14 @@ async function route(req, env, ctx) {
     if (p === "/v1/info") return json({ tmdb: !!env.TMDB_KEY, events: 1, match: 1, more: 1, guides: 1, boards: 1, rights: 1, cast: 1 }, 200, 300);
     if ((p === "/v1/title" || p === "/v1/season" || p === "/v1/cast" || p === "/v1/more" || p.indexOf("/v1/tmdb/") === 0) && tooFast(req)) return err("too_many", 429);
     if (p === "/v1/more") {
-        const kind = q.get("kind"), id = q.get("id") || "", studio = q.get("studio") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
+        const kind = q.get("kind"), id = q.get("id") || "", studio = q.get("studio") || "", locale = cleanLocale(q.get("locale") || "en-US"), lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
         if ((kind !== "movie" && kind !== "tv") || !/^\d{1,9}$/.test(id) || !/^\d{0,9}$/.test(studio) || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
         try { return json(await more(kind, id, studio, locale, lang, key), 200, 86400); }
         catch (e) { return err(e.status === 401 ? "tmdb_key" : "tmdb", e.status === 401 ? 401 : 502); }
     }
     if (p === "/v1/title") {
-        const kind = q.get("kind"), id = q.get("id") || "", locale = q.get("locale") || "en-US", lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
+        const kind = q.get("kind"), id = q.get("id") || "", locale = cleanLocale(q.get("locale") || "en-US"), lang = q.get("lang") || "en", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
         if ((kind !== "movie" && kind !== "tv") || !/^\d{1,9}$/.test(id) || !LOCALE_RE.test(locale) || !/^[a-z]{2}$/.test(lang) || !KEY_TMDB_RE.test(key)) return err("fields");
         const art = q.get("art") || "";
@@ -1095,14 +1097,14 @@ async function route(req, env, ctx) {
         catch (e) { return err(e.status === 401 ? "tmdb_key" : e.status === 404 ? "not_found" : "tmdb", e.status === 401 || e.status === 404 ? e.status : 502); }
     }
     if (p === "/v1/season") {
-        const id = q.get("id") || "", n = q.get("n") || "", locale = q.get("locale") || "en-US", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
+        const id = q.get("id") || "", n = q.get("n") || "", locale = cleanLocale(q.get("locale") || "en-US"), key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
         if (!/^\d{1,9}$/.test(id) || !/^\d{1,3}$/.test(n) || !LOCALE_RE.test(locale) || !KEY_TMDB_RE.test(key)) return err("fields");
         try { return json(await season(id, n, locale, key), 200, 3600); }
         catch (e) { return err(e.status === 401 ? "tmdb_key" : e.status === 404 ? "not_found" : "tmdb", e.status === 401 || e.status === 404 ? e.status : 502); }
     }
     if (p === "/v1/cast") {
-        const id = q.get("id") || "", s = q.get("s") || "", e = q.get("e") || "", locale = q.get("locale") || "en-US", key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
+        const id = q.get("id") || "", s = q.get("s") || "", e = q.get("e") || "", locale = cleanLocale(q.get("locale") || "en-US"), key = req.headers.get("X-TMDB-Key") || env.TMDB_KEY || "";
         if (!key) return err("no_tmdb_key", 503);
         if (!/^\d{1,9}$/.test(id) || !/^\d{1,3}$/.test(s) || !/^\d{1,4}$/.test(e) || !LOCALE_RE.test(locale) || !KEY_TMDB_RE.test(key)) return err("fields");
         try { return json(await episodeCast(id, s, e, locale, key), 200, 86400); }

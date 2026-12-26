@@ -50,7 +50,7 @@
 
     /* ---------- a page opened, and Back ----------
        Their code only puts is-open on and off: seen here before the screen is drawn. kind 1: a page. 2: a menu */
-    var KINDS = { detail: 1, person: 1, catalog: 1, sfav: 1, match: 1, dlpage: 1, sheet: 1, opinions: 1, podshow: 1, podlisten: 1, menu: 2 }, away = [];
+    var KINDS = { detail: 1, person: 1, catalog: 1, ownpick: 1, sfav: 1, match: 1, dlpage: 1, sheet: 1, opinions: 1, podshow: 1, podlisten: 1, menu: 2 }, away = [];
     // its words and rows, in one piece (its picture and its shade stay where they are)
     function parts(root) {
         var l = [], c = root.children, i, t;
@@ -152,7 +152,7 @@
         if (far) { pillOn = false; come(pill, [{ opacity: 0 }, { opacity: 1 }], 240, FADE); }
         if (!pillOn) { pill.style.transition = "none"; }
         pill.style.width = gw + "px"; pill.style.height = gh + "px";
-        pill.style.transform = "translate(" + (e.offsetLeft - (gw - w) / 2) + "px, " + (e.offsetTop - (gh - h) / 2) + "px)";
+        pill.style.transform = TV.tx(e.offsetLeft - (gw - w) / 2, bar) + " translateY(" + (e.offsetTop - (gh - h) / 2) + "px)";          // (3.1) TV.tx: from the right in Arabic
         if (!pillOn) { void pill.offsetWidth; pill.style.transition = ""; }
         pill.classList.add("is-on"); pillOn = true;
     }
@@ -177,7 +177,7 @@
         waitT = setTimeout(function () { body().remove("is-coming"); }, 240);
     }
     function play(o) {
-        if (!on()) return;
+        if (!on() || (TV.showtime && TV.showtime.isOn())) return;          // (3.1) Showtime has its own opening: not a theme's curtain over it
         var again = Date.now() - blackAt < 300, page = !body().contains("is-fullscreen") && !again;           // (the next episode: from black to black)
         clear();
         if (dark && dark.parentNode) dark.parentNode.removeChild(dark);

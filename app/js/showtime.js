@@ -1,9 +1,10 @@
 /* ============================================================
    showtime.js (2.6): Showtime (Supporter). A movie as at the cinema.
 
-   On a title's page, Showtime: the lights go down, a red curtain with the
-   title in its spotlight, three bells, the curtain opens on a countdown,
-   and the movie starts. For a long movie, an intermission if you want one:
+   On a title's page, Showtime: the lights go down in a cinema, the title
+   is on its curtain, three bells, the curtain opens, a trailer, a countdown,
+   and the movie starts (3.1, #197: js/showhall.js, js/beforemovie.js).
+   For a long movie, an intermission if you want one:
    at the calmest place near the middle (the longest silence between two
    lines of its subtitles, js/findline.js, or a chapter; else the middle)
    the picture pauses, the curtain closes, five minutes go by (less or more
@@ -11,9 +12,9 @@
    the date, who watched with you (Watch Together), your seat. The tickets
    are kept in an album, the profile's own, synced with the account.
 
-   Everything is drawn and played here: the velvet, the gold, the ticket on
-   canvases, the bells and the projector with Web Audio (Settings > Sounds
-   rules them). No picture, no sound file, no trailer.
+   Everything is drawn and played here: the velvet of the intermission, its
+   gold, the ticket on canvases, the bells and the cloth with Web Audio
+   (Settings > Sounds rules them). No picture, no sound file.
 
    Smooth on a TV: each piece is drawn once while the screen is black, then
    only moved and faded by the graphics chip (transform and opacity, the
@@ -75,7 +76,6 @@
     function bell(at, f, vol) { [[1, 1, 2.2], [2.01, 0.42, 1.4], [2.76, 0.26, 0.9], [5.4, 0.1, 0.35]].forEach(function (p) { tone(at, f * p[0], p[2], vol * p[1]); }); }
     function chime(at, low) { [440, 587.33, 739.99].forEach(function (f, i) { bell(at + i * 0.42, low ? f / 1.5 : f, 0.2); }); }
     function cloth(at, len) { noise(at, len, "bandpass", 620, 1150, 0.7, [[len * 0.12, 0.2], [len * 0.7, 0.14], [len, 0]], 8.5); noise(at, len, "lowpass", 180, 120, 0.6, [[len * 0.2, 0.3], [len, 0]]); }
-    function projector(at, len) { noise(at, len, "bandpass", 1900, 1900, 1.1, [[0.4, 0.05], [len - 0.3, 0.05], [len, 0]], 24); }
     function printer(at) { for (var i = 0; i < 16; i++) noise(at + i * 0.052, 0.034, "bandpass", 2600, 2300, 2.4, [[0.004, 0.16], [0.034, 0]]); }
     function tear(at) { noise(at, 0.42, "highpass", 1400, 4200, 0.8, [[0.05, 0.16], [0.24, 0.1], [0.42, 0]], 46); }
 
@@ -171,12 +171,6 @@
         return c;
     }
     function spot() { var c = canvas("st__spot", 1300, 820, 0.4), g = c._g; g.scale(1, 820 / 1300); var s = g.createRadialGradient(650, 650, 40, 650, 650, 640); s.addColorStop(0, "rgba(255,228,176,0.44)"); s.addColorStop(0.45, "rgba(255,196,120,0.2)"); s.addColorStop(1, "rgba(255,170,90,0)"); g.fillStyle = s; g.fillRect(0, 0, 1300, 1300); return c; }
-    function beam(H, side) {
-        var c = canvas("st__beam st__beam--" + side, 520, H, 0.4), g = c._g, i;
-        for (i = 0; i < 9; i++) { g.fillStyle = "rgba(255,226,176,0.02)"; g.beginPath(); g.moveTo(256 - i, 0); g.lineTo(264 + i, 0); g.lineTo(300 + i * 22, H); g.lineTo(220 - i * 22, H); g.fill(); }
-        var s = g.createLinearGradient(0, 0, 0, H); s.addColorStop(0, "rgba(0,0,0,1)"); s.addColorStop(1, "rgba(0,0,0,0.1)"); g.globalCompositeOperation = "destination-in"; g.fillStyle = s; g.fillRect(0, 0, 520, H);
-        return c;
-    }
 
     /* ---------- the stage: one at a time, over everything ---------- */
     var S = null;
@@ -206,6 +200,8 @@
         S = null;
         s.timers.forEach(function (t) { clearTimeout(t); clearInterval(t); });
         TV.popNav(s.nav);
+        if (s.films) s.films.stop();
+        if (s.drop) s.drop();
         [].forEach.call(s.root.querySelectorAll("canvas"), function (c) { if (!c._keep) c.width = c.height = 0; });      // their memory at once (a TV)
         if (s.root.parentNode) s.root.parentNode.removeChild(s.root);
         hush();
@@ -273,32 +269,18 @@
         return c;
     }
 
-    /* ---------- the countdown on the cinema's screen ---------- */
-    function leader(s) {
-        var b = el("div", "st__screen"), R = Math.ceil(Math.sqrt(s.W * s.W + s.H * s.H) / 2) + 20, nums = "";
-        for (var i = 5; i > 0; i--) nums += "<b>" + i + "</b>";
-        b.innerHTML = "<div class='st__wipe st__wipe--r'><i></i></div><div class='st__wipe st__wipe--l'><i></i></div><u class='st__cross'></u><u class='st__cross st__cross--v'></u><u class='st__ring'></u><u class='st__ring st__ring--in'></u>" + nums + "<u class='st__scratch'></u>";
-        var a = b.querySelector(".st__wipe--r i"), z = b.querySelector(".st__wipe--l i");
-        [a, z].forEach(function (x, k) { x.style.width = R + "px"; x.style.height = 2 * R + "px"; x.style.marginTop = -R + "px"; x.style[k ? "left" : "right"] = "100%"; });
-        b._run = function (each) {
-            var ns = b.querySelectorAll("b");
-            function spin(x, fr) { if (x.animate) try { x.animate(fr, { duration: each, iterations: 5, fill: "both" }); } catch (e) {} }
-            spin(a, [{ transform: "rotate(0deg)", offset: 0 }, { transform: "rotate(180deg)", offset: 0.5 }, { transform: "rotate(180deg)", offset: 1 }]);
-            spin(z, [{ transform: "rotate(0deg)", offset: 0 }, { transform: "rotate(0deg)", offset: 0.5 }, { transform: "rotate(180deg)", offset: 1 }]);
-            [].forEach.call(ns, function (n, k) { later(k * each, function () { if (k) ns[k - 1].style.opacity = 0; n.style.opacity = 1; if (k < 4) tone(0, 880, 0.07, 0.05); else tone(0, 1320, 0.12, 0.06); }); });
-        };
-        return b;
-    }
-
     /* ---------- the show ---------- */
     var show = null;       // the movie of this Showtime: { vod, item, ep, title, sub, poster, at, brk, pos, dur, who }
-    /* start(o): o: { item, ep, title, sub, logo, poster, runtime, brk, play(more) }: play opens the player from the start */
+    /* start(o): o: { item, ep, title, sub, logo, poster, runtime, brk, play(more) }: play opens the player from the start.
+       The opening is js/showhall.js; here, the player under it, and the plain one (a fade, the title) */
     function start(o) {
-        var simple = plain(), party = !!(TV.party && TV.party.active()), begun = false, ready = false, ending = false, held = false, s;
+        var simple = plain(), party = !!(TV.party && TV.party.active()), begun = false, ready = false, ending = false, held = false, hall = null, art = null, films = null, s;
         TV.sound.select();
         show = null;
-        s = stage({ kind: "show", onOk: function () { finale(); }, onKey: function (c) { if (c === TV.KEY.PLAY || c === TV.KEY.PLAYPAUSE) finale(); },
-            onBack: function () { stop(); show = null; if (begun) TV.osd.close(); } });
+        function key(c) { if (hall && !ending) hall.skip(c); else finale(); }
+        s = stage({ kind: "show", onOk: function () { key(TV.KEY.OK); }, onKey: key, onTap: function (e) { return !!(hall && !ending && hall.tap(e)); },
+            // straight to the film; once more: the film too is left
+            onBack: function () { if (!ending) { finale(); return; } stop(); show = null; if (begun) TV.osd.close(); } });
         if (TV.preview) TV.preview.leave("detail");
         fade(s.house, 0, 1, simple ? 500 : 850);
         noise(0, 1.3, "lowpass", 420, 90, 0.7, [[0.25, 0.2], [1.3, 0]]);
@@ -324,6 +306,7 @@
         function finale() {
             if (ending) return;
             ending = true;
+            if (hall) hall.quit();
             if (!begun) open();
             if (S !== s) return;
             if (s.scene) { fade(s.house, 0, 1, 380); tone(0, 92, 0.7, 0.4, "sine", 38); }
@@ -345,53 +328,40 @@
                 });
             });
         }
-        if (simple) {
-            later(520, function () {
-                if (!party) open();
-                var c = card(s, { over: T("Now Showing"), title: o.title, sub: o.sub, logo: o.logo });
-                c.classList.add("st__card--plain");
-                s.root.appendChild(c); fade(c, 0, 1, 600); chime(0.2); fade(c, 1, 0, 500, 2900);
-                later(3300, finale);
-            });
-            return;
+        // the plain one: the title, on black
+        function quiet() {
+            if (!party && !begun) open();
+            if (S !== s || ending) return;
+            var c = card(s, { over: T("Now Showing"), title: o.title, sub: o.sub, logo: o.logo });
+            c.classList.add("st__card--plain");
+            s.root.appendChild(c); fade(c, 0, 1, 600); chime(0.2); fade(c, 1, 0, 500, 2900);
+            later(3300, finale);
         }
-        // everything heavy once the screen is black (the player opened, the curtain drawn): the lights go down without a jolt
+        if (simple || !TV.showhall) { later(simple ? 520 : 880, quiet); return; }
+        /* everything heavy once the screen is black (the player opened, the hall put in place): the lights go down without a
+           jolt. The hall's pictures not there after 3 s (an update came without them, no network): the plain one */
+        var t0 = Date.now(), fine = null, n = TV.beforeMovie ? TV.beforeMovie.wanted() : 0;
+        TV.showhall.load().then(TV.showhall.pictures).then(function (P) { art = P; fine = true; if (S !== s) P.drop(); else s.drop = P.drop; }, function (e) { fine = false; TV.log("showtime: no hall (" + (e && e.message) + ")"); });
         later(880, function () {
-            if (!party) open();
+            if (n) films = TV.beforeMovie.reel(s.root, o.item, n);
+            s.films = films;
+            if (!party && !n) open();                                       // (a trailer first: one video decoder on a TV)
             if (S !== s || ending) return;
             turned(finale);
             sized(function () {
-            if (ending) return;
-            sceneBox(s);
-            s.scene.appendChild(el("i", "st__back"));
-            var scr = leader(s);
-            s.scene.appendChild(scr);
-            curtain(s, true, function () {
-                var sp = spot(), bl = beam(s.H, "l"), br = beam(s.H, "r"), ends = o.runtime ? T("ends at {t}", { t: TV.hhmm(Date.now() + (o.runtime + (o.brk ? BREAK_MIN : 0)) * 60000 + 12000) }) : "";
-                [bl, br, sp].forEach(function (x) { x.style.opacity = 0; if (x === sp || s.W > 1100) s.scene.insertBefore(x, s.val); });      // (no beams on a narrow stage)
-                var cd = card(s, { over: T("Now Showing"), title: o.title, sub: [o.sub, o.brk ? T("with an intermission") : "", ends].filter(Boolean).join("  ·  "), logo: o.logo });
-                cd.style.opacity = 0; s.scene.appendChild(cd);
-                // under a black of 100 % nothing is sent to the chip: 98.5 %, as black to the eye
-                fade(s.house, 0.985, 0.985, 20);
-                settled(function () {
+                (function wait() {
                     if (ending) return;
-                    fade(s.house, 0.985, 0, 1500);
-                    anim(bl, [{ opacity: 0, transform: "rotate(16deg)" }, { opacity: 1, transform: "rotate(-31deg)" }], 1700, 500, "cubic-bezier(0.3,0,0.2,1)");
-                    anim(br, [{ opacity: 0, transform: "rotate(-16deg)" }, { opacity: 1, transform: "rotate(31deg)" }], 1700, 500, "cubic-bezier(0.3,0,0.2,1)");
-                    fade(sp, 0, 1, 900, 1700);
-                    anim(cd, [{ opacity: 0, transform: "scale(0.94)" }, { opacity: 1, transform: "scale(1)" }], 1100, 1800, "cubic-bezier(0.2,0.8,0.3,1)");
-                    chime(1.9);
-                    later(4700, function () {
-                        fade(cd, 1, 0, 600); fade(sp, 1, 0, 900); fade(bl, 1, 0, 900); fade(br, 1, 0, 900);
-                    });
-                    later(5150, function () {
-                        draw(s, s.cur.n * s.cur.w * FOLD * 0.86, 3300); cloth(0, 3.2); projector(1.2, 6.4);
-                        anim(s.val, [{ transform: "translate3d(0,0,0)" }, { transform: "translate3d(0,-34px,0)" }], 3300, 0, "ease-in-out");
-                        later(1500, function () { scr._run(900); });
-                        later(1500 + 5 * 900 - 40, finale);
-                    });
-                });
-            });
+                    if (fine === null && Date.now() - t0 < 3900) { later(50, wait); return; }
+                    if (!fine) { if (films) films.stop(); quiet(); return; }
+                    sceneBox(s);
+                    fade(s.house, 0.985, 0.985, 20);                        // under a black of 100 % nothing is sent to the chip: as black to the eye
+                    var ends = o.runtime ? T("ends at {t}", { t: TV.hhmm(Date.now() + (o.runtime + (o.brk ? BREAK_MIN : 0)) * 60000 + 16000 + n * 140000) }) : "";
+                    hall = TV.showhall.run({ s: s, o: o, more: [o.sub, o.brk ? T("with an intermission") : "", ends].filter(Boolean).join("  ·  "), later: later, every: every, settled: settled, anim: anim,
+                        sound: { ctx: sound, out: function () { return out; }, tone: tone, noise: noise, chime: chime, cloth: cloth }, trailers: films,
+                        open: function () { if (!begun) open(); }, ready: function () { return ready; },
+                        play: function () { gone = true; if (held) TV.player.resume(); film().quiet(); }, done: function () { film().quiet(); stop(); } }, art);
+                    hall.begin();
+                })();
             });
         });
     }
@@ -506,7 +476,7 @@
         var done = sh.vod.ended || (D.finished && D.finished(sh.pos, sh.dur, !sh.ep));
         if (!done) return;
         var t = keep(sh);
-        TV.log("showtime: a ticket for " + t.t);
+        TV.log("showtime: a ticket for " + TV.folders.inLog(sh.vod.item || { title: t.t }));
         // the next episode already on its way: a word only
         setTimeout(function () { if (TV.osd.isOpen() || S) TV.toast(T("Your ticket is in your album.")); else ticketShow(t, true); }, 450);
     }
@@ -520,6 +490,8 @@
                   seat: "ABCDEFGHJKLM".charAt(Math.floor(Math.random() * 12)) + (1 + Math.floor(Math.random() * 24)) };
         if (sh.ep) { t.s = +sh.ep.season; t.e = +sh.ep.episode; }
         if (sh.who.length) t.w = sh.who.map(function (x) { return String(x).slice(0, 24); });
+        // (3.1) a video of this device: under TMDB's name, else its ticket stays on this screen (js/account.js noOwn)
+        if (TV.folders.own(sh.vod.item)) { var nm = TV.folders.named(sh.vod.item); if (nm) t.t = nm.slice(0, 90); else t.src = sh.vod.item.src; }
         l.push(t);
         TV.save("tickets", l.slice(-MAX_TICKETS));
         return t;
@@ -747,12 +719,16 @@
                         sub: ep ? T("S{s} E{e}", { s: ep.season, e: ep.episode }) + (ep._name || ep.title ? " · " + (ep._name || ep.title) : "") : [m.year || it.year || "", len ? TV.runtime(len) : ""].filter(Boolean).join("  ·  ") });
             }
             if (len < LONG) { run(false); return; }
-            var was = TV.load("showBreak", 0);
-            TV.menu(T("Showtime"), [
-                { label: T("In One Go"), icon: "play", focus: !was, run: function () { TV.save("showBreak", 0); run(false); } },
-                { label: T("With an Intermission"), sub: T("{n} minutes, at a quiet moment near the middle", { n: BREAK_MIN }), icon: "pause", focus: !!was, run: function () { TV.save("showBreak", 1); run(true); } }
-            ].concat(mine ? [{ label: T("My Tickets") + "  ·  " + mine, icon: "ticket", run: album }] : []));
+            var was = TV.load("showBreak", 0), bm = TV.beforeMovie;
+            TV.menu(T("Showtime"), function () {
+                var tr = bm && bm.item();
+                return [
+                    { label: T("In One Go"), icon: "play", focus: !was, run: function () { TV.save("showBreak", 0); run(false); } },
+                    { label: T("With an Intermission"), sub: T("{n} minutes, at a quiet moment near the middle", { n: BREAK_MIN }), icon: "pause", focus: !!was, run: function () { TV.save("showBreak", 1); run(true); } }
+                ].concat(tr ? [{ label: tr.label, icon: tr.icon, keep: true, run: tr.next }] : [], mine ? [{ label: T("My Tickets") + "  ·  " + mine, icon: "ticket", run: album }] : []);
+            });
         });
+        if (fan() && !plain() && TV.showhall) TV.showhall.warm();
     }
     // Settings (js/settings.js): the album, once there is one or for a Supporter
     function row() { var n = all().length; return n || fan() ? { label: T("My Tickets"), acc: "chevron", icon: "ticket", value: n ? String(n) : "", desc: T("The tickets of the movies you watched with Showtime, with their date, your seat and who was there."), run: album } : null; }

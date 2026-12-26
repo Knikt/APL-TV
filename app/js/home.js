@@ -251,7 +251,7 @@
             var k = keep[x.id];
             if (k && k.v === 2 && k.at > now - (k.end ? 14 * 86400000 : 12 * 3600000) && k.w === x.at) return;
             function done(end) { keep[x.id] = { at: now, w: x.at, end: end ? 1 : 0, v: 2 }; }
-            function ask(fresh) { return D.comeBack(x, fresh).then(function (ok) { if (ok) { any++; TV.log("continue watching: " + (x.item.title || x.item.name) + " is back, after S" + x.s + " E" + x.e + (fresh ? " (new)" : "")); } else if (told++ < 8) TV.log("continue watching: " + (x.item.title || x.item.name) + ", nothing after S" + x.s + " E" + x.e + " in the playlist"); done(false); }); }
+            function ask(fresh) { return D.comeBack(x, fresh).then(function (ok) { if (ok) { any++; TV.log("continue watching: " + TV.folders.inLog(x.item) + " is back, after S" + x.s + " E" + x.e + (fresh ? " (new)" : "")); } else if (told++ < 8) TV.log("continue watching: " + (x.item.title || x.item.name) + ", nothing after S" + x.s + " E" + x.e + " in the playlist"); done(false); }); }
             var changed = x.item.added * 1000 > x.at;
             return (TV.meta.enabled() ? TV.meta.lookup(x.item).then(function (m) { return m && m.tmdbId ? TV.meta.airing(m.tmdbId) : null; }, function () { return null; }) : Promise.resolve(null)).then(function (a) {
                 var l = a && a.last;
@@ -323,6 +323,7 @@
         }, function () { picks.asking = null; });
         return ready;
     }
+    TV.topPicks = function () { return picks.items || []; };          // (3.1) js/beforemovie.js
     /* (2.0) "Top 10 Today": TMDB's trending of the day, movies and series together, the first ten your catalog has,
        with their big rank number */
     var top10 = { at: 0 };
@@ -399,14 +400,38 @@
         out.forEach(function (x) { why[x.id] = tag; });
         return out;
     }
+    /* (3.1, #196) Other titles, in another order, each time APL TV opens (and again after 4 hours): the banner began with the
+       same film every time. The order stays the same all along (Home is drawn again many times), and the ones that opened
+       the banner last time go to the end. Among them: three of Top Picks for You, and three of My List not watched yet when
+       Settings > Home says so (#57 asked for a banner without what is already in My List) */
+    var mixSeed = 0, mixAt = 0, mixLast = [];
+    function mixed(list) {
+        if (!mixSeed || Date.now() - mixAt > 4 * 3600000) { mixSeed = 1 + Math.floor(Math.random() * 2147483000); mixAt = Date.now(); mixLast = TV.load("bannerLast", []) || []; }
+        return list.map(function (x) {
+            var s = String(x.id), h = mixSeed, i;
+            for (i = 0; i < s.length; i++) h = ((h ^ s.charCodeAt(i)) * 16777619 + (h >>> 7)) % 4294967296 >>> 0;
+            return { x: x, k: h + (mixLast.indexOf(x.id) >= 0 ? 4294967296 : 0) };
+        }).sort(function (a, b) { return a.k - b.k; }).map(function (r) { return r.x; });
+    }
+    function yours(out) {
+        var add = [], seen = function (x) { if (x.kind === "movie") return D.watched(x); var s = D.seriesState(x); return !!s && s.st === "done"; };
+        var pk = picks.items && picks.items.length >= 4 && !rowHidden("picks") ? mixed(picks.items.filter(function (x) { return !D.inMyList(x.id) && !seen(x); })).slice(0, 3) : [];
+        var ml = TV.pref("bannerMine") ? mixed(D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist")).filter(function (x) { return !seen(x); })).slice(0, 3) : [];
+        for (var i = 0; i < 3; i++) { if (ml[i]) { add.push(ml[i]); why[ml[i].id] = "mine"; } if (pk[i]) { add.push(pk[i]); why[pk[i].id] = "picks"; } }
+        if (!add.length || !out.length) return out;
+        out = out.filter(function (x) { return add.indexOf(x) < 0; });
+        // every other title from the third one
+        add.forEach(function (x, n) { out.splice(Math.min(out.length, 2 + n * 2), 0, x); });
+        return out;
+    }
     function pickFeatured() {
         why = {};
         // little memory (core.js TV.SMALL): the new releases only (the trending titles need the whole catalog indexed)
-        var out = TV.SMALL ? [] : interleave(D.itemsIn("movies", "trend").slice(0, 12), D.itemsIn("series", "trend").slice(0, 8), "trend");
-        if (out.length < 6) out = out.concat(interleave(D.itemsIn("movies", "new").slice(0, 12), D.itemsIn("series", "new").slice(0, 8), "new").filter(function (x) { return out.indexOf(x) < 0; }));
+        var out = TV.SMALL ? [] : interleave(mixed(D.itemsIn("movies", "trend").slice(0, 24)).slice(0, 12), mixed(D.itemsIn("series", "trend").slice(0, 14)).slice(0, 8), "trend");
+        if (out.length < 6) out = out.concat(interleave(mixed(D.itemsIn("movies", "new").slice(0, 24)).slice(0, 12), mixed(D.itemsIn("series", "new").slice(0, 14)).slice(0, 8), "new").filter(function (x) { return out.indexOf(x) < 0; }));
         // (iPhone 08/12) nothing new nor trending (an M3U without dates, a catalog of old films): the best rated titles, else
         // the last ones added, called Featured. The banner was hidden and Home began with a row
-        if (!out.length && !TV.SMALL) out = interleave(D.itemsIn("movies", "top").slice(0, 12), D.itemsIn("series", "top").slice(0, 8), "pick");
+        if (!out.length && !TV.SMALL) out = interleave(mixed(D.itemsIn("movies", "top").slice(0, 24)).slice(0, 12), mixed(D.itemsIn("series", "top").slice(0, 14)).slice(0, 8), "pick");
         if (!out.length) out = interleave(D.itemsIn("movies", "recent").slice(0, 12), D.itemsIn("series", "recent").slice(0, 8), "pick");
         var known = TV.meta.bannerKnown || function () {};
         [["trend", "trend"], ["new", "new"], ["top", "pick"], ["recent", "pick"]].forEach(function (g) {
@@ -419,10 +444,12 @@
         var fresh = out.filter(function (x) { return !D.inMyList(x.id) && !(x.kind === "movie" && D.watched(x)); });
         if (fresh.length >= 3) out = fresh;
         out = out.filter(function (x) { return !hideWatched(x, ""); });          // (2.4) Hide Watched of Movies or Series
+        out = yours(out);
         out = out.filter(function (x) { return known(x) !== false; });
         // on LG the ones already known to be fine come first: nothing to wait for
         if (TV.meta.bannerStrict && TV.meta.bannerStrict()) out = out.filter(function (x) { return known(x); }).concat(out.filter(function (x) { return !known(x); }));
         reserve = out.slice(BANNER);
+        if (out.length > 6) TV.save("bannerLast", out.slice(0, 4).map(function (x) { return x.id; }));
         return out.slice(0, BANNER);
     }
     /* The backdrop of a banner title, only once its rating is known to be fine; an adult-rated one leaves */
@@ -507,7 +534,7 @@
                 // the page left, covered, scrolled away, the app in the background; or no picture after 12 s
                 if (!trOk() || (!tr.playing && Date.now() - tr.at > 12000)) { trStop(); rotate(); }
             }, 1000);
-            TV.log("home: trailer of " + (item.title || item.name) + " getting ready");
+            TV.log("home: trailer of " + TV.folders.inLog(item) + " getting ready");
         });
     }
     /* the trailer over its box as a picture with "cover": 16:9, as big as the box needs in both ways, then 20 % more.
@@ -612,6 +639,8 @@
     function kickerOf(item) {
         var s = item.kind === "series";
         if (why[item.id] === "trend") return s ? T("Trending Show") : T("Trending Movie");
+        if (why[item.id] === "mine") return T("My List");
+        if (why[item.id] === "picks") return T("Top Picks for You");
         if (why[item.id] === "pick") return T("Featured");
         return s ? T("New Series") : T("New Movie");
     }

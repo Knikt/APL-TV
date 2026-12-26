@@ -792,7 +792,7 @@ html.is-portrait:not(.is-wide) .osd[data-own-touch] .osd__tc { gap: 0; } html.is
 .person__picname { display: flex; align-items: center; justify-content: center; height: 100%; padding: 0 24px; font-size: 44px; font-weight: 800; text-align: center; line-height: 1.1; }
 .card__uninum { position: absolute; left: 12px; top: 12px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: 22px; background: rgba(0,0,0,0.72);
     color: #fff; font-size: 24px; font-weight: 800; line-height: 44px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }
-.is-portrait .person__photo--logo { width: 300px; height: 170px; }
+.is-portrait .person__photo.person__photo--logo { width: 300px; height: 170px; }
 /* (2.5, #147) a service's catalog (js/catalog.js): its wordmark alone at the top left, at the grid's left edge and below
    the Back button of a mouse or a finger; a soft light of its colour behind it; under it the controls' row (Movies or
    Series, then Movies' own choices: vod__*) and the count at its right end; the grid below. Over the tabs, under a
@@ -1820,6 +1820,7 @@ html.has-tx .vod__info { top: 28px; }
    pill, and closer together when that is not enough */
 .top.is-tight .tabs { left: 42px; transform: none; }
 .top.is-tighter .tab { padding: 0 20px; }
+html .top.is-tightest .tabs .tab { padding: 0 12px; }
 
 /* (2.1) a phone's Movies and Series (js/vod.js onScroll): the grid starts where the categories are and its posters begin
    under them, so the posters pass beneath the categories; these go away while you scroll down and come back as soon as
@@ -2434,16 +2435,12 @@ html.is-portrait .osd:not(.osd--vod) .q-row span { height: 26px; line-height: 26
 .st__house { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: 0; will-change: opacity; }
 .st__house--soft { background: radial-gradient(80% 90% at 50% 30%, #2c1218 0%, #150a0f 52%, #08070a 100%); }
 .st__scene { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; }
-.st__back { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #050302; }
 .st__half { position: absolute; top: 0; left: 0; width: 50%; height: 100%; }
 .st__half--r { left: 50%; transform: scaleX(-1); }
 .st__strip { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .st__valance { position: absolute; left: 0; top: 0; will-change: transform; }
 .st__floor { position: absolute; left: 0; bottom: 0; will-change: transform; }
 .st__spot { position: absolute; left: 50%; top: 50%; margin: -440px 0 0 -650px; will-change: opacity; }
-.st__beam { position: absolute; top: -40px; transform-origin: 260px 0; will-change: transform, opacity; }
-.st__beam--l { left: -120px; }
-.st__beam--r { right: -120px; }
 .st__card { position: absolute; left: 0; right: 0; top: 50%; height: 420px; margin-top: -245px; padding: 0 160px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; will-change: transform, opacity; }
 .st__over { unicode-bidi: plaintext; font-size: 27px; font-weight: 700; letter-spacing: 5px; text-transform: uppercase; color: #f3cf83; margin-bottom: 30px; }
 .st__name { font-size: 92px; font-weight: 800; line-height: 1.06; letter-spacing: -1px; color: #fff6e2; text-shadow: 0 4px 22px rgba(0,0,0,0.55); max-width: 1300px; max-height: 210px; overflow: hidden; unicode-bidi: plaintext; }
@@ -2455,23 +2452,6 @@ html.is-portrait .osd:not(.osd--vod) .q-row span { height: 26px; line-height: 26
 .st__wait { position: absolute; left: 50%; top: 50%; margin: -35px 0 0 -35px; }
 .is-rtl .st__name { font-weight: 700; }
 .is-rtl .st__keys { direction: rtl; unicode-bidi: embed; }
-/* the cinema's screen and its countdown */
-.st__screen { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: radial-gradient(70% 80% at 50% 46%, #cdbf9d 0%, #a4957a 46%, #4f4434 100%); animation: stFlick 420ms steps(1) infinite; }
-@keyframes stFlick { 0% { opacity: 1; } 22% { opacity: 0.955; } 40% { opacity: 0.985; } 61% { opacity: 0.94; } 80% { opacity: 1; } }
-.st__wipe { position: absolute; top: 0; bottom: 0; width: 50%; overflow: hidden; }
-.st__wipe--r { right: 0; }
-.st__wipe--l { left: 0; }
-.st__wipe i { position: absolute; top: 50%; background: rgba(33, 24, 13, 0.36); will-change: transform; }
-.st__wipe--r i { transform-origin: 100% 50%; }
-.st__wipe--l i { transform-origin: 0 50%; }
-.st__screen u { position: absolute; text-decoration: none; }
-.st__cross { left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; background: rgba(36, 27, 16, 0.72); }
-.st__screen .st__cross--v { left: 50%; right: auto; top: 0; bottom: 0; width: 4px; height: auto; margin: 0 0 0 -2px; }
-.st__ring { left: 50%; top: 50%; width: 700px; height: 700px; margin: -350px 0 0 -350px; border: 7px solid rgba(36, 27, 16, 0.78); border-radius: 50%; box-sizing: border-box; }
-.st__ring--in { width: 610px; height: 610px; margin: -305px 0 0 -305px; border-width: 5px; }
-.st__screen b { position: absolute; left: 0; right: 0; top: 50%; height: 520px; margin-top: -260px; line-height: 520px; text-align: center; font-size: 460px; font-weight: 800; color: #241b10; opacity: 0; will-change: opacity; }
-.st__scratch { top: 0; bottom: 0; left: 0; width: 2px; background: rgba(36, 27, 16, 0.5); animation: stScratch 1700ms steps(1) infinite; }
-@keyframes stScratch { 0% { transform: translateX(31vw); opacity: 1; } 12% { transform: translateX(31.4vw); } 20% { transform: translateX(74vw); opacity: 0; } 46% { transform: translateX(69vw); opacity: 0.8; } 58% { transform: translateX(12vw); opacity: 0; } 82% { transform: translateX(56vw); opacity: 0.7; } 90% { opacity: 0; } }
 /* the ticket */
 .tkt { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; }
 .tkt__top { text-align: center; margin-bottom: 44px; padding: 0 40px; }
@@ -2501,9 +2481,6 @@ html.is-portrait .osd:not(.osd--vod) .q-row span { height: 26px; line-height: 26
 .is-portrait .st__name { font-size: 58px; }
 .is-portrait .st__logo { max-width: 520px; }
 .is-portrait .st__sub { font-size: 23px; white-space: normal; line-height: 1.5; }
-.is-portrait .st__ring { width: 540px; height: 540px; margin: -270px 0 0 -270px; }
-.is-portrait .st__ring--in { width: 470px; height: 470px; margin: -235px 0 0 -235px; }
-.is-portrait .st__screen b { font-size: 340px; }
 .is-portrait .tkt__top b { font-size: 44px; }
 .is-portrait .tkt__top span { font-size: 25px; }
 .is-portrait .tk__head { left: var(--pad); right: var(--pad-r); top: calc(var(--safe-top, 0px) + 10px); height: 84px; }
@@ -2573,6 +2550,14 @@ html.is-rtl.is-wide .qr { left: auto; right: var(--pad); }
 .is-phone .ownc { padding: 0 40px; }
 .is-phone .ownc__k { font-size: 20px; }
 .is-phone .ownc__t { font-size: 40px; }
+/* (3.1, #200) Choose the Titles (js/ownedit.js), in the frame of a service's catalog: a ring on each cover, checked when it
+   is in the channel; the covers' other marks left out (few words) */
+.ownpick { z-index: 27; }
+.ownpick .vod__chips { right: 0; }
+.ownpick .card__rate, .ownpick .card__tags, .ownpick .card__seen { display: none; }
+.ownpick__in { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border-radius: 22px !important; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+    border: 3px solid rgba(255,255,255,0.85); background: rgba(0,0,0,0.35); color: transparent; }
+.card.is-in .ownpick__in { border-color: #30d158; background: #30d158; color: #04210c; }
 /* ---------- (2.5) Family Mode (js/family.js): a word for the child over the picture, the picture that falls asleep, the good
    night page (over every page, under the questions and the code), the week ---------- */
 .fam__moon { display: block; width: 100%; height: 100%; }

@@ -59,8 +59,9 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 - **Standings, top scorers and top assists**, a press away in Sports, and **Countries First**: the channels of the countries you choose come first on every match.
 - **Downloads**: movies and episodes of your own Jellyfin, Emby or Plex server, kept on your phone, tablet or computer to watch without a network.
 - **Your history, brought with you**: tick what you already watched on Letterboxd, Netflix or IMDb, and **send a link to the TV** from your phone.
-- **Your Channels**: your movies and series as TV channels, with something already playing.
-- **Showtime and the Cinema Passport**: a curtain, a ticket and the lights down for a movie night; stamps, a world map and a card each month for all you watched.
+- **Your Channels**: your movies and series as TV channels, with something already playing. Make your own from titles you choose, an actor, a saga, a genre or one series, or take a ready-made one.
+- **Your own files**: movies and series in a folder or on a USB drive, with their posters, episodes and subtitles, in a tab of their own (Windows, Mac, Linux and Android).
+- **Showtime and the Cinema Passport**: a dark cinema, the lights down, one or two trailers and a countdown before your movie, with a ticket; stamps, a world map and a card each month for all you watched.
 - **Together**: choose a movie by swiping on your phones, talk while you watch, a list for the evening.
 - **Ask APL TV** in your own words, **find a scene** from a line you remember, **learn a language** with your series.
 - **Real Liquid Glass on iPhone** (iOS 26): the bar, Search and Back are Apple's own glass.

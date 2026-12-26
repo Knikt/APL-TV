@@ -118,5 +118,8 @@
     TV.toHant = toHant;
     TV.langFor = langFor;          // (2.1.3) js/app.js: a profile chosen at the start in another language starts again in it
     TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : hant ? (/^(yue|zh)\b.*[-_](hk|mo)\b|^yue/i.test(String(global.navigator && global.navigator.language || "")) || !/[-_]tw\b/i.test(String(global.navigator && global.navigator.language || "")) ? "zh-HK" : "zh-TW") : lang === "zh" ? "zh-CN" : "en-US";
+    /* (3.1, crash report 413) The language as TMDB and APL TV's server are asked for it: without the "Latin digits" of Arabic,
+       which the server refused (400). Every Arabic screen then took it for down, and did all of its work itself */
+    TV.askLocale = TV.locale.replace(/-u-.*$/, "");
     try { document.documentElement.lang = hant ? "zh-Hant" : lang; } catch (e) {}
 })(window);

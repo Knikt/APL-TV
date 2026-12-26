@@ -370,6 +370,8 @@
         if (!vod || osBack === vod || ext) return;
         osBack = vod;
         var my = vod, mem = osMem();
+        // (3.1) js/folders.js: the file's own tracks gave none: the ones beside it, by your settings
+        if (!mem.one && !subsOn && TV.folders && subMem() !== "off") TV.folders.autoSub(my, subWants(), heardLang(), function (o) { if (vod === my && !ext && !subsOn) useOS(o, true); });
         if (mem.one) {
             TV.log("opensubtitles: the ones chosen for this video come back (" + (mem.one.l || "?") + ")");
             if (mem.one.d && !delayMs) { delayMs = mem.one.d; TV.player.subtitleDelay(delayMs); }
@@ -381,6 +383,8 @@
             if (hit) useOS(hit, true);
         });
     }
+    // the language spoken, as the track that plays says it
+    function heardLang() { var c = TV.player.currentTrack("AUDIO"), a = TV.player.tracks().filter(function (t) { return t.type === "AUDIO" && t.index === c; })[0]; return a ? norm(a.lang) : ""; }
     function subWants() { var mem = subMem(); return (mem && mem !== "off" ? [mem] : []).concat([TV.pref("subLang"), TV.pref("subLang2")]); }
 
     /* Audio and subtitles of a new video: your language first, then the second choice (never OpenSubtitles) */
@@ -628,7 +632,7 @@
         startExt();
         // (2.6) made for another copy: set in time by themselves (js/subtools.js; not when you set the delay by hand)
         if (!o.fix && !o.exact && !delayMs && TV.subtools) TV.subtools.auto();
-        TV.toast(T("Subtitles: {name}", { name: o.name + " · " + (o.from || "OpenSubtitles") }) + (o.exact ? " · " + T("made for this file") : k !== 1 ? " · " + T("set to this video's speed") : ""));
+        TV.toast(T("Subtitles: {name}", { name: o.name + " · " + (o.from || "OpenSubtitles") }) + (o.near ? "" : o.exact ? " · " + T("made for this file") : k !== 1 ? " · " + T("set to this video's speed") : ""));
         if (!back) closePop();
     }
     /* Subtitles timed on a copy at another speed drift a little more each minute: a European copy runs at 25 images
@@ -786,6 +790,8 @@
         });
         // (2.5) js/downloads.js: the text subtitles downloaded beside the file
         if (mode === "vod" && TV.downloads && TV.downloads.subItems) TV.downloads.subItems(vod, useOS).forEach(function (x) { x.check = !!ext && ext.id === x.id; items.push(x); });
+        // (3.1) js/folders.js: the ones beside a file of this device
+        if (mode === "vod" && TV.folders) TV.folders.subItems(vod, useOS, setSubMem).forEach(function (x) { x.check = !!ext && ext.id === x.id; items.push(x); });
         if (mode === "vod") {
             items.push({ head: "OpenSubtitles" });
             if (os.state === "idle") items.push({ label: T("Find Subtitles"), icon: "search", keep: true, run: findOS });
@@ -1703,6 +1709,8 @@
                 stateBox.classList.remove("is-on");
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
+                // (3.1) an addon's copy that never started is not the one to come back to (js/stremio.js)
+                if (!o.told && TV.stremio && TV.stremio.failed) TV.stremio.failed(o.url);
                 // another address for the same video (a replay's other format): tried now
                 // (2.4.4) refused under every name (js/player.js tryNames): only the versions of another server are tried
                 if (/^REFUSED /.test(String(e)) && o.alts && vod === o) {
@@ -1730,6 +1738,8 @@
                     TV.player.play(again, freshOpts());
                     return;
                 }
+                // (3.1) js/folders.js: a file of this device, its drive pulled out for one
+                if (TV.folders && TV.folders.whyNot(o, e, function (t, hint) { if (vod !== o) return; if (t) error(t, "", hint); else error(T("This video cannot be played."), String(e), T("Try again later, or try another version if there is one.")); })) return;
                 // (2.4.3) your addons have nothing for this title: their own words (js/stremio.js reason), readable from the sofa
                 if (TV.stremio && TV.stremio.isReason && TV.stremio.isReason(String(e))) { error(T("Nothing to play for this title."), "", String(e)); return; }
                 // a format the screen cannot decode (HEVC 10-bit on a small Android box, an old Samsung…)
@@ -1827,7 +1837,7 @@
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
             else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
             else {
-                // (2.0) the next episode only started (under 20 s, Continue Watching's limit: D.BEGUN): the series stays there,
+                // (2.0) the next episode only started (under 10 s, Continue Watching's limit: D.BEGUN): the series stays there,
                 // on this episode (it went: the episodes before watched, the series gone after 10 s of the next one)
                 var was = D.resumeOf(vod.item.id), keep = pos < D.BEGUN && was && (was.upNext || was.done || (was.ep && was.ep !== base.ep && was.pos >= D.BEGUN));
                 D.setResume(vod.item.id, keep ? { pos: 0, dur: 0, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, upNext: true }
@@ -2213,8 +2223,21 @@
         clearTimeout(sleepTimer); sleepAt = 0;
         if (!min) { TV.toast(T("Sleep timer off")); return; }
         sleepAt = Date.now() + min * 60000;
-        sleepTimer = setTimeout(function () { sleepAt = 0; if (open) { finish(); TV.player.stop(); } TV.toast(T("Sleep timer: playback stopped")); }, min * 60000);
+        sleepTimer = setTimeout(sleepNow, min * 60000);
         TV.toast(T("Playback stops in {n} min", { n: min }));
+    }
+    /* The time is up: all that plays stops, not only the player. A channel goes on in Live TV's window, the Guide's or Multiview
+       once the player is closed, and it went on there under "playback stopped" */
+    function sleepNow() {
+        sleepAt = 0;
+        if (TV.multiview && TV.multiview.isOpen()) TV.multiview.close();
+        if (open) { if (mode === "live") TV.player.stop(); finish(); }
+        TV.player.stop();
+        if (TV.podcasts) TV.podcasts.stop();
+        // their pages told, once all is closed: with Automatic Preview, the one shown again would start its channel
+        TV.live.stopped();
+        TV.views.guide.stopped();
+        TV.toast(T("Sleep timer: playback stopped"));
     }
 
     /* ---------- (2.0) picture in picture (n°143) ----------

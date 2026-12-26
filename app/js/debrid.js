@@ -930,6 +930,8 @@
         services: SVC, on: function () { return active().length > 0; }, list: active, names: names, check: check, ready: ready, tag: tag, link: link,
         load: load, seriesInfo: seriesInfo, resolve: resolve, info: function () { return null; }, fresh: fresh, hasCloud: hasCloud,
         add: addMagnet, fromPhone: fromPhone,
+        // (3.1) js/folders.js: what the names of the files say
+        names: { words: words, titleOf: titleOf, trimTitle: trimTitle, tags: tags, showKey: showKey, EPS: EPS, ONLY_EP: ONLY_EP, SEASON: SEASON, SEVERAL: SEVERAL, HARD: HARD, EXTRA: EXTRA, EXTRA_DIR: EXTRA_DIR },
         kit: function (k) { kit = k; }, addPage: addPage, listPage: listPage, page: page,
         x: { migrate: migrate, read: read, videos: videos, packOf: packOf, titleOf: titleOf, build: build, episodes: episodes, linkOrder: linkOrder, daysLeft: daysLeft, leftText: leftText, magnetOf: magnetOf, connect: connect, remove: remove, who: who, code: code, waiting: waiting, open: OPEN, changed: changed, showKey: showKey }       // tools/debrid-check.js
     };

@@ -384,7 +384,7 @@
             q.bsky.forEach(function (s, i) { from("Bluesky", ask(BSKY() + "/xrpc/app.bsky.feed.searchPosts?sort=" + (i && /^#/.test(s) ? "latest" : "top") + "&limit=25&q=" + encodeURIComponent(s)).then(function (j) { return R.fromBsky(j, w); })); });
             if (q.masto) from("Mastodon", ask(MASTO() + "/api/v1/timelines/tag/" + encodeURIComponent(q.masto) + "?limit=40").then(function (j) { return R.fromMasto(j, w); }));
             // TMDB's reviews speak of a whole series: once its last episode is watched
-            if (!ab.ep || (w.last && allSeen(ab))) (lang === "en" ? ["en-US"] : [TV.locale, "en-US"]).forEach(function (loc) {
+            if (!ab.ep || (w.last && allSeen(ab))) (lang === "en" ? ["en-US"] : [TV.askLocale, "en-US"]).forEach(function (loc) {
                 from("TMDB", TV.meta.ask("/" + (ab.ep ? "tv" : "movie") + "/" + ab.tmdb + "/reviews", "language=" + loc).then(function (j) { return R.fromTmdb(j, w); }));
             });
             if (left <= 0) settle();

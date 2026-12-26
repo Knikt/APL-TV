@@ -506,7 +506,7 @@
     })();
     /* (2.0) Profiles: these are kept for each profile ("resume@p2"); the first profile ("main") keeps the names it
        always had, so nothing moves for a screen with one profile */
-    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, subOS: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1, waiting: 1, feels: 1, podcasts: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
+    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, subOS: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1, waiting: 1, feels: 1, podcasts: 1, showTrailers: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
     var profileId = "main";
     try { profileId = JSON.parse(global.localStorage.getItem(PFX + "profileNow")) || "main"; } catch (e) {}
     function sk(key) { return PER_KEY[key] && profileId !== "main" ? key + "@" + profileId : key; }
@@ -561,7 +561,7 @@
     DEFAULTS.uiRes = "auto";                                        // (2.5.8) Android TV: the interface in 4K or 1080p (TV.uiRes)
     DEFAULTS.matchRate = "off";                                     // (2.4) Android TV: Match Frame Rate (Player.java)
     DEFAULTS.idleScreenOff = true;                  // (2.4, #84) LG: the screen off too when live TV stops so (js/idle.js)
-    DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 3; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
+    DEFAULTS.trailerPreviews = false; DEFAULTS.previewDelay = 2; DEFAULTS.previewSound = "off";   // (2.4.2, #154) js/preview.js
     DEFAULTS.themeMusic = true; DEFAULTS.hiddenWords = [];           // (2.6) js/thememusic.js, js/data.js wordHit
     DEFAULTS.subNeat = false; DEFAULTS.subBack = true; DEFAULTS.subSync = true;                   // (2.6) js/subtools.js, js/osd.js sayAgain
     DEFAULTS.qualityMarks = true;                    // (2.5) js/quality.js: what really plays, under the title in the player's bar
@@ -571,6 +571,7 @@
     DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
     DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
     DEFAULTS.podcastsTab = true; DEFAULTS.podSpeed = 1;              // (3.0) js/podcasts.js
+    DEFAULTS.showTrailers = 1;                      // (3.1, #197) js/beforemovie.js: the trailers of Showtime (0, 1 or 2)
     var prefs = TV.load("prefs", {}) || {};
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
@@ -585,6 +586,8 @@
                      learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js
                      yearSeen: 2,                                   // (3.0) js/year.js: the year it has seen, on any of its screens
                      podcastsTab: 1, podSpeed: 2,                   // (3.0) js/podcasts.js
+                     timeFormat: 1, bannerMine: 2,                  // (3.1, #119) 12 or 24 hours, #196 My List in Home's banner
+                     showTrailers: 1,                               // (3.1) js/beforemovie.js
                      cardShape: 1, cwCards: 1, cardEdge: 1, coverMarks: 1, openCards: 1, watchLog: 1,
                      sportsChannels: 1, sportsLang: 1, sportsCcs: 1 };            // (#119) its own sports channels                    // (2.4.9, #172) its cards: a child's choice stays on its profile
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
@@ -600,6 +603,8 @@
         // (2.4, #114) a kids profile can't open Settings: its Sports tab is the grown-ups' choice, on its page (Settings >
         // Profiles), off until they turn it on
         if (kidNow && k === "sportsTab") return cur().sports === true;
+        // (3.1, #212) its Podcasts tab too: as on the first profile until a grown-up chooses there
+        if (kidNow && k === "podcastsTab" && typeof cur().pods === "boolean") return cur().pods;
         if (pprefs && PER_PREF[k]) { if (has(pprefs, k)) return pprefs[k]; if (PER_PREF[k] === 2) return DEFAULTS[k]; }
         if (ownCats(k)) {
             if (has(pprefs, k)) return pprefs[k];
@@ -625,6 +630,7 @@
     }
     TV.setPref = function (k, v) {
         if (kidNow && k === "sportsTab") TV.profiles.update(profileId, { sports: v ? true : null });       // (2.4, #114) Settings opened with a grown-up's code
+        else if (kidNow && k === "podcastsTab") TV.profiles.update(profileId, { pods: !!v });               // (3.1, #212)
         else if (pprefs && (PER_PREF[k] || ownCats(k))) { pprefs[k] = v; TV.save("prefs@" + profileId, pprefs); }
         else { if (PER_PREF[k] === 1) keepOthers(k, v); prefs[k] = v; TV.save("prefs", prefs); }
         prefListeners.forEach(function (fn) { try { fn(k, v); } catch (e) {} });
@@ -723,17 +729,23 @@
     };
     /* (2.5) Android: what was left behind is given back at a calm moment (MainActivity.tidy: the page's memory cleaned, the
        pictures nobody sees let go): once the start is over, once a list was read again, and behind a full-screen video.
-       Nobody touched the screen for 6 s, nothing being read; at most every 2 minutes. */
+       Nobody touched the screen for 6 s, nothing being read; at most every 2 minutes.
+       (3.1, crash report #414: a Fire TV Stick of 1.7 GB closed 20 s after a 4K channel started) Asked for sooner, it waits
+       its turn: it was forgotten, and nothing was given back behind the second video. Every 30 s on a TV with little memory.
+       (3.1, #419) A package from before 3.1 also runs two passes of Java's memory: 1 to 3 s of processor on a TV, more while
+       the helper reads a guide of hundreds of MB. With such a package it waits for the end of the guide. */
     var tidyAt = 0, tidyT = null, touchedAt = Date.now();
     TV.tidy = function (why, wait) {
-        if (!TV.ANDROID || !global.APLAndroid || typeof global.APLAndroid.tidy !== "function") return;
+        var A = TV.ANDROID && global.APLAndroid, light = !!A && typeof A.tidyPage === "function";
+        if (!A || (!light && typeof A.tidy !== "function")) return;
         clearTimeout(tidyT);
         tidyT = setTimeout(function look() {
-            var busy = Date.now() - touchedAt < 6000 || (TV.data && TV.data.busy && TV.data.busy());
+            var busy = Date.now() - touchedAt < 6000 || (TV.data && TV.data.busy && TV.data.busy()) || (!light && TV.helper && TV.helper.guides && TV.helper.guides() > 0);
             if (busy && !document.hidden) { tidyT = setTimeout(look, 5000); return; }
-            if (Date.now() - tidyAt < 120000) return;
+            var left = tidyAt + (TV.SMALL ? 30000 : 120000) - Date.now();
+            if (left > 0) { tidyT = setTimeout(look, left); return; }
             tidyAt = Date.now();
-            try { global.APLAndroid.tidy(); TV.log("memory: tidied (" + why + ")"); } catch (e) {}
+            try { if (light ? A.tidyPage() : (A.tidy(), true)) TV.log("memory: tidied (" + why + ")"); } catch (e) {}
         }, wait || 10000);
     };
     if (TV.ANDROID) ["keydown", "touchstart", "touchmove", "wheel"].forEach(function (n) { document.addEventListener(n, function () { touchedAt = Date.now(); }, { capture: true, passive: true }); });
@@ -1240,6 +1252,7 @@
         try { TV.log("heap " + label + ": " + Math.round(performance.memory.usedJSHeapSize / 1048576) + " MB"); } catch (e) {}
     };
     TV.redact = function (s) {
+        if (TV.folders) s = TV.folders.hush(String(s));          // (3.1) js/folders.js: nothing of this device's own files
         return String(s)
             .replace(/(username|password|user|pass|token|key|api_key)=([^&\s"]+)/gi, "$1=***")
             .replace(/\/(live|movie|series|timeshift)\/[^\/\s"]+\/[^\/\s"]+\//gi, "/$1/***/***/")
@@ -1317,6 +1330,8 @@
     function serverSays(body) {
         var t = String(body || ""), m = t.match(/<title[^>]*>([^<]{2,140})<\/title>/i);
         t = (m ? m[1] : /</.test(t) ? "" : t).replace(/\s+/g, " ").trim();
+        // (3.1) "403 Forbidden", a web server's own page: only the code again, already in the message
+        if (/^(HTTP |error )?(\d{3}[\s:.|-]*)?(forbidden|unauthorized|access denied|not found|not acceptable|unavailable for legal reasons)?(\s*\(?\d{3}\)?)?[.!]?$/i.test(t) && /\d{3}/.test(t)) return "";
         return !t || t.length > 140 || !/[a-z]{3}/i.test(t) || /^[\[{]/.test(t) ? "" : TV.redact(t);
     }
     function refusedError(status, body, provider) {
@@ -1415,12 +1430,18 @@
        its own (Sports' scoreboards, a title's page with its IMDb rating), read once there and given back trimmed to what
        the app keeps. Not answering: the screen asks the sources itself again, and the server only after 10 minutes. */
     (function () {
-        var URL0 = "https://apl-tv-data.apl-tv.workers.dev", downUntil = 0, infoP = null;
+        var URL0 = "https://apl-tv-data.apl-tv.workers.dev", downUntil = 0, infoP = null, refused = 0;
         function url() { try { return global.localStorage.getItem("apltv.dataServer") || URL0; } catch (e) { return URL0; } }
         TV.cloud = {
             url: url,
             ok: function () { return Date.now() >= downUntil; },
-            down: function (why) { if (Date.now() >= downUntil) TV.log("data server: " + (why && why.message || why) + ": the sources directly for 10 minutes"); downUntil = Date.now() + 10 * 60000; },
+            down: function (why) {
+                /* (3.1) it answered, and refused that request (4xx): it is not down, the others are still for it. That one is
+                   asked at its source, as before; twenty of them, and it is left alone all the same */
+                var st = why && why.status;
+                if (st >= 400 && st < 500 && st !== 408 && st !== 429 && ++refused < 20) { if (refused === 1) TV.log("data server: refused a request (" + st + "), asked at its source"); return; }
+                refused = 0;
+                if (Date.now() >= downUntil) TV.log("data server: " + (why && why.message || why) + ": the sources directly for 10 minutes"); downUntil = Date.now() + 10 * 60000; },
             get: function (path, opts) {
                 return TV.fetchJSON(url() + path, opts || { timeout: 15000, noProxy: true });
             },
@@ -1659,7 +1680,9 @@
         var o = TV.$("osd"), b = o && o.classList.contains("is-shown") && o.querySelector(".osd__bar"), t = TV.$("toast");
         if (!t) return;
         t.style.bottom = b && b.offsetHeight ? o.offsetHeight - b.offsetTop + 24 + "px" : "";
-        t.style.left = t.style.maxWidth = "";
+        t.style.left = t.style.maxWidth = t.style.top = t.style.width = "";
+        // (3.1) a playlist that fails to load while its questions are asked: said above them, not over their last button
+        if (!b && !TV.PORTRAIT && document.querySelector(".alert.is-open .alert__box.setup")) { t.style.top = "26px"; t.style.bottom = "auto"; t.style.width = "-webkit-max-content"; t.style.width = "max-content"; }
         if (!b) return;                       // no bar: nothing to measure (the whole page was laid out for it when a film stopped)
         // (2.5) a menu of the player is open (sound, subtitles...): beside it on a TV, over it on a phone, never on its lines
         var p = b && o.querySelector(".osd__pop.is-on"), W = o ? o.offsetWidth : 0, x0, x1;
@@ -1791,6 +1814,8 @@
         frown: '<circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>',
         ghost: '<path d="M9 10h.01"/><path d="M15 10h.01"/><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/>',
         annoyed: '<circle cx="12" cy="12" r="10"/><path d="M8 15h8"/><path d="M8 9h2"/><path d="M14 9h2"/>',
+        // (3.1) js/folders.js
+        folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
         quote: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 12a2 2 0 0 0 2-2V8H8"/><path d="M14 12a2 2 0 0 0 2-2V8h-2"/>'
     };
     TV.icon = function (name, size, extra) {

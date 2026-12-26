@@ -666,7 +666,8 @@
         }
         // another address is waiting for this video (a replay's other format): given up at once, the other one is tried
         if (c.opts && c.opts.quickFail) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
-        var held = refusedConn(why) && !(c.opts && c.opts.live) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
+        // (3.1) a file of this device (js/folders.js): no provider counts it, and the device is asked first whether it is still there
+        var own = /^media:[^:]+:fd:/.test(c.opts && c.opts._via || ""), held = !own && refusedConn(why) && !(c.opts && c.opts.live) && justLeft(c.url), list = held ? LEFT_DELAYS : !own && refusedConn(why) ? BUSY_DELAYS : DELAYS;
         if (attempts >= list.length) { TV.log("giving up after " + attempts + " reconnections (" + why + ")"); fail(held ? "held " + why : why); return; }
         if (held && !c.heldSaid) {
             c.heldSaid = true;
@@ -686,6 +687,7 @@
             /* A portal's stream is asked for again: its link's token was spent or ran out, and reopening it gave "start
                timeout" five times (#36: a channel or an episode stopped, and only changing channel and back played it) */
             if (/^stalker:/.test(o._via || "")) { TV.log("asking the portal for a new link"); play(o._via, o); return; }
+            if (own) { play(o._via, o); return; }
             if (o._mk) { var mkUrl = o._mk.url; o._mkTried = false; if (viaHelper(mkUrl, o)) return; }      // (2.4.5) its reader made again, where it was
             // (2.4, #134) a link that sends the player on (RAI's relinker): asked again, the stream's token runs out
             if (o._hop) { rehop(c); return; }
@@ -862,15 +864,20 @@
        once): a new one at once, without the wait of a reconnection. Not for a video that never answered: it is not the link */
     function askAgain(why) {
         var c = cur, o = c && c.opts;
+        // (3.1, #205) a Jellyfin .strm whose address only the server can reach: the server's own stream (js/media.js), once
+        if (o && o._via && !started && TV.media && TV.media.strmFailed && TV.media.strmFailed(o._via)) { o._early = false; anew(o); return true; }
         if (!o || !o._early || !o._via || started || /^(NOT_SUPPORTED|UHD_BLOCKED)/.test(String(why)) || Date.now() - o._t1 > 15000) return false;
         o._early = false; o._again = true;
         TV.log("the link asked before OK was refused (" + why + "): a new one");
+        anew(o);
+        return true;
+    }
+    function anew(o) {
         closeAv();
         clearTimeout(watchdog); clearTimeout(retryTimer);
         // (a new number: Samsung's player says one failure two or three times; a tick later: it has finished telling it)
-        c = cur = { url: c.url, opts: o, token: ++token };
+        var c = cur = { url: cur.url, opts: o, token: ++token };
         setTimeout(function () { if (cur === c) play(o._via, o); }, 0);
-        return true;
     }
     function play(url, opts) {
         opts = opts || {};
@@ -889,6 +896,7 @@
         if (via) {
             var my = ++token;
             clearTimeout(watchdog); clearTimeout(retryTimer);
+            if (!opts._via) lastTime = 0;                      // (3.1) its link may never come (a drive away): not where the last video was
             opts._via = url;                                   // a portal's link is asked again after a while in the background (unshelve)
             cur = { url: url, opts: opts, token: my };
             buffering = true; emit("onBuffering", true);

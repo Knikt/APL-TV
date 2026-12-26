@@ -59,8 +59,9 @@ Ensuite, ajoute ta playlist : sur une TV, APL TV affiche un QR code et tu tapes 
 - **Classements, buteurs et passeurs**, à un appui dans Sports, et **Pays en premier** : les chaînes des pays que tu choisis passent en premier sur chaque match.
 - **Téléchargements** : les films et les épisodes de ton propre serveur Jellyfin, Emby ou Plex, gardés sur ton téléphone, ta tablette ou ton ordinateur pour les regarder sans réseau.
 - **Ton historique vient avec toi** : coche ce que tu as déjà vu sur Letterboxd, Netflix ou IMDb, et **envoie un lien à la TV** depuis ton téléphone.
-- **Tes chaînes** : tes films et tes séries en chaînes de télé, avec toujours quelque chose en cours.
-- **La Séance et le Passeport cinéma** : un rideau, un billet et les lumières qui baissent pour une soirée film ; des tampons, une carte du monde et une carte chaque mois pour tout ce que tu as vu.
+- **Tes chaînes** : tes films et tes séries en chaînes de télé, avec toujours quelque chose en cours. Crée les tiennes avec les titres que tu choisis, un acteur, une saga, un genre ou une seule série, ou prends-en une toute prête.
+- **Tes propres fichiers** : les films et les séries d'un dossier ou d'une clé USB, avec leurs affiches, leurs épisodes et leurs sous-titres, dans un onglet à eux (Windows, Mac, Linux et Android).
+- **La Séance et le Passeport cinéma** : une salle de cinéma dans le noir, les lumières qui baissent, une ou deux bandes-annonces et un compte à rebours avant ton film, avec un billet ; des tampons, une carte du monde et une carte chaque mois pour tout ce que tu as vu.
 - **Ensemble** : choisir un film en glissant le doigt sur vos téléphones, parler pendant le film, une liste pour la soirée.
 - **Demande à APL TV** avec tes mots, **retrouve une scène** par une réplique dont tu te souviens, **apprends une langue** avec tes séries.
 - **Le vrai Liquid Glass sur iPhone** (iOS 26) : la barre, la recherche et le retour sont le verre d'Apple lui-même.

@@ -163,7 +163,7 @@
     function fold(s) { return TV.imports && TV.imports.parser ? TV.imports.parser.fold(s) : String(s).toLowerCase().replace(/[^a-z0-9]+/g, ""); }
     // the title TMDB means: by its IMDb or TMDB number, else by its name (the exact name and year first)
     function resolve(o) {
-        var lang = TV.locale, M = TV.meta, on = M && M.enabled && M.enabled();
+        var lang = TV.askLocale, M = TV.meta, on = M && M.enabled && M.enabled();
         function fromFind(j) {
             var a = (j && j.movie_results && j.movie_results[0]) ? { r: j.movie_results[0], k: "movies" } : (j && j.tv_results && j.tv_results[0] ? { r: j.tv_results[0], k: "series" } : null);
             return a ? { kind: a.k, r: { id: a.r.id, t: a.r.title || a.r.name || "", o: a.r.original_title || a.r.original_name || "", y: parseInt(String(a.r.release_date || a.r.first_air_date || "").slice(0, 4), 10) || 0 } } : null;

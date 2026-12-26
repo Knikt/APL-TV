@@ -127,7 +127,7 @@
     /* ---------- (2.4.2) Sort, Filter, Hide Watched and Surprise Me ----------
        Movies' and Series' (key: "movies" or "series", the choices kept for each), shared with a streaming service's
        catalog (js/catalog.js), which keeps the same choices */
-    function sortsOf() { return [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]]; }
+    function sortsOf() { return [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]].concat(TV.meta.enabled() ? [["imdb", T("IMDb Rating, Highest First")], ["imdblow", T("IMDb Rating, Lowest First")]] : []); }
     function sortOf(key) { var s = TV.pref(key + "Sort"); return s && s !== "default" ? s : "default"; }
     // the Sort chip's name: Sort, or the order chosen
     function sortLabel(key) {
@@ -148,12 +148,24 @@
             else if (how === "year") v = x.year || (TV.meta.known(x) || {}).year || (x._ref && x._ref.y) || 0;
             // (2.4.2) else TMDB's own score of the title, which a service's catalog has for all its titles
             else if (how === "rating") { var m = TV.meta.known(x); v = (m && parseFloat(m.imdb)) || x.rating || (x._ref && x._ref.v) || 0; }
+            // (3.1, #198) IMDb's own ratings and nothing else; the titles without one after all the others, both ways
+            else if (how === "imdb") v = TV.meta.imdbOf(x) || 0;
+            else if (how === "imdblow") v = -(TV.meta.imdbOf(x) || 99);
             else v = x.added || 0;
             return { x: x, v: v, i: i };
         });
         rows.sort(how === "az" ? function (a, b) { return a.v < b.v ? -1 : a.v > b.v ? 1 : a.i - b.i; }
                                : function (a, b) { return (b.v - a.v) || (a.i - b.i); });
         return rows.map(function (r) { return r.x; });
+    }
+    /* (3.1, #198) The ratings of a list sorted by IMDb that are not known yet, asked in the background; draw() each time some
+       came, once the remote is still (alive(): that list is still the one shown) */
+    function rateSoon(key, list, id, alive, draw) {
+        var how = sortOf(key), job = null;
+        if ((how !== "imdb" && how !== "imdblow") || id === "top" || id === "trend" || !TV.meta.imdbFill) return;
+        function here() { var h = sortOf(key); return (h === "imdb" || h === "imdblow") && alive(); }
+        var n = TV.meta.imdbFill(list, here, function () { TV.uncalm(job); job = TV.calm(function () { if (here()) draw(); }, 1200); });
+        if (n > 20) TV.toast(T("Finding the IMDb ratings: the order completes itself in a moment."));
     }
     /* Sort By: the orders, then extra (Jump to a Letter), then Hide Watched. after("sort" or "hide") once one is chosen */
     function sortMenu(key, after, extra) {
@@ -240,11 +252,12 @@
                 // (2.0) Top 100: each cover with its rank
                 make: function (it, i) {
                     // (2.0, n°80) the Calendar: each cover with the day of its episode
-                    var f = catId === "calendar" && (soon ? TV.releases.info(it) : cal.info[it.id]), said = f && (soon ? TV.releases.label(it) : calLabel(f));
+                    var ep = catId === "calendar" && !soon && cal.info[it.id], f = catId === "calendar" && (ep || (TV.releases && TV.releases.info(it))), said = f && (ep ? calLabel(ep) : TV.releases.label(it));
                     if (f) {
                         if (TV.card.land() && !it.soon) return TV.card.wide(it, { sub: said });
                         var p = TV.card.poster(it), s = p.querySelector(".card__sub");
-                        if (it.soon && TV.releases.isWaiting(it.soon.id)) p.querySelector(".card__art").appendChild(el("div", "card__wait", TV.icon("bell", 24)));
+                        p._said = said;                 // (3.1) js/opencard.js: said there too
+                        if (it.soon && TV.releases.isWaiting(it.soon)) p.querySelector(".card__art").appendChild(el("div", "card__wait", TV.icon("bell", 24)));
                         if (s) { s.textContent = said; s.className += " is-cal" + (f.isNew ? " is-new" : ""); }
                         return p;
                     }
@@ -473,8 +486,10 @@
             catId = id;
             TV.setPref(key + "Cat", id);
             var isCal = id === "calendar";
-            if (isCal) (soon ? TV.releases.load : calendar)(function () { if (visible && catId === "calendar") load("calendar", true); });
-            var t0 = Date.now(), raw = isCal ? (soon ? TV.releases.items() : cal.items.slice()) : filterOn() && (id === "recent" || id === "new") && D.newestFitting ? D.newestFitting(key, id, fitsOne) : D.itemsIn(key, id), t1 = Date.now(), items = isCal ? raw : sorted(raw, id);
+            var calAgain = function () { if (visible && catId === "calendar") load("calendar", true); };
+            if (isCal) (soon ? TV.releases.load : calendar)(calAgain);
+            if (isCal && !soon && TV.releases) TV.releases.loadSeries(calAgain);          // (3.1, #209) then the new series to come
+            var t0 = Date.now(), raw = isCal ? (soon ? TV.releases.items() : cal.items.concat(TV.releases ? TV.releases.series().filter(function (x) { return !cal.info[x.id]; }) : [])) : filterOn() && (id === "recent" || id === "new") && D.newestFitting ? D.newestFitting(key, id, fitsOne) : D.itemsIn(key, id), t1 = Date.now(), items = isCal ? raw : sorted(raw, id);
             if (Date.now() - t0 > 150 || TV.DEV) TV.log("vod " + key + " " + id + ": " + items.length + " titles, found in " + (t1 - t0) + " ms, sorted (" + sortNow() + ") in " + (Date.now() - t1) + " ms");
             // Hide Watched (2.0): the titles you watched are left out, but never from Recently Watched or My List
             if (TV.pref(key + "HideWatched") && id !== "watched" && id !== "mylist" && !isCal) items = items.filter(function (x) { return !D.watched(x); });
@@ -482,6 +497,7 @@
             // (2.4.2) the columns and the covers' size (fitGrid, above)
             if (fitGrid(grid, gridClip)) keep = false;
             if (keep) grid.update(items); else grid.set(items, 0);
+            if (!keep && !isCal) rateSoon(key, items, id, function () { return visible && catId === id; }, function () { load(id, true); });
             grid.setActive(zone === "grid" && TV.shell.focusOn() === "view");
             
             if (!items.length) {
@@ -496,7 +512,7 @@
             if (id === "g:x:premium") return (TV.NO_TORRENTS ? T("Your playlists name no title in IMAX or Dolby.") : T("Your playlists name no title in IMAX or Dolby. Stremio addons with a debrid service (Torrentio, Comet, MediaFusion) give such versions: they show on a title's page, in Versions."));
             if (id === "watched") return T("What you watch will appear here.");
             if (id === "calendar" && soon) return TV.releases.asking() ? T("Finding the movies to come…") : T("No movie to come was found. Try again later.");
-            if (id === "calendar") return cal.asking ? T("Finding the next episodes of your series…") : T("No episode of your series in the coming two months. The series you watch or keep in My List show here.");
+            if (id === "calendar") return cal.asking || (TV.releases && TV.releases.askingSeries()) ? T("Finding the next episodes of your series…") : T("No episode of your series in the coming two months. The series you watch or keep in My List show here.");
             if (filterOn()) return T("No title here fits the filter. Filter > Any Quality and Any Language show them all.");
             var cat = D.catalog();
             if (cat && !cat[key].items.length) return kind === "movies" ? T("No movies came from your playlists yet. APL TV asks your provider again by itself.") : T("No series came from your playlists yet. APL TV asks your provider again by itself.");
@@ -515,7 +531,7 @@
                 if (!visible) { dirty = true; return; }
                 if (!grid.items.length) { load(catId); return; }        // was showing "Finding these titles…"
                 var t0 = Date.now();
-                grid.update(sorted(D.itemsIn(key, catId), catId));
+                load(catId, true);              // (3.1) with Hide Watched and the filter, which this forgot
                 TV.log("vod " + key + " " + catId + " drawn again when its titles came, in " + (Date.now() - t0) + " ms");
             }, 1200);
         }
@@ -651,6 +667,6 @@
     TV.views.series = make("series", "v-series");
     TV.vodFit = fitGrid;                            // (2.4.2) js/catalog.js
     TV.vodPlot = { on: plotOn, panel: plotPanel };  // (2.4.2) js/catalog.js
-    TV.vodChoices = { sortLabel: sortLabel, sorted: sortedBy, sortMenu: sortMenu, isSorted: function (key) { return sortOf(key) !== "default"; },
+    TV.vodChoices = { sortLabel: sortLabel, sorted: sortedBy, rate: rateSoon, sortMenu: sortMenu, isSorted: function (key) { return sortOf(key) !== "default"; },
                       filterLabel: filterLabel, filtered: filtered, fits: fitsFilter, filterMenu: filterMenu, surprise: surpriseIn };     // (2.4.2) js/catalog.js
 })(window);

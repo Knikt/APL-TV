@@ -1836,6 +1836,8 @@ export default {
             if (!env.__store) { ready = ready || db.ready().catch((e) => { ready = null; throw e; }); await ready; }
             return await route(req, env, db);
         } catch (e) {
+            // (3.1, a crash report: "sync failed: server" for minutes, and nothing said why) in the server's own log: the path without its parameters
+            if (!e.status) console.error("500 " + req.method + " " + u0.pathname.replace(/[A-Za-z0-9_-]{12,}/g, "*") + ": " + String((e && e.message) || e).slice(0, 300));
             return err(e.status ? e.message : "server", e.status || 500);
         }
     }

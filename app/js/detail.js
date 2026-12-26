@@ -812,6 +812,8 @@
             var all = allEps(), allDone = all.every(function (e) { return D.watched(it, e); });
             items.push({ label: allDone ? T("Mark Series as Unwatched") : T("Mark Series as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, all, !allDone); draw(); } });
         }
+        var oc = TV.own && TV.own.addItem ? TV.own.addItem(it) : null;             // (3.1, #200) js/ownedit.js
+        if (oc) items.push(oc);
         items = items.concat(TV.kidsItems ? TV.kidsItems(it, null) : []);
         // (2.3) in a multiview tile beside channels (js/multiview.js)
         var mv = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(it, null, function () { close(); }) : null;
@@ -1026,7 +1028,7 @@
     }
     function versionsMenu(it, pl, st, others) {
         others = others || [];
-        var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url);
+        var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url), cur = url && st.length ? TV.stremio.chosen(url) : "";
         var groups = {}, order = [];
         pl.forEach(function (v) { var n = srcName(v); if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(v); });
         order.forEach(function (n) {
@@ -1049,7 +1051,7 @@
             });
         });
         addonItems(items, st, others, function (x, i) {
-            var on = pref ? TV.stremio.isPick(url, x) : !pl.length && i === 0;
+            var on = cur ? (pref || !pl.length) && x.link === cur : pref ? TV.stremio.isPick(url, x) : !pl.length && i === 0;
             return { label: x.label, tag: x.ready ? T("Ready") : "", check: on, focus: on, run: function () {
                 // chosen, not played: Play then plays it (and next time too)
                 TV.stremio.choose(url, x);

@@ -6,10 +6,16 @@
    - A few channels are made by themselves from what you really have (a series you love, Comedy, 80s and 90s Movies, Family,
      Saturday Night Movie, a universe, Because You Watched). You make your own too (name, what goes in it), up to 20; each can
      be renamed, hidden or deleted. Only the definitions are kept (the pref ownChans, synced with the account as all prefs are).
+   - (3.1, #200) Also: titles you choose, an actor or a director, a universe; ready themes (stand-up, reality, cooking, sports)
+     and seasons (Christmas, Halloween…) that come and go by themselves. js/ownfind.js finds their titles, js/ownedit.js is the
+     page where a channel is made and changed, and its menus.
    - The programme is WORKED OUT, never stored: from the channel, the day and a seed, the same for the same day on every screen
      that has the same playlists. A title is the n-th of a walk through the playlist's own lists (a "permutation" with a stride
      coprime to their size: no repeat, no list of 100,000 titles made or kept, a title found by its place). Starts are on
      5 minutes. A day is made when it is asked (today, tomorrow), a few hundred bytes a channel.
+     (3.1) A definition with v: 2 (the ones made from now on, the themes and the seasons) has its day from 5 in the morning to
+     5 the next (makeDay2): no movie stops at midnight, and a title added to its list moves the rest of the day very little.
+     A definition without it keeps the programme it always had (makeDay), to the minute.
    - The channel looks like a live one to the rest of the app (the same fields, ch.own = true): js/epg.js asks list(ch) here,
      js/data.js channelsIn("own") gives the group, js/live.js plays it as a movie opened at the minute (begin, then the player's
      own start), js/osd.js gives it a menu of its own. Recording, timeshift, replay, backup channels and multiview never see it
@@ -28,6 +34,7 @@
     function hash(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; } return h >>> 0; }
     function rng(seed) { var a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0); }; }
     function gcd(a, b) { while (b) { var t = a % b; a = b; b = t; } return a; }
+    function mix(h, s) { h = Math.imul(h ^ s, 2654435761); h ^= h >>> 15; h = Math.imul(h, 2246822519); return (h ^ (h >>> 13)) >>> 0; }
     function ceil5(m) { return Math.max(GRID, Math.ceil(m / GRID) * GRID); }
     function pad2(n) { return (n < 10 ? "0" : "") + n; }
     function dayStart(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
@@ -63,9 +70,13 @@
     function autos() {
         var cat = D.catalog();
         if (!cat) return [];
-        if (autoMemo && autoMemo.m === cat && autoMemo.k === kids()) return autoMemo.list;
+        var today = dayKey(Date.now()), F = TV.ownFind, look = !!F && (TV.supporter() || !!autos.wanted);
+        if (autoMemo && autoMemo.m === cat && autoMemo.k === kids() && autoMemo.d === today && autoMemo.look === look) return autoMemo.list;
         var st = state(), out = [], a = st.a || {};
-        function add(id, name, rule) { var o = a[id] || {}; rule.id = "a:" + id; rule.name = o.name || name; rule.auto = true; rule.off = !!o.off; out.push(rule); }
+        function add(id, name, rule) { var o = a[id] || {}; rule.id = "a:" + id; rule.name = o.name || name; rule.auto = true; rule.off = !!o.off; if (o.no) rule.no = o.no; out.push(rule); }
+        /* (3.1, #200) the seasons first, only in theirs (or kept all year: keep), then the themes your playlists really have.
+           Not looked for without Supporter, unless its page is opened (wanted): the one of the day stays among the others */
+        if (look) Object.keys(F.SEASONS).forEach(function (id) { if (!(a[id] && a[id].off) && ((a[id] && a[id].keep) || F.inSeason(id, Date.now()))) add(id, T(F.SEASONS[id].n), { k: "", src: "theme", th: id, v: 2, fresh: true, season: true }); });
         // a series you love: the one you watched most lately, kept once chosen
         var loved = lovedSeries(a.love && a.love.ref);
         if (loved) add("love", T("{show} All Day", { show: nameOf(loved) }), { k: "s", src: "series", ref: D.titleRef(loved), ord: "seq", love: true });
@@ -77,7 +88,8 @@
         if (uni) add("uni", uni.u.name, { k: "ms", src: "uni", uni: uni.u.id, ord: "seq" });
         var last = lastWatchedMovie();
         if (last) add("byw", T("Because You Watched"), { k: "m", src: "cat", cat: last.cat, from: last.id });
-        autoMemo = { m: cat, k: kids(), list: out.filter(viable) };
+        if (look) Object.keys(F.THEMES).forEach(function (id) { add(id, T(F.THEMES[id].n), { k: "", src: "theme", th: id, v: 2, fresh: true }); });
+        autoMemo = { m: cat, k: kids(), d: today, look: look, list: out.filter(viable) };
         return autoMemo.list;
     }
     function lovedSeries(ref) {
@@ -109,8 +121,9 @@
 
     /* ---------- the pools: a way to find the n-th title, without ever making the list ---------- */
     var spaceMemo = { m: null, by: {} };
-    function space(kind, g, kidMode) {
-        var cat = D.catalog(), key = kind + "|" + g + "|" + (kidMode ? "k" + TV.profiles.kidAge() : "") + "|" + (TV.pref("showAdult") ? "a" : "");
+    // near (3.1): your language's categories and the ones that say none, when they have enough; a channel of before keeps them all
+    function space(kind, g, kidMode, near) {
+        var cat = D.catalog(), key = kind + "|" + g + "|" + (kidMode ? "k" + TV.profiles.kidAge() : "") + "|" + (TV.pref("showAdult") ? "a" : "") + (near ? "|n" : "");
         if (spaceMemo.m !== cat) spaceMemo = { m: cat, by: {} };
         if (spaceMemo.by[key]) return spaceMemo.by[key];
         var arrays = [], re = g ? genreRe(g) : null, part = cat && cat[kind], adult = TV.pref("showAdult");
@@ -118,11 +131,15 @@
             var age = TV.profiles.kidAge();
             ["x:kids", "x:age"].forEach(function (gid) { var l = D.itemsIn(kind, "g:" + gid + age); if (l && l.length) arrays.push(l); });
         } else if (part) {
+            var ours = [], nOurs = 0;
             part.cats.forEach(function (c) {
                 if (c.off || (c.adult && !adult) || (re && !re.test((c.name || "") + " " + (c.raw || "")))) return;
                 var a = part.byCat[c.id];
-                if (a && a.length) arrays.push(a);
+                if (!a || !a.length) return;
+                arrays.push(a);
+                if (near && (!c.lang || c.lang === "multi" || c.lang === TV.lang)) { ours.push(a); nOurs += a.length; }
             });
+            if (nOurs >= 60) arrays = ours;
         }
         var cum = [], n = 0;
         arrays.forEach(function (a) { n += a.length; cum.push(n); });
@@ -134,7 +151,9 @@
         // a kids profile finds the genre by its words only in the titles' names it is allowed: kept as it is (its lists are TMDB's)
         return (spaceMemo.by[key] = sp);
     }
-    function listPool(items) { return { n: items.length, at: function (i) { return items[i]; }, list: true }; }
+    function listPool(items) { return { n: items.length, at: function (i) { return items[i]; }, list: true, items: items }; }
+    var uniWas = {};
+    function picked(l) { return l._two || (l._two = { all: l, m: l.filter(function (x) { return x.kind !== "series"; }), s: l.filter(function (x) { return x.kind === "series"; }) }); }
     function pools(def) {
         var cat = D.catalog();
         if (!cat) return null;
@@ -148,8 +167,16 @@
             (D.myList() || []).forEach(function (id) { var t = D.titleById(id); if (!t) return; (t.kind === "series" ? ss : ms).push(t); });
             if (ms.length) o.m = listPool(ms);
             if (ss.length) o.s = listPool(ss);
+        } else if (def.src === "pick" || def.src === "who" || def.src === "theme") {       // (3.1, #200) js/ownfind.js
+            var F = TV.ownFind, got = def.src === "pick" ? picked(F.picks(def.p)) : def.src === "who" ? F.who(def.who) : F.titles(def.th);
+            if (!got) return null;
+            if (got.m.length) o.m = listPool(got.m);
+            if (got.s.length) o.s = listPool(got.s);
+            o.story = got.all || got.m.concat(got.s);
         } else if (def.src === "uni") {
             var u = TV.universes && TV.universes.fresh() ? (TV.universes.available() || []).filter(function (x) { return x.u.id === def.uni; })[0] : null;
+            // (3.1) the catalog was refreshed and its universes are being found again: the ones of before, never an empty channel
+            if (u) uniWas[def.uni] = u; else if (def.v >= 2) u = uniWas[def.uni];
             if (!u) return null;
             var um = [], us = [];
             u.list.forEach(function (t) { (t.item.kind === "series" ? us : um).push(t.item); });
@@ -160,8 +187,8 @@
             var arr = cat.movies.byCat[def.cat] || [];
             if (arr.length) o.m = listPool(arr);
         } else {
-            if (def.k.indexOf("m") >= 0) { var a = space("movies", def.g || "", kid); if (a.n) o.m = a; }
-            if (def.k.indexOf("s") >= 0) { var b = space("series", def.g || "", kid); if (b.n) o.s = b; }
+            if (def.k.indexOf("m") >= 0) { var a = space("movies", def.g || "", kid, def.v >= 2); if (a.n) o.m = a; }
+            if (def.k.indexOf("s") >= 0) { var b = space("series", def.g || "", kid, def.v >= 2); if (b.n) o.s = b; }
         }
         return o.m || o.s ? o : null;
     }
@@ -172,12 +199,20 @@
         if (!x || bad[x.id]) return false;
         if (!TV.pref("showAdult") && D.catOf(x).adult) return false;
         if (D.isHidden(x)) return false;
-        if (def.y && x.kind !== "series" && !(x.year >= def.y[0] && x.year <= def.y[1])) return false;
+        // (3.1) a series of another time, or whose year is not known, has no place in a channel of a decade (the older channels keep theirs)
+        if (def.y && (def.v || x.kind !== "series") && !(x.year >= def.y[0] && x.year <= def.y[1])) return false;
         if (def.from && x.id === def.from) return false;
+        if (def.no && TV.ownFind && TV.ownFind.pickOf(def.no, x)) return false;           // (3.1) taken out of this channel by you
         if (strict && !(+x.rating >= 6.5)) return false;
         return true;
     }
     function enough(def, p) {
+        // (3.1) a list is counted: yours has one title or more; a theme's 12 movies, or 4 series (they have episodes)
+        if (def.v >= 2 && p.story && !p.single) {
+            var need = def.src === "theme" ? 12 : 1, sum = 0;
+            for (var j = 0; j < p.story.length && sum < need; j++) if (allowed(p.story[j], def, false)) sum += p.story[j].kind === "series" ? 3 : 1;
+            return sum >= need;
+        }
         // probe a few places: a pool that gives 6 different titles in 240 probes is real
         var r = rng(hash(def.id + "|probe")), seen = {}, n = 0;
         var kinds = [p.m, p.s].filter(Boolean);
@@ -211,8 +246,8 @@
     }
 
     /* ---------- one day of one channel ---------- */
-    var days = {}, memoAll = {}, version = 0;
-    function bump() { days = {}; memoAll = {}; version++; chans = null; if (TV.epg && TV.epg.touch) TV.epg.touch(); fireChange(); }
+    var days = {}, memoAll = {}, okMemo = {}, version = 0;
+    function bump() { days = {}; memoAll = {}; okMemo = {}; version++; chans = null; if (TV.epg && TV.epg.touch) TV.epg.touch(); fireChange(); }
     var listeners = [];
     function fireChange() { listeners.forEach(function (f) { try { f(); } catch (e) {} }); }
     function inPrime(def, ms) {
@@ -261,7 +296,130 @@
         if (out.length && t < total) out[out.length - 1][1] = t1;
         return out;
     }
-        function prog(def, x, a, b, e) {
+
+    /* ---------- (3.1, #200) one day of a channel of version 2: from 5 in the morning to 5 the next ----------
+       Shuffled: each title has a number of its own for each week (made from its name), the lowest ones come first, and each day
+       goes on from where the day before ends. So the day is the same on every screen that has the same titles, a title added
+       or taken out of a long list moves the others very little, and none comes again soon. In order: from the day the channel was made, each day going on where the one before
+       ends; a series in the list gives its next episode at each turn. */
+    function start5(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getHours() < 5 ? 1 : 0), 5).getTime(); }
+    function next5(t0) { var d = new Date(t0); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 5).getTime(); }
+    // a title's own number, from its name and year: the playlist may give it another id tomorrow, the day stays
+    function own(x) { return hash(TV.smart.fold(nameOf(x)) + (x.year || "")); }
+    // the titles of a list this profile may see (kept until something changes)
+    function okOf(def, k, items) {
+        var key = def.id + "|" + k, m = okMemo[key];
+        if (m && m.of === items && m.no === def.no) return m.l;
+        m = okMemo[key] = { of: items, no: def.no, l: items.filter(function (x) { return allowed(x, def, false); }) };
+        m.l._h = m.l.map(own);
+        return m.l;
+    }
+    function order(l, seed) {
+        return l.map(function (x, i) { return [mix(l._h[i], seed), x]; }).sort(function (a, b) { return a[0] - b[0] || (a[1].id < b[1].id ? -1 : 1); }).map(function (x) { return x[1]; });
+    }
+    function makeDay2(def, t0) {
+        var t1 = next5(t0), total = Math.round((t1 - t0) / 60000), p = pools(def), out = [], t = 0, last = null;
+        if (!p) return out;
+        var dn = dayNum(t0), sd = hash(def.id + "|" + (def.seed || 0)), r = rng(mix(sd, dn)), seq = def.ord === "seq";
+        function put(x, e) { var L = lenOf(x); out.push(prog(def, x, t0 + t * 60000, t0 + (t + L) * 60000, e)); t += L; last = x; }
+        if (p.single || (seq && p.story)) {
+            var line = p.single ? [p.s.at(0)].filter(function (x) { return allowed(x, def, false); }) : okOf(def, "all", p.story), n = line.length, sum = 0, i;
+            for (i = 0; i < n; i++) sum += p.single ? lenOf(line[i]) : line[i].kind === "series" ? 45 : 107;
+            // how many a day holds, the same every day (never from the lengths learnt: the days to come would all move)
+            var from = Math.max(0, dn - (def.since || SINCE)) * Math.max(1, Math.round(1440 * n / Math.max(1, sum)));
+            while (n && total - t >= GRID) {
+                i = from + out.length;
+                if (lenOf(line[i % n]) > total - t) break;
+                put(line[i % n], p.single && !seq ? r() : Math.floor(i / n));
+            }
+        } else {
+            var st = {}, both, share;
+            ["m", "s"].forEach(function (k) {
+                var q = p[k], ql = q && q.list ? okOf(def, k, q.items) : null, w;
+                if (!q || (ql && !ql.length)) return;
+                if (ql) { st[k] = { l: ql, n: ql.length, now: null, more: 0 }; return; }
+                w = rng(hash(def.id + "|walk|" + k + (def.seed || 0)));
+                st[k] = { q: q, n: q.n, s: w() % q.n, stride: 1, k: dn % 100000 * (def.y ? 300 : 96) };
+                for (var tr = 0; tr < 16 && q.n > 2; tr++) { st[k].stride = 1 + w() % (q.n - 1); if (gcd(st[k].stride, q.n) === 1) break; st[k].stride = 1; }
+            });
+            both = !!(st.m && st.s);
+            // movies and series together: by how many there are, a series counting for four (it has episodes)
+            share = both ? (st.m.q ? 2 / 3 : Math.max(0.05, Math.min(0.9, st.m.n / (st.m.n + 4 * st.s.n)))) : 0;
+            // how many of each a day holds, about, and a little more; never a whole number of times the list (each day would be the same)
+            var slots = 1440 / (both ? share * 112 + (1 - share) * 45 : st.m ? 112 : 45);
+            ["m", "s"].forEach(function (k) {
+                var s = st[k];
+                if (!s || s.q) return;
+                s.step = Math.round(slots * (both ? k === "m" ? share : 1 - share : 1)) + (both ? 4 : 2);
+                if (s.n > 1 && s.step % s.n === 0) s.step++;
+                for (s.days = 7; s.days * s.step < s.n && s.days < 200; s.days *= 2) {}
+            });
+            while (total - t >= GRID) {
+                var k = both ? (r() / 4294967296 < share ? "m" : "s") : st.m ? "m" : "s", o = k === "m" ? "s" : "m", prime = inPrime(def, t0 + t * 60000), rem = total - t;
+                if (!st[k]) break;
+                var x = (prime && (take(k, rem, true) || take(o, rem, true))) || take(k, rem, false) || take(o, rem, false);
+                if (!x) break;
+                put(x, x.kind === "series" ? r() : 0);
+            }
+        }
+        // the end of the night (less than a title's length): the last programme keeps it
+        if (out.length && t < total) out[out.length - 1][1] = t1;
+        return out;
+        /* the list in the order of a block of days (a week; more for a long list, so that all of it comes): what the end of the
+           block before had comes last. Kept with the list */
+        function blockOf(s, k, w, back) {
+            var memo = s.l._ord || (s.l._ord = {}), key = k + w + ":" + back + ":" + s.step, o = memo[key], before, last, i, x;
+            if (o) return o;
+            o = order(s.l, mix(mix(sd, k === "s" ? 7 : 3), w));
+            if (back) {
+                before = blockOf(s, k, w - 1, back - 1); last = [];
+                for (i = s.days * s.step - 1; i >= 0 && last.length < Math.floor(s.n / 2) && last.length < 60; i--) { x = before[i % s.n]; if (last.indexOf(x) < 0) last.unshift(x); else break; }
+                o = o.filter(function (x) { return last.indexOf(x) < 0; }).concat(last);
+            }
+            return (memo[key] = o);
+        }
+        /* a day's own titles, a few more than it holds: the ones of the day after are others. A short list (under 60) turns
+           always, a third of it shuffled at a time: none comes again before a third of the list at least */
+        function dayOf(s, k, more) {
+            var out = [], len = Math.max(s.step, def.prime ? s.n : 0), short = s.n < 60, i, from, o, c, part, seen = -1;
+            if (!short) {
+                o = blockOf(s, k, Math.floor(dn / s.days), 2); from = dn % s.days * s.step + more;
+                for (i = 0; i < len; i++) out.push(o[(from + i) % s.n]);
+                return out;
+            }
+            o = s.l._turn || (s.l._turn = order(s.l, mix(sd, 11))); c = Math.max(1, Math.floor(s.n / 3)); from = dn * s.step + more;
+            for (i = from; i < from + len; i++) {
+                if (Math.floor(i / c) !== seen) { seen = Math.floor(i / c); part = shuffled(o, seen * c, c, mix(sd, seen)); }
+                out.push(part[i % c]);
+            }
+            return out;
+        }
+        function shuffled(o, at, c, seed) {
+            var l = [], i;
+            for (i = 0; i < c; i++) l.push(o[(at + i) % o.length]);
+            return l.map(function (x) { return [mix(own(x), seed), x]; }).sort(function (a, b) { return a[0] - b[0]; }).map(function (x) { return x[1]; });
+        }
+        function take(k, rem, strict) {
+            var s = st[k], alone = s && !both && s.n < 2, i, x, best, turn;
+            if (!s) return null;
+            function fits(x) { return x && (x !== last || alone) && lenOf(x) <= rem && allowed(x, def, strict); }
+            if (s.q) {
+                for (i = 0; i < TRIES; i++) { x = s.q.at((s.s + s.k * s.stride) % s.n); s.k++; if (fits(x)) return x; }
+                return null;
+            }
+            for (turn = 0; turn < 3; turn++) {
+                // none left that fits: from far in the list, the titles right after are the ones of tomorrow morning
+                if (!s.now) { s.now = dayOf(s, k, s.more); s.more += s.n >= 2 * s.step + 8 ? Math.floor(s.n / 2) : s.now.length; }
+                // the last hours before 5: the title that fills them best
+                for (i = 0, best = -1; i < s.now.length; i++) { if (!fits(s.now[i])) continue; if (best < 0 || lenOf(s.now[i]) > lenOf(s.now[best])) best = i; if (rem >= 240) break; }
+                if (best >= 0) { x = s.now.splice(best, 1)[0]; if (!s.now.length) s.now = null; return x; }
+                if (strict) return null;                       // nothing well rated left today: the others keep their place
+                s.now = null;
+            }
+            return null;
+        }
+    }
+    function prog(def, x, a, b, e) {
         var title = nameOf(x), lab = x.kind === "series" && x._ownEps && x._ownEps.length ? label(x._ownEps[e % x._ownEps.length]) : "";
         var cat = D.catOf(x), bits = [];
         if (x.kind === "series" && lab) title += " · " + lab;
@@ -272,14 +430,20 @@
     }
     function dayList(def, t0) {
         var k = def.id + "|" + dayKey(t0) + "|" + version;
-        return days[k] || (days[k] = makeDay(def, t0));
+        return days[k] || (days[k] = def.v >= 2 ? makeDay2(def, t0) : makeDay(def, t0));
     }
     function listOf(ch) {
         var def = ch.own, now = Date.now(), t0 = dayStart(now), k = def.id + "|" + dayKey(t0) + "|" + version + "|" + (kids() ? "k" : "") + "|" + Math.floor(now / 3600000);
         if (memoAll[k]) return memoAll[k];
-        var l = [];
-        if (new Date(now).getHours() < 3) l = l.concat(dayList(def, dayStart(t0 - 3600000)));
-        l = l.concat(dayList(def, t0), dayList(def, dayNext(t0)));
+        var l = [], b0;
+        if (def.v >= 2) {
+            b0 = start5(now);
+            if (now - b0 < 3 * 3600000) l = l.concat(dayList(def, start5(b0 - 3600000)));
+            l = l.concat(dayList(def, b0), dayList(def, next5(b0)));
+        } else {
+            if (new Date(now).getHours() < 3) l = l.concat(dayList(def, dayStart(t0 - 3600000)));
+            l = l.concat(dayList(def, t0), dayList(def, dayNext(t0)));
+        }
         wantEps(l, now);
         return (memoAll[k] = l);
     }
@@ -296,7 +460,7 @@
     }
 
     /* ---------- the channels, as the rest of the app sees them ---------- */
-    var chans = null;
+    var chans = null, chansDay = "";
     /* its logo: the name in one, two or three lines, as large as the tile lets it be. An SVG in an <img> only has the
        screen's own fonts: the same ones are measured here, on a canvas, so nothing goes past the tile's edge */
     var FONT = "-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif", pen = null;
@@ -308,8 +472,8 @@
     }
     function logo(name, seed) {
         var h = hash(seed) % 360, best = null, n, W = 266, H = 128;
-        // a long word with a hyphen may be cut there ("Samstagabend-Film")
-        var words = String(name || "").toUpperCase().replace(/(\S)-(?=\S)/g, "$1-\u0001 ").split(/\s+/).filter(Boolean).slice(0, 10);
+        // a long word with a hyphen may be cut there ("Samstagabend-Film"), a short one stays whole ("Stand-Up")
+        var words = String(name || "").toUpperCase().replace(/\S{10,}/g, function (w) { return w.replace(/(\S)-(?=\S)/g, "$1-\u0001 "); }).split(/\s+/).filter(Boolean).slice(0, 10);
         function line(l) { return l.join(" ").replace(/\u0001 ?/g, ""); }
         function cut(k) {                                    // in k lines, the widest one as narrow as can be
             var out = null;
@@ -340,12 +504,13 @@
     function shown(all) {
         // a Supporter: all of them; not one: the one of the day, to try
         if (TV.supporter()) return all;
-        var open = all.filter(function (d) { return !d.off; });
+        var open = all.filter(function (d) { return !d.off && !d.fresh; });
         if (!open.length) return [];
         return [open[dayNum(dayStart(Date.now())) % open.length]];
     }
     function channels() {
-        if (chans) return chans;
+        if (chans && chansDay === dayKey(Date.now())) return chans;
+        chansDay = dayKey(Date.now());          // (3.1) a season begins and ends by itself on a screen left on
         var all = mine().concat(autos()).filter(function (d) { return !d.off; });
         var list = shown(all).map(function (d, i) { return chanOf(d, i); });
         // never an empty channel: one whose day has nothing is not in the group
@@ -500,121 +665,65 @@
         else open(D.vodUrl(x), null);
     }
 
-    /* ---------- the menus ---------- */
-    function genreItems(pick) { return [{ label: T("Any Genre"), run: function () { pick(""); } }].concat(GENRES.map(function (g) { return { label: T(g[1]), run: function () { pick(g[0]); } }; })); }
-    var YEARS = [["", "Any Year", null], ["70", "1970s", [1970, 1979]], ["80", "1980s", [1980, 1989]], ["90", "1990s", [1990, 1999]], ["8090", "80s and 90s", [1980, 1999]], ["00", "2000s", [2000, 2009]], ["10", "2010s", [2010, 2019]], ["20", "2020s", [2020, 2035]]];
+    /* ---------- the definitions changed (js/ownedit.js, the page and the menus) ---------- */
     function add(def) {
         var s = state(), u = mine();
         if (u.length >= MAX) { TV.toast(T("You can have up to {n} channels.", { n: MAX }), true); return false; }
-        def.id = "u" + (hash(def.name + Date.now()) % 1679616).toString(36);
-        def.seed = hash(def.id) % 1000; def.since = dayNum(dayStart(Date.now()));
         s.u = u.concat([def]); s.a = s.a || {};
         saveState(s);
         return true;
     }
-    function make(after) {
-        if (!TV.supporter()) { TV.becomeSupporter(T("Your own TV channels"), after); return; }
-        if (mine().length >= MAX) { TV.toast(T("You can have up to {n} channels.", { n: MAX }), true); return; }
-        var def = { k: "ms", g: "", y: null, src: "all", ord: "mix" };
-        function finish() {
-            if (!def.name) def.name = genreName(def.g) || (def.src === "mylist" ? T("My List") : def.src === "series" ? nameOf(D.fromRef(def.ref)) : T("My Channel"));
-            if (!pools(def)) { TV.toast(T("Nothing in your playlists fits this channel."), true); return; }
-            if (!enough(def, pools(def))) { TV.toast(T("Too few titles fit this channel: widen it."), true); return; }
-            if (add(def)) { TV.toast(T("“{name}” is in Your Channels", { name: def.name })); if (after) after(); }
-        }
-        function nameIt() { TV.prompt({ title: T("Name of the Channel"), placeholder: T("Friday Night Movies"), value: def.name || "", onDone: function (v) { def.name = String(v || "").trim().slice(0, 30); finish(); } }); }
-        function prime() {
-            TV.menu(T("Prime Time"), [
-                { label: T("No"), sub: T("The same all day"), run: function () { nameIt(); } },
-                { label: T("Evenings"), sub: T("From 8 pm, the best rated"), run: function () { def.prime = { d: [0, 1, 2, 3, 4, 5, 6], a: 20, b: 24 }; nameIt(); } },
-                { label: T("Saturday Night"), sub: T("Saturday from 8 pm, the best rated"), run: function () { def.prime = { d: [6], a: 20, b: 24 }; nameIt(); } }
-            ]);
-        }
-        function years() { TV.menu(T("Years"), YEARS.map(function (y) { return { label: T(y[1]), run: function () { def.y = y[2]; if (def.k === "s") nameIt(); else prime(); } }; })); }
-        function genre() { TV.menu(T("Genre"), genreItems(function (g) { def.g = g; years(); })); }
-        function series() {
-            var l = (D.recentlyWatched("series") || []).concat((D.myList() || []).map(function (id) { return D.titleById(id); }).filter(function (t) { return t && t.kind === "series"; })), seen = {}, items = [];
-            l.forEach(function (t) { if (t && !seen[t.id] && !D.isHidden(t) && items.length < 40) { seen[t.id] = 1; items.push({ label: nameOf(t), run: function () {
-                def.src = "series"; def.k = "s"; def.ref = D.titleRef(t); def.name = def.name || T("{show} All Day", { show: nameOf(t) });
-                TV.menu(T("Episodes"), [{ label: T("In order"), run: function () { def.ord = "seq"; nameIt(); } }, { label: T("Mixed"), run: function () { def.ord = "mix"; nameIt(); } }]);
-            } }); } });
-            if (!items.length) { TV.toast(T("Watch a series first, or add one to My List."), true); return; }
-            TV.menu(T("A Series"), items);
-        }
-        TV.menu(T("What goes in it?"), [
-            { label: T("Movies and Series"), run: function () { def.k = "ms"; genre(); } },
-            { label: T("Movies"), run: function () { def.k = "m"; genre(); } },
-            { label: T("Series"), run: function () { def.k = "s"; genre(); } },
-            { label: T("My List"), run: function () { def.src = "mylist"; def.k = "ms"; def.name = def.name || T("My List"); prime(); } },
-            { label: T("One Series, All Day"), run: series }
-        ]);
+    // a new definition, its number and its order of the day drawn now: what its page shows is what it will play
+    function draft(def) {
+        def.id = "u" + (hash((def.name || def.src || "") + Date.now()) % 1679616).toString(36);
+        def.seed = hash(def.id) % 1000; def.since = dayNum(start5(Date.now())); def.v = 2;
+        return def;
     }
-    function manage(after) {
-        function again() { if (after) after(); }
-        var items = [];
-        if (trying()) items.push({ label: T("Your Channels is a Supporter feature"), sub: T("Today's channel to try: {name}", { name: (channels()[0] || {}).name || "-" }), icon: "lock", run: function () { TV.becomeSupporter(T("Your own TV channels"), again); } });
-        items.push({ label: T("Make a Channel"), icon: trying() ? "lock" : "plus", run: function () { make(again); } });
-        var all = mine().concat(autos());
-        all.forEach(function (d) {
-            items.push({ label: d.name + (d.off ? "  ·  " + T("Hidden") : ""), sub: trying() ? (channels()[0] && channels()[0].own.id === d.id ? T("Today's channel to try") : T("Supporter")) : d.auto ? T("Made for you") : "", icon: "tv", run: function () { channelMenu(d, again); } });
-        });
-        items.push({ label: TV.pref("ownHide") ? T("Show Your Channels") : T("Hide Your Channels"), icon: "eyeOff", run: function () { TV.setPref("ownHide", !TV.pref("ownHide")); bump(); TV.toast(TV.pref("ownHide") ? T("Your Channels are hidden. Settings > Live TV brings them back.") : T("Your Channels are back")); again(); } });
-        TV.menu(T("Your Channels"), items);
+    /* v: what changes ({ name }, { off }, { p }…; undefined takes the field away), in one of yours or in one made by itself */
+    function change(d, v) {
+        var s = state(), k;
+        if (d.auto) {
+            var id = d.id.replace(/^a:/, "");
+            s.a = s.a || {}; s.a[id] = s.a[id] || {};
+            for (k in v) if (v[k] === undefined) delete s.a[id][k]; else s.a[id][k] = v[k];
+        } else s.u = mine().map(function (x) { if (x.id === d.id) for (k in v) if (v[k] === undefined) delete x[k]; else x[k] = v[k]; return x; });
+        autoMemo = null;
+        saveState(s);
     }
-    function setAuto(d, v) { var s = state(); s.a = s.a || {}; var id = d.id.replace(/^a:/, ""); s.a[id] = s.a[id] || {}; for (var k in v) s.a[id][k] = v[k]; saveState(s); }
-    function channelMenu(d, after) {
-        TV.menu(d.name, [
-            { label: T("Rename"), icon: "pencil", run: function () { TV.prompt({ title: T("Rename"), value: d.name, onDone: function (v) {
-                v = String(v || "").trim().slice(0, 30); if (!v) return;
-                if (d.auto) setAuto(d, { name: v }); else { var s = state(); s.u = mine().map(function (x) { if (x.id === d.id) x.name = v; return x; }); saveState(s); }
-                if (after) after();
-            } }); } },
-            { label: d.off ? T("Show This Channel") : T("Hide This Channel"), icon: "eyeOff", run: function () {
-                if (d.auto) setAuto(d, { off: !d.off }); else { var s = state(); s.u = mine().map(function (x) { if (x.id === d.id) x.off = !d.off; return x; }); saveState(s); }
-                if (after) after();
-            } },
-            { label: T("Delete This Channel"), icon: "trash", danger: true, run: function () {
-                TV.alert({ title: T("Delete “{name}”?", { name: d.name }), message: d.auto ? T("It is hidden, and comes back if you show it again.") : T("Your titles stay where they are."), buttons: [{ label: T("Cancel") }, { label: T("Delete"), danger: true, run: function () {
-                    if (d.auto) setAuto(d, { off: true }); else { var s = state(); s.u = mine().filter(function (x) { return x.id !== d.id; }); saveState(s); }
-                    if (after) after();
-                } }] });
-            } }
-        ]);
+    function remove(d) {
+        if (d.auto) { change(d, { off: true }); return; }
+        var s = state();
+        s.u = mine().filter(function (x) { return x.id !== d.id; });
+        saveState(s);
     }
-    /* the channel's own menu (OK held on its card; the player's menu): the app's menus for a real channel (Record, Multiview…) don't fit it */
-    function menu(ch, o) {
-        o = o || {};
-        var items = [{ label: T("Watch From the Start"), icon: "restart", run: function () { if (o.before) o.before(); fromStart(ch, o.back); } }];
-        if (o.more) items = items.concat(o.more);
-        var fav = D.isFav(ch.id);
-        items.push({ label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () {
-            var on = D.toggleFav(ch.id);
-            TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name }));
-            if (o.after) o.after();
-        } });
-        if (o.move) items = items.concat(o.move);
-        items.push({ label: T("Rename"), icon: "pencil", run: function () { channelMenuRun(ch, "rename", o.after); } });
-        items.push({ label: T("Hide This Channel"), icon: "eyeOff", run: function () { channelMenuRun(ch, "hide", o.after); } });
-        items.push({ label: T("Your Channels"), icon: "list", run: function () { manage(o.after); } });
-        TV.menu(ch.num + "  " + ch.name, items);
+    function defOf(id) { return mine().concat(autos()).filter(function (d) { return d.id === id; })[0] || null; }
+    // true: it has something to play; false: nothing fits it; null: its titles are still being found
+    function fits(def) {
+        var p = pools(def), F = TV.ownFind;
+        if (p) return enough(def, p);
+        if (def.src === "who") return F.who(def.who) ? false : null;
+        if (def.src === "theme") return F.titles(def.th) ? false : null;
+        return def.src === "uni" && !(TV.universes && TV.universes.fresh()) ? null : false;
     }
-    function channelMenuRun(ch, what, after) {
-        var d = ch.own;
-        if (what === "hide") { if (d.auto) setAuto(d, { off: true }); else { var s = state(); s.u = mine().map(function (x) { if (x.id === d.id) x.off = true; return x; }); saveState(s); } TV.toast(T("“{name}” is hidden. Your Channels brings it back.", { name: d.name })); if (after) after(); return; }
-        TV.prompt({ title: T("Rename"), value: d.name, onDone: function (v) {
-            v = String(v || "").trim().slice(0, 30); if (!v) return;
-            if (d.auto) setAuto(d, { name: v }); else { var s = state(); s.u = mine().map(function (x) { if (x.id === d.id) x.name = v; return x; }); saveState(s); }
-            if (after) after();
-        } });
+    /* what a channel would play from now on, for its page: its programmes (js/ownedit.js), nothing kept */
+    function coming(def, n) {
+        var now = Date.now(), b0 = def.v >= 2 ? start5(now) : dayStart(now);
+        var l = def.v >= 2 ? makeDay2(def, b0).concat(makeDay2(def, next5(b0))) : makeDay(def, b0).concat(makeDay(def, dayNext(b0)));
+        return l.filter(function (p) { return p[1] > now; }).slice(0, n || 12);
     }
 
     D.onChange(function (w) { if (w === "catalog" || w === "hidden" || w === "groups") { autoMemo = null; spaceMemo = { m: null, by: {} }; bump(); } });
     if (TV.profiles && TV.profiles.onChange) TV.profiles.onChange(function () { autoMemo = null; bump(); });
+    if (TV.ownFind) TV.ownFind.onReady(function () { autoMemo = null; bump(); });          // (3.1) a theme, an actor, titles found again
 
     TV.own = {
         channels: channels, show: show, byId: byId, version: function () { return version; }, count: function () { return channels().length; }, trying: trying,
         list: listOf, begin: begin, started: started, ended: ended, failed: failed, time: timeTick, hideCard: hideCard,
-        menu: menu, manage: manage, make: make, fromStart: fromStart, onChange: function (f) { listeners.push(f); },
-        _t: { reset: function () { autoMemo = null; spaceMemo = { m: null, by: {} }; bump(); }, hash: hash, makeDay: makeDay, pools: pools, bump: bump, lenOf: lenOf, autos: autos, mine: mine, bad: bad, dayList: dayList }
+        fromStart: fromStart, onChange: function (f) { listeners.push(f); },
+        // (3.1) js/ownedit.js: the page where a channel is made and changed, the menus (TV.own.menu, manage, make, addMenu)
+        MAX: MAX, GENRES: GENRES, genreName: genreName, state: state, mine: mine, autos: autos, defOf: defOf, add: add, draft: draft, change: change, remove: remove,
+        coming: coming, fits: fits, logo: logo, episodes: episodes, nameOf: nameOf, curOf: curOf, label: label,
+        want: function () { if (!autos.wanted) { autos.wanted = true; autoMemo = null; } },
+        _t: { makeDay2: makeDay2, okOf: okOf, reset: function () { autoMemo = null; spaceMemo = { m: null, by: {} }; bump(); }, hash: hash, makeDay: makeDay, pools: pools, bump: bump, lenOf: lenOf, autos: autos, mine: mine, bad: bad, dayList: dayList }
     };
 })(window);

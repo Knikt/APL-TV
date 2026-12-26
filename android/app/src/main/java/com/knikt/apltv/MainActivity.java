@@ -495,6 +495,17 @@ public class MainActivity extends Activity {
         final String js = "window.__aplEvent&&__aplEvent('" + name + "'," + json + ")";
         runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
     }
+    /* (3.1) Android's window to choose a folder, for reading; null: none here, or the stand-in of Android TV that only says no */
+    private Intent folderWindow() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(i, 0))
+                if (r.activityInfo != null && !r.activityInfo.packageName.contains("frameworkpackagestubs")) return i;
+        } catch (Exception e) { }
+        return null;
+    }
     public class Bridge {
         @JavascriptInterface public String platform() { return "android"; }
         /* (2.5.5, #191) js/settings.js: can this screen choose a file? Most Android TVs answer with a stand-in that only says no */
@@ -508,6 +519,16 @@ public class MainActivity extends Activity {
             } catch (Exception e) { }
             return false;
         }
+        /* (3.1, #210) js/folders.js: movies from a folder or a USB drive, chosen in Android's own window (Folders.java). The key
+           is the secret of this start for their addresses; folderCan: many TVs have no such window */
+        @JavascriptInterface public String folderKey() { return helper.folders().key; }
+        @JavascriptInterface public boolean folderCan() { return folderWindow() != null; }
+        @JavascriptInterface public void folderPick() {
+            Intent i = folderWindow();
+            if (i == null) { pageEvent("folder", "{\"error\":\"none\"}"); return; }
+            runOnUiThread(() -> { try { startActivityForResult(i, REQ_FOLDER); } catch (Exception e) { pageEvent("folder", "{\"error\":\"start\"}"); } });
+        }
+        @JavascriptInterface public boolean folderDrop(String id) { return helper.folders().drop(String.valueOf(id)); }
         /* (2.5) Downloads (js/downloads.js, Downloads.java): the files of a title of the person's own media server, kept on the phone */
         @JavascriptInterface public String dlStart(String json) { return Downloads.get(MainActivity.this).start(json); }
         @JavascriptInterface public void dlPause(String id) { Downloads.get(MainActivity.this).pause(id); }
@@ -744,7 +765,9 @@ public class MainActivity extends Activity {
         /* js/core.js TV.SMALL: { total, free (MB), small, heap } */
         @JavascriptInterface public String memory() { return Crash.memoryJson(MainActivity.this); }
         /* (2.5) js/core.js TV.tidy */
-        @JavascriptInterface public void tidy() { runOnUiThread(MainActivity.this::tidy); }
+        @JavascriptInterface public void tidy() { tidyPage(); }
+        /* (3.1) false: the device has room enough, nothing to give back */
+        @JavascriptInterface public boolean tidyPage() { if (!Crash.short30(MainActivity.this)) return false; runOnUiThread(MainActivity.this::tidy); return true; }
         /* Light Mode as the page decided it (Automatic, On or Off in Settings) */
         @JavascriptInterface public void light(boolean on) { Crash.forced = on; }
         @JavascriptInterface public String crashReport() { return Crash.report(MainActivity.this); }
@@ -832,7 +855,7 @@ public class MainActivity extends Activity {
     }
     /* (2.4, #96) back from another player (Bridge.openExternal): where it stopped, in ms. MX Player and Just Player say
        "position" and "end_by", VLC "extra_position" and "extra_duration" */
-    static final int REQ_EXTERNAL = 4096, REQ_VOICE = 4097;
+    static final int REQ_EXTERNAL = 4096, REQ_VOICE = 4097, REQ_FOLDER = 4098;
     // (2.4.2, #150) what Search's microphone asks Android: free speech, in the app's language, one answer
     Intent voiceIntent(String lang, String prompt) {
         Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -856,6 +879,12 @@ public class MainActivity extends Activity {
             }
             if (picking != null) picking.onReceiveValue(many != null ? many : (u == null ? null : new android.net.Uri[]{u}));
             picking = null;
+            return;
+        }
+        if (req == REQ_FOLDER) {
+            final android.net.Uri u = res == RESULT_OK && data != null ? data.getData() : null;
+            if (u == null) { pageEvent("folder", "null"); return; }
+            new Thread(() -> { String j; try { j = helper.folders().add(u); } catch (Exception e) { j = "{\"error\":\"open\"}"; } pageEvent("folder", j); }, "apl-folder").start();
             return;
         }
         if (req == REQ_VOICE) {
@@ -884,12 +913,16 @@ public class MainActivity extends Activity {
     /* (2.5) What a start, a list read again or a page of covers left behind, given back at a calm moment (js/core.js TV.tidy)
        and a minute after APL TV was left. WebView listens to Android's "memory is short" through the application: told so,
        it cleans its page's memory and lets go of the pictures nobody sees. On an S7 edge with 243,000 titles: 440 MB to
-       240 for the page, 100 to 50 for this side. */
+       240 for the page, 100 to 50 for this side.
+       (3.1, crash report #419: a Shield whose guide was being read stopped answering while the two passes of Java's memory
+       ran) On screen, only the page, and only when the device is short of memory: Android cleans Java's side by itself (0 to
+       8 MB more given back by the passes, 1 to 2 s of processor each on a slowed TV of 2 cores). They stay for the minute
+       after APL TV was left: one of them, and never while a guide is being read (all it holds is in use). Runtime's: alone,
+       Android's System.gc() does nothing. */
     private final android.os.Handler tidyLater = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable leftAMinute = () -> { if (!visible) { onTrimMemory(TRIM_MEMORY_BACKGROUND); tidy(); } };
+    private final Runnable leftAMinute = () -> { if (!visible) { onTrimMemory(TRIM_MEMORY_BACKGROUND); tidy(); if (helper == null || !helper.readsGuide()) new Thread(() -> Runtime.getRuntime().gc(), "tidy").start(); } };
     private void tidy() {
         try { getApplication().onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL); } catch (Throwable t) { }
-        new Thread(() -> { System.gc(); System.runFinalization(); System.gc(); }, "tidy").start();
     }
     @Override protected void onStop() { super.onStop(); visible = false; tidyLater.postDelayed(leftAMinute, 60000); if (nowPlaying != null) nowPlaying.visible(false); if (player != null) player.suspend(); if (tiles != null) tiles.suspend(); }
     @Override protected void onStart() { super.onStart(); visible = true; tidyLater.removeCallbacks(leftAMinute); if (nowPlaying != null) nowPlaying.visible(true); if (pageWanted) newPage(); if (player != null) player.restore(); if (tiles != null) tiles.restore(); }

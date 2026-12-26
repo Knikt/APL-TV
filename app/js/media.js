@@ -359,10 +359,11 @@
             return { seasons: seasons, info: { plot: item.plot || "", tmdb: item.tmdb || "" } };
         });
     }
-    /* (#205) An item that is a .strm (a small file with an address in it): Emby refuses its static stream ("HTTP 400"), so
-       the address inside is played, as Emby's own apps do. Emby is asked what the item is made of before it plays (once
-       per item, 4 s at most); no answer, or a file of the server: its stream, as before. An address of the server itself
-       (127.0.0.1) is asked on the server's own name. Jellyfin gives these through its static stream: nothing changes. */
+    /* (#205) An item that is a .strm (a small file with an address in it): Emby refuses its static stream ("HTTP 400"), and
+       Jellyfin's gives a web player "Format error" (3.1), so the address inside is played, as their own apps do. The server is
+       asked what the item is made of before it plays (once per item, 4 s at most); no answer, or a file of the server: its
+       stream, as before. An address of the server itself (127.0.0.1) is asked on the server's own name. Jellyfin: an address
+       only the server can reach (a container's own name) fails here, and its static stream has a try then (strmFailed) */
     var strm = {};
     function strmUrl(src, ms) {
         var p = String((ms && ms.Path) || "").trim(), host = (/^https?:\/\/(\[[^\]]+\]|[^\/:?#]+)/i.exec(src.base) || [])[1];
@@ -371,11 +372,10 @@
     }
     function strmOf(src, id) {
         var k = src.id + "|" + id;
-        if (src.kind !== "emby") return Promise.resolve("");
         if (strm[k] !== undefined) return Promise.resolve(strm[k]);
         return new Promise(function (resolve) {
             var t = setTimeout(function () { resolve(""); }, 4000);
-            function end(u, sure) { clearTimeout(t); if (sure) strm[k] = u; if (u) TV.log("emby: a .strm item, the address inside it is played"); resolve(u); }
+            function end(u, sure) { clearTimeout(t); if (sure) strm[k] = u; if (u) TV.log((src.kind === "emby" ? "emby" : "jellyfin") + ": a .strm item, the address inside it is played"); resolve(u); }
             jfGet(src, "/Users/" + src.userId + "/Items?" + qs({ Ids: id, Fields: "MediaSources" }), 4000).then(function (j) {
                 var x = (j && j.Items && j.Items[0]) || {}, ms = (x.MediaSources || [])[0], u = strmUrl(src, ms);
                 if (u || !ms || !/\.strm$/i.test(String(ms.Path || ""))) return end(u, !!x.Id);
@@ -383,6 +383,15 @@
                 return jfGet(src, "/Items/" + encodeURIComponent(id) + "/PlaybackInfo?" + qs({ UserId: src.userId }), 4000).then(function (p) { end(strmUrl(src, (p && p.MediaSources || [])[0]), true); });
             }).catch(function () { end("", false); });
         });
+    }
+    /* (3.1, #205) js/player.js: the address inside a .strm did not play (url: "media:..."). true: the server's own stream is
+       the next one given for it, once. Not on Emby, which has none for these */
+    function strmFailed(url) {
+        var m = String(url || "").match(/^media:([^:]+):jf:(.+)$/), src = m && src0(m[1]), k = src && src.id + "|" + decodeURIComponent(m[2]);
+        if (!src || src.kind === "emby" || !strm[k]) return false;
+        strm[k] = "";
+        TV.log("jellyfin: the address inside the .strm item did not play, the server's stream");
+        return true;
     }
     function jfStream(src, id) {
         return (src.token ? Promise.resolve() : jfRelogin(src)).then(function () { return strmOf(src, id); }).then(function (u) {
@@ -716,6 +725,7 @@
     function textSubs(v) {
         var dl = TV.downloads && TV.downloads.localSubs ? TV.downloads.localSubs(v) : null;       // (2.5) the ones downloaded beside the file
         if (dl) return dl;
+        if (/^media:[^:]+:fd:/.test(String(v && v.url || ""))) return TV.folders.textSubs(v);          // (3.1) js/folders.js: beside the file
         var m = String((v && v.url) || "").match(/^media:([^:]+):(jf|plex):(.+)$/), src = m && src0(m[1]), out = { subs: [], pics: 0 };
         if (!src || !src.token || !src.base) return Promise.resolve(null);
         var TEXT = /^(subrip|srt|ass|ssa|webvtt|vtt|mov_text|text|tx3g|smi)$/i;
@@ -832,6 +842,7 @@
     }
     function remote(url) {
         if (/^media:[^:]+:db:/.test(url)) return TV.debrid.resolve(url);          // (3.0) js/debrid.js: a file of My Cloud
+        if (/^media:[^:]+:fd:/.test(url)) return TV.folders.resolve(url);         // (3.1) js/folders.js: a file of this device
         var m = String(url).match(/^media:([^:]+):(jf|plex):(.+)$/);
         if (!m) return Promise.reject(new Error("bad media address"));
         var src = src0(m[1]);
@@ -863,7 +874,7 @@
             return x && x.Id ? src.base + "/Audio/" + encodeURIComponent(x.Id) + "/stream?" + qs({ "static": "true", api_key: src.token }) : "";
         });
     }
-    TV.media = { themeOf: themeOf, quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played, markers: markers, textSubs: textSubs, scrub: scrub,
+    TV.media = { strmFailed: strmFailed, themeOf: themeOf, quickConnect: quickConnect, load: load, seriesInfo: seriesInfo, resolve: resolve, info: info, normServer: normServer, report: report, fresh: fresh, played: played, markers: markers, textSubs: textSubs, scrub: scrub,
                  plex: { pin: plexPin, check: plexCheck, servers: plexServers },
                  // (2.5) what js/downloads.js needs of the above (phones and computers only; a TV never calls it)
                  x: { src0: src0, getJSON: getJSON, jfGet: jfGet, jfAuth: jfAuth, jfRelogin: jfRelogin, plexGet: plexGet, plexQ: plexQ, plexBase: plexBase, qs: qs, deviceId: deviceId } };

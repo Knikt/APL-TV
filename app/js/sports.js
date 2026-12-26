@@ -3747,18 +3747,29 @@
             }, function (e) { delete teamLists[k]; throw e; });
             return teamLists[k];
         }
-        // (2.3) cricket: the teams met in the days around (ESPN lists none), one request for the 16 days
+        /* (2.3) cricket: the teams met in the days around (ESPN lists none), one request for the 16 days.
+           (3.1, Reddit) A league out of its season had no team to choose (the IPL from June to March), and only the nations
+           on tour were there: then 16 more days, of its last season or of the months before */
         if (evs && evs.ev) {
             if (!teamLists[k]) {
-                var qs = [];
-                for (var di = -10; di <= 5; di++) qs.push(evAsk("cricket/all/" + espnDay(dayStart(di) + 12 * 3600000)).then(null, function () { return null; }));
-                teamLists[k] = Promise.all(qs).then(function (js) {
-                    var seen = {}, out = [];
-                    js.forEach(function (j) { readAll(j, evs, null).forEach(function (m) {
+                var seen = {}, out = [], got = false, day = function (t) { return evAsk("cricket/all/" + espnDay(t + 12 * 3600000)).then(null, function () { return null; }); };
+                var take = function (js) {
+                    js.forEach(function (j) { if (j) got = true; readAll(j, evs, null).forEach(function (m) {
                         if (m.lkey !== k) return;
-                        [m.home, m.away].forEach(function (t) { if (t.id && !seen[t.id]) { seen[t.id] = 1; out.push({ id: t.id, name: t.name, short: t.short, logo: t.logo }); } });
+                        [m.home, m.away].forEach(function (t) { if (t.id && !seen[t.id] && !/^(tba|tbc|tbd)$/i.test(t.name)) { seen[t.id] = 1; out.push({ id: t.id, name: t.name, short: t.short, logo: t.logo }); } });
                     }); });
-                    if (!js.some(Boolean)) { delete teamLists[k]; throw new Error("no board"); }
+                };
+                var near = [], season = { "8048": [3, 10, 10], "8044": [11, 27, 8], "20921": [11, 5, 6] }[slug] || [0, 0, 999];     // the nations: always, the ones not on tour now were missing
+                for (var di = -10; di <= 5; di++) near.push(day(dayStart(di)));
+                teamLists[k] = Promise.all(near).then(function (js) {
+                    take(js);
+                    if (out.length >= season[2]) return null;
+                    var more = [], from = null, i;
+                    if (season[1]) { from = new Date(new Date().getFullYear(), season[0], season[1]); if (from.getTime() > Date.now() - 12 * 86400000) from.setFullYear(from.getFullYear() - 1); }
+                    for (i = 0; i < 16; i++) more.push(day(from ? new Date(from.getFullYear(), from.getMonth(), from.getDate() + i).getTime() : dayStart(-19 - i * 9)));
+                    return Promise.all(more).then(take);
+                }).then(function () {
+                    if (!got) { delete teamLists[k]; throw new Error("no board"); }
                     out.sort(function (a, b) { return a.name.localeCompare(b.name); });
                     teamCache[k] = out;
                     return out;
@@ -4571,7 +4582,7 @@
                   // (2.5) js/sportscal.js
                   cal: { json: espnJSON, api: API, table365: table365, zones: tableZones, zoneName: zone365, zoneText: ZONE_TEXT, country: viewerCountry,          // (2.5.2) js/sportstable.js
                          sports: SPORTS, chosen: chosen, follows: follows, shownSport: shownSport, sportOf: sportOf, evCheck: evCheck, teamLeagues: teamLeagues, evLeagues: evLeagues, schedule: schedule, month: month, league: league,
-                         range365: range365, is365: is365, known: function () { return Object.keys(store).map(function (k) { return store[k]; }); }, keep: keep, keepSoft: keepSoft, wants: followed, mine: isFavMatch, fav: favTeam, stale: stale, alertable: alertable,
+                         range365: range365, is365: is365, teams: teamsOf, known: function () { return Object.keys(store).map(function (k) { return store[k]; }); }, keep: keep, keepSoft: keepSoft, wants: followed, mine: isFavMatch, fav: favTeam, stale: stale, alertable: alertable,
                          twin: function (m, l) { var x = espnTwin(m, [l]); if (x) twinFav[x.id] = 1; return x; }, rank: leagueRank, byTime: byTime, sides: sides, shown: shown, crest: crest, bg: crestBg, logo: function (k) { return logos[k] || ""; },
                          icon: sportIcon, status: statusOf, title: evTitle, big: evBig, label: names2, kit: function (t) { var k = kit(t); return lum(rgbOf(k[0])) < 30 && k[1] ? k[1] : k[0]; }, rgba: rgba, dayStart: dayStart, dayKey: dayKey, days: espnDaysIn, longDay: longDay, dayLabel: dayLabel,
                          chans: chansOf, tv: whereShort, prog: function (m) { var w = where[m.id], x = w && w.n ? w.langs[w.order[0]][0] : null; return x && x.prog; }, menu: matchMenu, setup: openSetup, back: function () { paint(); }, show: showDay, watch: function (m) { var l = chansOf(m); behindTake(); TV.live.play(l[0], l); },

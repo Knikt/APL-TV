@@ -57,9 +57,10 @@
             x.send();
         });
     }
-    function load(w) {
+    // key: where it is kept (3.1: js/showhall.js keeps its hall apart from the theme's pictures)
+    function load(w, key) {
         var file = "looks/" + w.id + ".json";
-        return TV.idb.get("look").then(function (k) {
+        return TV.idb.get(key || "look").then(function (k) {
             if (k && k.look === w.id && k.v >= w.v) return k;
             var old = null;
             return get(file).then(function (p) { if (p.v >= w.v) return p; old = p; throw 0; }).then(null, function () {
@@ -67,7 +68,7 @@
                 if (TV.WEB || !up) { if (old) return old; throw new Error("not here"); }
                 // the scripts came by an update, the package has no picture or older ones
                 return get((up.channel === "beta" ? up.BETA : up.RAW) + file).then(null, function (e) { if (old) return old; throw e; });
-            }).then(function (p) { TV.idb.set("look", p); return p; });
+            }).then(function (p) { TV.idb.set(key || "look", p); return p; });
         });
     }
 
@@ -186,6 +187,6 @@
     function begin() { if (down()) setTimeout(function () { raise(true); }, 260); }
 
     TV.onPref(function (k) { if (k === "theme" || k === "reduceMotion" || k === "light") apply(); });
-    TV.worlds = { list: LIST, can: can, fan: fan, find: find, apply: apply, on: function () { return now ? now.id : ""; }, light: light, raise: raise, drop: drop, down: down, aside: aside, begin: begin, curtain: function () { return !!front && !still(); } };
+    TV.worlds = { load: load, url: function (b, type) { return URL.createObjectURL(new Blob([bytes(b)], { type: type })); }, list: LIST, can: can, fan: fan, find: find, apply: apply, on: function () { return now ? now.id : ""; }, light: light, raise: raise, drop: drop, down: down, aside: aside, begin: begin, curtain: function () { return !!front && !still(); } };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply); else apply();
 })(window);

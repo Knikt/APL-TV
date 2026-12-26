@@ -55,6 +55,7 @@
         if (kid()) return "";
         try {
             var v = TV.osd && TV.osd.vodNow ? TV.osd.vodNow() : null;
+            if (v && v.item && TV.folders.own(v.item) && !TV.folders.named(v.item)) return "";          // (3.1) a video of this device that TMDB does not know: said to no one
             if (v && v.item) return adult(v.item) || /^(rec|replay):/.test(String(v.item.id)) ? "" : TV.party.label(TV.party.titleOf(v));
             var c = TV.osd && TV.osd.isOpen && TV.osd.isOpen() && TV.osd.current ? TV.osd.current() : null;
             if (c && c.name && !adult(c)) return c.name;

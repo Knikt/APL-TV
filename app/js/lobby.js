@@ -29,7 +29,7 @@
 
     /* ---------- what plays ---------- */
     function brief(it, m) {
-        return { t: (m && m.title) || it.title || it.name || "", y: (m && m.year) || it.year || 0, p: R.tmdbPath(m && m.poster), lo: R.tmdbPath(m && m.logo),
+        return { t: (m && m.title) || (TV.folders.own(it) ? "APL TV" : it.title || it.name || ""), y: (m && m.year) || it.year || 0, p: R.tmdbPath(m && m.poster), lo: R.tmdbPath(m && m.logo),
                  g: (m && m.genres || []).slice(0, 2).join(", "), m: it.kind === "movie" && m ? m.runtime || 0 : 0, tl: String(m && m.tagline || "").slice(0, 160) };
     }
     function playing() {

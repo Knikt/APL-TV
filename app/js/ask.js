@@ -628,11 +628,11 @@
             if (!hit) return [];
             var k = hit.kind === "series" ? "tv" : "movie";
             o._like = hit.t;
-            return Promise.all([1, 2].map(function (p) { return M.ask("/" + k + "/" + hit.id + "/recommendations", "language=" + TV.locale + "&page=" + p); })).then(function (r) {
+            return Promise.all([1, 2].map(function (p) { return M.ask("/" + k + "/" + hit.id + "/recommendations", "language=" + TV.askLocale + "&page=" + p); })).then(function (r) {
                 return [{ kind: k, list: r[0].results.concat(r[1].results).map(brief).filter(fits) }];
             });
         });
-        var who = !o.person ? Promise.resolve(null) : M.ask("/search/person", "language=" + TV.locale + "&query=" + encodeURIComponent(o.person)).then(function (j) {
+        var who = !o.person ? Promise.resolve(null) : M.ask("/search/person", "language=" + TV.askLocale + "&query=" + encodeURIComponent(o.person)).then(function (j) {
             var f = TV.smart.fold, w = f(o.person).split(" "), p = (j.results || []).filter(function (x) { var n = " " + f(x.name) + " "; return w.every(function (y) { return n.indexOf(" " + y + " ") >= 0; }); })[0];
             if (!p) { var e = new Error("nobody"); e.nobody = true; throw e; }
             return p;
@@ -643,7 +643,7 @@
                 // a person's series: TMDB's lists don't take a person for them, their own page has them
                 if (p && k === "tv") return M.person(p.id).then(function (x) { return { kind: k, list: ((x && x.credits) || []).filter(function (c) { return c.kind === "tv" && fits(c) && !(o.genres || o.themes || o.min || o.max); }).sort(function (a, b) { return b.pop - a.pop; }) }; });
                 var q = query(k, o);
-                return q ? M.listOf("/discover/" + k, "language=" + TV.locale + "&" + q, 8, false).then(function (l) { return { kind: k, list: l }; }) : { kind: k, list: [] };
+                return q ? M.listOf("/discover/" + k, "language=" + TV.askLocale + "&" + q, 8, false).then(function (l) { return { kind: k, list: l }; }) : { kind: k, list: [] };
             }));
         });
     }

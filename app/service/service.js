@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "3.0.1") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "3.1.0") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "3.0.1";
+var PORT = 8765, VERSION = "3.1.0";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -4526,6 +4526,18 @@ function guideProgs(entry, id, from, to, descUntil) {
     }
     return out;
 }
+/* XMLTV lets a programme come without its end ("stop"): it lasts until the channel's next one starts (not a copy of it at
+   the same time), the last one an hour. Those programmes were left out: a guide without ends was empty. s, e: the starts and
+   the ends, sorted by start. Helper.java and samsung/js/nohelper.js do the same. */
+function guideEnds(s, e, n, hour) {
+    for (var i = 0, k; i < n; i++) {
+        if (e[i] > s[i]) continue;
+        for (k = i + 1; k < n && s[k] === s[i];) k++;
+        e[i] = k < n ? s[k] : s[i] + hour;
+    }
+}
+// not kept: over before from, or starting after to (one without its end: started more than a day before from)
+function guideSkip(st, sp, from, to) { return (sp > st ? sp < from : st < from - 86400000) || st > to; }
 // the parsed lists turned compact (sorted by start)
 function guidePack(tmp, ram) {
     var idx = {};
@@ -4539,6 +4551,7 @@ function guidePack(tmp, ram) {
             c.s[i] = a.s[k]; c.e[i] = a.e[k]; c.t[i] = a.t[k]; c.o[i] = a.o[k]; c.l[i] = a.l[k];
             if (ram) c.d[i] = a.d[k];
         }
+        guideEnds(c.s, c.e, n, 3600);
         idx[id] = c;
     });
     return idx;
@@ -4662,7 +4675,7 @@ function guideFetch(target, name, old, cb) {
                 }
                 var ch = decodeXml((attrs.match(/channel="([^"]*)"/) || [])[1]);
                 var st = xmltvTime((attrs.match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((attrs.match(/stop="([^"]*)"/) || [])[1]);
-                if (!ch || !st || sp < from || st > to) continue;
+                if (!ch || !st || guideSkip(st, sp, from, to)) continue;
                 var title = ownStr(decodeXml((inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]));
                 var desc = withEp(inner, title, decodeXml((inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]));
                 var pic = progPic(inner);                // (2.0) the programme's picture, for the channel cards (2.2: its backdrop first, and its TMDB id)
@@ -4727,7 +4740,7 @@ function matchXmltv(target, names, from, to, cb) {
                 var ch = decodeXml((m[2].match(/channel="([^"]*)"/) || [])[1]), who = idTo[ch];
                 if (!who) continue;
                 var st = xmltvTime((m[2].match(/start="([^"]*)"/) || [])[1]), sp = xmltvTime((m[2].match(/stop="([^"]*)"/) || [])[1]);
-                if (!st || sp < from || st > to) continue;
+                if (!st || guideSkip(st, sp, from, to)) continue;
                 var pt = decodeXml((m[3].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]);
                 var pp = progPic(m[3]);
                 var p = [st, sp, pt, withEp(m[3], pt, decodeXml((m[3].match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]))].concat(pp ? [pp] : []);
@@ -4739,7 +4752,12 @@ function matchXmltv(target, names, from, to, cb) {
         });
         res.body.on("end", function () {
             if (done) return; done = true;
-            Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return a[0] - b[0]; }); });
+            Object.keys(out).forEach(function (k) {
+                var l = out[k].sort(function (a, b) { return a[0] - b[0]; }), e = l.map(function (p) { return p[1]; });
+                if (l.every(function (p) { return p[1] > p[0]; })) return;
+                guideEnds(l.map(function (p) { return p[0]; }), e, l.length, 3600000);
+                out[k] = l.map(function (p, i) { return [p[0], e[i]].concat(p.slice(2)); }).filter(function (p) { return p[1] >= from; });
+            });
             log("epg match: " + Object.keys(out).length + " channels, " + count + " programmes, " + Object.keys(icons).length + " logos");
             cb(null, out, icons);
         });
@@ -4773,7 +4791,12 @@ function lanBox() {
     function bytes(s) { var out = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; }
     function utf8(s) { return typeof TextEncoder !== "undefined" ? new TextEncoder().encode(s) : bytes(unescape(encodeURIComponent(s))); }
     function unutf8(u) { return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }).decode(u) : decodeURIComponent(escape(bin(u))); }
-    function b64u(u) { return btoa(bin(u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+    // a piece at a time (3.1): a big playlist was held six times over in memory, more than some TVs have left
+    function b64u(u) {
+        var s = "", i;
+        for (i = 0; i < u.length; i += 0x6000) s += btoa(bin(u.subarray(i, i + 0x6000))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        return s;
+    }
     function unb64u(s) {
         s = String(s).replace(/-/g, "+").replace(/_/g, "/");
         while (s.length % 4) s += "=";
@@ -4846,8 +4869,9 @@ function lanBox() {
         x[c] = x[c] + x[d] | 0; t = x[b] ^ x[c]; x[b] = t << 7 | t >>> 25;
     }
     function u32(b, o) { return b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24; }
-    function chacha(key, nonce, counter, data) {
-        var L = data.length, out = new Uint8Array(L), s = new Int32Array(16), x = new Int32Array(16), ks = new Uint8Array(64), pos = 0, i, j, n, v;
+    // into: where the result goes (data itself: hidden in its place, no second copy)
+    function chacha(key, nonce, counter, data, into) {
+        var L = data.length, out = into || new Uint8Array(L), s = new Int32Array(16), x = new Int32Array(16), ks = new Uint8Array(64), pos = 0, i, j, n, v;
         s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
         for (i = 0; i < 8; i++) s[4 + i] = u32(key, 4 * i);
         s[12] = counter; s[13] = u32(nonce, 0); s[14] = u32(nonce, 4); s[15] = u32(nonce, 8);
@@ -4873,8 +4897,11 @@ function lanBox() {
         return { e: hmac(b, [utf8("apl-tv lan box: hide")]), m: hmac(b, [utf8("apl-tv lan box: check")]) };
     }
     function seal(key, label, text) {
-        var k = keyOf(key), head = new Uint8Array([1]), nonce = rnd(12), ct = chacha(k.e, nonce, 1, utf8(text));
-        return b64u(join([head, nonce, ct, hmac(k.m, [utf8(label), new Uint8Array(1), head, nonce, ct])]));
+        var k = keyOf(key), t = utf8(text), n = t.length, b = new Uint8Array(n + 45), nonce = rnd(12), ct = b.subarray(13, 13 + n);
+        b[0] = 1; b.set(nonce, 1); ct.set(t); t = null;
+        chacha(k.e, nonce, 1, ct, ct);
+        b.set(hmac(k.m, [utf8(label), new Uint8Array(1), b.subarray(0, 13 + n)]), 13 + n);
+        return b64u(b);
     }
     function open(key, label, box) {
         try {
@@ -6279,6 +6306,13 @@ function handler(req, res) {
         var base = ub ? decodeURIComponent(ub.slice(5)) : UPDATE_BASE;
         if (!/^https?:\/\//i.test(base)) base = UPDATE_BASE;
         svcUpdate(base.replace(/\/?$/, "/"), function (r) { send(res, 200, r); });
+        return;
+    }
+    // (3.1, #210) a computer: the videos of the folders the person chose (desktop/folders.js, which checks who asks and what)
+    if (path.indexOf("/folder/") === 0) {
+        if (!local || !global.APLTV_FOLDERS) { send(res, 404, { error: "none" }); return; }
+        cors(res);
+        global.APLTV_FOLDERS(req, res);
         return;
     }
     // (2.0) APL TV's own torrent engine (BT above): for the screen itself only; its cache in the app's data folder

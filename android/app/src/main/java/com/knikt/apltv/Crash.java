@@ -253,6 +253,15 @@ final class Crash {
     /* Settings > Display > Light Mode, from the page (js/core.js TV.SMALL): it wins over the memory figure */
     static volatile Boolean forced = null;
     static boolean small(Context c) { Boolean f = forced; return f != null ? f : lowRam(c) || tv2g(c); }
+    /* (3.1) less than 30 % of the device's memory is free, or it never had much */
+    static boolean short30(Context c) {
+        if (small(c)) return true;
+        try {
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mi);
+            return mi.availMem < mi.totalMem / 10 * 3;
+        } catch (Throwable e) { return true; }
+    }
     static boolean lowRam(Context c) {
         try {
             ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);

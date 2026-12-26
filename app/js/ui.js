@@ -1190,6 +1190,8 @@
             items.push({ label: seen ? T("Mark as Unwatched") : T("Mark as Watched"), icon: "eyeCheck", run: function () { D.markWatched(it, null, !seen); done(); } });
         }
         if (TV.collections && (it.kind === "movie" || it.kind === "series")) items.push({ label: T("Add to a Collection"), icon: "grid", run: function () { TV.collections.addMenu(it, done); } });    // (2.0, n°5)
+        var oc = TV.own && TV.own.addItem ? TV.own.addItem(it, done) : null;       // (3.1, #200) js/ownedit.js
+        if (oc) items.push(oc);
         // (2.3) the movie, or the series' episode (Continue Watching's), in a multiview tile beside channels (js/multiview.js)
         var mv = TV.multiview && TV.multiview.titleItem ? TV.multiview.titleItem(it, { want: opts.continueRow && opts.resume && opts.resume.ep ? { id: opts.resume.ep } : null }) : null;
         if (mv) items.push(mv);

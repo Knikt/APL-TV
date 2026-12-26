@@ -116,6 +116,7 @@
             if (/^(rec|replay|tsh):/.test(id)) return { k: "l", name: short(it.title || it.name, 34) };
             if (it._yt || (it.kind !== "movie" && it.kind !== "series")) return { k: "" };
             if ((D.catOf(it) || {}).adult) return { k: "" };
+            if (TV.folders.own(it) && !TV.folders.named(it)) return { k: "" };          // (3.1) a file of this device: under TMDB's name, never its own
             return { k: it.kind === "series" ? "s" : "m", item: it, ep: v.ep || null };
         }
         if (ch) return (D.catOf(ch) || {}).adult ? { k: "" } : { k: "l", name: short(ch.name, 34) };

@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "3.0.1";
+    TV.VERSION = "3.1.0";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -938,11 +938,12 @@
         if (TV.PORTRAIT) return;
         var top = TV.$("top"), nav = TV.$("tabs"), st = TV.$("status");
         if (!top || !nav || !st) return;
-        top.classList.remove("is-tight", "is-tighter");
+        top.classList.remove("is-tight", "is-tighter", "is-tightest");
         function hits() { var a = nav.getBoundingClientRect(), b = st.getBoundingClientRect(); return a.width > 0 && b.width > 0 && a.right > b.left - 24 && a.left < b.right + 24; }
         if (!hits()) return;
         top.classList.add("is-tight");
         if (hits()) top.classList.add("is-tighter");
+        if (hits()) top.classList.add("is-tightest");          // (3.1) My Files too, in the Cinema's letters
     }
     TV.paintProfile = paintProfile;
     /* (2.4) Reddit: a playlist being read again (data.js busy), a small wheel in the clock's pill (Light Mode: still) */

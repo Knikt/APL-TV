@@ -79,7 +79,12 @@
         function bytes(s) { var out = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; }
         function utf8(s) { return typeof TextEncoder !== "undefined" ? new TextEncoder().encode(s) : bytes(unescape(encodeURIComponent(s))); }
         function unutf8(u) { return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }).decode(u) : decodeURIComponent(escape(bin(u))); }
-        function b64u(u) { return btoa(bin(u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+        // a piece at a time (3.1): a big playlist was held six times over in memory, more than some TVs have left
+        function b64u(u) {
+            var s = "", i;
+            for (i = 0; i < u.length; i += 0x6000) s += btoa(bin(u.subarray(i, i + 0x6000))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+            return s;
+        }
         function unb64u(s) {
             s = String(s).replace(/-/g, "+").replace(/_/g, "/");
             while (s.length % 4) s += "=";
@@ -152,8 +157,9 @@
             x[c] = x[c] + x[d] | 0; t = x[b] ^ x[c]; x[b] = t << 7 | t >>> 25;
         }
         function u32(b, o) { return b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24; }
-        function chacha(key, nonce, counter, data) {
-            var L = data.length, out = new Uint8Array(L), s = new Int32Array(16), x = new Int32Array(16), ks = new Uint8Array(64), pos = 0, i, j, n, v;
+        // into: where the result goes (data itself: hidden in its place, no second copy)
+        function chacha(key, nonce, counter, data, into) {
+            var L = data.length, out = into || new Uint8Array(L), s = new Int32Array(16), x = new Int32Array(16), ks = new Uint8Array(64), pos = 0, i, j, n, v;
             s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
             for (i = 0; i < 8; i++) s[4 + i] = u32(key, 4 * i);
             s[12] = counter; s[13] = u32(nonce, 0); s[14] = u32(nonce, 4); s[15] = u32(nonce, 8);
@@ -179,8 +185,11 @@
             return { e: hmac(b, [utf8("apl-tv lan box: hide")]), m: hmac(b, [utf8("apl-tv lan box: check")]) };
         }
         function seal(key, label, text) {
-            var k = keyOf(key), head = new Uint8Array([1]), nonce = rnd(12), ct = chacha(k.e, nonce, 1, utf8(text));
-            return b64u(join([head, nonce, ct, hmac(k.m, [utf8(label), new Uint8Array(1), head, nonce, ct])]));
+            var k = keyOf(key), t = utf8(text), n = t.length, b = new Uint8Array(n + 45), nonce = rnd(12), ct = b.subarray(13, 13 + n);
+            b[0] = 1; b.set(nonce, 1); ct.set(t); t = null;
+            chacha(k.e, nonce, 1, ct, ct);
+            b.set(hmac(k.m, [utf8(label), new Uint8Array(1), b.subarray(0, 13 + n)]), 13 + n);
+            return b64u(b);
         }
         function open(key, label, box) {
             try {
@@ -461,6 +470,12 @@
     }
 
     /* One request; starts the service the first time */
+    // (3.1) the guides being read by the helper now (js/core.js TV.tidy)
+    var guidesN = 0;
+    function guideCall(path, opts) {
+        guidesN++;
+        return call(path, opts).then(function (r) { guidesN--; return r; }, function (e) { guidesN--; throw e; });
+    }
     function call(path, opts) {
         opts = opts || {};
         function once() {
@@ -710,7 +725,7 @@
             if (typeof descUntil === "number") q.descUntil = descUntil;
             if (fresh) q.fresh = 1;                     // (2.0.3) the provider's guide read again, not the helper's copy
             if (stale) q.stale = 1;                     // (2.4, #138) nothing to show meanwhile: the helper's copy of before will do
-            return call("/epg", { method: "POST", timeout: 300000, body: JSON.stringify(q) }).then(function (r) {
+            return guideCall("/epg", { method: "POST", timeout: 300000, body: JSON.stringify(q) }).then(function (r) {
                 if (r.status !== 200) throw new Error("guide: " + (json(r).error || r.status));
                 return json(r);
             });
@@ -762,10 +777,11 @@
            once it is known, at once when it already is: cb(version) */
         isOld: function () { return helperOld === true; },
         version: function () { return helperV; },
+        guides: function () { return guidesN; },
         cards: function () { return hasCards; },
         onOld: function (cb) { if (helperOld === true) { try { cb(helperV); } catch (e) {} } else oldCbs.push(cb); },
         epgMatch: function (url, names, from, to) {
-            return call("/epg/match", { method: "POST", timeout: 240000, body: JSON.stringify({ url: url, names: names, from: from, to: to, ua: TV.uaFor(url) }) }).then(function (r) {
+            return guideCall("/epg/match", { method: "POST", timeout: 240000, body: JSON.stringify({ url: url, names: names, from: from, to: to, ua: TV.uaFor(url) }) }).then(function (r) {
                 if (r.status !== 200) throw new Error("guide: " + (json(r).error || r.status));
                 return json(r);
             });
@@ -800,8 +816,8 @@
                 });
             }
             // the playlist goes locked (2.0); a helper that doesn't say "sealed" has an older page: it gets it as it is
-            var key = (again && again.key) || box.newKey(), text = JSON.stringify(data);
-            return start(JSON.stringify({ box: box.seal(key, "edit-data", text) })).then(function (s) { return s && s.sealed ? withKey(s, key) : start(text); });
+            var key = (again && again.key) || box.newKey();
+            return start(JSON.stringify({ box: box.seal(key, "edit-data", JSON.stringify(data)) })).then(function (s) { return s && s.sealed ? withKey(s, key) : start(JSON.stringify(data)); });
         },
         // shown: the code is on screen (it keeps the code alive); without it, asked in the background (2.4)
         editPending: function (token, key, shown) {

@@ -111,7 +111,7 @@
         keepAllNames();                         // (2.3) the names of what you keep, while its channels and titles are still here
         /* (2.4) in a profile's own playlists, its mark takes its place: deleted on this screen only, the other screens
            keep it (js/account.js marks); here, a profile with none of its playlists left sees them all */
-        var gone = sources().filter(function (s) { return s.id === id; })[0], mk = gone && TV.account && TV.account.markOf ? TV.account.markOf(gone) : null;
+        var gone = sources().filter(function (s) { return s.id === id; })[0], mk = gone && gone.type !== "folder" && TV.account && TV.account.markOf ? TV.account.markOf(gone) : null;
         if (TV.profiles) TV.profiles.list().forEach(function (p) {
             if (!p.srcs || p.srcs.indexOf(id) < 0) return;
             var l = p.srcs.map(function (x) { return x === id ? mk : x; }).filter(function (x, i, a) { return !!x && a.indexOf(x) === i; });
@@ -123,6 +123,7 @@
         TV.idb.del("cat:" + id); dropVod("catm:" + id); dropVod("cats:" + id); TV.idb.del("epg:" + id);
         if (gone && gone.file) TV.idb.del("m3ufile:" + id);
         delete cats[id];
+        if (gone && gone.folder && TV.folders) TV.folders.drop(gone.folder);          // (3.1) js/folders.js
         rebuild();
     }
     function updateSource(id, patch) {
@@ -618,8 +619,8 @@
 
     /* ---------- media servers (Jellyfin, Emby, Plex: js/media.js), Stremio (js/stremio.js) and the Public Domain
        Movies (js/freefilms.js): libraries of their own, in the same catalog shape ---------- */
-    function isMedia(src) { return !!src && (src.type === "jellyfin" || src.type === "plex" || src.type === "stremio" || src.type === "free" || src.type === "debrid"); }
-    function modOf(src) { return src.type === "stremio" ? TV.stremio : src.type === "free" ? TV.freeFilms : src.type === "debrid" ? TV.debrid : TV.media; }
+    function isMedia(src) { return !!src && (src.type === "jellyfin" || src.type === "plex" || src.type === "stremio" || src.type === "free" || src.type === "debrid" || src.type === "folder"); }
+    function modOf(src) { return src.type === "stremio" ? TV.stremio : src.type === "free" ? TV.freeFilms : src.type === "debrid" ? TV.debrid : src.type === "folder" ? TV.folders : TV.media; }
     function loadMedia(src, progress) {
         if (!modOf(src)) return Promise.reject(new Error("no media server support"));
         return modOf(src).load(src, progress, { id: src.id, v: CATALOG_V, at: Date.now(), type: src.type, live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} });
@@ -802,10 +803,10 @@
                 part.cats.forEach(function (ct) {
                     /* A media server's libraries are yours: their own group, named after the server, and their names as
                        they are. Hiding a country or Other Categories of an IPTV playlist left a Jellyfin tab empty (#21). */
-                    if (media) { ct.media = src.id; ct.name = src.type === "debrid" ? (list.length - list.filter(notDebrid).length > 1 ? src.name : T("My Cloud")) : ct.raw || ct.name; ct.tag = ""; ct.lang = ""; ct.adult = false; ct.group = "srv:" + src.id; }
+                    if (media) { ct.media = src.id; ct.name = src.type === "debrid" ? (list.length - list.filter(notDebrid).length > 1 ? src.name : T("My Cloud")) : src.type === "folder" ? src.name : ct.raw || ct.name; ct.tag = ""; ct.lang = ""; ct.adult = false; ct.group = "srv:" + src.id; }
                     else if (ct.raw) { var info = S.category(ct.raw); ct.name = info.name; ct.tag = info.tag; ct.lang = info.lang; ct.adult = info.adult; ct.group = info.group; }
                     ct.ctag = ct.tag;                                  // the country, for the guides, whatever is shown
-                    if (!tidyNames && ct.raw) { ct.name = ct.raw; ct.tag = ""; }
+                    if (!tidyNames && ct.raw && src.type !== "folder") { ct.name = ct.raw; ct.tag = ""; }
                     ct.count = capT && capT[ct.id] > (counts[ct.id] || 0) ? capT[ct.id] : counts[ct.id] || 0;
                     ct.srcName = many ? src.name : "";
                     if (ct.count) m[k].cats.push(ct);
@@ -968,7 +969,7 @@
         ["movies", "series"].forEach(function (k) {
             if (skipped(now, k)) return;
             var had = prev && prev[k] && prev[k].items && prev[k].items.length || 0;
-            if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio" && src.type !== "debrid")) {
+            if (failed[k] || (had >= 50 && !c[k].items.length && src.type !== "stremio" && src.type !== "debrid" && src.type !== "folder")) {
                 missed.push(k);
                 // (2.4.8) grown (grower): the ones from before are in it, with the new ones
                 // (or as many came all the same: a portal's series found among its movies, its series section refused)
@@ -1782,7 +1783,7 @@
     /* The playlists that are due, read again once nothing plays: at the start, and (#179) every so many hours while
        APL TV stays open, for the ones you gave a delay of your own */
     var staleWait = false;
-    function due(s) { var c = cats[s.id]; return !s.off && !!c && (c.unfinished || (!s.file && Date.now() - (c.at || 0) > maxAge(s)) || (c.v || 1) < CATALOG_V); }
+    function due(s) { var c = cats[s.id]; return !s.off && !!c && (c.unfinished || (!s.file && s.type !== "folder" && Date.now() - (c.at || 0) > maxAge(s)) || (c.v || 1) < CATALOG_V); }
     function staleRefresh(list) {
         var old = list.filter(due);
         if (!old.length || staleWait) return;
@@ -2387,7 +2388,13 @@
     }
     /* (2.0, n°5) A title you keep (a collection of yours): its number in the playlist, and its name and year to find it
        again when the playlist gives it another number */
-    function titleRef(x) { return { id: x.id, kind: x.kind === "series" ? "series" : "movies", k: hideKey(x), t: x.title || x.name || "" }; }
+    /* (3.1) A file of this device is marked by its playlist (src): what keeps it (a collection, a multiview, a channel of
+       yours) stays on this screen (js/account.js isOwn). away: told to someone, by its title alone */
+    function titleRef(x, away) {
+        var own = TV.folders && TV.folders.own(x), r = { id: own && away ? "" : x.id, kind: x.kind === "series" ? "series" : "movies", k: hideKey(x), t: x.title || x.name || "" };
+        if (own && !away) r.src = x.src;
+        return r;
+    }
     var refIndex = null;
     function fromRef(p) {
         var c = merged;
@@ -2458,7 +2465,8 @@
        hiddenGroups: the countries or regions hidden ("AF"), hiddenCats: one category hidden (1) or
        shown again inside a hidden country (0), by its name in the playlist, so it stays after a refresh. */
     var offCount = 0;
-    function catKey(c) { return c.kind + ":" + (c.raw || c.name); }
+    // (3.1) a folder of this device by its number: two of them have the same words, and it stays out of the account (js/account.js)
+    function catKey(c) { return c.kind + ":" + (/^fold/.test(c.media || "") ? c.media : c.raw || c.name); }
     function applyOff() {
         offCount = 0;
         if (!merged) return;
@@ -2572,9 +2580,11 @@
         }
         /* (2.4) a favorite or a group's channel kept under another playlist's number (found here by its name): its name on
            the phone, not the number ("a": not offered twice in its lists) */
-        var known = merged.live.byId, more = {};
-        out.favs.concat.apply(out.favs, out.groups.map(function (g) { return g.ids || []; })).forEach(function (id) {
-            if (known[id] || more[id]) return;
+        // (3.1) and the ones past the 40,000 sent: a favorite there was only its number on the phone
+        var known = merged.live.byId, more = {}, sent = null;
+        if (i < chans.length) { sent = {}; out.chans.forEach(function (c) { sent[c[0]] = 1; }); }
+        out.favs.concat.apply(out.favs, out.groups.map(function (g) { return g.ids || []; }).concat(sent ? [out.hidden, Object.keys(out.names)] : [])).forEach(function (id) {
+            if ((sent ? sent[id] : known[id]) || more[id]) return;
             var c = channel(id);
             if (!c) return;
             more[id] = 1;
@@ -2735,7 +2745,7 @@
     }
     function setHidden(x, on) {
         var h = hiddenMap(), k = hideKey(x);
-        if (on) h[k] = { t: x.title || x.name, kind: x.kind, at: Date.now() }; else delete h[k];
+        if (on) { h[k] = { t: x.title || x.name, kind: x.kind, at: Date.now() }; if (TV.folders && TV.folders.own(x)) h[k].src = x.src; } else delete h[k];
         TV.save("hidden", h);
         groupCache = {};
         fire("hidden");
@@ -3012,8 +3022,9 @@
         saveResume(r);
         fire("resume");
     }
-    /* (2.4.7, Reddit) a video counts as begun after 20 s (a minute before): Continue Watching, Resume on its page */
-    var BEGUN = 20;
+    /* (2.4.7, Reddit) a video counts as begun after a few seconds: Continue Watching, Resume on its page (a minute before
+       2.4.7, then 20 s; 10 s since 3.1, asked again) */
+    var BEGUN = 10;
     /* (2.4.7, #169) The series you finished (every episode there was, or up to where you ticked them), the last watched first:
        { item, s, e: the last episode watched, at }. Not one under way, taken out of Continue Watching since, or rated down */
     function finishedSeries() {

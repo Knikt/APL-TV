@@ -438,7 +438,7 @@
         // the buttons
         var bs = hand.querySelector(".vs__btns"), series = it.kind === "series", r = D.resumeOf(it.id);
         bs.innerHTML = "";
-        var acts = [[series ? T("Episodes") : r && r.pos > 60 && !r.done ? T("Resume") : T("Watch"), "play", function () { deliver(me); }], [T("Turn It Over"), "refresh", function () { turn(me); }],
+        var acts = [[series ? T("Episodes") : r && r.pos > TV.data.BEGUN && !r.done ? T("Resume") : T("Watch"), "play", function () { deliver(me); }], [T("Turn It Over"), "refresh", function () { turn(me); }],
                     [T("More Info"), "info", function () { close(); TV.detail.open(it); }], [T("Put It Back"), "back10", function () { putBack(me); }]];
         if (series) acts.splice(2, 1);                       // its page is where its episodes are: one button
         var tiles = acts.map(function (a, i) { var b = el("div", "btn" + (i ? "" : " btn--primary"), TV.icon(a[1], 26) + "<span>" + esc(a[0]) + "</span>"); bs.appendChild(b); return b; });
@@ -522,7 +522,7 @@
             if (me.shut) return;
             close();
             var r = D.resumeOf(it.id);
-            if (it.kind === "movie") TV.detail.play(it, r && r.pos > 60 && !r.done ? r.pos : 0); else TV.detail.open(it, { resume: true });
+            if (it.kind === "movie") TV.detail.play(it, r && r.pos > TV.data.BEGUN && !r.done ? r.pos : 0); else TV.detail.open(it, { resume: true });
         }
         if (calm()) { go(); return; }
         h.box.style.transform = "translate3d(0," + Math.round(h.box.offsetHeight * 0.35) + "px,0) scale(0.32)";

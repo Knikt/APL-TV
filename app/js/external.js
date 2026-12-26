@@ -50,7 +50,7 @@
         o.ua = TV.vidUaFor(o.url);
         // what plays here stops first (a provider's account often allows one connection)
         if (TV.osd && TV.osd.playing()) TV.osd.close();
-        TV.log("external player " + p.name + ": " + o.title + (o.start ? " from " + Math.round(o.start) + " s" : "") + (o.list && o.list.length ? ", " + o.list.length + " more after it" : ""));
+        TV.log("external player " + p.name + ": " + (o.said || o.title) + (o.start ? " from " + Math.round(o.start) + " s" : "") + (o.list && o.list.length ? ", " + o.list.length + " more after it" : ""));
         if (android()) {
             o.pkg = p.id;
             if (!A.openExternal(JSON.stringify(o))) throw new Error(p.name + " did not open");
@@ -74,7 +74,7 @@
             var list = [];
             // an episode: the next ones of the season after it, as a playlist (their own addresses only)
             if (o.rest) list = o.rest().filter(function (x) { return x && /^https?:\/\//i.test(String(x.url || "")); }).slice(0, 30);
-            launch(p, { url: url, title: o.title + (o.sub && o.ep ? " · " + o.sub : ""), start: o.start || 0, list: list });
+            launch(p, { url: url, title: o.title + (o.sub && o.ep ? " · " + o.sub : ""), start: o.start || 0, list: list, said: TV.folders.own(o.item) ? TV.folders.inLog(o.item) : "" });
             pending = { vod: o, p: p, fallback: fallback, t0: Date.now() };
             // a computer's player says nothing back: the title is in Continue Watching where it was
             if (o.onClose && !android()) setTimeout(o.onClose, 0);

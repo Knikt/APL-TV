@@ -310,7 +310,8 @@
                         var who = match ? idTo[id] : want[id];
                         if (!who) continue;
                         var st = xmltvTime((ST.exec(tag) || [])[1]), sp = xmltvTime((SP.exec(tag) || [])[1]);
-                        if (!st || sp < o.from || st > o.to) continue;
+                        // (one without its end is kept so: js/nohelper.js ends gives it one)
+                        if (!st || (sp > st ? sp < o.from : st < o.from - 86400000) || st > o.to) continue;
                         inner = buf.slice(gt + 1, e);
                         var ti = decodeXml((inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]), row = [st, sp, ti, ""];
                         if (match || st < plots) {

@@ -684,24 +684,25 @@
         }
         // (2.4) your Nuvio providers switched on, asked like the addons (js/nuvio.js)
         if (TV.nuvio && TV.nuvio.addonsFor) list = list.concat(TV.nuvio.addonsFor(type, id));
-        var got = list.map(function () { return []; }), failed = 0;
+        var got = list.map(function () { return []; }), failed = 0, left = list.map(function (a) { return a.m.name || ""; });     // (3.1) left: the addons that have not answered yet
         function sortOut(all) {
             var out = [], others = [];
             all.forEach(function (l) { l.forEach(function (x) { x.link = linkOf(src, x.s); if (x.link) out.push(x); else if (x.s.infoHash) { x.why = "torrent"; if (!TV.NO_TORRENTS) others.push(x); } else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); } }); });
             out.sort(function (a, b) { return a.order - b.order; });
-            return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
+            return { playable: out, others: others, any: all.some(function (l) { return l.length; }), left: left };
         }
         return Promise.all(list.map(function (a, n) {
             // (2.0) an addon that did not answer lately is waited for 4 s, not 15
             return (a.ask ? a.ask() : getJSON(addonBase(a.url) + "/stream/" + type + "/" + pathId(id) + ".json", slowUntil[a.url] > Date.now() ? 4000 : 15000)).then(function (r) {
                 // (2.0) the iPhone and iPad App Store build: no torrents at all, not even listed
+                left[n] = null;
                 got[n] = ((r && r.streams) || []).filter(function (s) { return !(TV.NO_TORRENTS && s && s.infoHash && !s.url); }).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
                 if (onPart && got[n].length) { try { onPart(sortOut(got)); } catch (e) {} }      // nothing found: nothing to show again
                 return got[n];
             }, function (e) {
                 TV.log("stremio streams " + (a.m.name || a.url) + ": " + e.message);
                 if (/timeout|time ?out|HTTP 5\d\d/i.test(e.message)) slowUntil[a.url] = Date.now() + 600000;
-                failed++;
+                failed++; left[n] = null;
                 return [];
             });
         })).then(function (all) {
@@ -883,12 +884,58 @@
     }
 
     var picks = TV.load("stremioPicks", {}) || {}, chosen = {}, cache = {}, flying = {};
-    function remember(key, x, auto) {
+    /* (3.1, Reddit) The same source for the next episode, and when you come back to a title.
+       picks: for a series (or a movie chosen by hand), the kind of version: its addon, its name and Stremio's bingeGroup,
+       and, as many versions of one addon have the same name, its quality (q), its languages (l) and the words of its
+       release (w: the numbers, an episode's own, left out). low: chosen by hand though another spoke your languages better.
+       copies: the very copy of what you began (10 s of it watched), on this screen. */
+    var copies = TV.load("stremioCopies", {}) || {}, taken = {}, real = {};
+    function release(x) { return textOf(x).replace(/👤\s*\d+/g, " "); }                   // without the seeders, another number each time
+    function wordsOf(x) {
+        var seen = {}, l = release(x).toLowerCase().split(/[^a-z0-9\u00c0-\ud7ff]+/).filter(function (w) {
+            if (w.length < 2 || seen[w] || /^\d+$/.test(w) || /^s\d+(e\d+)?$|^e\d+$/.test(w) || /^\d+x\d+$/.test(w)) return false;
+            return (seen[w] = true);
+        });
+        return l.length > 14 ? l.slice(0, 4).concat(l.slice(-10)) : l;
+    }
+    function kindOfVersion(x) {
+        var t = textOf(x);
+        return { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || ""), q: qualityOf(t), l: languagesOf(t).join(" "), w: wordsOf(x).join(" ").slice(0, 110) };
+    }
+    function remember(key, x, auto, low) {
         var k = Object.keys(picks);
-        if (k.length > 200) delete picks[k[0]];
-        picks[key] = { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || "") };
+        if (k.length > 200 && !picks[key]) delete picks[k[0]];
+        picks[key] = kindOfVersion(x);
         if (auto) { picks[key].auto = 1; picks[key].sig = prefSig(); }
+        if (low) picks[key].low = 1;
         TV.save("stremioPicks", picks);
+    }
+    function mark(t) { var h = 5381; for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+    // one copy, told from the others: a torrent's file, a file's name, else everything the addon says of it (its link may change each time)
+    function copyKey(x) {
+        var s = x.s, h = s.behaviorHints || {};
+        if (s.infoHash) return "t" + String(s.infoHash).toLowerCase().slice(0, 16) + ":" + (s.fileIdx === undefined || s.fileIdx === null ? "" : s.fileIdx);
+        return "n" + mark(x.addon + "|" + (h.filename ? h.filename + "|" + (h.videoSize || "") : release(x)));
+    }
+    function isCopy(x, k) { return copyKey(x) === k || (x.alts || []).some(function (y) { return isCopy(y, k); }); }
+    function realUrl(url) { return real[url] || url; }
+    function showOf(url) { var u = parseUrl(realUrl(url)); return u && u.type === "series" ? u.id.split(":")[0] : ""; }
+    /* What plays was watched long enough to be begun: this copy again next time (js/osd.js tell, through libWatch) */
+    function keepCopy(url, pos) {
+        var t = taken[url];
+        if (!t || t.kept || !(pos >= TV.data.BEGUN) || TV.privateSession) return;
+        t.kept = true;
+        var u = realUrl(url), k = Object.keys(copies);
+        delete copies[u];
+        if (k.length > 150) delete copies[k[0]];
+        copies[u] = { k: t.key, sig: prefSig() };
+        TV.save("stremioCopies", copies);
+    }
+    /* Another version chosen, or back to the playlist's: the copies of that title begun before count no more (all of a series' episodes) */
+    function dropCopies(url) {
+        var show = showOf(url), any = false;
+        Object.keys(copies).forEach(function (k) { if (k === realUrl(url) || (show && showOf(k) === show)) { delete copies[k]; any = true; } });
+        if (any) TV.save("stremioCopies", copies);
     }
     function parseUrl(url) {
         var m = String(url).match(/^stremio:([^:]+):(movie|series):(.+)$/);
@@ -921,7 +968,7 @@
         // known by its TMDB id only: Stremio's addons want its IMDb id
         if (/^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
             if (!imdb) return { playable: [], others: [], any: false, showKey: "", noServer: !serverOf(u.src) };
-            return versions("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb), onPart);
+            return versions(real[url] = "stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb), onPart);
         });
         var c = cache[url];
         if (c && Date.now() - c.at < 600000) {
@@ -962,12 +1009,26 @@
     }
     /* The version chosen on the title's page: played now, and next time for this title */
     function choose(url, x) {
+        // (3.1) chosen while other addons were still searching (nothing in the cache yet): kept for the series all the same
+        var u = realUrl(url), show = showOf(url), f = flying[u], r = cache[u] ? cache[u].r : f && f.last, best = r && r.playable[0], low = !!best && best.lang > x.lang + 5;
         chosen[url] = x.link;
-        var r = cache[url] && cache[url].r;
-        if (r && r.showKey) remember(r.showKey, x);
-        else { picks["t:" + url] = { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || "") }; TV.save("stremioPicks", picks); }
+        dropCopies(url);
+        taken[url] = { link: x.link, key: copyKey(x) };
+        if (show) remember(show, x, false, low);
+        else { remember("t:" + url, x, false, low); if (u !== url) remember("t:" + u, x, false, low); }
     }
-    function chosenOf(url) { return chosen[url] || ""; }
+    /* (3.1) it never started: not kept as the copy to come back to (js/osd.js) */
+    function failed(url) {
+        delete taken[url];
+        if (copies[realUrl(url)]) { delete copies[realUrl(url)]; TV.save("stremioCopies", copies); }
+    }
+    // the version chosen, else the one that plays, else the one Play will take (the menus' tick was on the first of the list)
+    function chosenOf(url) {
+        if (chosen[url]) return chosen[url];
+        var u = realUrl(url), t = taken[url], r = cache[u] ? cache[u].r : flying[u] && flying[u].last, l = r ? r.playable : [];
+        if (!l.length) return "";
+        return t && l.some(function (x) { return x.link === t.link; }) ? t.link : take(r, u).x.link;
+    }
     /* Stremio for every title: the linked account, a title's Stremio address from its IMDb id (a movie "tt…", an episode
        "tt…:season:episode"), and whether a Stremio version was chosen for it (Play then takes it before the playlist's) */
     // a Stremio account switched off in Settings (#58) counts as none: no streams, no titles of its addons
@@ -980,7 +1041,7 @@
         return !!p && named(x, p) > 0;
     }
     /* Back to the playlist's version for this title */
-    function forget(url) { delete chosen[url]; if (picks["t:" + url]) { delete picks["t:" + url]; TV.save("stremioPicks", picks); } }
+    function forget(url) { delete chosen[url]; delete taken[url]; dropCopies(url); if (picks["t:" + url]) { delete picks["t:" + url]; TV.save("stremioPicks", picks); } }
     /* A series' episodes as Stremio knows them (Cinemeta's), for the ones your playlist misses */
     function episodes(imdb) {
         var a = account();
@@ -996,30 +1057,59 @@
         var p = (r.showKey && picks[r.showKey]) || picks["t:" + url];
         return p && p.auto && p.sig !== prefSig() ? null : p;
     }
+    /* (3.1) Of the versions of that kind, the nearest to the one kept (they were all "Addon 1080p": the first came, not
+       yours). None has its name any more: that addon's version of the same quality and mostly the same words */
+    function likeness(x, p) {
+        if (!p.w) return 0;
+        var own = p.w.split(" "), w = wordsOf(x);
+        return own.filter(function (o) { return w.indexOf(o) >= 0; }).length / own.length;
+    }
     function sameAs(list, p) {
-        return list.filter(function (x) { return named(x, p) === 2; })[0] || list.filter(function (x) { return named(x, p) === 1; })[0];
+        var best = null, top = -1, near = -1;
+        list.forEach(function (x) {
+            var n = named(x, p), t = textOf(x), like = 0, k = 0;
+            if (n < top || (!n && !(p.w && x.addon === p.a && qualityOf(t) === p.q))) return;
+            if (p.w) { like = likeness(x, p); k = (qualityOf(t) === p.q ? 2 : 0) + (languagesOf(t).join(" ") === p.l ? 1 : 0) + like * 3; }
+            if (!n && like < 0.5) return;
+            if (n > top || (n === top && k > near + 0.001)) { best = x; top = n; near = k; }
+        });
+        return best;
+    }
+    /* What Play takes: { x: the version, how: "copy" | "kind" | "best" } */
+    function take(r, url) {
+        var list = r.playable, c = copies[url], p = pickFor(r, url), x = null;
+        if (c && c.sig === prefSig()) x = list.filter(function (y) { return isCopy(y, c.k); })[0];
+        if (x) return { x: x, how: "copy" };
+        x = p && sameAs(list, p);
+        // the same kind of release, unless another one speaks your languages better (this episode's copy of it is dubbed), and it was not you who chose it so
+        if (x && !p.low && list[0].lang > x.lang + 5) return { x: list[0], how: "best", tongue: true };
+        return x ? { x: x, how: "kind" } : { x: list[0], how: "best" };
     }
     function resolve(url) {
-        if (chosen[url]) return finalLink(chosen[url]);
+        if (chosen[url]) { if (taken[url]) taken[url].kept = false; return finalLink(chosen[url]); }
         var u = parseUrl(url);
         if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
             if (!imdb) throw reason(T("Your Stremio addons found nothing that plays on a TV for this title."));
-            return resolve("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb));
+            var to = real[url] = "stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb);
+            return resolve(to).then(function (l) { taken[url] = taken[to]; return l; });
         });
         // (2.0) what plays is taken as soon as it is there: the version chosen before for this series as soon as its
         // addon answers, else the best one after 4 s; a slow addon (WebStreamrMBG: 15 s, then HTTP 504) no longer
         // holds the episode back
         var early = null, t0 = Date.now(), timer = null;
         var go = new Promise(function (res) { early = res; });
-        function pickOf(r) {
-            var p = pickFor(r, url);
-            return p && sameAs(r.playable, p);
-        }
         var last = null;
         function part(r) {
             last = r;
-            if (pickOf(r)) { early(r); return; }
-            if (r.playable.length && !timer) timer = setTimeout(function () { early(last); }, Math.max(0, 4000 - (Date.now() - t0)));
+            if (r.playable.length && take(r, url).how !== "best") { early(r); return; }
+            if (r.playable.length && !timer) timer = setTimeout(late, Math.max(0, 4000 - (Date.now() - t0)));
+        }
+        /* (3.1) 4 s, and the addon this series plays from has not answered: it is waited for, 9 s in all (another source came
+           each time it was a little slow). Not once it has answered, with nothing or with an error */
+        function late() {
+            var p = pickFor(last, url);
+            if (p && last.left && last.left.indexOf(p.a) >= 0 && Date.now() - t0 < 9000) { timer = setTimeout(late, 300); return; }
+            early(last);
         }
         var full = versions(url, part);
         full.then(function () { clearTimeout(timer); }, function () { clearTimeout(timer); });
@@ -1034,13 +1124,13 @@
                 throw reason(r.any && r.noServer ? T("Your Stremio addons only found torrents. Set a Stremio streaming server in this playlist's settings to play them.")
                                                     : T("Your Stremio addons found nothing that plays on a TV for this title."));
             }
-            // the kind chosen before for this series (its next episodes) or this movie, when it is there again
-            var p = pickFor(r, url), same = p && sameAs(list, p);
-            // the same kind of release, unless another one speaks your languages better (this episode's copy of it is dubbed)
-            if (same && list[0].lang > same.lang + 5) { TV.log("stremio: a version in your languages instead of the usual one"); same = null; }
-            var x = same || list[0];
-            if (r.showKey && !p) remember(r.showKey, x, true);
-            TV.log("stremio: " + list.length + " versions, playing " + x.label);
+            // the copy begun, else the kind chosen before for this series (its next episodes) or this movie, when it is there again
+            var p = pickFor(r, url), w = take(r, url), x = w.x;
+            if (w.tongue) TV.log("stremio: a version in your languages instead of the usual one");
+            // (one kept by an older version of APL TV: its quality and its words too, from now on)
+            if (r.showKey && (!p || (w.how === "kind" && p.w === undefined))) remember(r.showKey, x, !p || !!p.auto, !!p && !!p.low);
+            taken[url] = { link: x.link, key: copyKey(x) };
+            TV.log("stremio: " + list.length + " versions, playing " + x.label + (w.how === "copy" ? " (the same as last time)" : w.how === "kind" ? " (the usual source)" : p ? " (the usual source is not there)" : ""));
             return finalLink(x.link);
         });
     }
@@ -1050,7 +1140,7 @@
        there). Nothing is chosen or remembered here, no engine starts. Answers with the link when it is a plain one, else "" */
     function ahead(url, part, begun) {
         return versions(url, part).then(function (r) {
-            var p = pickFor(r, url), same = p && sameAs(r.playable, p), x = same && r.playable[0].lang <= same.lang + 5 ? same : r.playable[0], l = chosen[url] || (x && x.link) || "";
+            var x = r.playable.length ? take(r, realUrl(url)).x : null, l = chosen[url] || (x && x.link) || "";
             if (/^debrid:/.test(l)) return begun ? finalLink(l) : "";
             return /^https?:/.test(l) && !isLocalLink(l) && !isOwnLink(l) ? l : "";
         });
@@ -1077,6 +1167,8 @@
     }
     function libLabel(video) { var p = String(video).split(":"); return p.length >= 3 ? T("S{s} E{e}", { s: +p[1], e: +p[2] }) : ""; }
     function libWatch(v, event, pos, dur) {
+        // (3.1) watched for 10 s from where it started: begun
+        if (v && event !== "start") keepCopy(v.url, Math.abs((pos || 0) - (v.start || 0)));
         var a = libSrc(), w = v && v.item && libIdOf(v.url);
         if (!a || !w || w.src !== a.id || event === "start") return;
         var now = Date.now(), last = libLast[w.video] || 0;
@@ -1142,7 +1234,7 @@
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search,
-                   account: account, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
+                   account: account, failed: failed, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
                    wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, isReason: function (s) { return !!said && s === said; }, mayPlay: mayPlay,
                    // (2.4, #128) an addon's own JSON (js/ytaddon.js: the YouTube addon's channels and videos)

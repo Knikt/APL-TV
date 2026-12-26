@@ -22,8 +22,8 @@
     var TV = global.TV;
     var cur = null, timer = null, watch = null, failed = {}, restUntil = 0, ended = null, away = false, late = 0;
 
-    // Settings > Playback (js/settings.js): off at first, 3 s, without sound
-    function delay() { var d = +TV.pref("previewDelay"); return [2, 3, 5, 10].indexOf(d) >= 0 ? d * 1000 : 3000; }
+    // Settings > Playback (js/settings.js): off at first, 2 s (3 before 3.1), without sound. (3.1, #211) 1 second and right away too
+    function delay() { var d = +TV.pref("previewDelay"); return Math.max(300, ([0, 1, 2, 3, 5, 10].indexOf(d) >= 0 ? d : 2) * 1000); }
     function sound() { return TV.pref("previewSound") === "on"; }
     /* Where it can play: not on a phone's layout (TV.PORTRAIT: its own trailer at the top of Home), not on Light Mode, not
        on an Android box of 2.5 GB or less (YouTube's player in a frame closed APL TV on a 2 GB box, js/sports.js ytHere) */
@@ -118,7 +118,7 @@
             }
             if (!ok(w)) stop();
         }, 500);
-        TV.log("preview: trailer of " + (w.item.title || w.item.name) + (TV.WEB ? " (YouTube's player)" : ""));
+        TV.log("preview: trailer of " + TV.folders.inLog(w.item) + (TV.WEB ? " (YouTube's player)" : ""));
     }
     /* YouTube's player in a frame: the helper's page (muted and ready, told to play once it says it is muted:
        service/service.js /yt, as a phone's trailer on Home, js/home.js), or in a web browser (no helper) YouTube's own
@@ -221,8 +221,9 @@
     // memory short (js/core.js TV.memoryLow): stopped, and none for 10 minutes
     if (TV.onMemoryLow) TV.onMemoryLow(function () { var was = !!(cur && cur.f); restUntil = Date.now() + 600000; stop(); return was ? "trailer preview" : ""; });
 
-    TV.preview = {
+    TV.preview = { delay: delay,
         want: want, leave: leave, stop: stop,
+        frame: { to: frameTo, cmd: fcmd, heard: heard },               // (3.1) js/beforemovie.js: the same player, whole screen
         can: can,                                                       // Settings > Playback shows its rows
         busy: function () { return !!cur; }                             // Home's banner waits instead of going to its next title
     };

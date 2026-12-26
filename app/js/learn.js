@@ -362,7 +362,7 @@
         means(w, line.t.replace(/\n/g, " "), on.lang, TV.lang).then(function (r) {
             if (on !== my || my.line !== line) return;
             var v = P().video() || {};
-            keep({ w: w, t: r.t, b: r.b, x: line.t, y: pair(line), f: my.lang, g: TV.lang, s: (v.title || "") + (v.sub ? " · " + v.sub : "") });
+            keep({ w: w, t: r.t, b: r.b, x: line.t, y: pair(line), f: my.lang, g: TV.lang, s: (v.item && TV.folders.own(v.item) ? TV.folders.named(v.item) : v.title || "") + (v.sub ? " · " + v.sub : "") });
             e.classList.add("is-kept");
             if (my.nav && my.nav.current() === e) { bubble(r.t || "", r.b, r.t ? 1 : r.why === "day" ? T("Kept. No more translations today.") : T("Kept. No translation right now: read your line below.")); if (!r.t) shown(true); }
         });

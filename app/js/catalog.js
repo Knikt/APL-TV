@@ -215,6 +215,7 @@
         var had = grid.items.length;
         if (same && had) grid.update(l);
         else grid.set(l, (memo[cur.id] && memo[cur.id].at[kind]) || 0);
+        if (!(same && had) && l.length) { var rp = cur, rk = kind; C.rate(kind, l, null, function () { return isOpen && cur === rp && kind === rk; }, function () { render(true); }); }        // (3.1, #198)
         // the titles came: the one you were on (the first one) takes the focus, unless you went somewhere meanwhile
         if (untouched && l.length && zone === "chips") zone = "grid";
         if (!l.length) {

@@ -286,7 +286,7 @@
         }
         var it = x.ref ? D.fromRef(x.ref) : null;
         if (!it || D.isHidden(it)) return { ok: false, why: "missing" };
-        TV.log("remote: the phone's " + (x.s ? "episode" : "movie") + " " + (it.title || it.name) + " at " + Math.round(+x.pos || 0) + " s");
+        TV.log("remote: the phone's " + (x.s ? "episode" : "movie") + " " + TV.folders.inLog(it) + " at " + Math.round(+x.pos || 0) + " s");
         TV.detail.playVersion(it, x.s ? { season: +x.s, episode: +x.e } : null, Math.max(0, +x.pos || 0));
         return { ok: true, name: it.title || it.name };
     }
@@ -313,7 +313,7 @@
         var x = { k: "play" }, label;
         if (w.ch) { x.ch = { id: w.ch.id, name: w.ch.name, key: w.ch.key || "", q: w.ch.q || "" }; label = w.ch.name; }
         else {
-            x.ref = D.titleRef(w.item);
+            x.ref = D.titleRef(w.item, true);
             label = w.item.title || w.item.name;
             if (w.ep) { x.s = +w.ep.season; x.e = +w.ep.episode; label += " · " + T("S{s} E{e}", { s: x.s, e: x.e }); }
             x.pos = Math.max(0, Math.round(+w.pos || 0));

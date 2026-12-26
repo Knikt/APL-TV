@@ -311,6 +311,7 @@
 
     var view = {
         show: function () {
+            TV.bg("");                    // (3.1) the picture of Home's last title stayed behind the channels
             if (!root) build();
             visible = true;
             sizeGrid();
@@ -341,6 +342,8 @@
             playingId = id;
             for (var i = 0; i < chans.length; i++) if (chans[i].id === id) { if (i !== row) { row = i; drawRows(); markFocus(); } break; }
         },
+        // the sleep timer (js/osd.js) stopped it: its mark goes, and no preview starts until you move
+        stopped: function () { clearTimeout(previewTimer); playingId = null; if (visible) { drawRows(); markFocus(); } },
         blur: function () { markFocus(); },
         key: function (code) {
             var K = TV.KEY;
@@ -385,7 +388,11 @@
                     var cc = focusedCell(), pp = cc && cc._p;
                     focusTime = pp ? pp[1] + 1 : focusTime + 30 * 60000;
                     if (focusTime > Math.max(Date.now() + 24 * 3600000, farDay)) { focusTime = pp ? pp[0] : focusTime; TV.sound.edge(); return true; }
-                    if (xOf(focusTime) > GRID_W - 200) { t0 += 60 * 60000; drawRuler(); drawRows(); } else markFocus();
+                    // as many hours on as it takes to see it: after a programme longer than the grid, one hour was not enough and
+                    // the focus went back to the first programme in sight
+                    var on = 0;
+                    while (xOf(focusTime) > GRID_W - 200) { t0 += 60 * 60000; on++; }
+                    if (on) { drawRuler(); drawRows(); } else markFocus();
                     TV.sound.tick(); return true;
                 }
             }

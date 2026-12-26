@@ -312,7 +312,7 @@
     function askMore() {
         var A = TV.account, p = me(), m = minutesWanted();
         draw("wait");
-        A.remote.seal(JSON.stringify({ n: p.name || "", c: p.color || "", p: /^e:/.test(p.pic || "") ? p.pic : "", m: m, t: asleep ? String(asleep.title || "").slice(0, 80) : "" })).then(function (box) {
+        A.remote.seal(JSON.stringify({ n: p.name || "", c: p.color || "", p: /^e:/.test(p.pic || "") ? p.pic : "", m: m, t: asleep && !(asleep.item && TV.folders.own(asleep.item) && !TV.folders.named(asleep.item)) ? String(asleep.title || "").slice(0, 80) : "" })).then(function (box) {
             return A.call("/v1/family/ask", { body: { box: box } });
         }).then(function (r) {
             W.setTime(r.now);

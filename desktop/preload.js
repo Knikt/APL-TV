@@ -45,5 +45,11 @@ contextBridge.exposeInMainWorld("APLDesktop", {
         look: (url) => ipcRenderer.invoke("apl:sound-look", String(url || "")),
         on: (fn) => { ipcRenderer.removeAllListeners("apl:sound"); ipcRenderer.on("apl:sound", (e, m) => fn(m)); }
     },
+    // (3.1, #210) folders of videos (js/folders.js, desktop/folders.js): the system's window opened, a folder let go. No path goes either way
+    folders: {
+        key: () => ipcRenderer.sendSync("apl:folder-key"),
+        pick: () => ipcRenderer.invoke("apl:folder-pick"),
+        drop: (id) => ipcRenderer.invoke("apl:folder-drop", String(id))
+    },
     quit: () => ipcRenderer.send("apl:quit")
 });

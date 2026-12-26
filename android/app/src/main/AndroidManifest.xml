@@ -57,6 +57,10 @@
             <category android:name="android.intent.category.OPENABLE" />
             <data android:mimeType="*/*" />
         </intent>
+        <!-- (3.1, #210) a folder of movies: whether this device has the window to choose one (MainActivity folderWindow) -->
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
+        </intent>
         <!-- (2.4.2, #150) Search's microphone: the device's speech recognition (MainActivity voiceSearch) -->
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />

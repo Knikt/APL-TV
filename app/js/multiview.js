@@ -56,7 +56,7 @@
     function startOf(s) {
         if (s.pos > 0) return s.pos;
         var v = s.vod, r = D.resumeOf(v.ep ? v.item.id + "|" + v.ep.id : v.item.id);
-        return v.start > 0 ? v.start : r && !r.done && r.pos > 60 ? r.pos : 0;
+        return v.start > 0 ? v.start : r && !r.done && r.pos > D.BEGUN ? r.pos : 0;
     }
     // a portal's, a media server's, a Stremio title's or a public domain movie's real link (the main player asks it itself)
     function realUrl(url) {

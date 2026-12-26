@@ -125,12 +125,12 @@
         return { title: g.label, icon: g.icon, desc: g.desc, rows: mainPage().rows.filter(function (r) { return !r.section && inGroup(g, r); }), rebuild: function () { return groupPageOf(id); } };
     }
     function typeLabel(s) {
-        return s.type === "debrid" ? T("Debrid Service") : s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
+        return s.type === "debrid" ? T("Debrid Service") : s.type === "folder" ? T("On this device") : s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
                s.type === "stremio" ? (s.local && !s.authKey ? T("Stremio addons, no account") : T("Stremio account")) : s.type === "free" ? T("Free of rights, from Wikidata") :
                s.type === "jellyfin" ? (s.kind === "emby" ? T("Emby server") : T("Jellyfin server")) : T("M3U playlist");
     }
-    function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free"; }
-    function typeIcon(s) { return s.type === "debrid" ? "cloud" : s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
+    function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free" || s.type === "folder"; }
+    function typeIcon(s) { return s.type === "debrid" ? "cloud" : s.type === "folder" ? "folder" : s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
     /* (2.4.9, #172) A kids profile: what Settings shows there. Its Home and its look, kept on its profile, and the way to
        another profile (a grown-up's asks its code). No playlist, no account, nothing that changes the others' screens.
        asKid: as the profile was when Settings opened (a grown-up who has just made this one a kids profile stays here) */
@@ -222,13 +222,15 @@
            side), off at first; its delay and its sound once it is on */
         if (TV.preview && !TV.PORTRAIT) {
             rows.push(toggleRow(T("Trailer Previews"), "trailerPreviews", T("When you stay on a movie or a series, its trailer plays in the picture behind it, as on Netflix, and stops as soon as you move. Not with Light Mode.")));
+            var delayRow = choiceRow(T("Preview Delay"), "previewDelay", [0, 1, 2, 3, 5, 10].map(function (n) { return [n, n > 1 ? T("{n} seconds", { n: n }) : n ? T("1 second") : T("Right Away")]; }), T("How long a title stays highlighted before its trailer starts."));
             if (TV.pref("trailerPreviews")) {
-                rows.push(choiceRow(T("Preview Delay"), "previewDelay", [2, 3, 5, 10].map(function (n) { return [n, T("{n} seconds", { n: n })]; }), T("How long a title stays highlighted before its trailer starts.")));
+                rows.push(delayRow);
                 rows.push(choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
                 rows.push(toggleRow(T("Full-Screen Trailers"), "previewFull", T("After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.")));
             // (3.0) the trailers inside the opening cards (js/opencard.js) have the same choice
-            } else if (TV.openCard && TV.openCard.wanted()) rows.push(choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
+            } else if (TV.openCard && TV.openCard.wanted()) rows.push(delayRow, choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
         }
+        var bmRow = TV.beforeMovie && TV.beforeMovie.row(choiceRow); if (bmRow) rows.push(bmRow);          // (3.1, #197) Showtime's trailers
         if (TV.rec && TV.HELPED) rows.push({ label: T("Recordings"), acc: "chevron", icon: "rec", desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records."),
             run: function () { TV.rec.refresh().then(function () { push(recordingsPage()); }); } });
         // (iPhone 08/12) no remote on a phone: there it only turned the swipe the other way
@@ -474,7 +476,7 @@
                 // LG: the screen itself turned off after 5 minutes without the remote while nothing plays (#49)
                 run: function () { choose(T("Screen Protection (OLED)"), "screenSaver", [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]].concat(TV.WEBOS ? [["screenoff", T("Turn the Screen Off")]] : [])); } });
         }
-        rows.push({ label: T("Time Format"), value: TV.pref("timeFormat") === "12" ? "12 h" : "24 h", run: function () { TV.setPref("timeFormat", TV.pref("timeFormat") === "12" ? "24" : "12"); redraw(); } });
+        rows.push({ label: T("Time Format"), value: TV.pref("timeFormat") === "12" ? "12 h" : "24 h", desc: ownDesc(T("How the time is written everywhere in APL TV.")), run: function () { TV.setPref("timeFormat", TV.pref("timeFormat") === "12" ? "24" : "12"); redraw(); } });
         /* (2.4.9, Reddit) some TVs give their apps a time an hour off their own clock (js/clock.js corrects the ones it is
            sure of): the right one chosen here, for the clock, the guide and the days. Each choice says the time it makes */
         if (TV.clock && ((!TV.PHONE && !TV.WEB) || TV.clock.how() === "hand")) rows.push({ label: T("Clock"), acc: "chevron", value: TV.hhmm(new Date()) + (TV.clock.how() === "hand" ? " (" + shiftName(TV.clock.shift()) + ")" : ""),
@@ -779,6 +781,9 @@
         if (TV.catalog && TV.platforms && TV.meta.enabled()) rows.push({ label: T("Rows of the Streaming Services"), acc: "chevron", icon: "film", desc: T("A row of a service's movies or of its series, such as Netflix Movies or HBO Max Series."), run: function () { push(platformsPage()); } });
         // (2.4.3, #158) the genres and the years you like, for Top Picks for You (js/home.js taste)
         if (TV.meta.enabled() && !TV.SMALL) rows.push({ label: T("Top Picks for You"), acc: "chevron", icon: "star", desc: T("Your favorite genres in order, and from which year: your picks follow them."), run: function () { push(picksPage()); } });
+        // (3.1, #196) js/home.js pickFeatured
+        rows.push({ label: T("My List in the Banner"), value: TV.pref("bannerMine") ? T("On") : T("Off"), desc: ownDesc(T("The big titles at the top of Home also show what you keep in My List and have not watched yet.")),
+            run: function () { TV.setPref("bannerMine", !TV.pref("bannerMine")); if (TV.homeRows) TV.homeRows.changed(); redraw(); } });
         // (2.4.9, #172) the collections are the whole screen's: a kids profile shows, hides and moves their rows, no more
         if (asKid) {
             rows.push({ label: T("Back to the Usual Home"), icon: "restart", desc: T("Every row shown again, in its usual order and with its usual name."), run: function () { TV.setPref("homeRows", null); if (TV.homeRows) TV.homeRows.changed(); TV.toast(T("Home is back as usual")); redraw(); } });
@@ -1361,6 +1366,13 @@
         if (p.kid) rows.push({ label: T("Sports Tab"), value: p.sports ? T("On") : T("Off"),
             desc: T("The Sports tab on this kids profile: scores and times of the matches. The sports channels stay hidden there."),
             run: function () { upd({ sports: p.sports ? null : true }); if (id === TV.profiles.current().id && TV.shell && TV.shell.retab) TV.shell.retab(); } });
+        // (3.1, #212) and its Podcasts tab: on as on the first profile, until a grown-up chooses here
+        if (p.kid && TV.podcasts) {
+            var podsOn = typeof p.pods === "boolean" ? p.pods : (TV.load("prefs", {}) || {}).podcastsTab !== false;
+            rows.push({ label: T("Podcasts Tab"), value: podsOn ? T("On") : T("Off"),
+                desc: T("The Podcasts tab on this kids profile, with only podcasts made for children."),
+                run: function () { upd({ pods: !podsOn }); if (id === TV.profiles.current().id && TV.shell && TV.shell.retab) TV.shell.retab(); } });
+        }
         // (2.4.9, #172) its Home, its colors and its cards: the child's own, unless a grown-up says no
         if (p.kid) rows.push({ label: T("Can Change Its Home and Colors"), value: p.fixed ? T("Off") : T("On"),
             desc: T("On this kids profile, Settings opens a small page with its Home, its colors and its cards, and nothing else. Off: Settings only changes profile."),
@@ -1877,7 +1889,7 @@
             rows.push({ label: T("Where They Come From"), value: "Wikidata", desc: T("Every movie marked public domain on Wikidata (in the United States for most of them) whose video is on the Internet Archive or Wikimedia Commons. Rights differ from one country to another: check yours before showing a movie in public.") });
         } else if (s.file) {
             rows.push({ label: T("File"), value: s.file, acc: "chevron", desc: T("Choose another file for this playlist: your favorites, the order and the names stay. It is kept on this screen only."), run: function () { chooseList(id); } });
-        } else rows.push({ label: T("Address"), value: String(s.url || "").replace(/^(https?:\/\/[^\/]+).*$/, "$1/…") });
+        } else if (s.type !== "folder") rows.push({ label: T("Address"), value: String(s.url || "").replace(/^(https?:\/\/[^\/]+).*$/, "$1/…") });
         if (!ownLibrary(s) && !TV.WEB) rows.push({ label: T("TV Guide Address"), value: s.epg ? s.epg.replace(/^(https?:\/\/[^\/]+).*$/, "$1/…") : (s.type === "xtream" ? T("From the server") : T("From the playlist")), acc: "chevron",
             desc: T("An XMLTV address (.xml or .xml.gz), if your provider gives you one."),
             run: function (row) { edit(row, { value: s.epg || "", url: true, onDone: function (v) { D.updateSource(id, { epg: v }); D.rebuild(); TV.epg.loadAll(true); redraw(); } }); } });
@@ -1885,9 +1897,9 @@
         if (s.account && s.account.exp) rows.push({ label: T("Subscription Ends"), value: new Date(s.account.exp).toLocaleDateString(TV.locale) });
         // (2.4.6, Reddit) when it was read last: people refreshed by hand at each start, not knowing it was up to date
         if (s.at && s.type !== "free") rows.push({ label: T("Last Updated"), value: new Date(s.at).toLocaleString(TV.locale, { weekday: "short", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }),
-            desc: s.file ? undefined : T("APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.") });
+            desc: s.file || s.type === "folder" ? undefined : T("APL TV reads it again by itself when it starts, if the list is a few hours old. Refresh Now does it at once.") });
         // (#179) how often it is read again by itself, and what is taken from it
-        if (s.type !== "free" && !s.file) rows.push({ label: T("Automatic Refresh"), value: everyLabel(s.every), acc: "chevron",
+        if (s.type !== "free" && !s.file && s.type !== "folder") rows.push({ label: T("Automatic Refresh"), value: everyLabel(s.every), acc: "chevron",
             desc: T("How often APL TV reads this playlist again by itself, while nothing plays. The movies and series of a very big playlist come once a day at most."),
             run: function () { TV.menu(T("Automatic Refresh"), [undefined, 1, 3, 6, 12, 24, 72, 0].map(function (h) {
                 return { label: everyLabel(h), check: s.every === h, focus: s.every === h, run: function () { s.every = h; D.updateSource(id, { every: h }); redraw(); } };
@@ -1916,6 +1928,7 @@
                 TV.menu(T("Guide Time Shift"), list);
             } });
         rows.push({ label: fmtCount(s), desc: s.error || "" });
+        if (s.type === "folder") rows = rows.concat(TV.folders.rows(s, { again: function () { loadWithProgress(D.sources().filter(function (x) { return x.id === id; })[0], function () { replaceTop(sourcePage(id)); }); } }));          // (3.1)
         if (!s.file) rows.push({ label: T("Refresh Now"), icon: "refresh", run: function () {
             // asked for here: a Jellyfin or Emby server that refused the password gets one more try (even when the
             // refusal came in the background after this page was drawn)
@@ -2024,7 +2037,11 @@
         var file = { label: T("From a File"), icon: "upload", acc: "chevron", desc: picks() ? T("An M3U playlist kept as a file (.m3u, .m3u8), on this device or a USB drive.") : T("An M3U playlist kept as a file (.m3u, .m3u8): scan a QR code, then choose the file on your phone."), run: function () { chooseList(); } };
         var head = !here ? [phone, typed, file] : TV.DESKTOP ? [typed, phone, file] : [typed, file];
         return { title: T("Add a Playlist"), icon: "plus", desc: here ? T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex).") : T("Scan the code with your phone to type or paste your playlist there, or use the remote."), rows: head.concat([
-            { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } },
+            { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } }
+        ], TV.folders.can() ? [
+            // (3.1) js/folders.js
+            { label: T("A Folder or a USB Drive"), icon: "folder", acc: "chevron", desc: T("Movies and series kept on this device or a USB drive, with their posters."), run: addFolder }
+        ] : [], [
             { label: T("Stremio and Nuvio Addons"), icon: "film", acc: "chevron", desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."), run: addLocalStremio }
         ], TV.NO_TORRENTS ? [] : [
             // (3.0) js/debrid.js
@@ -2033,6 +2050,8 @@
             { label: T("Public Domain Movies"), icon: "film", acc: "chevron", desc: T("Hundreds of movies, shorts and cartoons free of rights, from the Internet Archive and Wikimedia Commons. One press."), run: addFree }
         ]) };
     }
+    // (3.1, #210) js/folders.js: chosen in the system's own window; one that is there already is only read again
+    function addFolder() { TV.folders.addNew(function (src, had) { if (had) { push(sourcePage(had.id)); refreshQuiet([had]); } else addAndLoad(src, null, "m-files"); }); }
     /* (2.5.5, #191) A playlist from a file. A phone, a computer, a browser, an Android TV with a file app: the system's own
        window; another TV: the phone's page sends it. id: a playlist already there, its file changed */
     function picks() {
@@ -2815,7 +2834,7 @@
         addAndLoad(src);
     }
     /* then: the page to show once it is ready (a function of its id), instead of Home */
-    function addAndLoad(src, then) {
+    function addAndLoad(src, then, tab) {
         var added = D.addSource(src);
         loadWithProgress(added, function (ok) {
             if (!ok) { pages = [mainPage(), sourcePage(added.id)]; redraw(); return; }
@@ -2823,7 +2842,7 @@
             redraw();
             TV.toast(D.stillComing(added.id) ? T("“{name}” is ready. Its other movies and series keep coming in the background.", { name: added.name }) : T("“{name}” is ready", { name: added.name }), true);
             TV.epg.loadAll(true);
-            if (!then) TV.shell.go("home");
+            if (!then) TV.shell.go(tab && TV.views[tab] ? tab : "home");
         });
     }
 
@@ -3404,6 +3423,7 @@
         tiles.push(ok, keep);
         root.appendChild(box);
         root.classList.add("is-open");
+        if (TV.toastRoom) TV.toastRoom();            // (3.1) a message already there goes above the questions
         var nav;
         function finish(apply) {
             root.classList.remove("is-open");

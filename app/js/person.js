@@ -76,6 +76,12 @@
                 add(T("Movies in your catalog"), r[0]);
                 add(T("Series in your catalog"), r[1]);
                 if (!strips.length) rows.appendChild(el("div", "person__empty", esc(T("None of {name}'s movies or series are in your catalog.", { name: info.name }))));
+                // (3.1, #200) a channel of them (js/ownedit.js), at the top right: Up reaches it; Back from it comes back here
+                else if (TV.own && TV.own.fromPerson && !(TV.profiles && TV.profiles.isKid())) {
+                    var bar = el("div", "person__btns person__btns--corner");
+                    head.appendChild(bar);
+                    addBtn(bar, T("Make a Channel"), TV.supporter() ? "tv" : "lock", function () { close(); TV.own.fromPerson({ id: p.id, name: info.name || p.name }, function () { open(p, fromItem); }); });
+                }
                 zone = 0;
                 paint();
             });
@@ -248,7 +254,9 @@
     }
     function addBtn(box, label, icon, run) {
         var b = el("div", "btn btn--primary person__btn", (icon ? TV.icon(icon, 30) : "") + "<span>" + esc(label) + "</span>");
-        b.addEventListener("click", function (e) { e.stopPropagation(); run(); });
+        // (3.1) not where js/touch.js answers the finger (js/nav.js says why): the button ran twice, and the click that
+        // follows a menu line touched the button that came under the finger
+        b.addEventListener("click", function (e) { e.stopPropagation(); if (!TV.TOUCH) run(); });
         box.appendChild(b);
         var o = { el: b, run: run, label: label };
         btns.push(o);
@@ -266,7 +274,7 @@
         root.innerHTML = "";
         inner = el("div", "person__in" + (TV.NATIVE ? " nat-y nat-page" : ""));
         // (2.4.3) round: a YouTube channel's picture (js/ytchannels.js); noPic: a page without one
-        var head = el("div", "person__head" + (o.noPic ? " person__head--plain" : "")), pic = el("div", "person__photo" + (o.round ? "" : " person__photo--coll")), txt = el("div", "person__txt");
+        var head = el("div", "person__head" + (o.noPic ? " person__head--plain" : "")), pic = el("div", "person__photo" + (o.round ? "" : " person__photo--coll") + (o.logo ? " person__photo--logo" : "")), txt = el("div", "person__txt");      // (3.1) logo: whole on a phone too
         pageBack = o.onBack || null;
         if (o.pic) pic.style.backgroundImage = "url('" + o.pic + "')";
         else pic.innerHTML = "<span class='person__picname'>" + esc(o.title) + "</span>";
@@ -355,7 +363,11 @@
     }
 
     var screen = {
-        pointAt: function (el) { return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } }); },   // (2.1) js/ui.js
+        pointAt: function (el) {
+            // (3.1) a button touched: straight to it (on a phone they take two lines, and the arrows do not go from one to the other)
+            for (var i = 0; i < btns.length; i++) if (btns[i].el.contains(el)) { zone = -1; btnIndex = i; paint(); return true; }
+            return TV.pointStrips(strips, el, function (i) { if (zone !== i) { zone = i; paint(); } });   // (2.1) js/ui.js
+        },
         key: function (code) {
             var K = TV.KEY;
             if (TV.isBack(code)) { if (pageBack) { var b0 = pageBack; pageBack = null; TV.sound.tick(); b0(); } else close(); return; }

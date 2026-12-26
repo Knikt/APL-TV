@@ -446,7 +446,7 @@
                     var at = Date.parse(x.paused_at), p = +x.progress / 100;
                     if (x.type === "movie" && x.movie && x.movie.ids) {
                         var it = mine(f[0], +x.movie.ids.tmdb), dur = (+x.movie.runtime || 0) * 60, pos = Math.round(dur * p);
-                        if (it && dur && pos >= 60 && !d.finished(pos, dur, true) && newer(it.id, at)) out.push({ key: it.id, at: at, item: it.id, pos: pos, dur: dur });
+                        if (it && dur && pos >= d.BEGUN && !d.finished(pos, dur, true) && newer(it.id, at)) out.push({ key: it.id, at: at, item: it.id, pos: pos, dur: dur });
                         return null;
                     }
                     var sh = x.type === "episode" && x.show && x.show.ids && mine(f[1], +x.show.ids.tmdb), e = x.episode;
@@ -456,7 +456,7 @@
                         var list = (info && info.seasons && info.seasons[e.season]) || [], ep = null;
                         list.forEach(function (y) { if (+y.episode === +e.number) ep = ep || y; });
                         var len = (+e.runtime || 0) * 60 || +(ep && ep.dur) || 0, at2 = Math.round(len * p);
-                        if (!ep || !len || at2 < 60 || d.finished(at2, len, false)) return;
+                        if (!ep || !len || at2 < d.BEGUN || d.finished(at2, len, false)) return;
                         var label = T("S{s} E{e}", { s: e.season, e: e.number }) + ((ep.title || e.title) ? " · " + (ep.title || e.title) : "");
                         out.push({ key: sh.id + "|" + ep.id, at: at, item: sh.id, ep: ep.id, pos: at2, dur: len, epLabel: label });
                         out.push({ key: sh.id, at: at, item: sh.id, ep: ep.id, pos: at2, dur: len, epLabel: label, series: true });

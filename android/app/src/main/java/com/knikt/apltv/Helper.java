@@ -173,6 +173,8 @@ final class Helper {
         pool.shutdownNow();
     }
 
+    private Folders folders = null;
+    synchronized Folders folders() { if (folders == null) folders = new Folders(ctx, this::log); return folders; }
     void note(String line) { log(line); }          // (3.0) Crash.java
     private void log(String line) {
         synchronized (logs) {
@@ -182,11 +184,12 @@ final class Helper {
     }
     private static String redact(String s) {
         return String.valueOf(s).replaceAll("(?i)(username|password)=([^&\\s\"]+)", "$1=***")
+            .replaceAll("/folder/[0-9a-f]{32}", "/folder/***")          // (3.1) Folders.java
             .replaceAll("(?i)/(live|movie|series|timeshift)/[^/\\s\"]+/[^/\\s\"]+/", "/$1/***/***/");
     }
 
     private static final class Req {
-        String method, path, query = "", origin = null, lang = "", remote = "", range = null, ua = null;
+        String method, path, query = "", origin = null, lang = "", remote = "", range = null, ua = null, host = null;
         boolean nv = false;            // (2.4) X-APL-NV: a Nuvio provider's request (nvFetch), never one of the helper's own
         Map<String, String> q = new HashMap<>();
         byte[] body = new byte[0];
@@ -224,6 +227,7 @@ final class Helper {
                 else if (k.equals("origin")) r.origin = v;
                 else if (k.equals("accept-language")) r.lang = v;
                 else if (k.equals("range")) r.range = v;
+                else if (k.equals("host")) r.host = v;           // (3.1) Folders.java
                 else if (k.equals("user-agent")) r.ua = v;           // (2.1.4) passed on by proxy()
                 else if (k.equals("x-apl-nv")) r.nv = true;
             }
@@ -357,6 +361,8 @@ final class Helper {
             Bt.handle(r.method, p, r.range, trs, new BufferedOutputStream(out, 65536));
             return;
         }
+        // (3.1, #210) the movies of a folder or a USB drive the person chose: for this app alone (Folders.java)
+        if (p.startsWith("/folder/")) { r.sent = true; folders().handle(r.method, p, r.query, r.host, r.remote, r.range, allowOrigin(r), new BufferedOutputStream(out, 65536)); return; }
         if (p.equals("/dev/log") && devLog) {
             StringBuilder b = new StringBuilder();
             synchronized (logs) { for (String l : logs) b.append(redact(l)).append("\n"); }
@@ -2792,6 +2798,9 @@ final class Helper {
         }
         return t;
     }
+    /* (3.1) how many guides are being read now (MainActivity: no pass of Java's memory meanwhile) */
+    private final java.util.concurrent.atomic.AtomicInteger guidesRead = new java.util.concurrent.atomic.AtomicInteger();
+    boolean readsGuide() { return guidesRead.get() > 0; }
     /* Reads a guide block by block; each <channel> or <programme> goes to "each" */
     private interface Blocks { void each(boolean programme, String attrs, String inner); }
     /* A guide whose server only lets some players in: the name the app learned for it, or VLC after a refusal
@@ -2811,6 +2820,7 @@ final class Helper {
         // Below the interface and the video: a guide can take minutes, and the remote must keep answering
         final int tid = android.os.Process.myTid(), before = android.os.Process.getThreadPriority(tid);
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        guidesRead.incrementAndGet();
         try (Got g = first) {
             if (g.status != 200) throw new IOException("HTTP " + g.status);
             Reader rd = new InputStreamReader(g.in, StandardCharsets.UTF_8);
@@ -2826,6 +2836,7 @@ final class Helper {
             }
             scan(buf.toString(), each);
         } finally {
+            guidesRead.decrementAndGet();
             android.os.Process.setThreadPriority(before);
         }
     }
@@ -2855,6 +2866,19 @@ final class Helper {
         }
         return last;
     }
+    /* Sorted by start, and the programmes without their end ("stop": XMLTV lets them come so) given one: the start of the
+       channel's next programme, an hour later for the last one (js: service.js guideEnds) */
+    private static void sortEnds(List<Prog> l) {
+        Collections.sort(l, (a, b) -> Long.compare(a.st, b.st));
+        for (int i = 0, k, n = l.size(); i < n; i++) {
+            Prog p = l.get(i);
+            if (p.sp > p.st) continue;
+            for (k = i + 1; k < n && l.get(k).st == p.st; ) k++;
+            p.sp = k < n ? l.get(k).st : p.st + 3600000L;
+        }
+    }
+    // not kept: over before from, or starting after to (one without its end: started more than a day before from)
+    private static boolean skip(long st, long sp, long from, long to) { return (sp > st ? sp < from : st < from - 86400000L) || st > to; }
     private Epg loadXmltv(String target) throws Exception {
         Epg mine = new Epg(), e = epgCache.putIfAbsent(target, mine);
         if (e != null) {
@@ -2874,7 +2898,7 @@ final class Helper {
                     return;
                 }
                 long st = xmltvTime(grab(START, attrs)), sp = xmltvTime(grab(STOP, attrs));
-                if (st == 0 || sp < from || st > to) return;
+                if (st == 0 || skip(st, sp, from, to)) return;
                 if (room.full) { mine.cut++; return; }
                 String ch = decodeXml(grab(CH, attrs));
                 if (ch.isEmpty()) return;
@@ -2887,7 +2911,7 @@ final class Helper {
                 l.add(p);
                 if ((++mine.count & 2047) == 0) room(room, mine);
             });
-            for (List<Prog> l : mine.chans.values()) Collections.sort(l, (a, b) -> Long.compare(a.st, b.st));
+            for (List<Prog> l : mine.chans.values()) sortEnds(l);
             mine.at = mine.used = System.currentTimeMillis();
             log("epg: " + mine.count + " programmes, " + mine.chans.size() + " channels" + (mine.cut > 0 ? ", " + mine.cut + " more left out (not enough memory)" : ""));
         } catch (Exception x) {
@@ -2983,7 +3007,7 @@ final class Helper {
             List<String> who = idTo.get(decodeXml(grab(CH, attrs)));
             if (who == null) return;
             long st = xmltvTime(grab(START, attrs)), sp = xmltvTime(grab(STOP, attrs));
-            if (st == 0 || sp < from || st > to || room.full) return;
+            if (st == 0 || skip(st, sp, from, to) || room.full) return;
             Prog p = new Prog();
             p.st = st; p.sp = sp; p.title = decodeXml(grab(TITLE, inner));
             if (room.light) p.desc = "";
@@ -2999,10 +3023,10 @@ final class Helper {
         StringBuilder sb = new StringBuilder("{");
         boolean first = true;
         for (Map.Entry<String, List<Prog>> e : out.entrySet()) {
-            Collections.sort(e.getValue(), (a, b) -> Long.compare(a.st, b.st));
+            sortEnds(e.getValue());
             if (!first) sb.append(','); first = false;
             sb.append(JSONObject.quote(e.getKey())).append(':');
-            progs(sb, e.getValue(), Long.MIN_VALUE, Long.MAX_VALUE, Long.MAX_VALUE);
+            progs(sb, e.getValue(), from - 1, Long.MAX_VALUE, Long.MAX_VALUE);
         }
         log("epg match: " + out.size() + " channels, " + count[0] + " programmes");
         return sb.append('}').toString();

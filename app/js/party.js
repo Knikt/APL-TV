@@ -101,7 +101,7 @@
         for (i = 0; i < 12 && TV.topNav() && TV.topNav() !== TV.shell.screen; i++) TV.popNav(TV.topNav());
     }
     function titleOf(v) {
-        var r = D.titleRef(v.item), t = { t: r.t, k: r.k, kind: r.kind, id: r.id, y: v.item.year || 0 };
+        var r = D.titleRef(v.item, true), t = { t: r.t, k: r.k, kind: r.kind, id: r.id, y: v.item.year || 0 };
         if (v.ep) { t.s = +v.ep.season; t.e = +v.ep.episode; }
         return t;
     }

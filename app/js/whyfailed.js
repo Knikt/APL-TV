@@ -20,6 +20,13 @@
         if (st === 429 || st === 458 || st === 509 || /max(imum)?[ _-]?conn|too many (conn|users|devices)|connection limit|limit reached/i.test(all))
             return T("Too many screens are using this account right now. Close it on another screen, wait a minute, then try again.");
         if (st === 401) return T("The server refused your username or password. Check them in the playlist's settings, or ask your provider.");
+        /* (3.1) the web version: APL TV's relay asks the provider for its list (js/web.js), and many providers refuse a
+           relay while they let the app in: said as such, where only the subscription was blamed */
+        if (TV.WEB && /error code: 1016\b/.test(all)) return T("This server's address can't be found. Check it for a typo; if it is right, the server may be down, or your internet connection may be off.");       // Cloudflare's words for an unknown name
+        if (TV.WEB && st === 403 && /(goes|does not go) through the relay/.test(all)) return T("The server answered, but not with a playlist. Check the address (for an Xtream login, only the server and its port), or try again later.");
+        if (TV.WEB && (st === 403 || st === 451)) return T("Your provider refuses the web version (error {code}). Many providers do: use the APL TV app on your TV, phone or computer. If it fails there too, check your subscription.", { code: st });
+        if (TV.WEB && (st >= 500 || /^timeout$|timed? ?out|ECONN|EHOSTUNREACH|network ?error|failed to fetch/i.test(net) || /^HTTP 0\b/.test(m)) && !/relay unreachable/.test(m))
+            return T("Your provider doesn't answer the web version. Many providers block it: use the APL TV app on your TV, phone or computer. If it fails there too, the server may be down.");
         // 403, 404, 451: the server's refusal, already said with what to do (js/core.js refusedError)
         if (st === 403 || st === 451 || st === 404) {
             if (!/^(relay: )?HTTP \d+$/.test(m)) return m;
@@ -43,7 +50,7 @@
         if (!e || typeof e !== "object" || e.clear || e.raw) return e && e.message || String(e || "");
         var t = why(e), st = +e.status || 0;
         // what the server said itself stays at the end
-        if (t && e.said && t.indexOf(e.said) < 0) t += " " + T("The server says: “{text}”", { text: e.said });
+        if (t && e.said && t.indexOf(e.said) < 0 && !(TV.WEB && /error code: \d|through the relay|the provider did not answer/.test(e.said))) t += " " + T("The server says: “{text}”", { text: e.said });
         if (t && t !== e.message) { TV.log("playlist " + (src && src.name || "") + ": " + e.message); e.raw = e.message; e.message = t; e.clear = true; }
         else if (st === 403 || st === 451 || st === 404) e.clear = true;
         return e.message;

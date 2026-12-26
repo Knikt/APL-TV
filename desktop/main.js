@@ -4,7 +4,7 @@
    full screen by default (F11 or Alt+Enter to leave it), the mouse hidden while the remote, a gamepad or the
    keyboard is used. */
 "use strict";
-const { app, BrowserWindow, Menu, ipcMain, shell, session, clipboard, screen } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, shell, session, clipboard, screen, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -141,6 +141,8 @@ try { require("./sound/main.js")(app, ipcMain, () => win, () => downloads.root()
     console.error("sound: " + (e && e.stack || e));
     ipcMain.on("apl:sound-open", (x) => { x.returnValue = null; });      // (the page waits for this answer: no, then the film's own way)
 }
+// (3.1, #210) movies and series from a folder or a USB drive (js/folders.js, desktop/folders.js)
+try { require("./folders.js").start(app, ipcMain, dialog, () => win); } catch (e) { console.error("folders: " + (e && e.stack || e)); }
 ipcMain.on("apl:fullscreen", (e, on) => { if (win) win.setFullScreen(on === undefined ? !win.isFullScreen() : !!on); });
 ipcMain.on("apl:quit", () => app.quit());
 // Steam's own on-screen keyboard (the Steam Deck): what it types reaches the window as keys

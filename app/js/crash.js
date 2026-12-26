@@ -51,7 +51,7 @@
                     v = String(v || "");
                     var host = /^[a-z][a-z0-9+.-]*:\/\/([^\/:?#]+)/i.exec(v);
                     if (host) words.push(host[1]);
-                    if (v.length >= 5 && v !== "APL TV") words.push(v);
+                    if ((v.length >= 5 || (src.folder && v.length > 1)) && v !== "APL TV") words.push(v);          // (3.1) a folder's name, short too
                 });
             });
         } catch (e) {}

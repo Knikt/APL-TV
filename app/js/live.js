@@ -806,16 +806,24 @@
         catIndex = found; buildChips(); paintChips();
         if (String(cur).indexOf("grp:") === 0) loadCategory(keepId); else { cards.refresh(); showInfo(cards.current()); }
     }
-    /* A typed number: the channel with it in the playlist being watched first (two playlists both have a 3), then in any */
+    /* A typed number: the channel with it in the playlist being watched first (two playlists both have a 3), then in any.
+       Only one the lists show: the number of an adult channel or of a hidden one opened it, on a kids profile too */
     function findNumber(n, src) {
         var cat = D.catalog(), l = cat ? cat.live.chans : [], any = null;
-        for (var i = 0; i < l.length; i++) if (l[i].num === n) { if (!src || l[i].src === src) return l[i]; any = any || l[i]; }
+        for (var i = 0; i < l.length; i++) if (l[i].num === n && listed(l[i])) { if (!src || l[i].src === src) return l[i]; any = any || l[i]; }
         return any;
+    }
+    // a hidden channel stays in your Favorites and your own groups: you put it there (js/data.js channelsIn)
+    function listed(ch) {
+        if (D.catOf(ch).adult && !TV.pref("showAdult")) return false;
+        if (!D.isHidden(ch)) return true;
+        return !TV.profiles.isKid() && (D.isFav(ch.id) || D.chanGroups().some(function (g) { return D.posInGroup(g.ids, ch.id) >= 0; }));
     }
 
     /* ---------- the screen ---------- */
     var view = {
         show: function () {
+            TV.bg("");                    // (3.1) the picture of Home's last title stayed behind the channels
             if (TV.WIDE) rectNow();                      // the picture's width for this screen (css --lvw)
             if (!built) build();
             visible = true;
@@ -1167,8 +1175,10 @@
     TV.live = { logosAgain: function () { if (built && cards) cards.refresh(); },          // (2.5.2) js/epg.js: a logo pack came or went
         stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
         // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
-        stopped: function () { if (!TV.osd.playing()) { playing = null; markPlaying(); } },          // (2.5) js/guide.js stopped it
+        stopped: function () { if (!TV.osd.playing()) { clearTimeout(previewTimer); playing = null; markPlaying(); } },          // (2.5) js/guide.js stopped it, or the sleep timer (js/osd.js)
         release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, guideMenu: guideMenu,
+        // (3.1, #200) js/ownedit.js: one of Your Channels came or went (a season, a theme found, one made)
+        regroup: function (changed) { if (!built || !visible || !changed()) return; var c = cats[catIndex], x = cards.current(); afterGroups(); if (c && c.own) loadCategory(x && x.id); },
         recall: recall, categories: function () { if (!built || !visible) return false; chooseCategory(); return true; }, catFavItem: catFavItem };          // (2.4) the Guide's category held: all its channels in Favorites
     // a phone turned while Live TV shows: the picture at the top (upright) or behind everything (sideways)
     if (TV.turned) TV.turned(function () {

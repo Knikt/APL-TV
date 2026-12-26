@@ -20,7 +20,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, html = document.documentElement;
-    var LOOK = 350, OPEN = 800, LATE = 3500, OUT = 120;
+    var LOOK = 350, OPEN = 800, LATE = 3500, OUT = 120, AIR = 18;
     var cur = null, looks = null, opens = null, lates = null, closing = null;
 
     // Settings: on at first, except in Light Mode and with Reduce Motion (the row would jump)
@@ -49,10 +49,13 @@
         return true;
     }
     function leave(owner) { if (cur && (!owner || cur.owner === owner)) drop(true); }
+    // (3.1, #211) Preview Delay on Right Away: the card itself opens sooner too
+    function soon() { return !!TV.preview && TV.preview.delay() < 1000; }
+    function openAt() { return soon() ? 450 : OPEN; }
     function arm(w) {
         clear();
-        looks = setTimeout(function () { looks = null; if (ok(w)) look(w); }, LOOK);
-        opens = setTimeout(function () { opens = null; w.due = true; open(w); }, OPEN);
+        looks = setTimeout(function () { looks = null; if (ok(w)) look(w); }, soon() ? 150 : LOOK);
+        opens = setTimeout(function () { opens = null; w.due = true; open(w); }, openAt());
         // no picture of it: it stays a poster, and the page's own preview has it (Trailer Previews)
         lates = setTimeout(function () { lates = null; if (cur === w && !w.o) plain(w); }, LATE);
     }
@@ -104,6 +107,8 @@
     }
     function line(w) {
         var it = w.item, m = w.meta || {}, s = state(it), bits = [], rate = w.card.querySelector(".card__rate .imdb"), y = m.year || it.year;
+        // (3.1) in the Calendar, the day and the episode its cover says
+        if (w.card._said) return "<span class='oc__state is-mine'>" + esc(w.card._said) + "</span>" + (m.imdb ? "<span class='dot'></span>" + TV.meta.imdbBadge(m.imdb) : "");
         if (s.text) bits.push("<span class='oc__state" + (s.cls || "") + "'>" + esc(s.text) + "</span>");
         // the mark the poster shows (yours when your playlist's words come first), else IMDb's
         if (rate) bits.push(rate.outerHTML); else if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
@@ -167,7 +172,7 @@
         var x = side + at * step - (grid ? 0 : b.scroll), more = Math.round((W - w0) * s), end = grid ? side + (b.cols - 1) * step + w0 : page - side;
         var over = Math.max(0, Math.round(x + w0 + more - end)), out = [];
         for (var k = 0; k < (grid ? b.cols : list.length); k++) {
-            var c = list[from + k], cx = side + k * step - (grid ? 0 : b.scroll), by = (k > at ? more : 0) - over;
+            var c = list[from + k], cx = side + k * step - (grid ? 0 : b.scroll), by = (k > at ? more + AIR : 0) - over;           // (3.1, #211) AIR: its shadow and its trailer stay clear of the next one
             if (!c || !by || cx > page + more || cx < -step) continue;
             out.push({ c: c, t: TV.tx(by, c) + (k === at ? " scale(" + s + ")" : "") });
         }
@@ -220,7 +225,8 @@
         moving: function () { return !!cur && !cur.plain; },            // js/home.js: the page's picture waits for it
         // js/ui.js TV.Grid: covers made again or moved while one is open
         moved: function (box, card) { if (cur && cur.box === box && cur.card !== card) drop(true); },
-        // js/preview.js: the trailer 2 s after you came (a trailer behind the page has its own delay, Preview Delay)
-        delay: function () { return Math.max(400, 2000 - OPEN); }
+        // js/preview.js: the trailer as long after you came as Preview Delay says (3.1, #211: 2 s always before), never
+        // before the card has finished opening
+        delay: function () { return Math.max(320, TV.preview.delay() - openAt()); }
     };
 })(window);
