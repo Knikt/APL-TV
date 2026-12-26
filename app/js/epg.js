@@ -130,18 +130,23 @@
     /* Replay (Reddit: the guide went back two hours, the same provider in another app several days): an Xtream
        channel's past programmes, asked once when the guide goes back past what it has (get_simple_data_table gives
        the days the provider keeps). Again after half an hour if asked again. */
-    var past = {}, pastAsked = {};
+    var past = {}, pastAsked = {}, pastWait = {};
     // (2.0.1) memory short (js/core.js TV.memoryLow): the past programmes go (asked again if the guide goes back)
-    if (TV.onMemoryLow) TV.onMemoryLow(function () { var n = Object.keys(past).length; past = {}; pastAsked = {}; return n ? "past programmes" : ""; });
+    if (TV.onMemoryLow) TV.onMemoryLow(function () { var n = Object.keys(past).length; past = {}; pastAsked = {}; pastWait = {}; return n ? "past programmes" : ""; });
     function wantPast(row) {
         // the row's version with the replay asks (TV.catchup.archOf); its programmes go to the row
         var ch = row && TV.catchup && TV.catchup.archOf ? TV.catchup.archOf(row) : row;
-        if (!ch || !ch.sid || !ch.arch || off() || (pastAsked[ch.id] && Date.now() - pastAsked[ch.id] < 30 * 60000)) return Promise.resolve();
+        if (!ch || !ch.sid || !ch.arch || off()) return Promise.resolve();
+        if (pastAsked[ch.id] && Date.now() - pastAsked[ch.id] < 30 * 60000) {
+            /* (3.3, #218) asked a moment ago for another version of this channel (its HD before its FHD): the same days for this
+               one, whose guide stopped a few programmes back until then */
+            return (pastWait[ch.id] || Promise.resolve()).then(function () { if (past[ch.id] && past[row.id] !== past[ch.id]) { past[row.id] = past[ch.id]; fire(); } });
+        }
         var src = TV.data.sourceOf(ch);
         if (!src || src.type !== "xtream") return Promise.resolve();
         pastAsked[ch.id] = Date.now();
         var g = gen, days = Math.min(30, ch.arch);
-        return TV.data.xApi(src, "get_simple_data_table", "stream_id=" + ch.sid).then(function (j) {
+        return (pastWait[ch.id] = TV.data.xApi(src, "get_simple_data_table", "stream_id=" + ch.sid).then(function (j) {
             var now = Date.now(), lim = now - days * 86400000;
             var kept = 0, l = (j && j.epg_listings || []).map(function (p) {
                 var x = [(parseInt(p.start_timestamp, 10) || 0) * 1000, (parseInt(p.stop_timestamp, 10) || 0) * 1000, b64(p.title), b64(p.description)];
@@ -155,8 +160,8 @@
             var none = l.length && !kept;
             if (none) l.forEach(function (x) { x[6] = undefined; });
             TV.log("replay guide: " + l.length + " programmes back to " + (l.length ? new Date(l[0][0]).toISOString().slice(0, 16) : "-") + " for " + ch.name + (none ? ", none marked as kept: the channel's " + days + " days are used" : l.some(function (x) { return x[6]; }) ? ", " + l.filter(function (x) { return !x[6]; }).length + " kept" : ""));
-            if (l.length) { past[row.id] = l; fire(); }
-        }).catch(function (e) { TV.log("replay guide " + ch.name + ": " + e.message); });
+            if (l.length) { past[row.id] = past[ch.id] = l; fire(); }
+        }).catch(function (e) { TV.log("replay guide " + ch.name + ": " + e.message); if (g === gen) pastAsked[ch.id] = Date.now() - 28 * 60000; }));          // (asked again in 2 minutes)
     }
 
     function at(ch, t) {
@@ -214,7 +219,7 @@
     /* Answers still on their way when the guide is switched off must not come back later: each load keeps
        the number of the guide it was started for, and clear() moves on to the next number. */
     var gen = 0, loadingGen = 0;
-    function clear() { gen++; past = {}; pastAsked = {}; progs = {}; extra = {}; mine = {}; byName = {}; guideNames = {}; shortDone = {}; queue = []; loadedAt = 0; warmed = {}; fire(); }
+    function clear() { gen++; past = {}; pastAsked = {}; pastWait = {}; progs = {}; extra = {}; mine = {}; byName = {}; guideNames = {}; shortDone = {}; queue = []; loadedAt = 0; warmed = {}; fire(); }
     function loadAll(force) {
         // (2.5, #84) the guide off: the logos kept for channels without one still come (they are not the guide's)
         if (off()) { if (TV.data.catalog()) glogoLoad().then(giveKept); return Promise.resolve(); }

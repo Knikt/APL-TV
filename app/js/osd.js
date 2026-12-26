@@ -1345,6 +1345,7 @@
     }
     function openProgs() {
         prog = {};
+        zone = "live"; iconIndex = 0;                                     // (3.3, #218) OK is the list's: it opened the list again
         root.classList.add("has-list");
         vlist.setActive(true);
         progLoad();
@@ -2962,9 +2963,9 @@
             if (pop) { popOk(); return; }
             if (simple()) { TV.simple.showList(); return; }             // (2.3) Simple TV: OK shows its channels
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (k === "startover") { startOver(); return; } if (k === "progs") { openProgs(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
-                if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (prog) { progOk(); return; }
+                if (zone === "icons" && !root.classList.contains("has-list")) { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (k === "startover") { startOver(); return; } if (k === "progs") { openProgs(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
+                if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     var c = vlist.current();
                     if (c && ch && c.id === ch.id) closeList(); else if (c) { zapTo(c); vlist.refresh(); }

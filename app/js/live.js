@@ -1001,13 +1001,30 @@
        other versions are found (js/data.js variantsOf). The same channel only: one of its own category, or another
        category's with the same guide id (a country's other feed of the same name is another programme). The one that
        keeps the most days plays the replay. */
+    /* (3.3, #218, thanks Upper2810) An FHD in a category of its own, with a guide id of its own ("M6 FHD" beside the TNT's
+       "M6 HD"), had no replay: another category's version is the same channel too when both guides say the same programme now,
+       or, one of them having no guide, when both are of the same country. Never when the two guides disagree. */
+    function sameOne(ch, v) {
+        if (v.cat === ch.cat || (!!v.epg && !!ch.epg && String(v.epg).toLowerCase() === String(ch.epg).toLowerCase())) return 2;
+        var now = Date.now(), a = TV.epg.at(ch, now), b = TV.epg.at(v, now), x = a && a.cur, y = b && b.cur;
+        if (x && y) return Math.abs(x[0] - y[0]) < 11 * 60000 && Math.abs(x[1] - y[1]) < 21 * 60000 ? 1 : 0;
+        var ca = TV.epg.chanCountries(ch, D.catOf(ch)), cb = TV.epg.chanCountries(v, D.catOf(v));
+        return ca[0] && ca[0] === cb[0] ? 1 : 0;
+    }
+    var arMemo = {}, arN = 0;            // channel id -> what archOf found (never on the channel itself: it is saved with your lists)
     function archOf(ch) {
-        if (!ch || ch.arch) return ch;
-        var vs = ch.variants || (D.variantsOf ? D.variantsOf(ch) : []), best = null;
+        if (!ch || ch.arch || ch.own) return ch;
+        var vs = ch.variants || (D.variantsOf ? D.variantsOf(ch) : []), best = null, how = 0;
+        // (asked for each row the guide draws: what was found is kept a minute, for the same versions)
+        if (!vs.length) return ch;
+        var m = arMemo[ch.id];
+        if (m && m.n === vs.length && m.v0 === vs[0] && Date.now() - m.at < 60000) return m.to || ch;
         for (var i = 0; i < vs.length; i++) {
-            var v = vs[i];
-            if (v.arch && (v.cat === ch.cat || (!!v.epg && v.epg === ch.epg)) && (!best || v.arch > best.arch)) best = v;
+            var v = vs[i], s = v.arch && v.id !== ch.id ? sameOne(ch, v) : 0;
+            if (s && (!best || s > how || (s === how && v.arch > best.arch))) { best = v; how = s; }
         }
+        if (++arN > 600) { arMemo = {}; arN = 1; }
+        arMemo[ch.id] = { at: Date.now(), n: vs.length, v0: vs[0], to: best };
         return best || ch;
     }
     /* (3.2, #218: a channel whose replay never played while another's did) Its other versions with a replay of their own (its HD
@@ -1015,7 +1032,7 @@
     function archsOf(ch, start) {
         var first = archOf(ch), vs = ch.variants || (D.variantsOf ? D.variantsOf(ch) : []);
         return vs.filter(function (v) {
-            return v.id !== first.id && v.arch && (v.cat === ch.cat || (!!v.epg && v.epg === ch.epg)) && start > Date.now() - Math.min(30, v.arch) * 86400000;
+            return v.id !== first.id && v.id !== ch.id && v.arch && sameOne(ch, v) && start > Date.now() - Math.min(30, v.arch) * 86400000;
         }).sort(function (a, b) { return b.arch - a.arch; });
     }
     function catchupUrl(ch, start, end, fmt) {
