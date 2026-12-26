@@ -385,7 +385,11 @@
                     var cc = focusedCell(), pp = cc && cc._p;
                     focusTime = pp ? pp[1] + 1 : focusTime + 30 * 60000;
                     if (focusTime > Math.max(Date.now() + 24 * 3600000, farDay)) { focusTime = pp ? pp[0] : focusTime; TV.sound.edge(); return true; }
-                    if (xOf(focusTime) > GRID_W - 200) { t0 += 60 * 60000; drawRuler(); drawRows(); } else markFocus();
+                    // as many hours on as it takes to see it: after a programme longer than the grid, one hour was not enough and
+                    // the focus went back to the first programme in sight
+                    var on = 0;
+                    while (xOf(focusTime) > GRID_W - 200) { t0 += 60 * 60000; on++; }
+                    if (on) { drawRuler(); drawRows(); } else markFocus();
                     TV.sound.tick(); return true;
                 }
             }
