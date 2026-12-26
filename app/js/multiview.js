@@ -429,7 +429,7 @@
     function pick(i) {
         var seen = {}, mine = [], ms = {}, catalog = D.catalog(), adult = TV.pref("showAdult"), cur = TV.pref("liveCat");
         slots.forEach(function (s, k) { if (s && k !== i) seen[s.vod ? s.vod.item.id : s.ch.id] = 1; });      // not one already on screen
-        D.favChannels().concat(D.recentChannels()).forEach(function (c) { if (!ms[c.id]) { ms[c.id] = 1; mine.push(c); } });
+        D.favChannels().concat(D.recentChannels()).forEach(function (c) { if (!ms[c.id] && !c.own) { ms[c.id] = 1; mine.push(c); } });
         var cats = (catalog ? catalog.live.cats : []).filter(function (c) { return (adult || !c.adult) && !c.off; });
         var curCat = cats.filter(function (c) { return c.id === cur; })[0], groups = [];
         if (mine.length) groups.push({ name: T("Favorites and Recent"), list: mine });

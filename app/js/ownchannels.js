@@ -356,6 +356,8 @@
     function offList() { return mine().concat(autos()).filter(function (d) { return d.off; }); }
     function show() { return !TV.pref("ownHide") && channels().length > 0; }
     function trying() { return !TV.supporter(); }
+    /* (#206) one of them kept in your Favorites: found by its number, while it is shown */
+    function byId(id) { if (!show()) return null; var l = channels(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
 
     /* ---------- playing ---------- */
     var endedAt = {}, fails = 0, lastRect = {}, timers = {}, cutT = null, held = false;
@@ -584,6 +586,13 @@
         o = o || {};
         var items = [{ label: T("Watch From the Start"), icon: "restart", run: function () { if (o.before) o.before(); fromStart(ch, o.back); } }];
         if (o.more) items = items.concat(o.more);
+        var fav = D.isFav(ch.id);
+        items.push({ label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () {
+            var on = D.toggleFav(ch.id);
+            TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name }));
+            if (o.after) o.after();
+        } });
+        if (o.move) items = items.concat(o.move);
         items.push({ label: T("Rename"), icon: "pencil", run: function () { channelMenuRun(ch, "rename", o.after); } });
         items.push({ label: T("Hide This Channel"), icon: "eyeOff", run: function () { channelMenuRun(ch, "hide", o.after); } });
         items.push({ label: T("Your Channels"), icon: "list", run: function () { manage(o.after); } });
@@ -603,7 +612,7 @@
     if (TV.profiles && TV.profiles.onChange) TV.profiles.onChange(function () { autoMemo = null; bump(); });
 
     TV.own = {
-        channels: channels, show: show, count: function () { return channels().length; }, trying: trying,
+        channels: channels, show: show, byId: byId, version: function () { return version; }, count: function () { return channels().length; }, trying: trying,
         list: listOf, begin: begin, started: started, ended: ended, failed: failed, time: timeTick, hideCard: hideCard,
         menu: menu, manage: manage, make: make, fromStart: fromStart, onChange: function (f) { listeners.push(f); },
         _t: { reset: function () { autoMemo = null; spaceMemo = { m: null, by: {} }; bump(); }, hash: hash, makeDay: makeDay, pools: pools, bump: bump, lenOf: lenOf, autos: autos, mine: mine, bad: bad, dayList: dayList }

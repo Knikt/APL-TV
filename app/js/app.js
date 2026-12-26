@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "3.0.0";
+    TV.VERSION = "3.0.1";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -771,7 +771,8 @@
                          // (2.3) Android TV's Play Next row (HomeScreen.java): the minute and length (s), when, a wide picture or a poster
                          pos: Math.round(r.pos || 0), dur: Math.round(r.dur || 0), at: r.at || 0, next: !!r.upNext, wide: !!it.backdrop };
             });
-            var chans = (D.favChannels().length ? D.favChannels() : D.recentChannels()).slice(0, 16).map(function (c) {
+            var favs = D.favChannels().filter(function (c) { return !c.own; });          // (Your Channels stay in APL TV)
+            var chans = (favs.length ? favs : D.recentChannels()).slice(0, 16).map(function (c) {
                 var n = TV.epg.now(c), cur = n && n.cur;
                 // (2.3) start and end: Android's home screen and widget drop a programme that is over
                 return { name: c.name, num: c.num, logo: c.logo || "", now: cur ? cur[2] : "", start: cur ? cur[0] : 0, end: cur ? cur[1] : 0, data: { channel: c.id } };
@@ -780,12 +781,12 @@
             var lc = D.channel(TV.pref("lastChannel")), ln = lc && TV.epg.now(lc), lcur = ln && ln.cur;
             var last = lc ? { name: lc.name, num: lc.num, logo: lc.logo || "", now: lcur ? lcur[2] : "", progress: lcur ? Math.round(TV.epg.progress(lcur) * 100) / 100 : 0, data: { channel: lc.id } } : null;
             var shelfNow = { v: 1, app: "APLTVMedia.TV", at: Date.now(), lang: TV.lang, continueWatching: cont, lastChannel: last, channels: chans, recentlyWatched: watched,
-                             favorites: !!D.favChannels().length };
+                             favorites: !!favs.length };
             /* (2.3) Android's own home screen too (HomeScreen.java, HomeWidget.java): the same lists, whether the TV's
                Home shows them (Settings > Privacy) and the words of the phone widget in the screen's language */
             if (TV.ANDROID) {
                 shelfNow.home = !TV.pref("homeOff");
-                shelfNow.labels = { continueWatching: T("Continue Watching"), channels: D.favChannels().length ? T("Favorite Channels") : T("Recently Watched Channels"),
+                shelfNow.labels = { continueWatching: T("Continue Watching"), channels: favs.length ? T("Favorite Channels") : T("Recently Watched Channels"),
                                     empty: T("Your channels and what you're watching show up here.") };
             }
             send(shelfNow);

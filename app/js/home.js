@@ -1378,6 +1378,8 @@
             if (s.kindOf === "collection") { collectionMenu(it); return; }
             if (s.kindOf === "recording") { TV.rec.menu(it, function () { view.invalidate(true); }); return; }
             if (s.kindOf === "channel") {
+                // (#206) one of Your Channels among the favorites: its own menu
+                if (it.own && TV.own) { TV.own.menu(it, { after: function () { view.invalidate(true); }, back: function () { TV.live.play(it, s.items); } }); return; }
                 var fav = D.isFav(it.id);
                 TV.menu(it.name, [
                     { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(it.id); } }

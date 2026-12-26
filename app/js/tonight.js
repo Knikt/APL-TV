@@ -21,7 +21,7 @@
         return { from: d.getTime() - 30 * 60000, to: d.getTime() + 30 * 60000, tomorrow: late };
     }
     function title() { return evening().tomorrow ? T("Tomorrow Evening") : T("Tonight"); }
-    function channels() { var f = D.favChannels(); return f.length ? f.slice(0, 60) : D.recentChannels().slice(0, 30); }
+    function channels() { var f = D.favChannels().filter(function (c) { return !c.own; }); return f.length ? f.slice(0, 60) : D.recentChannels().slice(0, 30); }
 
     /* ---------- a film or not: TMDB's best match for the programme's title, kept (misses too) ----------
        { id, t, y } for a film, 0 for anything else (a series, the news, a title TMDB doesn't know) */

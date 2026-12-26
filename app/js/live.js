@@ -632,7 +632,13 @@
         });
     }
     function channelMenu(ch) {
-        if (ch.own && TV.own) { TV.own.menu(ch, { after: function () { cats = categories(); buildChips(); paintChips(); loadCategory(); }, back: function () { fullScreen(ch); } }); return; }
+        if (ch.own && TV.own) {
+            // (#206) in Favorites: moved like the others
+            var here = cards.items || [], k = here.indexOf(ch), mv = cats[catIndex] && cats[catIndex].id === "fav" && TV.pref("chanOrder") !== "az"
+                ? TV.moveItems(k, here.length, function (d) { if (D.moveFav(ch.id, d)) loadCategory(ch.id); }, "chevron") : null;
+            TV.own.menu(ch, { move: mv, after: function () { cats = categories(); buildChips(); paintChips(); loadCategory(); }, back: function () { fullScreen(ch); } });
+            return;
+        }
         TV.menu(ch.num + "  " + ch.name, function () { return channelItems(ch); }); }
     // (2.4.9, #174) made again after each Move Up or Move Down: the menu stays open on it
     function channelItems(ch) {
@@ -900,7 +906,7 @@
             if (ch && TV.PORTRAIT && !(playing && playing.id === ch.id && TV.player.state() !== "NONE")) { clearTimeout(previewTimer); playChannel(ch, rectNow()); return; }
             if (ch) fullScreen(ch);
         },
-        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine || cats[catIndex].own)); },
+        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && cats[catIndex].id !== "pick"); },          // (#206) Favorites, Recent and All Channels too: OK held on them opened nothing
         longOk: function () {
             if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
             if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].own) { TV.own.manage(function () { afterGroups(); }); return; }

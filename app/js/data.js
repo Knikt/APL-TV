@@ -1979,6 +1979,7 @@
         return first[id] || m.live[id] || m.movie[id] || m.series[id] || {};
     }
     function channel(id) {
+        if (typeof id === "string" && id.indexOf("own:") === 0) return merged && TV.own ? TV.own.byId(id) : null;      // (#206) one of Your Channels
         var c = merged && merged.live.byId[id] || null, rec;
         if (!merged || id === undefined || id === null) return c;
         rec = nameMap()[id];
@@ -2218,11 +2219,11 @@
     /* (2.3) Which kept number stands for each channel here: its own, or another playlist's of the same name (above) */
     var favMemo = null, listMemo = null;
     function favHere() {
-        var f = favIds(), nm = nameMap();
-        if (favMemo && favMemo.f === f && favMemo.n === f.length && favMemo.m === merged && favMemo.nm === nm) return favMemo.by;
+        var f = favIds(), nm = nameMap(), ov = TV.own ? TV.own.version() : 0;
+        if (favMemo && favMemo.f === f && favMemo.n === f.length && favMemo.m === merged && favMemo.nm === nm && favMemo.ov === ov) return favMemo.by;
         var by = {};
         f.forEach(function (id) { var c = channel(id); if (c && by[c.id] === undefined) by[c.id] = id; });
-        favMemo = { f: f, n: f.length, m: merged, nm: nm, by: by };
+        favMemo = { f: f, n: f.length, m: merged, nm: nm, ov: ov, by: by };
         return by;
     }
     function favOf(id) { return merged ? favHere()[id] : (favIds().indexOf(id) !== -1 ? id : undefined); }
