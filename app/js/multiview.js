@@ -15,6 +15,7 @@
    title's menu, the player's, or Continue Watching and My List in the
    tile's list; it starts where you stopped and keeps where you are. And a
    layout with one big tile and two small ones.
+   (3.3, asked on r/APLSuite) And one big with one small.
    ============================================================ */
 (function (global) {
     "use strict";
@@ -26,10 +27,15 @@
     var saved = -1;        // the saved multiview on screen (its place in the list), -1: none
     var picker = null, followTimer = null, hintUntil = 0, hintTimer = null;
 
+    // (3.3) the layout "one big, one small": 5, as the versions before open a saved one side by side
+    var PAIR = 5;
+    function pairFits() { return !slots[2] && !slots[3]; }
     // the page's size: 1920 x 1080 on a TV, the whole window on a computer of another shape (TV.player.FULL)
     function rects() {
         var F = TV.player.FULL || [0, 0, 1920, 1080], W = F[2], H = F[3], w = Math.round(W / 2), h = Math.round(H / 2);
         if (layout === 2) return [[0, Math.round(H / 4), w, h], [w, Math.round(H / 4), W - w, h]];
+        // (3.3) one big tile on the left (three quarters), one small one on the right, their lower edges on one line
+        if (layout === PAIR) { var pw = Math.round(W * 3 / 4), ph = Math.round(H * 3 / 4), pt = Math.round((H - ph) / 2), qh = Math.round(H / 4); return [[0, pt, pw, ph], [pw, pt + ph - qh, W - pw, qh]]; }
         // (2.3) one big tile on the left (two thirds), two small ones on the right, one above the other
         if (layout === 3) { var bw = Math.round(W * 2 / 3), bh = Math.round(H * 2 / 3), t = Math.round((H - bh) / 2), sh = Math.round(bh / 2); return [[0, t, bw, bh], [bw, t, W - bw, sh], [bw, t + sh, W - bw, bh - sh]]; }
         return [[0, 0, w, h], [w, 0, W - w, h], [0, h, w, H - h], [w, h, W - w, H - h]];
@@ -268,6 +274,7 @@
     function setLayout() {
         var n = slots.filter(Boolean).length, before = layout;
         if (layout === 3 && !slots[3]) return false;          // (2.3) one big, two small: kept while it holds them
+        if (layout === PAIR && pairFits()) return false;
         layout = n > 2 || (slots[2] || slots[3]) ? 4 : 2;
         return before !== layout;
     }
@@ -286,7 +293,7 @@
         main = audio;
         // one channel: the empty tile beside it, to add another
         focus = firstFull(audio) >= 0 ? audio : audio === 0 ? 1 : 0;
-        layout = o.layout === 4 || (o.layout === 3 && !slots[3]) ? o.layout : 2;
+        layout = o.layout === 4 || (o.layout === 3 && !slots[3]) || (o.layout === PAIR && pairFits()) ? o.layout : 2;
         if (layout === 2) setLayout();
         open = true;
         hintUntil = Date.now() + 6000;
@@ -522,6 +529,7 @@
                 if (to < 0) { TV.sound.edge(); return; }
                 focus = to; TV.sound.tick(); draw(); followSoon(); return;
             }
+            if (layout === PAIR && (code === K.UP || code === K.DOWN)) { TV.sound.edge(); return; }
             if (code === K.LEFT && focus % cols === 1) focus--;
             else if (code === K.RIGHT && focus % cols === 0 && focus + 1 < n) focus++;
             else if (code === K.UP && focus >= cols) focus -= cols;
@@ -546,7 +554,7 @@
                 { label: s.vod ? T("Change") : T("Change Channel"), icon: "list", run: function () { pick(i); } },
                 { label: T("Remove"), icon: "trash", danger: true, run: function () { remove(i); } });
             // (2.3) one big, two small: this tile in the big place
-            if (s && layout === 3 && i > 0) menu.push({ label: T("Show It Big"), icon: "aspect", run: function () { arrange(3, i); } });
+            if (s && (layout === 3 || layout === PAIR) && i > 0) menu.push({ label: T("Show It Big"), icon: "aspect", run: function () { arrange(layout, i); } });
             menu.push({ label: T("Layout"), icon: "grid", run: layoutMenu });
             menu.push({ label: T("Sound Follows the Selection"), icon: "speaker", check: !!TV.pref("mvFollow"), run: function () {
                 var on = !TV.pref("mvFollow");
@@ -563,7 +571,7 @@
         }
     };
 
-    /* (2.3) The layout: two side by side, one big and two small, or four. The full tiles in order (the one given first:
+    /* (2.3) The layout: two side by side, one big and one small (3.3), one big and two small, or four. The full tiles in order (the one given first:
        the big one), the empty ones after; a layout with fewer tiles than are full is not offered. */
     function arrange(n, first) {
         // where each one is, read before they move (the players stay with their old places until they start again)
@@ -581,8 +589,8 @@
     }
     function layoutMenu() {
         var full = slots.filter(Boolean).length;
-        TV.menu(T("Layout"), [[2, T("Two Side by Side")], [3, T("One Big, Two Small")], [4, T("Four Squares")]].filter(function (l) { return full <= (l[0] === 4 ? 4 : l[0]); }).map(function (l) {
-            return { label: l[1], icon: "grid", check: layout === l[0], focus: layout === l[0], run: function () { if (layout !== l[0]) arrange(l[0], l[0] === 3 ? audio : -1); } };
+        TV.menu(T("Layout"), [[2, T("Two Side by Side")], [PAIR, T("One Big, One Small")], [3, T("One Big, Two Small")], [4, T("Four Squares")]].filter(function (l) { return full <= (l[0] === PAIR ? 2 : l[0]); }).map(function (l) {
+            return { label: l[1], icon: "grid", check: layout === l[0], focus: layout === l[0], run: function () { if (layout !== l[0]) arrange(l[0], l[0] === 3 || l[0] === PAIR ? audio : -1); } };
         }));
     }
 

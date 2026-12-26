@@ -289,18 +289,20 @@
         TV.menu(T("How much more time?"), [15, 30, 60, 90].map(function (m) { return { label: T("{n} Minutes", { n: m }), focus: m === 30, run: function () { done(m); } }; }).concat([{ label: T("Until Tomorrow"), run: function () { done(ALL_DAY); } }]));
     }
     var wrong = 0, shutUntil = 0;
-    function code() {
+    // (3.3) the grown-up's code (the Settings' one), for more time and for a kids profile's All Settings
+    function grown(why, then) {
         var pin = TV.pref("settingsPin");
         if (!pin) { TV.alert({ title: T("No Code Yet"), message: T("A grown-up chooses it on their own profile: Settings > Privacy > Lock the Settings.") }); return; }
         if (Date.now() < shutUntil) { TV.toast(T("Too many wrong codes: wait a few minutes.")); return; }
-        var close = TV.askPin({ title: T("Grown-Up's Code"), message: T("Type the code of the Settings to give more time."),
+        var close = TV.askPin({ title: T("Grown-Up's Code"), message: why,
             check: function (c) {
                 if (TV.pinHash(c) === pin) { wrong = 0; return true; }
                 if (++wrong >= 5) { wrong = 0; shutUntil = Date.now() + 5 * MIN; setTimeout(function () { close(); TV.toast(T("Too many wrong codes: wait a few minutes.")); }, 0); }
                 return false;
             },
-            onDone: function () { pickTime(function (m) { cancelAsk(); give(me().id, m); if (page) draw("yes", m); }); } });
+            onDone: then });
     }
+    function code() { grown(T("Type the code of the Settings to give more time."), function () { pickTime(function (m) { cancelAsk(); give(me().id, m); if (page) draw("yes", m); }); }); }
 
     /* ---------- the question to the parent ----------
        ask: { id, m, until, no }, kept so that closing APL TV does not lose the answer */
@@ -559,7 +561,7 @@
     document.addEventListener("visibilitychange", function () { if (!document.hidden) { setTimeout(tick, 300); askTime(); if (parent() && TV.remote && TV.remote.wake) TV.remote.wake(); } });
 
     TV.family = {
-        on: on, last: last, codeFor: codeFor, row: row, kidRow: kidRow, heard: heard,
+        on: on, last: last, codeFor: codeFor, row: row, kidRow: kidRow, grown: grown, heard: heard,
         // a parent's phone keeps the link of js/remote.js open while APL TV is in front
         waits: function () { return parent() && !document.hidden; },
         blocked: function () { return on() && state().left <= 0; },

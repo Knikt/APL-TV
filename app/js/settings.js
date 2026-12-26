@@ -136,14 +136,20 @@
        another profile (a grown-up's asks its code). No playlist, no account, nothing that changes the others' screens.
        asKid: as the profile was when Settings opened (a grown-up who has just made this one a kids profile stays here) */
     var asKid = false;
+    /* (3.3, #219, asked by Upper2810) Every setting on a kids profile too, behind the grown-up's code: Settings as on the
+       other profiles, for this one, until you leave the page (10 minutes at most) */
+    var allUntil = 0;
+    function openAll() { TV.family.grown(T("Type the code to open all the settings."), function () { asKid = false; allUntil = Date.now() + 10 * 60000; pages = [mainPage()]; redraw(0); }); }
+    function shutAll() { if (allUntil) { allUntil = 0; asKid = TV.profiles.isKid(); pages = []; } }
     function kidPage() {
-        return { title: T("My Space"), icon: "star", desc: T("Your Home, your colors and your cards. The rest is on a grown-up's profile."), rebuild: kidPage, rows: [
+        return { title: T("My Space"), icon: "star", desc: T("Your Home, your colors and your cards. The rest asks for a grown-up's code."), rebuild: kidPage, rows: [
             { label: T("Home"), acc: "chevron", icon: "grid", desc: T("Show, hide, move and rename the rows of your Home."), run: function () { push(homePage()); } },
             { label: T("Appearance"), acc: "chevron", icon: "star", desc: T("Your colors and your cards."), run: function () { push(TV.look.page(push, choose, redraw, true)); } },
             { label: T("Profile Picture"), acc: "chevron", icon: "person", value: TV.faceName(TV.profiles.current()), desc: T("The picture of your profile."),
               run: function () { TV.pickFace({ p: TV.profiles.current(), photo: false, onPick: function (x) { TV.profiles.update(TV.profiles.current().id, { pic: x }); if (TV.paintProfile) TV.paintProfile(); redraw(); } }); } },
             { label: T("Change Profile"), acc: "chevron", icon: "restart", value: TV.profiles.current().name || T("Me"), desc: T("Another person on this screen."), run: function () { TV.askWho(true); } }
-        ].concat((TV.family && TV.family.kidRow()) || [], TV.passport ? [TV.passport.row()] : [], TV.year ? [TV.year.row()] : []) };       // (2.5) js/family.js, js/passport.js
+        ].concat((TV.family && TV.family.kidRow()) || [], TV.passport ? [TV.passport.row()] : [], TV.year ? [TV.year.row()] : [],
+            TV.family && TV.family.grown ? [{ label: T("All Settings"), acc: "chevron", icon: "lock", desc: T("Every setting, as on a grown-up's profile. It asks for the grown-up's code."), run: openAll }] : []) };       // (2.5) js/family.js, js/passport.js
     }
     function mainPage() {
         if (asKid) return kidPage();
@@ -222,7 +228,8 @@
         /* (2.4.2, #154) js/preview.js: the trailer of the title you stay on, behind the page (a TV, a computer, a tablet on its
            side), off at first; its delay and its sound once it is on */
         // (3.2, #219) a box with little memory: said here, with the choice (js/core.js TV.ytRoom); nothing below it does anything until then
-        if (TV.YT_TIGHT && !TV.SMALL) rows.push(toggleRow(T("Trailers in APL TV"), "ytTight", T("This screen has little memory: trailers open in YouTube and don't start by themselves. On: they play in APL TV, which may close if memory runs out.")));
+        if (TV.YT_TIGHT && !TV.SMALL) rows.push(toggleRow(T("Trailers in APL TV"), "ytTight", !TV.pref("ytTight") && TV.load("ytClosed", 0) ? T("APL TV closed during a trailer on this screen. Leave this off: trailers open in YouTube.") :
+            T("This screen has little memory: trailers open in YouTube and don't start by themselves. On: they play in APL TV, which may close if memory runs out.")));
         if (TV.preview && !TV.PORTRAIT && (TV.ytRoom() || TV.SMALL)) {
             rows.push(toggleRow(T("Trailer Previews"), "trailerPreviews", T("When you stay on a movie or a series, its trailer plays in the picture behind it, as on Netflix, and stops as soon as you move. Not with Light Mode.")));
             var delayRow = choiceRow(T("Preview Delay"), "previewDelay", [0, 1, 2, 3, 5, 10].map(function (n) { return [n, n > 1 ? T("{n} seconds", { n: n }) : n ? T("1 second") : T("Right Away")]; }), T("How long a title stays highlighted before its trailer starts."));
@@ -3350,12 +3357,12 @@
             if (!root) build();
             visible = true;
             TV.bg("", "dark");
-            if (asKid !== TV.profiles.isKid()) { asKid = !asKid; pages = []; }
+            if (asKid !== (TV.profiles.isKid() && !allUntil)) { asKid = !asKid; pages = []; }
             if (!pages.length) pages = [mainPage()];
             redraw();
         },
-        hide: function () { endSlide(); visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
-        enter: function () { if (nav) nav.refocus(); },
+        hide: function () { endSlide(); visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); shutAll(); },
+        enter: function () { if (allUntil && Date.now() > allUntil) { shutAll(); pages = [mainPage()]; redraw(0); } if (nav) nav.refocus(); },
         blur: function () { if (nav) nav.blur(); },
         key: function (code) {
             if (!nav) return false;
@@ -3379,7 +3386,7 @@
         },
         openPage: function (name) {
             // (2.4.9, #172) asked from anywhere on a kids profile (a phone, an empty Home): its own page, never these
-            if (TV.profiles.isKid()) { asKid = true; pages = [mainPage()]; if (visible && root) redraw(0); return; }
+            if (TV.profiles.isKid() && !allUntil) { asKid = true; pages = [mainPage()]; if (visible && root) redraw(0); return; }
             pages = [mainPage(), addPage()];
             if (name === "phone") pages.push(phonePage());
             if (name === "remote") pages.push(formPage({ type: "xtream" }));

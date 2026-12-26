@@ -228,6 +228,7 @@
         var p = TV.blackbox.prev;
         if (!p || !p.yt || p.end || p.away || !p.shown || p.idle > 600000) return;
         TV.setPref("ytTight", false);
+        TV.save("ytClosed", 1);                                         // (3.3, #219) said beside the choice (js/settings.js)
         TV.log("trailers in APL TV: off again, the last session stopped while one played");
         setTimeout(function () { TV.toast(T("APL TV closed during a trailer: they open in YouTube again."), 9000); }, 6000);
     });

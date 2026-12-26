@@ -176,15 +176,30 @@
         w.inn.style.transform = TV.tx(Math.round(w.extra / 2), w.card);
         if (w.k > 1) w.o.style.transform = "scale(" + (1 / w.k).toFixed(4) + ")";
     }
-    function scaleOf(c) { var m = /matrix\(([^,]+)/.exec(getComputedStyle(c).transform || ""); return m ? +m[1] || 1 : 1; }
+    function scaleNow(c) { var m = /matrix\(([^,]+)/.exec(getComputedStyle(c).transform || ""); return m ? +m[1] || 1 : 1; }
+    /* How much bigger the selected card ends up. (3.3, #211, thanks Upper2810) Read on the card itself, a busy screen gave the
+       size it had on its way there: the others made too little room and the next poster was over the wide card. Asked of an
+       empty card beside it that has no movement, once for each look (the theme, Light Mode) */
+    var scales = {};
+    function scaleOf(c) {
+        var k = html.className + "|" + c.className.replace(/ ?is-(open|aside|back|lift)/g, ""), p;
+        if (scales[k]) return scales[k];
+        p = el("div", c.className.replace(/ ?is-(open|aside|back|lift)/g, ""));
+        p.style.cssText = "position:absolute;visibility:hidden;transition:none";
+        c.parentNode.appendChild(p);
+        scales[k] = scaleNow(p);
+        c.parentNode.removeChild(p);
+        return scales[k];
+    }
     /* Large: as big as there is room for under it (its line of words included) and across the page; a row at the bottom of
        the screen, or a window that is not high, keeps the usual size */
     function grown(w, art, h) {
         if (!large() || !w.box) return 1;
-        var b = w.box, r = art.getBoundingClientRect(), s = scaleOf(w.card), px = r.height / (h * s) || 1, grid = b.cols !== undefined;
+        var b = w.box, r = art.getBoundingClientRect(), s = scaleOf(w.card), s0 = scaleNow(w.card), px = r.height / (h * s0) || 1, grid = b.cols !== undefined;
+        var top = r.top - (s - s0) * w.card.offsetHeight / 2 * px;          // (where it is once the card has its size)
         var end = global.innerHeight, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
         if (grid) end = Math.min(end, b.clip.getBoundingClientRect().bottom);
-        var k = Math.min(BIG, ((end - r.top) / px - 84) / (h * s), (page - 2 * side) / (h * 16 / 9 * s));
+        var k = Math.min(BIG, ((end - top) / px - 84) / (h * s), (page - 2 * side) / (h * 16 / 9 * s));
         return k < 1.15 ? 1 : k;
     }
     // Large: what is under it goes down by what it grew, the next lines of a grid or the next rows of a page
