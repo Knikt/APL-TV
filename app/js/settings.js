@@ -651,6 +651,9 @@
                     }, 60);
                 } });
             } });
+        // (3.4, #219) the same code to go from a kids profile to a grown-up's: some parents only want the Settings locked
+        if (TV.pref("settingsPin") && TV.profiles.list().some(function (p) { return p.kid; }))
+            rows.push(toggleRow(T("Code to Leave a Kids Profile"), "kidLeaveCode", T("Off: a kids profile can switch to a grown-up's without the code. The Settings stay locked. With Family Mode, the code is always asked.")));
         // (2.0) none in the App Store's iPhone version (js/updater.js): the App Store updates it
         if (TV.updater && !TV.WEB) {             // (2.3) a browser always has the last version
             rows.push({ section: T("Updates") });
@@ -666,8 +669,8 @@
                 } });
             rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
             // (2.4.6) Android: the pages update themselves, the app around them did not (Play Protect); what it lacks, and how
-            if (TV.ANDROID && !TV.IOS && TV.updater.oldApp && TV.updater.oldApp()) rows.push({ label: T("Install the New APL TV App"), value: TV.updater.installed(), icon: "download", acc: "chevron",
-                desc: T("The app installed on this device is an old one: its player lacks Dolby Digital sound, Match Frame Rate and the fixes for low memory."), run: function () { TV.updater.tellApp(true); } });
+            if (TV.ANDROID && !TV.IOS && TV.updater.newerApp && TV.updater.newerApp()) rows.push({ label: T("Install the New APL TV App"), value: TV.updater.installed(), icon: "download", acc: "chevron",
+                desc: T("The app installed on this device is an old one. The new one brings fixes for the sound, the picture and devices with little memory."), run: function () { TV.updater.tellApp(true); } });
             if (TV.updater && TV.updater.fromBundle()) rows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
                 desc: TV.TIZEN ? T("Runs the version installed with APL Launcher Setup again, until the next update.") : T("Runs the installed version again, until the next update."), run: function () { TV.updater.reset(); } });
         }

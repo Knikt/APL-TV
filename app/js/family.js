@@ -412,7 +412,8 @@
         var pin = TV.pref("settingsPin");
         if (!pin || p.pin || !anyKid()) return "";
         // (a phone last used on a grown-up's profile is a grown-up's phone)
-        if (!p.kid && !p.simple) return TV.profiles.wasPicked() || TV.PHONE ? "" : pin;
+        // (3.4) and a kids profile is never left without it: its limits would hold nobody
+        if (!p.kid && !p.simple) return !TV.profiles.isKid() && (TV.profiles.wasPicked() || TV.PHONE) ? "" : pin;
         return p.kid && p.id !== me().id && on() && state().left <= 0 ? pin : "";
     }
 

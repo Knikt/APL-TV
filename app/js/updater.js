@@ -227,7 +227,7 @@
                     clearTimeout(againTimer); againTimer = setTimeout(function () { check(false); }, 600000);
                     return;
                 }
-                save({ version: v.version, loader: loader, scripts: list, styles: v.styles, body: v.body || null, files: files, at: Date.now(), channel: beta() ? "beta" : "stable" });
+                save({ version: v.version, loader: loader, scripts: list, styles: v.styles, body: v.body || null, files: files, at: Date.now(), channel: betaRaw() ? "beta" : "stable" });       // (3.4) Beta with nothing there: a stable version, and said so
                 leaving = false;
                 TV.log("update " + v.version + " downloaded");
                 restartWhenIdle();
@@ -377,16 +377,22 @@
        - Fire TV has no Play Protect: its updates are back, from a list of their own (update-fire.json, signed the same way;
          update.json keeps no android part, which every version before this one would take on every device).
        - The others: said once, with what is missing and how to install it; and in Settings > Updates. */
-    var APP_MIN = "2.4.0";
-    function oldApp() { return TV.ANDROID && !TV.IOS && !store() && !!U.installed && U.cmp(U.installed, APP_MIN) < 0; }
+    /* (3.4, #152) Said below APP_MIN: a Strong box installed with 2.4.1 had 3.2.1's pages, and its MP2 channels without sound:
+       our own MP2 decoder is in the app since 2.4.2, and nothing told it was the app. APP_LAST: the last version that changed
+       the app itself, offered quietly in Settings > Updates; and said (crash report #432: a TCL with the app of 2.5.9, four
+       stops in a day) after a freeze, since that version no longer makes Android wait for the device's storage. */
+    var APP_MIN = "2.5.7", APP_LAST = "3.1.0";
+    function appBelow(v) { return TV.ANDROID && !TV.IOS && !store() && !!U.installed && U.cmp(U.installed, v) < 0; }
+    function newerApp() { return appBelow(APP_LAST); }
+    function oldApp() { return appBelow(APP_MIN) || newerApp() && !!TV.crash && TV.crash.froze(); }
     function tellApp(asked) {
-        if (!oldApp() || (!asked && TV.pref("oldAppTold") === APP_MIN + " " + U.installed)) return;
+        if (!(asked ? newerApp() : oldApp()) || (!asked && TV.pref("oldAppTold") === APP_MIN + " " + U.installed)) return;
         TV.setPref("oldAppTold", APP_MIN + " " + U.installed);
         TV.log("told: a newer APL TV app to install (installed " + U.installed + ")");
         var steps = TV.FIRETV ? T("Open the Downloader app, type 9141513, then Install.")
             : TV.TOUCH ? T("Open aplsuite.com/download on this device and install the Android file. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.")
             : T("Open the Downloader app, type 9141513, then Install. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.");
-        TV.alert({ title: T("Install the New APL TV App"), message: T("APL TV updates its pages by itself, but the app installed on this device is still {v}. The new one adds Dolby Digital sound, Match Frame Rate (smoother films) and uses less memory. Your playlists and settings stay.", { v: U.installed }) + "\n\n" + steps, buttons: [{ label: T("OK") }] });
+        TV.alert({ title: T("Install the New APL TV App"), message: T("APL TV updates its pages by itself, but the app installed on this device is still {v}. The new one brings fixes for the sound, the picture and devices with little memory. Your playlists and settings stay.", { v: U.installed }) + "\n\n" + steps, buttons: [{ label: T("OK") }] });
     }
     function apkList() { return TV.FIRETV ? ["update-fire.json", "update-fire.sig"] : ["update.json", "update.sig"]; }
     function apkUpdate(manual) {
@@ -448,6 +454,6 @@
                    // (2.0) LG: quitting APL TV with a new .ipk ready starts its install (true: give it a moment before closing)
                    ipkSwitch: ipkSwitch,
                    beforeExit: function () { return TV.WEBOS && ipkReady ? ipkInstall() : false; },
-                   installed: function () { return U.installed; }, oldApp: oldApp, tellApp: tellApp, fromBundle: function () { return U.fromBundle; },
+                   installed: function () { return U.installed; }, oldApp: oldApp, newerApp: newerApp, tellApp: tellApp, fromBundle: function () { return U.fromBundle; },
                    channel: function () { return beta() ? "beta" : "stable"; }, runsBeta: function () { return U.channel === "beta" && !left; }, setChannel: setChannel };
 })(window);

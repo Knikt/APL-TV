@@ -1657,7 +1657,8 @@
                 if (editing) { editProfile(p); return; }
                 // a code on the profile, or, leaving a kids profile for a grown-up one, the code of the Settings
                 // (2.3) as leaving a Simple TV profile for another kind of profile
-                var need = p.pin || ((TV.profiles.isKid() || TV.profiles.isSimple()) && !p.kid && !p.simple && p.id !== curId ? TV.pref("settingsPin") : "") || (TV.family ? TV.family.codeFor(p) : "");      // (2.5) js/family.js
+                // (3.4, #219) a kids profile left without it, when a grown-up chose so (Settings > Privacy); never with Family Mode (codeFor)
+                var need = p.pin || (((TV.profiles.isKid() && TV.pref("kidLeaveCode") !== false) || TV.profiles.isSimple()) && !p.kid && !p.simple && p.id !== curId ? TV.pref("settingsPin") : "") || (TV.family ? TV.family.codeFor(p) : "");      // (2.5) js/family.js
                 if (!need) { close(); o.onPick(p); return; }
                 close();
                 TV.askPin({ title: p.name || T("Me"), message: T("Type this profile's code."), check: function (c) { return TV.pinHash(c) === need; },

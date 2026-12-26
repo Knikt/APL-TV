@@ -168,6 +168,7 @@
         card.classList.add("is-open");
         w.moved = go;
         go.forEach(function (g) { g.c.classList.add("is-aside"); g.c.style.transform = g.t; });
+        setTimeout(function () { room(w); }, live() ? 340 : 0);
         trailer(w);
     }
     // the window at the poster's width, the middle of the picture in it
@@ -176,26 +177,18 @@
         w.inn.style.transform = TV.tx(Math.round(w.extra / 2), w.card);
         if (w.k > 1) w.o.style.transform = "scale(" + (1 / w.k).toFixed(4) + ")";
     }
-    function scaleNow(c) { var m = /matrix\(([^,]+)/.exec(getComputedStyle(c).transform || ""); return m ? +m[1] || 1 : 1; }
-    /* How much bigger the selected card ends up. (3.3, #211, thanks Upper2810) Read on the card itself, a busy screen gave the
-       size it had on its way there: the others made too little room and the next poster was over the wide card. Asked of an
-       empty card beside it that has no movement, once for each look (the theme, Light Mode) */
-    var scales = {};
-    function scaleOf(c) {
-        var k = html.className + "|" + c.className.replace(/ ?is-(open|aside|back|lift)/g, ""), p;
-        if (scales[k]) return scales[k];
-        p = el("div", c.className.replace(/ ?is-(open|aside|back|lift)/g, ""));
-        p.style.cssText = "position:absolute;visibility:hidden;transition:none";
-        c.parentNode.appendChild(p);
-        scales[k] = scaleNow(p);
-        c.parentNode.removeChild(p);
-        return scales[k];
-    }
+    /* How much bigger the selected card is than the others (css/tv.css and css/worlds.css, .card.is-focused). (3.4, #211, thanks
+       Upper2810) It was asked of the screen, and what a Samsung S95F shows is what comes when the answer is "none": the others
+       made too little room and the next poster was over the wide card. It is written here, and the open card is given it (aside):
+       what is counted is what is drawn */
+    function scaleOf() { return html.classList.contains("w-on") ? 1.045 : 1.1; }
+    // what a pixel of the page measures on this screen: read on what holds the cards, which only slides
+    function pixel(c) { var p = c.parentNode, h = p.offsetHeight; return h && p.getBoundingClientRect().height / h || 1; }
     /* Large: as big as there is room for under it (its line of words included) and across the page; a row at the bottom of
        the screen, or a window that is not high, keeps the usual size */
     function grown(w, art, h) {
         if (!large() || !w.box) return 1;
-        var b = w.box, r = art.getBoundingClientRect(), s = scaleOf(w.card), s0 = scaleNow(w.card), px = r.height / (h * s0) || 1, grid = b.cols !== undefined;
+        var b = w.box, r = art.getBoundingClientRect(), s = scaleOf(), px = pixel(w.card), s0 = r.height / (h * px), grid = b.cols !== undefined;
         var top = r.top - (s - s0) * w.card.offsetHeight / 2 * px;          // (where it is once the card has its size)
         var end = global.innerHeight, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
         if (grid) end = Math.min(end, b.clip.getBoundingClientRect().bottom);
@@ -204,26 +197,40 @@
     }
     // Large: what is under it goes down by what it grew, the next lines of a grid or the next rows of a page
     function under(w, go, more) {
-        var b = w.box, s = scaleOf(w.card), t = "translateY(" + Math.round(more * s) + "px)", k, r, i;
+        var b = w.box, s = scaleOf(), t = "translateY(" + Math.round(more * s) + "px)", k, r, i;
         if (b.cols !== undefined) {
             var next = b.index - b.index % b.cols + b.cols;
             for (k in b.cards) if (+k >= next && +k < next + 3 * b.cols) go.push({ c: b.cards[k], t: t });
         } else for (r = b.root.nextElementSibling, i = 0; r && i < 3; r = r.nextElementSibling, i++) go.push({ c: r, t: t });
     }
     /* Where the others go: those after it make room, and the whole row slides back when the wide card would pass the page's
-       margin. Counted from the row's own numbers (js/ui.js), nothing is measured but the growth of the selected card */
+       margin. Counted from the row's own numbers (js/ui.js), nothing is measured */
     function aside(w, w0, W) {
-        var b = w.box, list = b.cards, i = b.index, grid = b.cols !== undefined, s = scaleOf(w.card);
+        var b = w.box, list = b.cards, i = b.index, grid = b.cols !== undefined, s = scaleOf();
         var step = grid ? b.cw : b.step(), at = grid ? i % b.cols : i, from = grid ? i - at : 0, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
         // end: where the last card of a row ends
         var x = side + at * step - (grid ? 0 : b.scroll), more = Math.round((W - w0) * s), end = grid ? side + (b.cols - 1) * step + w0 : page - side;
         var over = Math.max(0, Math.round(x + w0 + more - end)), out = [];
         for (var k = 0; k < (grid ? b.cols : list.length); k++) {
             var c = list[from + k], cx = side + k * step - (grid ? 0 : b.scroll), by = (k > at ? more + AIR : 0) - over;           // (3.1, #211) AIR: its shadow and its trailer stay clear of the next one
-            if (!c || !by || cx > page + more || cx < -step) continue;
-            out.push({ c: c, t: TV.tx(by, c) + (k === at ? " scale(" + s + ")" : "") });
+            if (!c || !by && k !== at || cx > page + more || cx < -step) continue;
+            out.push({ c: c, t: TV.tx(by, c) + (k === at ? " scale(" + s + ")" : ""), by: k > at ? by : null });
         }
         return out;
+    }
+    /* (3.4, #211) Once it is open and nothing moves any more, the room beside it is looked at, once: a screen that draws
+       it otherwise than counted gets what is missing, and the log says so */
+    function room(w, was) {
+        requestAnimationFrame(function () {
+            var after = cur === w && w.o ? w.moved.filter(function (g) { return typeof g.by === "number"; }) : [];
+            if (!after.length || document.hidden) return;
+            var r = w.o.querySelector(".oc__clip").getBoundingClientRect(), n = after[0].c.querySelector(".card__art").getBoundingClientRect();
+            var gap = Math.round((n.left + n.right < r.left + r.right ? r.left - n.right : n.left - r.right) / pixel(w.card));
+            if (gap !== was) { if ((w.looks = (w.looks || 0) + 1) < 9) setTimeout(function () { room(w, gap); }, 150); return; }      // (still moving, or the first look)
+            if (gap >= AIR) return;
+            after.forEach(function (g) { g.c.style.transform = TV.tx(g.by + AIR + 24 - gap, g.c); });
+            TV.log("opening card: " + gap + " px beside it, " + (AIR + 24 - gap) + " more given (" + Math.round(r.width) + " x " + Math.round(r.height) + ", the style says " + getComputedStyle(w.card).transform + ")");
+        });
     }
     function trailer(w) {
         if (!TV.preview || !w.o) return;

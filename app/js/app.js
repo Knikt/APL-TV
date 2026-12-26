@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "3.3.0";
+    TV.VERSION = "3.3.1";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -1036,8 +1036,9 @@
                1.4.7 stopped answering four times with a big playlist, crash report). Said once too. */
             var inst = TV.updater && TV.updater.installed ? String(TV.updater.installed() || "") : "";
             if (TV.ANDROID && !TV.IOS && /^1\./.test(inst) && TV.pref("oldHelperTold") !== "apk " + inst) setTimeout(function () { tellOldHelper("apk " + inst, true); }, 20000);
-            // (2.4.6) or older than 2.4 (js/updater.js oldApp): once, when nothing plays and nothing else is asked
-            else if (TV.updater && TV.updater.oldApp && TV.updater.oldApp()) setTimeout(function tellSoon() {
+            // (2.4.6) or an old one (js/updater.js APP_MIN, or after a freeze): once, when nothing plays and nothing else is asked
+            else if (TV.ANDROID && TV.updater && TV.updater.oldApp) setTimeout(function tellSoon() {
+                if (!TV.updater.oldApp()) return;
                 if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { setTimeout(tellSoon, 60000); return; }
                 TV.updater.tellApp(false);
             }, 40000);

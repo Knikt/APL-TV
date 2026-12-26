@@ -1795,7 +1795,7 @@
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; } },
             onTime: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (vod === o && vb && !vb.timed && TV.player.duration()) { vb.timed = true; drawVod(); } },
             onSubtitle: function (s) { if (lineFn) lineFn(s); if (TV.subtools) TV.subtools.heard(s, nowMs() - delayMs); if (TV.learn && TV.learn.heard(s)) return; if (!subsOn) return; if (TV.findLine) TV.findLine.heard(o, s); if (!ext) showSub(s); else if (dualOn()) showSub2(s); },
-            onEnded: function () { o.ended = true; save(true); var wn = TV.party && TV.party.endedHere ? TV.party.endedHere() : null; if (wn) { finish(); wn(); } else if (o.next && o.onEpisode && TV.pref("autoNext") && !pip) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
+            onEnded: function () { o.ended = true; save(true); var wn = TV.party && TV.party.endedHere ? TV.party.endedHere() : null; if (wn) { finish(); wn(); } else if (o.findNext && vod === o && !pip) replayEnd(o); else if (o.next && o.onEpisode && TV.pref("autoNext") && !pip) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
             onError: function (e) {
                 stateBox.classList.remove("is-on");
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
@@ -1960,6 +1960,7 @@
             if (vod.prev) t.push({ id: "prev", label: T("Previous Episode"), icon: "back10" });
             if (vod.next) t.push({ id: "next", label: vod.nextWord || T("Next Episode"), icon: "fwd10" });       // (2.4) a universe's next title: Up Next
         } else t.push({ id: "restart", label: T("Start Over"), icon: "restart" });
+        if (!vod.ep && vod.next && vod.findNext) t.push({ id: "next", label: vod.nextWord, icon: "fwd10" });           // (3.4, #218) a replay: the program after it
         t.push({ id: "said", label: T("What Did They Say?"), icon: "back10" });
         return t;
     }
@@ -2134,8 +2135,19 @@
         if (!vod || !target || !vod.onEpisode) return;
         save(false);
         var cb = vod.onEpisode;
+        vod.goesOn = true;                                        // (3.4) a replay's: not back to the live channel in between
         finish(true);
         cb(target.ep);
+    }
+    /* (3.4, #218) A replay is over: the next program starts by itself (Settings > Playback > Autoplay Next Episode), or is
+       offered; none to watch: back to where it was opened */
+    function replayEnd(o) {
+        clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track";
+        if (!o.next) o.next = o.findNext();
+        if (!o.next || (TV.family && TV.family.last())) { finish(); return; }
+        if (TV.pref("autoNext")) { autoNext(); return; }
+        TV.alert({ title: T("Watch the next program?"), message: o.next.label, buttons: [{ label: o.nextWord, run: function () { if (vod === o) goEpisode(o.next); } },
+            { label: o.toLive ? T("Back to Live") : T("Close"), run: function () { if (vod === o) finish(); } }], onCancel: function () { if (vod === o) finish(); } });
     }
     /* (2.0) "Are you still watching?": after three episodes that started by themselves without a key being pressed,
        the next one waits for an answer (a TV left on all night used the provider's connection for hours) */
@@ -2153,19 +2165,21 @@
         goEpisode(vod.next);
     }
     function checkNextCard() {
+        // (3.4) a program started over while it was on: the one after it has begun since
+        if (!vod.next && vod.findNext && !nextShown && TV.player.duration() - TV.player.position() <= 45) vod.next = vod.findNext();
         if (!vod.next || nextShown || scrub || (TV.family && TV.family.last())) return;     // (2.5) js/family.js: time is up after this one
         var dur = TV.player.duration(), pos = TV.player.position();
         if (dur >= 300 && dur - pos <= 120 && vod.onNearEnd && !vod._near) { vod._near = true; try { vod.onNearEnd(); } catch (e) {} }
         if (!dur || dur < 300 || dur - pos > 40) return;
         nextShown = true;
-        nextEl.innerHTML = "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + vod.art.replace(/'/g, "%27") + "')\"" : "") + "></div>" +
+        nextEl.innerHTML = (vod.findNext ? "" : "<div class='osd__nextart'" + (vod.art ? " style=\"background-image:url('" + vod.art.replace(/'/g, "%27") + "')\"" : "") + "></div>") +
             "<div class='osd__nexttxt'><small>" + esc(vod.nextWord || T("Next Episode")) + "</small><b>" + esc(vod.next.label) + "</b>" +
             "<div class='osd__nextbtn'>" + TV.icon("play", 24) + "<span>" + esc(T("Play")) + "</span><i></i></div></div>";
         nextEl.classList.add("is-on");
         zone = "next";
         drawVod(); show();
         if (TV.pref("autoNext") && !(TV.party && TV.party.hasQueue && TV.party.hasQueue())) {       // (2.5) a list of the party goes first
-            nextLeft = Math.max(5, Math.min(15, Math.round(dur - pos)));
+            nextLeft = Math.max(5, Math.min(vod.findNext ? 60 : 15, Math.round(dur - pos)));          // (3.4) a replay has no credits: to its end
             var count = nextEl.querySelector(".osd__nextbtn i");
             count.textContent = T("in {n} s", { n: nextLeft });
             clearInterval(nextTimer);

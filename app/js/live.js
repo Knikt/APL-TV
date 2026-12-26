@@ -1065,6 +1065,16 @@
         var days = ch && ch.arch ? Math.min(30, ch.arch) : 0, now = Date.now();
         return !!days && start < now - 30000 && start > now - days * 86400000 && !!catchupUrl(ch, start, start + 3600000);
     }
+    /* (3.4, #218, asked by Upper2810) The program after p on this channel, when it can be watched from its start too (the one
+       on now included), or null: the live channel is next */
+    function replayAfter(ch, p) {
+        var l = TV.epg.range(ch, p[1] - 300000, p[1] + 1800000), i, x;
+        for (i = 0; i < l.length; i++) {
+            x = l[i];
+            if (!x[4] && x[0] > p[0] && x[0] >= p[1] - 300000) return !x[6] && canCatchup(ch, x[0]) ? { ep: x, label: TV.hhmm(x[0]) + "  " + (x[2] || ch.name) } : null;
+        }
+        return null;
+    }
     // p: [start, end, title]; played like a movie (seeking, pause), from its start
     function playCatchup(ch, p, onClose) {
         var url = catchupUrl(ch, p[0], p[1]);
@@ -1082,10 +1092,13 @@
         if (src && src.type === "xtream" && ac.sid) alts.push({ url: catchupUrl(ch, p[0], p[1], "hls"), hls: true });
         // (2.4, #132) the version whose replay plays, when it is another one (a favorite's FHD, its HD keeps the archive)
         var named = ac === ch ? ch.name : ac.name === ch.name && ac.q ? ac.name + " " + ac.q : ac.name;
-        TV.osd.vod({ url: url, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
-                     start: 0, noResume: true, onClose: onClose || function () {}, alts: alts, rounds: 2,
+        var o = { url: url, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
+                     start: 0, noResume: true, onClose: function () { if (onClose && !o.goesOn) onClose(); }, alts: alts, rounds: 2,
+                     nextWord: T("Next Program"), toLive: !!onClose, findNext: function () { return replayAfter(ch, p); }, onEpisode: function (x) { playCatchup(ch, x, onClose); },
                      onAlt: function (a, e) { TV.log("replay: " + (a.by ? (a.by.raw || a.by.name) + "'s" : a.hls ? "its .m3u8" : a.fmt === "php" ? "/streaming/timeshift.php" : "/timeshift/") + " tried, the address before did not play (" + String(e).slice(0, 80) + ")"); },
-                     onAltPlays: function (a) { if (a.fmt && src && src.tsFmt !== (a.fmt === "php" ? "php" : undefined)) { D.updateSource(src.id, { tsFmt: a.fmt === "php" ? "php" : "" }); TV.log("replay: this server's address kept"); } } });
+                     onAltPlays: function (a) { if (a.fmt && src && src.tsFmt !== (a.fmt === "php" ? "php" : undefined)) { D.updateSource(src.id, { tsFmt: a.fmt === "php" ? "php" : "" }); TV.log("replay: this server's address kept"); } } };
+        o.next = o.findNext();
+        TV.osd.vod(o);
     }
     TV.catchup = { url: catchupUrl, can: canCatchup, play: playCatchup, archOf: archOf };
 

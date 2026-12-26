@@ -36,7 +36,8 @@
             } else if (TV.TIZEN) {
                 var p = global.webapis && global.webapis.productinfo;
                 if (p) { try { model = p.getRealModel(); } catch (e) { model = p.getModel(); } }
-                oled = /^(Q[AENS]|KQ)\d{2}S[89]\d[A-Z]/i.test(model || "");
+                // (3.4) TQ in France and GQ in Germany too (a TQ65S95F was not known), KQ65SD90 in Korea; its OLED monitors end in S (LS32FM900S, LS34BG850S)
+                oled = /^(Q[AENS]|[GKT]Q)\d{2}S[A-Z]?[89]\d[A-Z]|^LS\d{2}[A-Z][GM]\d{3}S/i.test(model || "");
             } else if (TV.DESKTOP && global.APLDesktop) {
                 model = global.APLDesktop.oled ? "Steam Deck OLED" : "";
                 oled = !!global.APLDesktop.oled;
