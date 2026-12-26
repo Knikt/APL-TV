@@ -19,16 +19,16 @@
 (function (global) {
     "use strict";
 
-    var TV = global.TV;
+    var TV = global.TV, T = TV.t;
     var cur = null, timer = null, watch = null, failed = {}, restUntil = 0, ended = null, away = false, late = 0;
 
     // Settings > Playback (js/settings.js): off at first, 2 s (3 before 3.1), without sound. (3.1, #211) 1 second and right away too
     function delay() { var d = +TV.pref("previewDelay"); return Math.max(300, ([0, 1, 2, 3, 5, 10].indexOf(d) >= 0 ? d : 2) * 1000); }
     function sound() { return TV.pref("previewSound") === "on"; }
     /* Where it can play: not on a phone's layout (TV.PORTRAIT: its own trailer at the top of Home), not on Light Mode, not
-       on an Android box of 2.5 GB or less (YouTube's player in a frame closed APL TV on a 2 GB box, js/sports.js ytHere) */
+       on an Android box of 2.5 GB or less unless you ask for it (js/core.js TV.ytRoom) */
     function can() {
-        return !TV.PORTRAIT && !TV.SMALL && !(TV.ANDROID && (TV.TV_2G || TV.LOW_RAM)) && (TV.WEB || !!TV.ytPage());
+        return !TV.PORTRAIT && !TV.SMALL && TV.ytRoom() && (TV.WEB || !!TV.ytPage());
     }
     function busy() {
         return !!document.hidden || away || late >= 3 || Date.now() < restUntil || !!TV.ytPlaying || document.body.classList.contains("has-video") ||
@@ -103,6 +103,7 @@
         frameTo(f, w.yt);
         w.f = f; w.at = Date.now(); w.playing = false; w.told = false;
         fit(f, b);
+        TV.blackbox.yt(true);
         b.appendChild(f);
         clearInterval(watch);
         watch = setInterval(function () {
@@ -207,7 +208,7 @@
         var f = w.f;
         cmd(w, "mute"); cmd(w, "pause");
         show(w, false);
-        setTimeout(function () { try { f.src = "about:blank"; } catch (e) {} if (f.parentNode) f.parentNode.removeChild(f); }, 300);
+        setTimeout(function () { try { f.src = "about:blank"; } catch (e) {} if (f.parentNode) f.parentNode.removeChild(f); if (!cur || !cur.f) TV.blackbox.yt(!!TV.ytPlaying); }, 300);
     }
     // a key that changed something elsewhere (OK opening a page, Back, a menu): stopped as soon as the page says so
     global.addEventListener("keydown", function () { if (cur) setTimeout(function () { if (cur && !cur.still()) stop(); }, 0); }, true);
@@ -220,6 +221,16 @@
     }
     // memory short (js/core.js TV.memoryLow): stopped, and none for 10 minutes
     if (TV.onMemoryLow) TV.onMemoryLow(function () { var was = !!(cur && cur.f); restUntil = Date.now() + 600000; stop(); return was ? "trailer preview" : ""; });
+
+    /* (3.2, #219) a box with little memory that was asked to play trailers here, and stopped while one played: YouTube's
+       own app has them again, and it is said. Not a TV left alone (its standby), nor one that left the screen */
+    if (TV.YT_TIGHT && TV.pref("ytTight")) TV.blackbox.ready.then(function () {
+        var p = TV.blackbox.prev;
+        if (!p || !p.yt || p.end || p.away || !p.shown || p.idle > 600000) return;
+        TV.setPref("ytTight", false);
+        TV.log("trailers in APL TV: off again, the last session stopped while one played");
+        setTimeout(function () { TV.toast(T("APL TV closed during a trailer: they open in YouTube again."), 9000); }, 6000);
+    });
 
     TV.preview = { delay: delay,
         want: want, leave: leave, stop: stop,

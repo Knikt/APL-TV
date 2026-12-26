@@ -90,7 +90,8 @@
         list.appendChild(el("div", "osd__listhead"));
         listClip = el("div", "osd__listclip");
         list.appendChild(listClip);
-        vlist = new TV.VList({ clip: listClip, rowH: 100, viewH: 880, render: renderRow, onFocus: function () {} });
+        vlist = new TV.VList({ clip: listClip, rowH: 100, viewH: 880, render: function (x) { return prog ? progRow(x) : renderRow(x); }, onFocus: function () { if (prog) progHead(); } });
+        TV.epg.onUpdate(function () { if (prog) progLoad(); });
         applySubStyle();
     }
     function renderRow(c) {
@@ -274,7 +275,7 @@
         open = false; TV.quality.unmount();
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer);
-        scrub = null; pop = null;
+        scrub = null; pop = null; prog = null;
         if (TOUCHY) { endFast(); clearTimeout(tapPend); tp = null; root.removeAttribute("data-own-touch"); }
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
@@ -1042,7 +1043,7 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", pip: "pip", info: "info", more: "more", startover: "restart" };
+    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", pip: "pip", info: "info", more: "more", startover: "restart", progs: "history" };
     /* (2.3) buttons other files put in the player's bar and its menu: Watch on TV (js/remote.js), AirPlay and Cast
        (js/cast.js). { id, icon (a name, or a function), label (a function), show(mode): there now, run() } */
     var extras = [], liveKinds = null;
@@ -1055,7 +1056,7 @@
     function nameOfIcon(k) {
         var x = extraOf(k);
         if (x) { try { return String(x.label() || ""); } catch (e) { return ""; } }
-        return { subs: T("Subtitles"), audio: T("Audio"), quality: T("Quality"), picture: T("Picture Size"), pip: T("Picture in Picture"), info: T("Stream Info"), more: T("More"), startover: T("Start Over"), ts: tsh && tsh.paused ? T("Play") : T("Pause") }[k] || "";
+        return { subs: T("Subtitles"), audio: T("Audio"), quality: T("Quality"), picture: T("Picture Size"), pip: T("Picture in Picture"), info: T("Stream Info"), more: T("More"), startover: T("Start Over"), progs: progLabel(), ts: tsh && tsh.paused ? T("Play") : T("Pause") }[k] || "";
     }
     function iconOf(k) { var x = extraOf(k); return x ? (typeof x.icon === "function" ? x.icon() : x.icon) : BTN_ICON[k]; }
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
@@ -1205,11 +1206,12 @@
         out.push("picture");
         if (pipCan()) out.push("pip");                       // (2.4, #142) from Live TV and the Guide too
         if (startOverOf()) out.push("startover");            // (#207) its button too, it was only in the menu
+        if (progsCan()) out.push("progs");                   // (3.2, #218) this channel's programmes, its replay
         out = out.concat(extraIds("live"));
         out.push("info");
         if (TOUCHY) out.push("more");
         // a phone upright has room for ten: Start Over is in More too
-        if (TV.PHONE && out.length > 10 && out.indexOf("startover") >= 0) out.splice(out.indexOf("startover"), 1);
+        ["startover", "progs"].forEach(function (k) { if (TV.PHONE && out.length > 10 && out.indexOf(k) >= 0) out.splice(out.indexOf(k), 1); });
         return out;
     }
     /* (2.0) "more": the player's menu (the remote's OK held: Playback Speed, Watch Together, Sleep Timer, the episode
@@ -1277,6 +1279,7 @@
         if (TV.instant) TV.instant.zap(c, d ? ctx[(indexIn(ctx, c) + d + ctx.length) % ctx.length] : null, function () { return open && mode === "live" && ch === c; });      // (3.0)
         // A short wait: pressing ▲ three times quickly opens only the third channel
         zapTimer = setTimeout(function () { if (!tsAuto(c)) TV.live.playChannel(c, TV.player.FULL); if (onZap) onZap(c); }, 380);
+        if (prog) { prog = null; root.classList.remove("has-list"); }
         if (root.classList.contains("has-list")) { vlist.refresh(); }
     }
     function zap(d) {
@@ -1301,6 +1304,7 @@
            of their first channel ("News" over 15 channels of every kind) */
         var c0 = ctx[0] || ch, cat = D.catOf(c0);
         var oneCat = ctx.every(function (c) { return c.cat === c0.cat || (c.variants && c.variants.some(function (v) { return v.cat === c0.cat; })); });
+        prog = null;
         list.firstChild.innerHTML = "<span>" + esc(isFavs(ctx) ? T("Favorites") : (oneCat && cat.name) || T("Channels")) + "</span>" + (guideOn() ? "<em>▶ " + esc(T("TV Guide")) + "</em>" : "") + "<small>" + ctx.length + "</small>";
         root.classList.add("has-list");
         vlist.set(ctx, Math.max(0, indexIn(ctx, ch)));
@@ -1316,7 +1320,91 @@
         onClose = null;
         finish();
     }
-    function closeList() { root.classList.remove("has-list"); show(); }
+    function closeList() { prog = null; root.classList.remove("has-list"); show(); }
+
+    /* (3.2, #218, thanks Upper2810) The programmes of the channel you watch, over its picture, without the Guide: the days its
+       provider keeps (its replay), what is on, what comes next. In the channel list's own panel. OK: the replay, or what can
+       be done with this one; ◀ ▶ a day before, a day after. */
+    var prog = null;                     // while they show: { head: the day said in the title }
+    function progBack() {
+        var ac = TV.catchup && TV.catchup.archOf(ch);
+        return ac && ac.arch && TV.catchup.can(ch, Date.now() - 60000) ? Math.min(30, ac.arch) * 86400000 : 0;
+    }
+    function progsCan() { return !!ch && !ch.own && guideOn() && !tsBehind() && TV.epg.has(ch); }
+    function progLabel() { return progBack() ? T("Replay") : T("TV Guide"); }
+    function progReplay(p) { return p[1] <= Date.now() && !p[6] && !!TV.catchup && TV.catchup.can(ch, p[0]); }
+    function progItems() {
+        var now = Date.now(), from = now - progBack(), out = [], day = "";
+        TV.epg.range(ch, from, now + 2 * 86400000).forEach(function (p) {
+            if (p[4] || (p[1] <= now && p[0] <= from)) return;                // (the oldest one, begun before the days kept)
+            var d = new Date(p[0]).toDateString();
+            if (d !== day) { day = d; out.push({ day: TV.reminders.day(p[0]) }); }
+            out.push(p);
+        });
+        return out;
+    }
+    function openProgs() {
+        prog = {};
+        root.classList.add("has-list");
+        vlist.setActive(true);
+        progLoad();
+        show(0);
+        if (progBack() && TV.epg.wantPast) TV.epg.wantPast(ch);           // the days before: they come in a moment (onUpdate)
+    }
+    // the list made again when the guide has more: the focus stays on its programme (what is on now, at first)
+    function progLoad() {
+        var l = progItems(), had = prog.l, cur = had && vlist.current(), at = -1, now = Date.now(), i;
+        if (had && had.length === l.length && !had.some(function (x, k) { return x[0] !== l[k][0] || x[2] !== l[k][2]; })) return;
+        for (i = 0; i < l.length; i++) if (!l[i].day && (cur && !cur.day ? l[i][0] <= cur[0] : l[i][0] <= now)) at = i;
+        prog.l = l;
+        vlist.set(l, at < 0 ? 1 : at);
+        progHead();
+    }
+    function progHead() {
+        var p = vlist.current(), day = p && (p.day || TV.reminders.day(p[0])) || "";
+        if (prog.head === ch.id + day) return;
+        prog.head = ch.id + day;
+        list.firstChild.innerHTML = "<span>" + esc(ch.name) + "</span>" + (progBack() && !TOUCHY ? "<em>◀ ▶ " + esc(T("Change Day")) + "</em>" : "<em></em>") + "<small>" + esc(day) + "</small>";
+    }
+    function progRow(p) {
+        if (p.day) return el("div", "crow crow--day", esc(p.day));
+        var now = Date.now(), on = p[0] <= now && p[1] > now, over = p[1] <= now, back = over && progReplay(p), r = el("div", "crow crow--prog" + (over && !back ? " is-over" : ""));
+        var icon = back ? "history" : on ? "speaker" : TV.reminders.has(ch, p) ? "bell" : "";
+        r.innerHTML = "<div class='crow__num'>" + TV.hhmm(p[0]) + "</div><div class='crow__txt'><div class='crow__name'><span>" + esc(p[2] || "") + "</span></div>" +
+            (on ? "<div class='crow__prog'>" + esc(T("{n} min left", { n: Math.max(1, Math.round((p[1] - now) / 60000)) })) + "</div><div class='bar crow__bar'><i style='width:" + Math.round(TV.epg.progress(p) * 100) + "%'></i></div>"
+                : "<div class='crow__prog'><bdi>" + esc(T("{n} min", { n: Math.round((p[1] - p[0]) / 60000) })) + "</bdi>" + (p[3] ? " · " + esc(String(p[3]).replace(/\s+/g, " ").slice(0, 90)) : "") + "</div>") + "</div>" +
+            (icon ? "<div class='crow__fav'>" + TV.icon(icon, 26) + "</div>" : "");
+        return r;
+    }
+    function progMove(d) {
+        if (!vlist.move(d)) { TV.sound.edge(); return; }
+        var p = vlist.current();
+        if (p && p.day && !(d < 0 && !vlist.index)) vlist.focus(vlist.index + d);
+        else if (p && p.day) vlist.focus(1);
+    }
+    // a day before or after, at about the same hour
+    function progDay(d) {
+        var l = vlist.items, p = vlist.current(), best = -1, want, from;
+        if (!p || p.day) return;
+        want = p[0] + d * 86400000; from = new Date(p[0]).toDateString();
+        l.forEach(function (x, i) { if (!x.day && (x[0] - p[0]) * d > 0 && new Date(x[0]).toDateString() !== from && (best < 0 || Math.abs(x[0] - want) < Math.abs(l[best][0] - want))) best = i; });
+        if (best < 0) { TV.sound.edge(); return; }
+        vlist.focus(best); TV.sound.tick();
+    }
+    function progOk() {
+        var p = vlist.current(), c = ch, ctx0 = ctx, now = Date.now(), items = [];
+        if (!p || p.day) return;
+        function back() { TV.live.play(c, ctx0); }
+        if (p[1] <= now) {
+            if (progReplay(p)) { finish(); TV.catchup.play(c, p, back); }
+            else TV.toast(p[6] ? T("Your provider didn't keep this program.") : T("This program is over"));
+            return;
+        }
+        if (p[0] <= now && startOverOf()) items.push({ label: T("Start Over"), icon: "restart", run: startOver });
+        items = items.concat(TV.reminders.items(c, p)).concat(TV.rec ? TV.rec.items(c, p) : []);
+        items.forEach(function (x) { var run = x.run; x.run = function () { run.apply(this, arguments); if (prog) vlist.refresh(); }; });
+        if (items.length) TV.menu(p[2], items); else closeList();
+    }
 
     function liveMenu() {
         // (Supporter) Your Channels: its own menu (js/ownchannels.js); Watch From the Start, then the player's own pages
@@ -1352,6 +1440,7 @@
            time): only Live TV's and the Guide's menus had it, and a channel now opens full screen from them */
         if (TV.rec && !simple()) items.splice.apply(items, [1, 0].concat(TV.rec.items(ch, pcur && pcur[1] > Date.now() ? pcur : null)));
         if (!tsBehind()) items.unshift({ label: T("Jump to Live"), icon: "fwd10", sub: T("Opens the channel again, as close to live as your provider allows."), run: jumpLive });
+        if (progsCan()) items.unshift({ label: progLabel(), icon: "history", run: openProgs });
         if (startOverOf()) items.unshift({ label: T("Start Over"), icon: "restart", run: startOver });
         if (prevOk()) items.unshift({ label: T("Previous Channel: {ch}", { ch: prevCh.name }), icon: "recall", run: function () { if (!tsAsk(K.PREV_CH)) recall(); } });
         if (tsBehind()) items.unshift({ label: T("Back to Live"), icon: "fwd10", run: function () { tsCatchUp(); } });
@@ -1690,10 +1779,11 @@
         if (TV.thumbs) TV.thumbs.open(o, function () { if (vod === o && scrub) drawVod(); });
         var start = o.start || 0;
         stateBox.classList.add("is-on");
-        var usingAlt = null;
+        var usingAlt = null, allAlts = (o.alts || []).slice(), began = Date.now();
         var popts = { shapeKey: o.item && o.item.id ? "vod:" + o.item.id : "",
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
-            quickFail: !!(o.alts && o.alts.length),
+            quickFail: !!(o.alts && o.alts.length) || o.rounds > 0,
+            replay: (o.item || {}).kind === "replay" ? {} : null,             // (3.2) js/player.js tryNames: its names tried once, not for each address
             lengthNow: o.lengthNow || null,                     // (2.0) a recording still being written: its length so far
             live: false, src: o.item && o.item.src, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
@@ -1713,7 +1803,8 @@
                 if (!o.told && TV.stremio && TV.stremio.failed) TV.stremio.failed(o.url);
                 // another address for the same video (a replay's other format): tried now
                 // (2.4.4) refused under every name (js/player.js tryNames): only the versions of another server are tried
-                if (/^REFUSED /.test(String(e)) && o.alts && vod === o) {
+                // (3.2, #218) but a replay's addresses are not the same page of the server: all of them are tried
+                if (/^REFUSED /.test(String(e)) && o.alts && vod === o && (o.item || {}).kind !== "replay") {
                     var hs = function (u) { return (/^https?:\/\/([^\/?#]+)/i.exec(String(u || "")) || [])[1] || ""; }, h0 = hs((TV.player.current() || {}).url || o.url);
                     o.alts = o.alts.filter(function (a) { return !h0 || hs(a.url) !== h0; });
                 }
@@ -1723,10 +1814,22 @@
                     freshOpts();
                     // (2.5, #148) its own 4K or not (an HD version was opened in Samsung's 4K mode when the first one was 4K)
                     if (a.uhd !== undefined) { uhd0 = !!a.uhd; popts.uhd = uhd0; }
-                    if (!o.alts.length) popts.quickFail = false;
+                    if (!o.alts.length && !o.rounds) popts.quickFail = false;
                     if (o.onAlt) o.onAlt(a, e);                 // (2.4.2) and why the one before did not play
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
                     TV.player.play(a.url, popts);
+                    return;
+                }
+                /* (3.2, #218) a replay: all its addresses again after a wait. An account for one screen still counts the channel
+                   just left: they were all refused within a second, then only the last one was tried again, not always the right one */
+                if (vod === o && o.rounds > 0 && Date.now() - began < 45000 && !/HTTP (401|404)\b|REFUSED 401|DECOD|FORMAT_UNSUPPORTED|NOT_SUPPORTED|^CODECS/i.test(String(e))) {
+                    TV.log("replay: none of its addresses played, all again in " + (o.rounds > 1 ? 3 : 7) + " s");
+                    setTimeout(function () {
+                        if (vod !== o) return;
+                        o.alts = allAlts.slice(); usingAlt = null;
+                        TV.player.play(o.url, freshOpts());
+                    }, o.rounds-- > 1 ? 3000 : 7000);
+                    stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
                     return;
                 }
                 // (2.1.3) a playlist with backup servers: the same video from the next one
@@ -1756,6 +1859,8 @@
                 }
                 // (2.0) refused by the provider (an account that ended: js/player.js refusedFor)
                 if (/^HTTP 401/.test(String(e))) { error(T("Your provider refuses this video."), String(e), T("Your subscription may have ended: check it with your provider.")); return; }
+                // (3.2, #218) a replay none of whose addresses plays: it is the provider's, said as such
+                if ((o.item || {}).kind === "replay" && !dec) { error(T("This replay can't be played."), String(e), T("Your provider lists it, but doesn't send it. Try another program, or this channel in another quality.")); return; }
                 var ck = TV.player.codecInfo && TV.player.codecInfo(e);
                 if (ck) { error(T("This video can't play on a computer."), String(e), codecHint(ck)); return; }
                 // (2.5, #148) Samsung: a file whose sound is only in a format its player has no decoder for (js/mkv.js)
@@ -2295,7 +2400,7 @@
         if (TV.matchview) TV.matchview.left();
         closePop(true); hideBar(); clearTimeout(nextTimer);
         if (pauseOn) hidePause();
-        root.classList.remove("has-list");
+        prog = null; root.classList.remove("has-list");
         zone = mode === "live" ? "live" : "track"; iconIndex = 0;
         nextEl.classList.remove("is-on"); skipEl.classList.remove("is-on");
         pip = true;
@@ -2432,6 +2537,12 @@
         if (mk === "previous-channel") { if (!tsAsk(K.PREV_CH)) recall(); return; }
         if (mk === "tab:guide") { openGuide(); return; }
         if (mk === "categories") { openList(); return; }
+        if (prog) {
+            if (code === K.UP || code === K.DOWN) { progMove(code === K.UP ? -1 : 1); return; }
+            if (code === K.LEFT || code === K.RIGHT) { progDay(code === K.LEFT ? -1 : 1); return; }
+            if (TV.isBack(code)) closeList();
+            return;
+        }
         if (root.classList.contains("has-list")) {
             if (code === K.RIGHT) { openGuide(); return; }
             if (code === K.UP) { vlist.move(-1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
@@ -2815,11 +2926,12 @@
             return true;
         }
         if (root.classList.contains("has-list")) {
-            if (t.closest(".osd__list > :first-child")) { openGuide(); return true; }   // the list's title line ("▶ TV Guide"): the guide over the picture
+            if (t.closest(".osd__list > :first-child")) { if (!prog) openGuide(); return true; }   // the list's title line ("▶ TV Guide"): the guide over the picture
             var row = t.closest(".crow");
             if (row) {
                 for (var k in vlist.rows) if (vlist.rows[k] === row) {
                     vlist.focus(+k);
+                    if (prog) { progOk(); break; }
                     var c = vlist.current();
                     if (c && ch && c.id === ch.id) closeList(); else if (c) { zapTo(c); vlist.refresh(); }
                     break;
@@ -2850,8 +2962,9 @@
             if (pop) { popOk(); return; }
             if (simple()) { TV.simple.showList(); return; }             // (2.3) Simple TV: OK shows its channels
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (k === "startover") { startOver(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsCatchUp(); return; } if (k === "recall") { if (!tsAsk(K.PREV_CH)) { zone = "live"; iconIndex = 0; recall(); } return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { pipStart(); return; } if (k === "more") { liveMenu(); return; } if (k === "startover") { startOver(); return; } if (k === "progs") { openProgs(); return; } if (extraRun(k)) return; if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
+                if (prog) { progOk(); return; }
                 if (root.classList.contains("has-list")) {
                     var c = vlist.current();
                     if (c && ch && c.id === ch.id) closeList(); else if (c) { zapTo(c); vlist.refresh(); }

@@ -775,6 +775,10 @@
     TV.TV_2G = TV.LIGHT_HERE && !TV.TOUCH && !!TV.RAM_EXACT && TV.RAM_MB < 2600;
     TV.SLOW_BOX = TV.ANDROID && !TV.TOUCH && !!(TV.load("slowBox", null) || {}).slow;
     TV.AUTO_LIGHT = TV.LOW_RAM || TV.TV_2G || TV.SLOW_BOX;
+    /* (3.2, #219) YouTube's player in a frame (trailers, sports videos): not in Light Mode, and on an Android box of 2.5 GB
+       or less only when its owner asks for it (Settings > Playback > Trailers in APL TV): it closed APL TV on a 2 GB box */
+    TV.YT_TIGHT = !!TV.ANDROID && (TV.TV_2G || TV.LOW_RAM);
+    TV.ytRoom = function () { return !TV.ANDROID || (!TV.SMALL && (!TV.YT_TIGHT || !!TV.pref("ytTight"))); };
     TV.SMALL = TV.LIGHT_HERE && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.AUTO_LIGHT));
     /* (2.5.8) Interface Resolution (Settings > Display). Most Android TVs give every app 1920 x 1080, whatever their panel; on
        those that give 3840 x 2160 the page has four times the pixels to draw. Automatic: 4K, or 1080p in Light Mode. In
@@ -1117,7 +1121,7 @@
        restart, the background, the TV's standby) is written too: at the next start, js/crash.js knows whether the
        previous session stopped while it was on screen, and what it was doing. */
     TV.blackbox = (function () {
-        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0, backAt = 0, given = false;
+        var KEY = "apltv.blackbox", prev = null, changed = false, end = "", started = Date.now(), away = false, savedAt = 0, backAt = 0, given = false, ytOn = false;
         try { prev = JSON.parse(global.localStorage.getItem(KEY) || "null"); } catch (e) {}
         /* (2.0.1) read once: the same stop was reported again at the next starts (three times on a RealtekATV, crash
            report #70) when this session's first save failed (storage full) or the app stopped before it */
@@ -1196,7 +1200,7 @@
                    (2.5) key: the last key; back: when APL TV came back in front; n: the lines written so far; shell: above */
                 var idle = Date.now() - Math.max(TV.keyAt || 0, started), saver = !!(TV.saver && TV.saver.isShown && TV.saver.isShown());
                 o = { v: 1, started: started, at: Date.now(), shown: !TV.pageHidden() && !away, end: end, version: TV.VERSION || "",
-                    idle: idle, saver: saver, away: away, mem: TV.ANDROID ? "" : memNow(), shell: shell, key: TV.keyCode || 0, back: backAt, n: TV.logTotal || 0,
+                    idle: idle, saver: saver, away: away, mem: TV.ANDROID ? "" : memNow(), shell: shell, key: TV.keyCode || 0, back: backAt, n: TV.logTotal || 0, yt: ytOn,
                     screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) };
                 global.localStorage.setItem(KEY, JSON.stringify(o));
             } catch (e) {}
@@ -1227,6 +1231,8 @@
                 keep(prev || {}, then);
             },
             dirty: function () { changed = true; },
+            // (3.2, #219) a trailer plays here on a box with little memory: on the disk at once, for the next start (js/preview.js)
+            yt: function (on) { if (TV.YT_TIGHT && ytOn !== !!on) { ytOn = !!on; save(); } },
             end: function (why, then) { end = why; TV.keeper.flush(true); save(then); },      // then: called once the note is on the disk
             // Android (MainActivity onPause / onResume): the app left the screen, or came back to it
             away: function (on) { away = !!on; if (!on) backAt = Date.now(); TV.keeper.flush(true); save(); }
@@ -1758,6 +1764,7 @@
         link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
         film: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21"/>',
         pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+        history: '<path d="M12 8v4l2 2"/><path d="M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"/>',
         restart: '<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5"/>',
         shuffle: '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',        // Feather's (MIT)
         recall: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',

@@ -534,7 +534,7 @@
         ] });
     }
     setInterval(checkReminders, 20000);
-    TV.reminders = { items: remindItems, has: reminded, list: function () { return reminders.slice(); } };
+    TV.reminders = { items: remindItems, has: reminded, list: function () { return reminders.slice(); }, day: dayLabel };
 
     TV.epg.onUpdate(function () { if (visible && !TV.osd.isOpen() && !TV.multiview.isOpen()) drawRows(); });
     setInterval(function () { if (visible) { drawRuler(); } }, 60000);

@@ -155,9 +155,15 @@
               desc: T("At the bottom of a cover: Watched on a movie; on a series Completed, Up to Date, New Season, New Episode, or the episode you are at with a bar of what you watched."),
               run: function () { TV.setPref("coverMarks", TV.pref("coverMarks") === false); redraw(); } },
             // (3.0) js/opencard.js
-            { key: "openCards", label: T("Opening Cards"), value: TV.openCard && TV.openCard.wanted() ? T("On") : T("Off"),
+            // (3.2, #211) Large
+            { key: "openCards", label: T("Opening Cards"), value: !(TV.openCard && TV.openCard.wanted()) ? T("Off") : TV.pref("openCards") === "large" ? T("Large") : T("Standard"), acc: "chevron",
               desc: T("A poster you stay on opens into a wide picture and plays its trailer."),
-              run: function () { TV.setPref("openCards", !TV.openCard.wanted()); redraw(); } },
+              run: function () {
+                  var now = TV.openCard.wanted() ? TV.pref("openCards") === "large" ? "large" : true : false;
+                  TV.menu(T("Opening Cards"), [["large", T("Large")], [true, T("Standard")], [false, T("Off")]].map(function (o) {
+                      return { label: o[1], check: now === o[0], focus: now === o[0], run: function () { TV.setPref("openCards", o[0]); redraw(); } };
+                  }));
+              } },
             row(T("Card Borders"), "cardEdge", EDGE, T("White: a white line around the card you are on, and a thin one around the others. Dark posters and logos stand out more, also from far away."), "soft"),
             row(T("Continue Watching"), "cwCards", CONT, T("In the Continue Watching row: the picture of the episode or the movie, or its poster."), "wide"),
             row(T("Top Bar"), "topBar", BAR, T("The tabs at the top in words, in icons (the name shows on the tab you are on), or both."), "words"),

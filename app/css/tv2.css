@@ -2004,6 +2004,13 @@ html[class] .osd--vod .osd__bar { background: none; box-shadow: none; }
 html[class] .osd--vod .osd__bar::before { display: none; }
 /* (2.1.3) Multiview's add-a-channel list: the category's name between its arrows, cut when long */
 .osd__listhead > span { flex: none; }
+/* (3.2) the programmes of the channel you watch, in the same panel (js/osd.js openProgs) */
+.crow--prog .crow__num { width: 104px; font-size: 24px; font-variant-numeric: tabular-nums; text-align: start; }
+.crow--prog .crow__name > span { overflow: hidden; text-overflow: ellipsis; }
+.crow--prog .crow__fav { color: var(--dim); } .crow--prog.is-focused .crow__fav { color: inherit; }
+.crow--prog .crow__prog { unicode-bidi: plaintext; text-align: left; }   /* (the description decides which end is cut: Arabic, Hebrew) */
+.crow--prog.is-over { opacity: 0.45; }
+.crow--day { align-items: flex-end; padding-bottom: 14px; font-size: 22px; font-weight: 700; color: var(--dim); }
 .osd__listhead em { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 14px; }
 /* (2.1.3, #113) a TV: your picture in the clock's pill takes the focus past the last tab (OK: Who's Watching) */
 .status__profile { display: inline-flex; border-radius: 50%; transition: transform 160ms var(--ease), box-shadow 160ms var(--ease); }

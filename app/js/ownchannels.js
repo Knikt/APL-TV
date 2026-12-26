@@ -9,6 +9,7 @@
    - (3.1, #200) Also: titles you choose, an actor or a director, a universe; ready themes (stand-up, reality, cooking, sports)
      and seasons (Christmas, Halloween…) that come and go by themselves. js/ownfind.js finds their titles, js/ownedit.js is the
      page where a channel is made and changed, and its menus.
+   - (3.2, #200) A channel of documentaries: src "doc", tp { wild: 1, space: 2 (more often)… }.
    - The programme is WORKED OUT, never stored: from the channel, the day and a seed, the same for the same day on every screen
      that has the same playlists. A title is the n-th of a walk through the playlist's own lists (a "permutation" with a stride
      coprime to their size: no repeat, no list of 100,000 titles made or kept, a title found by its place). Starts are on
@@ -167,12 +168,13 @@
             (D.myList() || []).forEach(function (id) { var t = D.titleById(id); if (!t) return; (t.kind === "series" ? ss : ms).push(t); });
             if (ms.length) o.m = listPool(ms);
             if (ss.length) o.s = listPool(ss);
-        } else if (def.src === "pick" || def.src === "who" || def.src === "theme") {       // (3.1, #200) js/ownfind.js
-            var F = TV.ownFind, got = def.src === "pick" ? picked(F.picks(def.p)) : def.src === "who" ? F.who(def.who) : F.titles(def.th);
+        } else if (def.src === "pick" || def.src === "who" || def.src === "theme" || def.src === "doc") {       // (3.1, #200) js/ownfind.js
+            var F = TV.ownFind, got = def.src === "pick" ? picked(F.picks(def.p)) : def.src === "who" ? F.who(def.who) : def.src === "doc" ? F.docs(def.tp) : F.titles(def.th);
             if (!got) return null;
             if (got.m.length) o.m = listPool(got.m);
             if (got.s.length) o.s = listPool(got.s);
             o.story = got.all || got.m.concat(got.s);
+            if (got.lanes) o.lanes = got.lanes;
         } else if (def.src === "uni") {
             var u = TV.universes && TV.universes.fresh() ? (TV.universes.available() || []).filter(function (x) { return x.u.id === def.uni; })[0] : null;
             // (3.1) the catalog was refreshed and its universes are being found again: the ones of before, never an empty channel
@@ -333,8 +335,9 @@
                 put(line[i % n], p.single && !seq ? r() : Math.floor(i / n));
             }
         } else {
-            var st = {}, both, share;
-            ["m", "s"].forEach(function (k) {
+            var st = {}, both, share, keys;
+            // (3.2, #200) documentaries: each topic has its own lists and its own part of the day, a small one less than its part
+            if (p.lanes) topics(); else ["m", "s"].forEach(function (k) {
                 var q = p[k], ql = q && q.list ? okOf(def, k, q.items) : null, w;
                 if (!q || (ql && !ql.length)) return;
                 if (ql) { st[k] = { l: ql, n: ql.length, now: null, more: 0 }; return; }
@@ -342,22 +345,23 @@
                 st[k] = { q: q, n: q.n, s: w() % q.n, stride: 1, k: dn % 100000 * (def.y ? 300 : 96) };
                 for (var tr = 0; tr < 16 && q.n > 2; tr++) { st[k].stride = 1 + w() % (q.n - 1); if (gcd(st[k].stride, q.n) === 1) break; st[k].stride = 1; }
             });
-            both = !!(st.m && st.s);
+            keys = Object.keys(st); both = keys.length > 1;
             // movies and series together: by how many there are, a series counting for four (it has episodes)
-            share = both ? (st.m.q ? 2 / 3 : Math.max(0.05, Math.min(0.9, st.m.n / (st.m.n + 4 * st.s.n)))) : 0;
+            share = both && !p.lanes ? (st.m.q ? 2 / 3 : Math.max(0.05, Math.min(0.9, st.m.n / (st.m.n + 4 * st.s.n)))) : 0;
+            if (!p.lanes) keys.forEach(function (k) { st[k].kd = k; st[k].w = both ? k === "m" ? share : 1 - share : 1; });
             // how many of each a day holds, about, and a little more; never a whole number of times the list (each day would be the same)
-            var slots = 1440 / (both ? share * 112 + (1 - share) * 45 : st.m ? 112 : 45);
-            ["m", "s"].forEach(function (k) {
+            var slots = 1440 / (keys.reduce(function (a, k) { return a + st[k].w * (st[k].kd === "m" ? 112 : 45); }, 0) || 45);
+            keys.forEach(function (k) {
                 var s = st[k];
-                if (!s || s.q) return;
-                s.step = Math.round(slots * (both ? k === "m" ? share : 1 - share : 1)) + (both ? 4 : 2);
+                if (s.q) return;
+                s.step = Math.round(slots * s.w) + (both ? 4 : 2);
                 if (s.n > 1 && s.step % s.n === 0) s.step++;
                 for (s.days = 7; s.days * s.step < s.n && s.days < 200; s.days *= 2) {}
             });
-            while (total - t >= GRID) {
-                var k = both ? (r() / 4294967296 < share ? "m" : "s") : st.m ? "m" : "s", o = k === "m" ? "s" : "m", prime = inPrime(def, t0 + t * 60000), rem = total - t;
-                if (!st[k]) break;
-                var x = (prime && (take(k, rem, true) || take(o, rem, true))) || take(k, rem, false) || take(o, rem, false);
+            while (total - t >= GRID && keys.length) {
+                var at = 0, u = both ? r() / 4294967296 : 0, prime = inPrime(def, t0 + t * 60000), rem = total - t;
+                while (at < keys.length - 1 && u >= st[keys[at]].w) u -= st[keys[at++]].w;
+                var x = (prime && any(at, rem, true)) || any(at, rem, false);
                 if (!x) break;
                 put(x, x.kind === "series" ? r() : 0);
             }
@@ -365,12 +369,31 @@
         // the end of the night (less than a title's length): the last programme keeps it
         if (out.length && t < total) out[out.length - 1][1] = t1;
         return out;
+        // a title of the list whose turn it is, else of the next ones
+        function any(at, rem, strict) {
+            for (var i = 0, x; i < keys.length; i++) { x = take(keys[(at + i) % keys.length], rem, strict); if (x) return x; }
+            return null;
+        }
+        /* a topic's part: 1, or 3 when you want it more often; less when it has under 12 titles (they would come round and round).
+           Its movies and its series share it by how many there are, as in the other channels */
+        function topics() {
+            var sum = 0;
+            p.lanes.forEach(function (l, i) {
+                var a = okOf(def, "m" + i, l.m), b = okOf(def, "s" + i, l.s), have = a.length + 4 * b.length, w = l.w * Math.min(1, have / 12);
+                var half = a.length && b.length ? Math.max(0.05, Math.min(0.9, a.length / have)) : a.length ? 1 : 0;
+                if (!have) return;
+                sum += w;
+                if (a.length) st["m" + i] = { l: a, n: a.length, now: null, more: 0, kd: "m", w: w * half };
+                if (b.length) st["s" + i] = { l: b, n: b.length, now: null, more: 0, kd: "s", w: w * (1 - half) };
+            });
+            for (var k in st) st[k].w /= sum;
+        }
         /* the list in the order of a block of days (a week; more for a long list, so that all of it comes): what the end of the
            block before had comes last. Kept with the list */
         function blockOf(s, k, w, back) {
             var memo = s.l._ord || (s.l._ord = {}), key = k + w + ":" + back + ":" + s.step, o = memo[key], before, last, i, x;
             if (o) return o;
-            o = order(s.l, mix(mix(sd, k === "s" ? 7 : 3), w));
+            o = order(s.l, mix(mix(sd, s.kd === "s" ? 7 : 3), w));
             if (back) {
                 before = blockOf(s, k, w - 1, back - 1); last = [];
                 for (i = s.days * s.step - 1; i >= 0 && last.length < Math.floor(s.n / 2) && last.length < 60; i--) { x = before[i % s.n]; if (last.indexOf(x) < 0) last.unshift(x); else break; }
@@ -703,6 +726,7 @@
         if (p) return enough(def, p);
         if (def.src === "who") return F.who(def.who) ? false : null;
         if (def.src === "theme") return F.titles(def.th) ? false : null;
+        if (def.src === "doc") return F.docs(def.tp) ? false : null;
         return def.src === "uni" && !(TV.universes && TV.universes.fresh()) ? null : false;
     }
     /* what a channel would play from now on, for its page: its programmes (js/ownedit.js), nothing kept */

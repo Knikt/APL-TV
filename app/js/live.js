@@ -1010,6 +1010,14 @@
         }
         return best || ch;
     }
+    /* (3.2, #218: a channel whose replay never played while another's did) Its other versions with a replay of their own (its HD
+       beside its FHD), the ones that keep the most days first: tried after the first one */
+    function archsOf(ch, start) {
+        var first = archOf(ch), vs = ch.variants || (D.variantsOf ? D.variantsOf(ch) : []);
+        return vs.filter(function (v) {
+            return v.id !== first.id && v.arch && (v.cat === ch.cat || (!!v.epg && v.epg === ch.epg)) && start > Date.now() - Math.min(30, v.arch) * 86400000;
+        }).sort(function (a, b) { return b.arch - a.arch; });
+    }
     function catchupUrl(ch, start, end, fmt) {
         ch = archOf(ch);
         var src = D.sourceOf(ch), mins = Math.max(1, Math.round((end - start) / 60000));
@@ -1019,7 +1027,7 @@
             if ((fmt || src.tsFmt) === "php")
                 return src.server + "/streaming/timeshift.php?username=" + encodeURIComponent(src.user) + "&password=" + encodeURIComponent(src.pass) +
                        "&stream=" + ch.sid + "&start=" + when + "&duration=" + mins;
-            return src.server + "/timeshift/" + encodeURIComponent(src.user) + "/" + encodeURIComponent(src.pass) + "/" + mins + "/" + when + "/" + ch.sid + ".ts";
+            return src.server + "/timeshift/" + encodeURIComponent(src.user) + "/" + encodeURIComponent(src.pass) + "/" + mins + "/" + when + "/" + ch.sid + (fmt === "hls" ? ".m3u8" : ".ts");
         }
         var u = ch.url || "", t = String(ch.cx || "").toLowerCase(), cs = ch.cs || "", sec = Math.floor(start / 1000);
         if (!/^https?:\/\//i.test(u) || t === "none") return "";
@@ -1044,20 +1052,23 @@
     function playCatchup(ch, p, onClose) {
         var url = catchupUrl(ch, p[0], p[1]);
         if (!url) { TV.toast(T("This channel has no replay.")); return; }
-        TV.log("replay: " + ch.name + " from " + new Date(p[0]).toISOString());
         var day = new Date(p[0]).toLocaleDateString(TV.locale, { weekday: "long", day: "numeric", month: "long" });
         // an Xtream server's other replay address, tried at once if this one is refused; the one that plays is kept
         var ac = archOf(ch), src = D.sourceOf(ac), alts = [];
+        TV.log("replay: " + ch.name + " from " + new Date(p[0]).toISOString() + ", " + Math.round((p[1] - p[0]) / 60000) + " min, " + (src && src.type) + (src && src.tsFmt === "php" ? " (timeshift.php)" : "") + ", " + ac.arch + " days kept" + (ac.id === ch.id ? "" : " by " + (ac.raw || ac.name)));
         if (src && src.type === "xtream" && ac.sid) {
             var other = src.tsFmt === "php" ? "path" : "php";
             alts.push({ url: catchupUrl(ch, p[0], p[1], other), fmt: other });
         }
+        // (3.2, #218) then its other versions that keep a replay, then the first one's HLS address (some servers give only that one)
+        archsOf(ch, p[0]).slice(0, 2).forEach(function (v) { var u = catchupUrl(v, p[0], p[1]); if (u) alts.push({ url: u, by: v }); });
+        if (src && src.type === "xtream" && ac.sid) alts.push({ url: catchupUrl(ch, p[0], p[1], "hls"), hls: true });
         // (2.4, #132) the version whose replay plays, when it is another one (a favorite's FHD, its HD keeps the archive)
         var named = ac === ch ? ch.name : ac.name === ch.name && ac.q ? ac.name + " " + ac.q : ac.name;
         TV.osd.vod({ url: url, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
-                     start: 0, noResume: true, onClose: onClose || function () {}, alts: alts,
-                     onAlt: function (a) { TV.log("replay: " + (a.fmt === "php" ? "/streaming/timeshift.php" : "/timeshift/") + " tried, the other address was refused"); },
-                     onAltPlays: function (a) { if (src && src.tsFmt !== (a.fmt === "php" ? "php" : undefined)) { D.updateSource(src.id, { tsFmt: a.fmt === "php" ? "php" : "" }); TV.log("replay: this server's address kept"); } } });
+                     start: 0, noResume: true, onClose: onClose || function () {}, alts: alts, rounds: 2,
+                     onAlt: function (a, e) { TV.log("replay: " + (a.by ? (a.by.raw || a.by.name) + "'s" : a.hls ? "its .m3u8" : a.fmt === "php" ? "/streaming/timeshift.php" : "/timeshift/") + " tried, the address before did not play (" + String(e).slice(0, 80) + ")"); },
+                     onAltPlays: function (a) { if (a.fmt && src && src.tsFmt !== (a.fmt === "php" ? "php" : undefined)) { D.updateSource(src.id, { tsFmt: a.fmt === "php" ? "php" : "" }); TV.log("replay: this server's address kept"); } } });
     }
     TV.catchup = { url: catchupUrl, can: canCatchup, play: playCatchup, archOf: archOf };
 

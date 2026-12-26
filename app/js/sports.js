@@ -1261,7 +1261,7 @@
     }
 
     // The official broadcasters of a match where you live
-    function tvOf(m) { var cc = rights().cc; return (m.tv && m.tvCc === cc ? m.tv : null) || (cc === "US" ? m.bc : []) || []; }   // another region in Settings: not the last one's
+    function tvOf(m, mineOnly) { var cc = rights().cc; return (m.tv && m.tvCc === cc ? m.tv : null) || (cc === "US" && m.bc && m.bc.length ? m.bc : null) || exactOf(m, mineOnly); }   // another region in Settings: not the last one's
     var tvSoon = TV.debounce(function () { refreshShown(); findSoon(300); }, 500);
     function officialTv(list) {
         var cc = rights().cc;
@@ -1279,6 +1279,54 @@
                 nhlWeek(nhlDay(m.start)).then(function (l) { take(m, l); });
             }
         });
+    }
+    /* ---------- (3.2) the exact channel, without your playlist's guide ----------
+       Asked on Reddit from Turkey: on which channel is each match, "without depending on the EPG". The rights only said the
+       network ("beIN SPORTS"). APL TV's server reads the public guides of 60 countries every 6 hours: their sports channels'
+       programmes that name two teams ("#matches", up to 28 h ahead) and 365scores' channels of each match in 20 countries
+       ("#tv", 6 days ahead) are two more names of a country's guide (tools/guides/compile.mjs). Asked for where you live,
+       the countries you put first and those of your channels: countries' letters, nothing of your lists. The channel is
+       then looked for in your lists by its name, in its own country. */
+    var pubLists = {}, pubBusy = false, pubHit = {}, pubTv = {}, pubCc = {}, pubDays = 0;
+    // mineOnly: those of your lists alone, when there are some
+    function exactOf(m, mineOnly) {
+        var p = pubTv[m.id], l = firstCcs().concat(rights().cc), i, x;
+        if (p && p.start === m.start) for (i = 0; i < l.length; i++) if ((x = p.cc[l[i]])) return mineOnly && x.has ? x.n.slice(0, x.has) : x.n;
+        return [];
+    }
+    // on a match's card: the channel your guide names, rather than its network ("beIN SPORTS 3", not "beIN SPORTS")
+    function guideName(w) {
+        var l = w && w.n && !w.guess ? w.langs[w.order[0]] || [] : [], i;
+        for (i = 0; i < l.length; i++) if (l[i].how === "guide" || l[i].how === "tv") return l[i].ch.cname || l[i].ch.name;
+        return "";
+    }
+    function pubAsk() {
+        var k = TV.cloud && TV.cloud.known ? TV.cloud.known() : null, now = Date.now(), l;
+        if (!k || !k.guides || !TV.cloud.ok() || pubBusy) return;
+        l = [rights().cc].concat(firstCcs(), Object.keys(pubCc).sort(function (a, b) { return pubCc[b] - pubCc[a]; }));
+        l = l.map(function (c) { return c === "MC" ? "FR" : c; }).filter(function (c, i, a) { return /^[A-Z]{2}$/.test(c) && a.indexOf(c) === i; }).slice(0, TV.SMALL || TV.LOW_RAM ? 2 : 6)
+             .filter(function (c) { var p = pubLists[c]; return !p || now - p.at > (p.list.length ? 2 * 3600000 : 30 * 60000); });
+        if (!l.length) return;
+        pubBusy = true;
+        function put(c, list) { pubLists[c] = { at: Date.now(), list: list }; }
+        TV.cloud.post("/v1/guide", { many: l.map(function (c) { return { cc: c.toLowerCase(), names: ["#matches", "#tv"] }; }) }, 20000).then(function (j) {
+            var n = 0;
+            pubBusy = false;
+            l.forEach(function (c, i) {
+                var a = j && Array.isArray(j.many) && j.many[i], ch = (a && a.chans) || {}, list = [];
+                ["#matches", "#tv"].forEach(function (nm) {
+                    (Array.isArray(ch[nm]) ? ch[nm] : []).forEach(function (x) { if (x && x[0] && x[2] && x[3]) list.push({ s: x[0], e: x[1], t: String(x[2]), tv: String(x[3]).split("|"), at: nm === "#tv" }); });
+                });
+                n += list.length; put(c, list);
+                list.forEach(function (x) { if (x.at) pubDays = Math.max(pubDays, x.s + 1); });
+            });
+            TV.log("sports: who shows each match, from the public guides: " + n + " for " + l.join(" "));
+            if (n) findSoon(200);
+        }, function (e) { pubBusy = false; l.forEach(function (c) { put(c, []); }); TV.log("sports: public guides' matches: " + (e && e.message)); });
+    }
+    // the programme that shows m: on the air a little before its kickoff (a replay starts later), or 365scores' own kickoff
+    function pubShows(x, m) {
+        return x.at ? Math.abs(x.s - m.start) < 20 * 60000 : x.s >= m.start - 95 * 60000 && x.s <= m.start + 12 * 60000 && x.e > m.start + 45 * 60000;
     }
     // A channel's name for the comparison: no quality, no spaces ("LIGUE1+ 2 FHD" = "Ligue 1+ 2")
     var QUALITY = / (uhd|fhd|hd|sd|4k|8k|hevc|h265|h264|50fps|60fps|1080p|720p|raw|vip|backup|direct|live|tv)(?= |$)/g;
@@ -1466,7 +1514,7 @@
         var cat = D.catalog(), tok = ++findTok;
         var seenIds = {}, pool = matches.concat(mine, ovPool, calPool, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
-            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m) || hasLikely(m)) && (m.start < Date.now() + 17 * 86400000 || (sheet.open && sheet.m && sheet.m.id === m.id))) ||
+            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || m.start < pubDays || ((tvOf(m).length || tvRights(m) || hasLikely(m)) && (m.start < Date.now() + 17 * 86400000 || (sheet.open && sheet.m && sheet.m.id === m.id))) ||
                    (sheet.open && sheet.m && sheet.m.id === m.id && m.start < Date.now() + AHEAD_MS)) && Date.now() - m.start < 5 * 3600000;
         });
         /* (2.1.3) Light Mode: the channels of the matches in play or starting within 3 hours, and the match whose page is
@@ -1502,7 +1550,33 @@
             })();
         }
         function index(m) { aliasInto(idx, m); oneInto(idx1, m); }
+        // (3.2) the public guides' matches among these
+        var pubAll = [], pubMin = Infinity, pubMax = 0;
+        ms.forEach(function (m) { pubMin = Math.min(pubMin, m.start - 95 * 60000); pubMax = Math.max(pubMax, m.start + 20 * 60000); });
+        Object.keys(pubLists).forEach(function (cc) { pubLists[cc].list.forEach(function (x) { if (x.s >= pubMin && x.s <= pubMax) pubAll.push([cc, x]); }); });
+        pubHit = {};
+        function pubOne(o) {
+            var ft = folded(o[1].t), h = o[1].at || !NOT_LIVE.test(ft) ? hits(ft, idx) : null, id;
+            for (id in h || {}) if (h[id].side === 3 && pubShows(o[1], h[id].m)) (pubHit[id] = pubHit[id] || []).push(o);
+        }
         function broadcaster(m) {
+            // (3.2) the channel itself, named by its country's guide: sure, as your own guide's
+            var pb = pubHit[m.id], byC = {};
+            (pb || []).forEach(function (o) {
+                o[1].tv.forEach(function (n) {
+                    var mineToo = bcFind(bidx, n).filter(function (ch) { return bcCcs(bidx, ch).indexOf(o[0]) >= 0; }), l = byC[o[0]] = byC[o[0]] || [], k = bcKey(n);
+                    mineToo.forEach(function (ch) { found[m.id].push({ ch: ch, how: "tv" }); });
+                    if (!l.some(function (y) { return y.k === k; })) l.push({ n: n, k: k, has: mineToo.length ? 1 : 0 });
+                });
+            });
+            // said on the match: yours first, then in the guide's order, three at most
+            if (pb) {
+                pubTv[m.id] = { start: m.start, cc: {} };
+                Object.keys(byC).forEach(function (cc) {
+                    var has = byC[cc].filter(function (y) { return y.has; });
+                    pubTv[m.id].cc[cc] = { has: Math.min(3, has.length), n: has.concat(byC[cc].filter(function (y) { return !y.has; })).slice(0, 3).map(function (y) { return y.n; }) };
+                });
+            } else if (pubTv[m.id] && pubLists[rights().cc]) delete pubTv[m.id];
             var ok = function (ch) { var l = langOf(ch); return !l || l === want; };
             tvOf(m).forEach(function (n) { (named[tvKey(n)] || []).forEach(function (ch) { if (ok(ch)) found[m.id].push({ ch: ch, how: "tv" }); }); });
             // the network that has the competition where you live: its channels, until the guide says which one
@@ -1520,6 +1594,7 @@
             likelyOf(m, bidx).forEach(function (x) {
                 found[m.id].push({ ch: x.ch, how: x.how, pats: x.pats });
                 if (x.how !== "rights") return;
+                pubCc[x.cc] = (pubCc[x.cc] || 0) + 1;
                 // (2.5.2) a country put first gives the network's name too, instead of the one where you live
                 if (!over && want1.indexOf(x.cc) >= 0) { over = true; nets[m.id] = x.net; here[m.id] = x.cc === rights().cc; }
                 if (!nets[m.id]) nets[m.id] = x.net;
@@ -1643,9 +1718,10 @@
             finding = false; findDone = true; findAt = Date.now();
             if (visible && !behind.ch) behindCheck();
             publish(true);
+            pubAsk();
             TV.log("sports: channels found for " + ms.filter(function (m) { return where[m.id].n; }).length + " of " + ms.length + " matches in " + (Date.now() - tFind) + " ms");
         }
-        sliced(ms, index, function () { sliced(ms, broadcaster, byName); });
+        sliced(ms, index, function () { sliced(pubAll, pubOne, function () { sliced(ms, broadcaster, byName); }); });
     }
     /* (2.1, #92) The match page, for a kickoff the guide on the screen does not reach yet (a big playlist's keeps 12 hours,
        the others about a day; a Champions League evening looked at in the morning): your provider's guide as the helper
@@ -2058,7 +2134,7 @@
                 (isFavMatch(m) ? "<span class='mc__fav'>" + TV.icon("star", 20) + "</span>" : "");
             if (withLeague) bits.push(T(m.league[1])); else if (m.note) bits.push(m.note);
             // (2.4.2) a network's channels, the match not in the guide yet: "Likely on beIN SPORTS"
-            var off = tvOf(m), tv = st.done ? "" : off.length ? off.slice(0, 2).join(", ") : w && w.net ? (w.guess && w.n ? T("Likely on {net}", { net: w.net }) : w.net) : !w ? "" : w.n ? (w.n > 1 ? T("{n} channels", { n: w.n }) : T("1 channel")) : farAhead(m) ? "" : T("Not in your lists");
+            var off = tvOf(m, true), tv = st.done ? "" : off.length ? off.slice(0, 2).join(", ") : w && w.net ? (w.guess && w.n ? T("Likely on {net}", { net: w.net }) : guideName(w) || w.net) : !w ? "" : w.n ? (w.n > 1 ? T("{n} channels", { n: w.n }) : T("1 channel")) : farAhead(m) ? "" : T("Not in your lists");
             var subHtml = (withLeague ? leagueLogo(m, 40) : "") + (bits.length ? "<span>" + esc(bits.join(" · ")) + "</span>" : "") + (bits.length && tv ? "<b class='mc__dot'>·</b>" : "") +
                 (tv ? "<span class='mc__tv" + (w && w.n ? " is-on" : "") + "'>" + (w && w.n ? TV.icon("tv", 20) : "") + esc(tv) + "</span>" : "");
             /* the channels found, a refresh of the scores: each tile was made again from nothing (a screen of 120
@@ -3040,9 +3116,9 @@
     /* The player inside the app comes with APL TV 1.1's own install (Samsung: config.xml lets the frame in and the
        service has the page; LG: the service; Android: the page in the .apk). A screen still on an older install, with
        1.1 from the automatic updates: the YouTube app straight away, not 9 s of waiting first */
-    /* (2.2.1) an Android box of 2.5 GB or less (or in Light Mode): YouTube's own app, never its player in a frame here (it
-       closed APL TV on a box of 2 GB, crash report #176, twice) */
-    function ytHere() { var U = global.TV_UPDATE; return !(TV.ANDROID && (TV.SMALL || TV.TV_2G || TV.LOW_RAM)) && (!U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0); }
+    /* (2.2.1) an Android box of 2.5 GB or less (or in Light Mode): YouTube's own app, not its player in a frame here (it
+       closed APL TV on a box of 2 GB, crash report #176, twice), unless you ask for it (3.2, js/core.js TV.ytRoom) */
+    function ytHere() { var U = global.TV_UPDATE; return TV.ytRoom() && (!U || !U.installed || U.cmp(U.installed, "1.1.0") >= 0); }
     function openVideo(v) {
         if (TV.osd && TV.osd.pip.on()) TV.osd.pip.end();  // the corner player's box would otherwise stay over this video
         if (!(TV.ytPage() && ytHere() && !ytFailed[v.id] && !embedRefused(v))) { openVideoApp(v); return; }
@@ -3060,6 +3136,7 @@
             document.body.appendChild(yt.el);
             global.addEventListener("message", ytMessage);
         }
+        TV.blackbox.yt(true);
         yt.el.innerHTML = "<iframe class='ytp__f' tabindex='-1' allow='autoplay; encrypted-media' src='" + esc(TV.ytPage() + "?v=" + encodeURIComponent(v.id) + (cue ? "&cue=1" : "")) + "'></iframe>" +
             "<div class='ytp__load'>" + TV.spinner(72) + "</div><div class='ytp__bar'><div class='ytp__title'>" + esc(v.title || "") + "</div><div class='ytp__sub'>" + esc(v.channel || "") + "</div>" +
             "<div class='ytp__line'><span class='ytp__now'>0:00</span><div class='ytp__track'><i></i></div><span class='ytp__len'></span></div><div class='ytp__hint'></div></div>";
@@ -3084,6 +3161,7 @@
         var f = yt.el.querySelector(".ytp__f");
         if (f) f.src = "about:blank";
         yt.el.innerHTML = ""; yt.el.className = "ytp"; yt.pre = null;
+        TV.blackbox.yt(false);
     }
     function ytPlay(v) {
         var ready = yt.pre && yt.pre.id === v.id;
@@ -3180,6 +3258,7 @@
         yt.open = false;
         ytTurn(false);
         TV.ytPlaying = false;
+        TV.blackbox.yt(false);
         clearTimeout(yt.timer); clearTimeout(yt.barTimer);
         ytCmd("stop");
         var f = yt.el.querySelector(".ytp__f");
@@ -3447,7 +3526,9 @@
                 // (2.4.3) every channel shown is only a likely one: said in a line, under the network's name. A channel named after the
                 // match among them (another language's): the likely ones are marked one by one instead
                 var allGuess = !!(w && w.guess) && !list.some(function (x) { return x.how !== "rights"; });
-                if (allGuess) body.appendChild(el("div", "match__note match__note--top", esc(w.here ? T("{net} has this competition where you live: the match should be on one of its channels. The exact one comes with the TV guide, the day before.", { net: w.net }) :
+                // (3.2) the public guides name the channel, and it isn't in your lists: said, before those of its network
+                var gone = allGuess ? exactOf(m)[0] : "";
+                if (allGuess) body.appendChild(el("div", "match__note match__note--top", esc(gone ? T("On {chan} where you live. That channel isn't in your lists.", { chan: gone }) : w.here ? T("{net} has this competition where you live: the match should be on one of its channels. The exact one comes with the TV guide, the day before.", { net: w.net }) :
                     T("{net} has this competition in these channels' country: the match should be on one of them. The exact one comes with the TV guide, the day before.", { net: w.net }))));
                 // (2.4.2) the channels the guide names first, then the likely ones (a network that has the competition), marked
                 var likely = {};
@@ -3476,8 +3557,8 @@
                 if (listFresh()) body.appendChild(el("div", "match__note match__note--fresh", esc(listFresh())));
                 return;
             }
-            var net = tvRights(m);
-            h = "<div class='match__note'>" + esc(net ? T("Shown on {net} where you live, but none of its channels is in your lists.", { net: net.net }) :
+            var net = tvRights(m), exact = exactOf(m)[0];
+            h = "<div class='match__note'>" + esc(exact ? T("On {chan} where you live. That channel isn't in your lists.", { chan: exact }) : net ? T("Shown on {net} where you live, but none of its channels is in your lists.", { net: net.net }) :
                 !w ? (m.start >= guideEnd() ? reach : T("Looking in your TV guide…")) : farAhead(m) ? reach : T("No channel of your lists shows this match, according to your provider's TV guide.")) + "</div>" +
                 (listFresh() ? "<div class='match__note match__note--fresh'>" + esc(listFresh()) + "</div>" : "");
         } else if (t === "summary") {
@@ -4286,6 +4367,7 @@
     function whereShort(m) {
         var w = where[m.id], l = chansOf(m), r;
         if (l.length && !w.guess) return l[0].cname || l[0].name;
+        if ((r = exactOf(m)[0])) return r;                    // (3.2)
         if (w && w.net) return w.net;
         if ((r = firstNet(m))) return r.net;
         r = tvOf(m)[0];

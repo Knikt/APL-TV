@@ -143,14 +143,18 @@
         var g = gen, days = Math.min(30, ch.arch);
         return TV.data.xApi(src, "get_simple_data_table", "stream_id=" + ch.sid).then(function (j) {
             var now = Date.now(), lim = now - days * 86400000;
-            var l = (j && j.epg_listings || []).map(function (p) {
+            var kept = 0, l = (j && j.epg_listings || []).map(function (p) {
                 var x = [(parseInt(p.start_timestamp, 10) || 0) * 1000, (parseInt(p.stop_timestamp, 10) || 0) * 1000, b64(p.title), b64(p.description)];
                 // (#75) the provider says this one is not kept (has_archive 0): shown, but no replay; no has_archive: the channel's window decides
-                if (p.has_archive !== undefined && p.has_archive !== null && String(p.has_archive) === "0") x[6] = true;
+                if (p.has_archive !== undefined && p.has_archive !== null && String(p.has_archive) === "0") x[6] = true; else kept++;
                 return x;
             }).filter(function (p) { return p[0] && p[1] > p[0] && p[0] >= lim && p[0] < now; }).sort(function (a, b) { return a[0] - b[0]; });
             if (g !== gen) return;
-            TV.log("replay guide: " + l.length + " programmes back to " + (l.length ? new Date(l[0][0]).toISOString().slice(0, 16) : "-") + " for " + ch.name);
+            /* (3.2, #218) none of them kept, on a channel the provider says it keeps: that mark is not filled in there (its replay
+               was never offered). The channel's days decide, as for a provider that doesn't send the mark */
+            var none = l.length && !kept;
+            if (none) l.forEach(function (x) { x[6] = undefined; });
+            TV.log("replay guide: " + l.length + " programmes back to " + (l.length ? new Date(l[0][0]).toISOString().slice(0, 16) : "-") + " for " + ch.name + (none ? ", none marked as kept: the channel's " + days + " days are used" : l.some(function (x) { return x[6]; }) ? ", " + l.filter(function (x) { return !x[6]; }).length + " kept" : ""));
             if (l.length) { past[row.id] = l; fire(); }
         }).catch(function (e) { TV.log("replay guide " + ch.name + ": " + e.message); });
     }

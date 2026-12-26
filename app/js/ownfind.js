@@ -4,6 +4,7 @@
    - titles you chose, kept as short texts (its number, name, year, TMDB number), found again by their name when a playlist
      gives them other numbers;
    - an actor or a director: what TMDB says they made (js/meta.js person, kept on the screen), found in your playlists;
+   - (3.2) the topics of a channel of documentaries (nature, history, space…), the ones you choose and how often;
    - ready themes (stand-up, reality, cooking, sports) and seasons (Christmas, Halloween…): the playlist's own categories by
      their words in nine languages, the titles' names, and one TMDB list each (js/meta.js SPECIAL, kept a week).
    Everything here answers at once: the titles, or null while they are being found (onReady is told when they are). The names
@@ -55,7 +56,34 @@
             cat: W("nature|wildlife|naturaleza|przyroda|natureza|do[gğ]a belgesel\\w*", "الطبيعة|大自然"),
             name: W("planet|earth|oceans?|wild\\w*|nature|animals?|forests?|jungle|safari|serengeti|plan[eè]te|terre|oc[eé]ans?|animaux|for[eê]ts?|sauvages?|natur|erde|tiere|wildnis|naturaleza|planeta|tierra|animales|selva|salvaje|natura|pianeta|terra|animali|selvagg\\w*|przyroda|ziemi\\w*|zwierz\\w*|natureza|animais|do[gğ]a|gezegen\\w*|hayvan\\w*|vah[sş]i", "الأرض|الارض|كوكب|الحيوان|地球|动物|動物|自然") }
     };
-    function ruleOf(id) { return THEMES[id] || SEASONS[id] || null; }
+    /* (3.2, #200) the topics of a channel of documentaries: a category of documentaries that says the topic, a title of one of
+       them that says it, and TMDB's list. The order is the menu's; first: the order in which a title of two topics finds its own
+       (Cosmos is about space before it is about science) */
+    var TOPICS = {
+        wild: { n: "Wildlife and Nature", first: 2, alone: SEASONS.earth.cat, name: SEASONS.earth.name },
+        society: { n: "Society and Current Affairs", first: 6,
+            name: W("polit\\w*|soci[eé]t\\w*|societ[aà]|sociedade?|gesellschaft\\w*|spo[lł]ecz\\w*|toplum\\w*|social\\w*|current affairs|investigat\\w*|reportages?|reportajes?|reporta[zż]\\w*|enqu[eê]tes?|envoy[eé] sp[eé]cial|zone interdite|[eé]conom\\w*|ekonom\\w*|wirtschaft\\w*|elections?|d[eé]mocra\\w*|demokra\\w*|corrup\\w*|refugees?|r[eé]fugi[eé]s?|migrants?|immigra\\w*|climat\\w*|klima\\w*|iklim|pandemi\\w*|covid|journalis\\w*|racis\\w*", "سياس|مجتمع|اقتصاد|تحقيق|社会|社會|政治|经济|經濟") },
+        crime: { n: "True Crime", first: 3, alone: W("true[- ]?crimes?"),
+            name: W("crimes?|criminal\\w*|criminel\\w*|murder\\w*|killers?|homicid\\w*|cold cases?|forensic\\w*|kidnap\\w*|mafia|cartels?|gangs?|narcos?|heists?|scam\\w*|swindler|faites entrer l'accus[eé]|meurtr\\w*|tueurs?|verbrechen|m[oö]rder\\w*|mord|mordf[aä]lle|cr[ií]men\\w*|asesin\\w*|delitt[oi]|omicidi\\w*|assassin\\w*|zbrodni\\w*|morderc\\w*|cinayet\\w*|seri katil\\w*", "جريمة|جرائم|قاتل|犯罪|谋杀|謀殺|凶手|兇手") },
+        history: { n: "World History", first: 5,
+            name: W("histor\\w*|hist[oó]ri\\w*|histoires?|geschichte\\w*|storia|tarih\\w*|ww ?(?:1|2|i|ii)|world war\\w*|guerres?|\\w*krieg\\w*|guerra\\w*|wojn\\w*|sava[sş]\\w*|nazis?|hitler|holocaust\\w*|shoah|d-day|ancient|empires?|pharaohs?|pharaons?|egypt\\w*|[eé]gypte\\w*|[aä]gypten|vikings?|pyramid\\w*|medieval|middle ages|moyen[- ][aâ]ge|mittelalter|civili[sz]\\w*|archa?eolog\\w*|arch[eé]olog\\w*|imp[eé]rio|imperio|impero|osmanl[iı]\\w*|imparatorlu\\w*|napol[eé]on\\w*|r[eé]volution\\w*", "تاريخ|الحرب|حضار|历史|歷史|战争|戰爭|二战|二戰|帝国|帝國|古代") },
+        science: { n: "Science and Technology", first: 4,
+            name: W("scien\\w*|scienz\\w*|cien[ct]\\w*|ci[eê]ncia\\w*|technolog\\w*|tecnolog\\w*|teknoloji\\w*|tech|technik\\w*|engineer\\w*|invent\\w*|robots?|artificial intelligence|intelligence artificielle|k[uü]nstliche intelligenz|inteligencia artificial|sztuczna inteligencja|yapay zeka|physi(?:cs|que|k)|mathemati\\w*|quantum|how it'?s made|mega ?structures?|machines?|brain|cerveau|gehirn|cerebro|cervello|beyin|dna|adn|wissenschaft\\w*|erfindung\\w*|nauk\\w*|wynalaz\\w*|bilim\\w*", "العلم|علوم|تكنولوجيا|الذكاء الاصطناعي|科学|科學|科技|人工智能|人工智慧|机器|機器") },
+        space: { n: "Space and Astronomy", first: 1,
+            name: W("space|cosm(?:os|ic)|cosmique|kosm\\w*|universe?|galax\\w*|planets|plan[eè]tes|mars|moon|solar system|nasa|apollo|hubble|astrono\\w*|astronaut\\w*|espace|lune|weltraum\\w*|weltall\\w*|universum|mond|planeten|espacio|universo|planetas|luna|spazio|pianeti|wszech[sś]wiat\\w*|ksi[eę][zż]yc\\w*|planety|espa[cç]o|lua|uzay\\w*|evren\\w*|gezegenler\\w*", "الفضاء|الكون|宇宙|太空|行星|月球") },
+        people: { n: "People and Biographies", first: 7,
+            name: W("biogra\\w*|biyografi\\w*|portraits?|life of|life and|la vie d\\w*|das leben|la vida de|la vita di|[zż]ycie|a vida de|hayat[ıi]\\w*|legend\\w*|l[eé]gendes?|leyendas?|leggend\\w*|lendas?|efsane\\w*", "سيرة|حياة|传记|傳記|人物|传奇|傳奇") },
+        sport: { n: "Sports", first: 0, rule: "sportdoc" },
+        // what you did not choose, once in a while
+        other: { n: "Something Else Now and Then", first: 9, k: "ms", cat: DOC, ids: { movies: [99], series: [99] } }
+    };
+    Object.keys(TOPICS).forEach(function (id) {
+        var t = TOPICS[id];
+        if (!t.name) return;
+        t.k = "ms"; t.doc = true; t.ids = { movies: ["x:doc" + id], series: ["x:doc" + id] };
+        t.cat = { test: function (s) { return (DOC.test(s) && t.name.test(s)) || (!!t.alone && t.alone.test(s)); } };
+    });
+    function ruleOf(id) { return THEMES[id] || SEASONS[id] || (id.indexOf("d:") === 0 && TOPICS[id.slice(2)]) || null; }
 
     /* ---------- the seasons ---------- */
     // a day of the season, by its date here
@@ -168,6 +196,7 @@
                     var r = ruleOf(id), no = kid && r.kidsNot || r.not;
                     function clean(l) { return no ? l.filter(function (x) { var c = D.catOf(x); return !no.test((c.name || "") + " " + (c.raw || "")); }) : l; }
                     n.got[id] = { m: tidy(clean(res[id].movies)), s: tidy(clean(res[id].series)) };
+                    (n.late || (n.late = {}))[id] = lateOf(id);
                 }
             });
         });
@@ -220,6 +249,35 @@
         if (!asks.length) { setTimeout(end, 0); return; }
         t = setTimeout(end, 12000);
         Promise.all(asks).then(end, end);
+    }
+    /* (3.2) a list that TMDB did not give the first time (js/data.js askAgain) is there now: its themes are found again, the
+       titles found before staying on meanwhile */
+    function lateOf(id) {
+        var r = ruleOf(id), l = now && now.kid && r.kids ? { movies: r.kids } : r.ids || {}, c = 0;
+        for (var k in l) l[k].forEach(function (g) { if (D.listLate(k, g)) c++; });
+        return c;
+    }
+    function fuller() {
+        var n = now, c = 0;
+        for (var id in n && n.late) if (n.got[id] && lateOf(id) < n.late[id]) { n.was.got[id] = n.got[id]; delete n.got[id]; n.asked[id] = 0; c++; }
+        if (c) tell();
+    }
+
+    /* ---------- (3.2, #200) a channel of documentaries: tp { wild: 1, space: 2 (more often), other: 1 } ----------
+       { m, s, all } and its lanes: the titles of each topic apart, each title in one of them only, so that a topic of 20 titles
+       has its share of the day beside one of 400 (js/ownchannels.js makeDay2). null while they are looked for */
+    function docs(tp) {
+        var ids = Object.keys(TOPICS).filter(function (id) { return tp && tp[id] > 0; }).sort(function (a, b) { return TOPICS[a].first - TOPICS[b].first; });
+        var n = known(), parts = ids.map(function (id) { return titles(TOPICS[id].rule || "d:" + id); }), key = ids.map(function (id) { return id + tp[id]; }).join(), was = n.docs && n.docs[key], seen = {}, r;
+        if (parts.some(function (p) { return !p; })) return null;
+        if (was && was.parts.every(function (p, i) { return p === parts[i]; })) return was.r;
+        function mine(l) { return l.filter(function (x) { var k = x.kind + S.fold(x.title || x.name) + ":" + (x.year || ""); return seen[k] ? false : (seen[k] = 1); }); }
+        r = { m: [], s: [], lanes: parts.map(function (p, i) { return { w: ids[i] === "other" ? 0.4 : tp[ids[i]] > 1 ? 3 : 1, m: mine(p.m), s: mine(p.s) }; }) };
+        r.lanes.forEach(function (l) { r.m = r.m.concat(l.m); r.s = r.s.concat(l.s); });
+        r.all = r.m.concat(r.s);
+        if (!n.docs || Object.keys(n.docs).length > 20) n.docs = {};
+        n.docs[key] = { parts: parts, r: r };
+        return r;
     }
 
     /* ---------- an actor, a director ----------
@@ -339,6 +397,7 @@
     // a category hidden or shown again: the titles are looked for again (a title hidden alone is left out by js/ownchannels.js allowed)
     function shut() { var m = D.catalog(), n = 0; if (m) ["movies", "series"].forEach(function (k) { m[k].cats.forEach(function (c) { if (c.off) n++; }); }); return n; }
     D.onChange(function (w) {
+        if (w === "genre") fuller();
         if (w !== "hidden" || !now || !now.m) return;
         var n = shut();
         if (now.off !== undefined && now.off !== n) now = { m: now.m, kid: now.kid, got: {}, asked: {}, who: now.who, picks: now.picks, lists: [], was: older(now) };
@@ -346,7 +405,7 @@
     });
 
     TV.ownFind = {
-        MOST: MOST, THEMES: THEMES, SEASONS: SEASONS, inSeason: inSeason, dates: dates, titles: titles, who: who, people: people,
+        MOST: MOST, THEMES: THEMES, SEASONS: SEASONS, TOPICS: TOPICS, docs: docs, inSeason: inSeason, dates: dates, titles: titles, who: who, people: people,
         keep: keep, read: read, picks: picks, pickOf: pickOf, onReady: function (f) { told.push(f); },
         _t: { known: known, credits: credits, tidy: tidy }
     };

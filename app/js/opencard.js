@@ -14,6 +14,9 @@
    leads (the row would slide away under it), not in Light Mode
    unless asked for (Settings > Display > Appearance), not over the
    wide cards (js/look.js Movie and Series Cards: Wide Pictures).
+   (3.2, #211) Large: one and a half times as wide and as high, 2.25
+   times the picture. It grows from the poster's own height while its
+   window opens, and the rows under it step down with it.
    The trailer is js/preview.js's, with all its rules.
    ============================================================ */
 (function (global) {
@@ -28,6 +31,9 @@
         var v = TV.pref("openCards");
         return v === undefined || v === null ? !TV.SMALL && !TV.pref("reduceMotion") : !!v;
     }
+    // (3.2, #211) how much bigger than the poster's height it may be
+    var BIG = 1.5;
+    function large() { return TV.pref("openCards") === "large"; }
     function on() { return wanted() && !TV.PHONE && !TV.PORTRAIT && !TV.NATIVE && !html.classList.contains("is-mouse"); }
     function live() { return html.classList.contains("is-lively"); }
 
@@ -76,7 +82,7 @@
             w.meta = m || null;
             var own = D.ownInfo && D.ownInfo(it), url = (own && it.backdrop) || (m && m.backdrop) || it.backdrop || "";
             if (!url) { w.none = true; open(w); return; }
-            picture(TV.sized(url, "w780"), function (im) { w.pic = im; w.none = !im; open(w); });
+            picture(TV.sized(url, large() ? "w1280" : "w780"), function (im) { w.pic = im; w.none = !im; open(w); });
             // the title's own drawing; its name in letters when there is none, or when your playlist's words come first
             if (m && m.logo && !own) picture(TV.sized(m.logo, "w500"), function (im) { w.logo = im; if (w.o && im) naming(w); });
         };
@@ -132,9 +138,11 @@
         if (!ok(w)) return;                              // (Back from a page: want() starts again)
         clear();
         tidy();
-        var card = w.card, art = card.querySelector(".card__art"), w0 = art.offsetWidth, h = art.offsetHeight, W = Math.round(h * 16 / 9), extra = W - w0;
+        var card = w.card, art = card.querySelector(".card__art"), w0 = art.offsetWidth, h0 = art.offsetHeight, k = w0 ? grown(w, art, h0) : 1, h = Math.round(h0 * k), W = Math.round(h * 16 / 9);
+        // the window, closed: the poster's width, as the card is then as high as the poster (k times smaller)
+        var extra = W - Math.round(w0 * k);
         if (!w0 || extra < 40) { plain(w); return; }
-        var o = el("div", "oc"), txt = card.querySelector(".card__linetxt"), bar = art.querySelector(".card__bar"), line0 = line(w);
+        var o = el("div", "oc" + (k > 1 ? " oc--large" : "")), txt = card.querySelector(".card__linetxt"), bar = art.querySelector(".card__bar"), line0 = line(w);
         o.style.width = W + "px"; o.style.height = h + "px";
         o.innerHTML = "<div class='oc__clip'><div class='oc__win'><div class='oc__in'><div class='oc__pic'></div><div class='oc__tv'></div><div class='oc__shade'></div>" +
             "<div class='oc__name" + (bar ? " is-up" : "") + "'></div></div></div></div><div class='card__art oc__ring'></div><div class='oc__meta'>" + line0 + "</div>" +
@@ -145,13 +153,17 @@
         w.o = o;
         naming(w);
         w.win = o.querySelector(".oc__win"); w.inn = o.querySelector(".oc__in");
-        w.extra = extra;
+        w.extra = extra; w.k = k;
         shut(w);
         card.appendChild(o);
         var go = aside(w, w0, W);
+        if (k > 1) {
+            under(w, go, h - h0);
+            if (w.box.cols === undefined) { w.room = w.box.root; w.room.classList.add("has-open"); }
+        }
         if (live()) o.offsetWidth;                       // the closed window is where the move starts from
         else o.classList.add("is-still");
-        w.win.style.transform = w.inn.style.transform = "none";
+        w.win.style.transform = w.inn.style.transform = o.style.transform = "none";
         o.classList.add("is-on");
         card.classList.add("is-open");
         w.moved = go;
@@ -162,11 +174,31 @@
     function shut(w) {
         w.win.style.transform = TV.tx(-w.extra, w.card);
         w.inn.style.transform = TV.tx(Math.round(w.extra / 2), w.card);
+        if (w.k > 1) w.o.style.transform = "scale(" + (1 / w.k).toFixed(4) + ")";
+    }
+    function scaleOf(c) { var m = /matrix\(([^,]+)/.exec(getComputedStyle(c).transform || ""); return m ? +m[1] || 1 : 1; }
+    /* Large: as big as there is room for under it (its line of words included) and across the page; a row at the bottom of
+       the screen, or a window that is not high, keeps the usual size */
+    function grown(w, art, h) {
+        if (!large() || !w.box) return 1;
+        var b = w.box, r = art.getBoundingClientRect(), s = scaleOf(w.card), px = r.height / (h * s) || 1, grid = b.cols !== undefined;
+        var end = global.innerHeight, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
+        if (grid) end = Math.min(end, b.clip.getBoundingClientRect().bottom);
+        var k = Math.min(BIG, ((end - r.top) / px - 84) / (h * s), (page - 2 * side) / (h * 16 / 9 * s));
+        return k < 1.15 ? 1 : k;
+    }
+    // Large: what is under it goes down by what it grew, the next lines of a grid or the next rows of a page
+    function under(w, go, more) {
+        var b = w.box, s = scaleOf(w.card), t = "translateY(" + Math.round(more * s) + "px)", k, r, i;
+        if (b.cols !== undefined) {
+            var next = b.index - b.index % b.cols + b.cols;
+            for (k in b.cards) if (+k >= next && +k < next + 3 * b.cols) go.push({ c: b.cards[k], t: t });
+        } else for (r = b.root.nextElementSibling, i = 0; r && i < 3; r = r.nextElementSibling, i++) go.push({ c: r, t: t });
     }
     /* Where the others go: those after it make room, and the whole row slides back when the wide card would pass the page's
        margin. Counted from the row's own numbers (js/ui.js), nothing is measured but the growth of the selected card */
     function aside(w, w0, W) {
-        var b = w.box, list = b.cards, i = b.index, grid = b.cols !== undefined, m = /matrix\(([^,]+)/.exec(getComputedStyle(w.card).transform || ""), s = m ? +m[1] || 1 : 1;
+        var b = w.box, list = b.cards, i = b.index, grid = b.cols !== undefined, s = scaleOf(w.card);
         var step = grid ? b.cw : b.step(), at = grid ? i % b.cols : i, from = grid ? i - at : 0, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
         // end: where the last card of a row ends
         var x = side + at * step - (grid ? 0 : b.scroll), more = Math.round((W - w0) * s), end = grid ? side + (b.cols - 1) * step + w0 : page - side;
@@ -213,6 +245,7 @@
         clearTimeout(w.timer);
         w.card.classList.remove("is-back");
         w.moved.forEach(function (g) { g.c.classList.remove("is-back"); });
+        if (w.room) w.room.classList.remove("has-open");
         if (w.o.parentNode) w.o.parentNode.removeChild(w.o);
     }
 
@@ -224,7 +257,8 @@
         wanted: wanted,                                                 // Settings shows it
         moving: function () { return !!cur && !cur.plain; },            // js/home.js: the page's picture waits for it
         // js/ui.js TV.Grid: covers made again or moved while one is open
-        moved: function (box, card) { if (cur && cur.box === box && cur.card !== card) drop(true); },
+        // (3.2) gone to another cover: it closes with its movement, as in a row (it vanished at once)
+        moved: function (box, card) { if (cur && cur.box === box && cur.card !== card) drop(!cur.card.parentNode); },
         // js/preview.js: the trailer as long after you came as Preview Delay says (3.1, #211: 2 s always before), never
         // before the card has finished opening
         delay: function () { return Math.max(320, TV.preview.delay() - openAt()); }

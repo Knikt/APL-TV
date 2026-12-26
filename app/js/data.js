@@ -3539,6 +3539,38 @@
         });
         return reps;
     }
+    /* (3.2) TMDB's list came empty or with a page missing: TMDB rests for 30 s after too many requests (a new playlist's
+       Home asks for hundreds), or the connection was not there yet. The row stayed empty until the next start. Asked again a
+       minute later, then less and less often (5 times), what was found staying on screen meanwhile */
+    var late = {};
+    function askAgain(what, kind, gid, list, g) {
+        var k = what + "|" + (what === "genre" ? kind + ":" + gid : kind), n;
+        if (!list || !list.failed) { delete late[k]; return; }
+        n = late[k] = (late[k] || 0) + 1;
+        if (n > 5) return;
+        setTimeout(function () {
+            if (g !== vodGen) { delete late[k]; return; }
+            var m = kind === "movies" ? "movie" : "tv";
+            (what === "genre" ? TV.meta.genreTitles(m, gid) : what === "top" ? TV.meta.topRated(m) : TV.meta.trending(m)).then(function (l) {
+                if (g !== vodGen) { delete late[k]; return; }
+                if (l.failed && l.length <= list.length) { askAgain(what, kind, gid, list, g); return; }
+                if (what === "top") byVotes(kind, l);
+                listSrc[k] = { kind: kind, list: l };
+                return findTitles(kind, l).then(function (found) {
+                    if (g !== vodGen) { delete late[k]; return; }
+                    if (what === "genre") genreLists[kind + ":" + gid] = oneCardPerTitle(found); else (what === "top" ? topLists : trendLists)[kind] = oneCardPerTitle(found);
+                    TV.log(k + ": its list came later (try " + (n + 1) + "), " + found.length + " in the catalog");
+                    askAgain(what, kind, gid, l, g);
+                    fire(what);
+                });
+            }).catch(function () {});
+        }, 60000 * n);
+    }
+    function byVotes(kind, list) {
+        var m = kind === "movies" ? 3000 : 1000, C = 7.0;
+        list.forEach(function (r) { r.wr = (r.v * r.n + C * m) / (r.n + m); });
+        list.sort(function (a, b) { return b.wr - a.wr; });
+    }
     function genreItems(kind, gid, quiet) {
         var k = kind + ":" + gid;
         if (genreLists[k]) return Promise.resolve(genreLists[k]);
@@ -3552,6 +3584,7 @@
                 genreLists[k] = oneCardPerTitle(found);
                 delete genreLoading[k];
                 TV.log("genre " + k + ": " + genreLists[k].length + " titles in the catalog");
+                askAgain("genre", kind, gid, list, g);
                 if (!quiet) fire("genre");
                 return genreLists[k];
             });
@@ -3633,9 +3666,7 @@
             topLoading[kind] = true;
             var g = vodGen;
             TV.meta.topRated(kind === "movies" ? "movie" : "tv").then(function (list) {
-                var m = kind === "movies" ? 3000 : 1000, C = 7.0;
-                list.forEach(function (r) { r.wr = (r.v * r.n + C * m) / (r.n + m); });
-                list.sort(function (a, b) { return b.wr - a.wr; });
+                byVotes(kind, list);
                 listSrc["top|" + kind] = { kind: kind, list: list };
                 return findTitles(kind, list).then(function (found) {
                     if (g !== vodGen) { fire("top"); return; }                         // (2.1.2) made again from the new catalog
@@ -3648,6 +3679,7 @@
                     });
                     topLists[kind] = reps;
                     topLoading[kind] = false;
+                    askAgain("top", kind, 0, list, g);
                     TV.log("top rated " + kind + ": " + found.length + " in the catalog, from " + list.length + " TMDB titles");
                     fire("top");
                 });
@@ -3668,6 +3700,7 @@
                     if (g !== vodGen) { fire("trend"); return; }                       // (2.1.2) made again from the new catalog
                     trendLists[kind] = oneCardPerTitle(found);
                     trendLoading[kind] = false;
+                    askAgain("trend", kind, 0, list, g);
                     TV.log("trending " + kind + ": " + trendLists[kind].length + " in the catalog, from " + list.length + " TMDB titles");
                     fire("trend");
                 });
@@ -4054,7 +4087,7 @@
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds
         itemsIn: itemsIn, versionsOf: versionsOf, ownCopy: ownCopy, reRank: function () { groupCache = {}; fire("hidden"); }, vodUrl: vodUrl, vodInfo: vodInfo, seriesInfo: seriesInfo, search: search,
-        xApi: xApi, parseM3U: parseM3U, pack: pack, unpack: unpack, findTitles: findTitles, titleIndex: titleIndex, genreItems: genreItems, addVirtual: addVirtual, keepVirtual: keepVirtual,
+        xApi: xApi, parseM3U: parseM3U, pack: pack, unpack: unpack, findTitles: findTitles, titleIndex: titleIndex, genreItems: genreItems, listLate: function (kind, gid) { return !!late["genre|" + kind + ":" + gid]; }, addVirtual: addVirtual, keepVirtual: keepVirtual,
         genreReady: function (kind, gid) { return !!genreLists[kind + ":" + gid]; }, topReady: function (kind) { return !!topLists[kind]; }
     };
 })(window);

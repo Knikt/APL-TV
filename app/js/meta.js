@@ -722,12 +722,14 @@
        or a list the server leaves out (null), the pages are asked here one by one, as before. */
     function pageBrief(r) { return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0 }; }
     function pagesHere(path, qs, pages, noAdult) {
-        var ps = []; for (var p = 1; p <= pages; p++) ps.push(p);
+        // (3.2) failed: a page did not come (TMDB resting, no connection). The list is not kept for a week, and data.js asks again
+        var ps = [], failed = false; for (var p = 1; p <= pages; p++) ps.push(p);
         return Promise.all(ps.map(function (p) {
-            return tmdb(path, qs + "&page=" + p).then(function (j) { return j && j.results || []; }, function () { return []; });
+            return tmdb(path, qs + "&page=" + p).then(function (j) { return j && j.results || []; }, function () { failed = true; return []; });
         })).then(function (all) {
             var list = [], seen = {};
             all.forEach(function (rs) { rs.forEach(function (r) { if (seen[r.id] || (noAdult && r.adult)) return; seen[r.id] = 1; list.push(pageBrief(r)); }); });
+            if (failed) list.failed = true;
             return list;
         });
     }
@@ -773,7 +775,7 @@
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
             return listOf("/discover/" + kind, "language=" + TV.askLocale + "&sort_by=vote_average.desc&vote_count.gte=" + minVotes + "&include_adult=false", 15, false).then(function (list) {
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { return []; });
@@ -787,7 +789,7 @@
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 12 * 3600 * 1000) return saved.list;
             return listOf("/trending/" + kind + "/week", "language=" + TV.askLocale, 5, true).then(function (list) {
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { return []; });
@@ -820,7 +822,7 @@
         return TV.idb.get(key).then(function (saved) {
             if (saved && Date.now() - saved.at < 3 * 3600 * 1000) return saved.list;
             return listOf("/trending/" + kind + "/day", "language=" + TV.askLocale, 2, true).then(function (list) {
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { return []; });
@@ -837,6 +839,7 @@
        sort: the classics and the decades by number of votes, the films everybody knows first.
        Classic Movies is every movie of your catalog from 1975 or before (data.js): this list only puts the
        best-known ones first. */
+    function docs(words) { var q = "with_genres=99&with_keywords=" + words; return { name: "Documentary", q: { movie: q, tv: q }, votes: 5 }; }
     var SPECIAL = {
         anime: { name: "Anime", q: { movie: "with_genres=16&with_original_language=ja", tv: "with_genres=16&with_original_language=ja" } },
         kdrama: { name: "K-drama", q: { tv: "with_original_language=ko&with_genres=18" } },
@@ -885,7 +888,15 @@
         soccerdoc: { name: "Soccer Documentaries", q: { movie: "with_genres=99&with_keywords=13042", tv: "with_genres=99&with_keywords=13042" }, votes: 3, pages: 5 },
         xmasfeel: { name: "Christmas", q: { movie: "with_keywords=207317&with_genres=10751|16|35|10749|14&without_genres=27|53" }, votes: 40, pages: 15 },
         halloween: { name: "Halloween", q: { movie: "with_keywords=3335" }, votes: 60 },
-        naturedoc: { name: "Nature", q: { movie: "with_genres=99&with_keywords=221355|18330", tv: "with_genres=99&with_keywords=221355|18330" }, votes: 5, pages: 5 }
+        naturedoc: { name: "Nature", q: { movie: "with_genres=99&with_keywords=221355|18330", tv: "with_genres=99&with_keywords=221355|18330" }, votes: 5, pages: 5 },
+        // (3.2, #200) the topics of a channel of documentaries (js/ownfind.js TOPICS)
+        docwild: docs("221355|18330|9902|324404|18165|240494"),
+        docsociety: docs("6078|181659|191509|238508|272851|290903|417"),
+        doccrime: docs("33722|10714|161982|180668|9826"),
+        dochistory: { name: "Documentary", q: { movie: "with_genres=99,36", tv: "with_genres=99&with_keywords=321490|1956|184134|280768|240139|325142" }, votes: 5 },
+        docscience: docs("287067|325892|1576|310|10160|3664|6016|6012"),
+        docspace: docs("9882|1432|191132|15325|4270|160330|41608|204390|191092"),
+        docpeople: docs("5565|345747|345513|6562")
     };
     var GENRES = {
         movie: [28, 35, 18, 27, "x:anime", 53, 878, 16, 12, 80, 10751, 14, 10749, 9648, "x:netflix", "x:appletv", "x:prime", "x:disneyplus", "x:hbo", "x:paramount", "x:canal",
@@ -942,7 +953,7 @@
                     names[id] = TV.t(sp.name);
                 });
                 var list = GENRES[kind].filter(function (id) { return names[id]; }).map(function (id) { return { id: id, name: names[id] }; });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { return []; });
@@ -1111,7 +1122,7 @@
             if (!filter) return [];
             return listOf("/discover/" + kind, "language=" + TV.askLocale + "&" + filter + "&sort_by=" + (sp && (sp.sortOf ? sp.sortOf[kind] : sp.sort) || "popularity.desc") +
                           "&vote_count.gte=" + (sp && sp.votes || (kind === "movie" ? (sp ? 80 : 150) : (sp ? 30 : 60))) + "&include_adult=false", sp && sp.pages || 8, false).then(function (list) {
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { return []; });
@@ -1252,7 +1263,7 @@
                 var list = [].concat.apply([], l.map(function (x) { return x.results || []; })).filter(function (r) { return r.poster_path && r.first_air_date && readable(r.name || ""); })
                     .sort(function (a, b) { return weight(b) - weight(a); }).slice(0, 28)
                     .map(function (r) { var b = brief(r); return { id: b.id, k: "tv", t: b.t, o: b.o, y: b.y, d: r.first_air_date, p: img(r.poster_path, "w342"), v: String(r.overview || "").slice(0, 700), n: r.popularity || 0 }; });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { var none = []; none.failed = true; return none; });
@@ -1328,7 +1339,7 @@
             })).then(function (all) {
                 var list = [], seen = {};
                 all.forEach(function (rs) { rs.forEach(function (r) { if (!seen[r.id]) { seen[r.id] = 1; list.push(brief(r)); } }); });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
+                if (list.length && !list.failed) TV.idb.set(key, { at: Date.now(), list: list });
                 return list;
             });
         }).catch(function () { return []; });

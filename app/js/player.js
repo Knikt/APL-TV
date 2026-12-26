@@ -620,6 +620,8 @@
         var held = !opts.live && justLeft(url);
         if (held && !left.live) return false;
         opts._named = true;
+        // (3.2, #218) a replay's other address, or another version's: the names were tried on the first one
+        if (opts.replay) { if (opts.replay.named) return false; opts.replay.named = true; }
         if (refusedAll[h] && Date.now() - refusedAll[h].at < 600000) { if (!opts.live) { fail("REFUSED " + refusedAll[h].status); return true; } return false; }
         var known = TV.vidUaFor(url), names = [known, ""].concat(TV.playerNames()).filter(function (n, i, l) { return l.indexOf(n) === i; });
         TV.log("refused (" + why.slice(0, 60) + "): asked for under other players' names");
@@ -631,7 +633,7 @@
             retrying = null;
             TV.log("names tried: " + (r.tried || []).map(function (x) { return (x[0] || "APL TV").split("/")[0] + " " + x[1]; }).join(", "));
             if (r.ua !== null && r.ua !== undefined) { TV.keepVidUa(url, r.ua); open(url, opts, true); return; }
-            if (!held && /^(401|403|406|451)$/.test(String(r.status))) { refusedAll[h] = { at: Date.now(), status: r.status }; if (!opts.live) { fail("REFUSED " + r.status); return; } }
+            if (!held && /^(401|403|406|451)$/.test(String(r.status))) { if (!opts.replay) refusedAll[h] = { at: Date.now(), status: r.status }; if (!opts.live) { fail("REFUSED " + r.status); return; } }
             next();
         }, function (e) { if (!cur || cur.token !== my) return; retrying = null; TV.log("other names: " + (e && e.message)); next(); });
         // as before: another version, a wait, or the error

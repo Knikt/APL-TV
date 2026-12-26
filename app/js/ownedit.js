@@ -89,6 +89,7 @@
                 choose(def, function (p) { def.p = p; draftPicks = p.length ? def : null; if (p.length) page(def); else back(); });
             } },
             { label: T("Genre and Years"), icon: "film", run: function () { genre("", function (g) { page(O.draft({ k: "ms", g: g, y: null, src: "all", ord: "mix", name: "" })); }, back); } },
+            { label: T("Documentaries by Topic"), icon: "list", run: function () { topics({}, function (tp) { page(O.draft({ k: "", src: "doc", tp: tp, ord: "mix", name: "" })); }, back); } },
             { label: T("An Actor or a Director"), icon: "person", run: function () { person(function (p) { page(O.draft({ k: "", src: "who", who: p.id, wn: p.name, ord: "mix", name: "" })); }, back); } },
             { label: T("A Saga or a Universe"), icon: "globe", run: function () { universe(function (u) { page(O.draft({ k: "", src: "uni", uni: u.id, wn: u.name, ord: "seq", name: "" })); }, back); } },
             { label: T("One Series, All Day"), icon: "series", run: function () { series(function (t) { page(O.draft({ k: "", src: "series", ref: D.titleRef(t), wn: O.nameOf(t), ord: "seq", name: "" })); }, back); } }
@@ -97,6 +98,20 @@
     function genre(now, pick, back) {
         TV.menu(T("Genre"), [["", "Any Genre"]].concat(O.GENRES).map(function (g) { return { label: T(g[1]), check: g[0] === now, focus: g[0] === now, run: function () { pick(g[0]); } }; }), { onCancel: back });
     }
+    /* (3.2, #200) the topics of a channel of documentaries: OK adds one, OK again has it more often, OK once more takes it out.
+       pick gets { wild: 1, space: 2 }; Back: without a change on the page of a channel, the menu before for a new one */
+    function topics(now, pick, back) {
+        var tp = mix(now, {}), one = function () { return Object.keys(tp).filter(function (id) { return id !== "other"; }).length > 0; };
+        TV.menu(T("Topics"), function () {
+            return [{ header: TV.TOUCH ? T("Tap again: more often") : T("OK again: more often") }].concat(Object.keys(F.TOPICS).map(function (id) {
+                return { label: T(F.TOPICS[id].n), check: tp[id] > 0, tag: tp[id] > 1 ? T("More Often") : "", keep: true, run: function () {
+                    var n = ((tp[id] || 0) + 1) % (id === "other" ? 2 : 3);
+                    if (n) tp[id] = n; else delete tp[id];
+                } };
+            }), [{ label: T("Done"), off: !one(), run: function () { pick(tp); } }]);
+        }, { onCancel: back });
+    }
+    function topicsName(tp) { var l = Object.keys(tp || {}).filter(function (id) { return id !== "other" && F.TOPICS[id]; }); return l.length === 1 ? T(F.TOPICS[l[0]].n) : T("{n} topics", { n: l.length }); }
     var YEARS = [["Any Year", null], ["1970s", [1970, 1979]], ["1980s", [1980, 1989]], ["1990s", [1990, 1999]], ["80s and 90s", [1980, 1999]], ["2000s", [2000, 2009]], ["2010s", [2010, 2019]], ["2020s", [2020, 2035]]];
     function yearsName(y) { for (var i = 1; i < YEARS.length; i++) if (y && YEARS[i][1][0] === y[0] && YEARS[i][1][1] === y[1]) return T(YEARS[i][0]); return y ? y.join(" - ") : T("Any Year"); }
     function person(pick, back) {
@@ -150,6 +165,7 @@
         if (d.name) return d.name;
         if (d.src === "series") return T("{show} All Day", { show: d.wn });
         if (d.src === "mylist") return T("My List");
+        if (d.src === "doc") return Object.keys(d.tp || {}).filter(function (id) { return id !== "other"; }).length === 1 ? topicsName(d.tp) : T("Documentaries");
         return d.wn || O.genreName(d.g) || (d.y ? yearsName(d.y) : "") || T("My Channel");
     }
     // a very long name, cut: the line stays a line
@@ -190,6 +206,7 @@
                 add(count(d.p.length), "grid", locked(function () { TV.person.close(); choose(d, function (p) { if (o.isNew) { d.p = p; draftPicks = p.length ? d : null; } else if (p.join() !== d.p.join()) { O.change(d, { p: p }); cur.d = O.defOf(d.id) || d; } draw(false); }); }));
                 if (d.p.length > 1) order();
             } else if (d.src === "who") { add(d.wn || "", "person", locked(function () { person(function (p) { rename({ who: p.id, wn: p.name }); }); })); order(); }
+            else if (d.src === "doc") add(topicsName(d.tp), "list", locked(function () { topics(d.tp || {}, function (tp) { rename({ tp: tp }); }); }));
             else if (d.src === "uni") { add(d.wn || uniName(d.uni), "globe", locked(function () { universe(function (u) { rename({ uni: u.id, wn: u.name }); }); })); order(); }
             else if (d.src === "series") { add(d.wn || O.nameOf(D.fromRef(d.ref)) || T("A Series"), "series", locked(function () { series(function (t) { rename({ ref: D.titleRef(t), wn: O.nameOf(t) }); }); })); order(); }
             else {

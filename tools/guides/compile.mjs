@@ -76,7 +76,7 @@ async function readGuide(url, from, to) {
     let body = Readable.fromWeb(r.body);
     if (/\.gz($|\?)/.test(url)) body = body.pipe(zlib.createGunzip());
     body.setEncoding("utf8");
-    const chans = new Map(), progs = new Map(), icons = new Map();       // id -> [names], id -> programmes, id -> logo
+    const chans = new Map(), progs = new Map(), icons = new Map(), said = new Map();       // id -> [names], id -> programmes, id -> logo, id -> its name as written
     let buf = "", n = 0;
     for await (const chunk of body) {
         buf += chunk;
@@ -91,6 +91,7 @@ async function readGuide(url, from, to) {
                 let dn;
                 while ((dn = dre.exec(m[3]))) { const c = compact(decodeXml(dn[1])); if (c && names.indexOf(c) < 0) names.push(c); }
                 chans.set(id, names);
+                said.set(id, chanName(decodeXml((/<display-name[^>]*>([\s\S]*?)<\/display-name>/.exec(m[3]) || [])[1])));
                 const ic = logoUrl(decodeXml((m[3].match(/<icon[^>]*\ssrc="([^"]*)"/) || [])[1]));
                 if (ic) icons.set(id, ic);
                 continue;
@@ -113,7 +114,88 @@ async function readGuide(url, from, to) {
         if (buf.length > 4000000) buf = buf.slice(-200000);
     }
     for (const l of progs.values()) l.sort((a, b) => a[0] - b[0]);
-    return { chans, progs, icons, n };
+    return { chans, progs, icons, said, n };
+}
+
+/* ---------- (3.2) the matches: who shows each one, for the screens whose playlist has no guide ----------
+   Asked on Reddit (Turkey): "on which channel is each match, without depending on the EPG". Two lists a country, kept as
+   two more names of its guide, so that the data server gives them as it is (POST /v1/guide, names "#matches", "#tv"):
+   #matches  the programmes of the sports channels that name two teams: [start, end, words, channel]
+   #tv       365scores' channels of each match, days ahead, for the countries it knows: [kickoff, kickoff, "A - B", "chan|chan"] */
+export function chanName(s) { return String(s || "").replace(/^\s*[A-Z]{2,3}\s*[-|:]\s+/, "").replace(/\s*\([^)]*\)/g, "").replace(/\s+-\s+[A-Z]{2,3}$/, "").replace(/[\s|]+/g, " ").trim().slice(0, 48); }
+const NOT_SPORT = /cin[e\u00e9]|kino|movie|film|fiction|atlantic|krimi|serie?s\b|serien|kids|junior|nature|docu|crime|comedy|\bnews|\bhits|family|drama|history|discovery|paramount (?:network|channel)|rmc (?:story|d[e\u00e9]couverte|alerte|life)|rtl uhd|e-?sports?\s?1\b/i;
+const PAIR = /[^\s\d-]\S*\s+(?:-|\u2013|\u2014|\/|v|vs\.?|x|@|gegen|contra)\s+\S*[^\s\d-]|\b(?:FC|CF|AFC|SC)-\S/i;
+const SPORT_CHAN = /spor|be ?in\b|canal ?\+|dazn|espn|\bsky\b|foot|f[u\u00fa]t|\bnba|\bnfl|\bnhl|\bmlb|\bliga|ligue|league|eleven|viaplay|\bv sport|equipe|movistar|\bm\+|\bgol|\btsn|\bsn\d|setanta|ssc\b|exxen|tivibu|tabii|teledeporte|ziggo|willow|arena|premier|\btnt|\bfs[12]\b|peacock|paramount|cosmote|nova ?sport|match ?tv|okko|stan sport|optus|kayo|rmc|\btudn/i;
+const SPORT_TEXT = /football|soccer|fu\u00dfball|calcio|f\u00fatbol|futebol|futbol|pi\u0142ka|voetbal|basket|baloncesto|hockey|handball|rugby|volley|\bnba\b|\bnfl\b|\bnhl\b|premier league|la ?liga|bundesliga|serie a\b|ligue 1|champions league|europa league|s[u\u00fc]per lig|spieltag|journ\u00e9e|giornata|jornada|kolejka|matchday/i;
+function more0(p) { return String(p[3] || "").slice(0, 60); }
+/* The same programme at the same time on several channels: one line, four channels at most; the whole list under 150,000
+   signs (the nearest ones first), for the screens with little memory */
+export function matchPack(lines) {
+    const by = new Map(), out = [];
+    let size = 0;
+    for (const l of lines.sort((a, b) => a[0] - b[0])) {
+        const k = l[0] + "|" + l[2].toLowerCase(), o = by.get(k);
+        if (!o) { by.set(k, l.slice(0, 3).concat([[l[3]]])); continue; }
+        if (o[3].length < 4 && !o[3].some((n) => compact(n) === compact(l[3]))) o[3].push(l[3]);
+    }
+    for (const l of by.values()) {
+        const x = [l[0], l[1], l[2], l[3].join("|")];
+        size += JSON.stringify(x).length + 1;
+        if (size > 150000) break;
+        out.push(x);
+    }
+    return out;
+}
+export function matchLines(g, cc) {
+    const out = [], own = new RegExp("^" + cc + "\\s+(?=\\S{2,})", "i");      // "Tr TIVIBUSPOR 1"
+    for (const [id, list] of g.progs) {
+        const ch = (g.said.get(id) || "").replace(own, "");
+        if (!ch || NOT_SPORT.test(ch)) continue;
+        const sporty = SPORT_CHAN.test(ch);
+        for (const p of list) {
+            const len = p[1] - p[0];
+            if (len < 70 * 60000 || len > 8 * 3600000 || /^\s*(?:next|no) (?:game|event|match)\b/i.test(p[2]) || /\b(?:next|no) event\b/i.test(more0(p))) continue;
+            const more = String(p[3] || "").replace(/\s+/g, " ").slice(0, 170), words = PAIR.test(p[2]) ? p[2] : PAIR.test(more) ? p[2] + " \u00b7 " + more : "";
+            // (the United States have 35,000 channels, most of them local copies of a network: the sports channels alone)
+            if (!words || (!sporty && (cc === "us" || !SPORT_TEXT.test(p[2] + " " + more)))) continue;
+            out.push([p[0], p[1], words.slice(0, 220), ch]);
+        }
+    }
+    return out;
+}
+// 365scores' own numbers of the countries whose channels it names (measured on 26/12/2026: none for the others)
+const S365_CC = { fr: 5, gb: 166, us: 18, de: 4, at: 20, es: 2, it: 3, pt: 11, br: 21, mx: 31, no: 27, se: 24, fi: 25, "in": 80, ca: 66, ae: 115, sa: 115, eg: 115, ma: 115, dz: 115, tn: 115 };
+const S365 = "https://webws.365scores.com/web/", S365_Q = "?appTypeId=5&langId=1&timezoneName=UTC&userCountryId=", S365_SPORTS = [1, 2, 4, 6, 7, 9];
+const nets365 = new Map();
+async function get365(p) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
+    try { const r = await fetch(S365 + p, { signal: ctl.signal, headers: { "User-Agent": "APL-TV-guides/1.0", Accept: "application/json" } }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); }
+    finally { clearTimeout(t); }
+}
+export function tvLines(cc) {
+    const n = S365_CC[cc];
+    if (!n) return Promise.resolve([]);
+    if (!nets365.has(n)) nets365.set(n, (async () => {
+        const day = (d) => { const x = new Date(Date.now() + d * 86400000); return [x.getUTCDate(), x.getUTCMonth() + 1, x.getUTCFullYear()].map((v) => String(v).padStart(2, "0")).join("/"); };
+        const games = [], out = [];
+        for (const sp of S365_SPORTS) {
+            try { const j = await get365("games/allscores/" + S365_Q + n + "&sports=" + sp + "&startDate=" + day(0) + "&endDate=" + day(6) + "&showOdds=false&onlyMajorGames=false&withTop=true"); games.push(...(j.games || []).filter((x) => x.hasTVNetworks && x.statusGroup !== 4)); }
+            catch (e) { console.log("  365scores, sport " + sp + ": " + e.message); }
+        }
+        let i = 0, bad = 0;
+        await Promise.all([0, 1, 2, 3].map(async () => {
+            while (i < Math.min(games.length, 260) && bad < 8) {
+                const x = games[i++];
+                try {
+                    const g = (await get365("game/" + S365_Q + n + "&gameId=" + x.id)).game || {}, t = Date.parse(x.startTime);
+                    const tv = [...new Set((g.tvNetworks || []).map((v) => chanName(v.name)).filter(Boolean))].slice(0, 6);
+                    if (t && tv.length) out.push([t, t, (x.homeCompetitor || {}).name + " - " + (x.awayCompetitor || {}).name, tv.join("|")]);
+                } catch (e) { bad++; }
+            }
+        }));
+        return out.sort((a, b) => a[0] - b[0]);
+    })());
+    return nets365.get(n);
 }
 
 /* (2.4, #84) The logos of iptv-org's database (github.com/iptv-org/database and its api, public domain: "Unlicense"),
@@ -192,12 +274,14 @@ export function worldLogos(io) {
 /* A country: its guides merged (the first one's names first, as the screens asked them one after the other) */
 export async function country(cc, from, to, io) {
     const urls = ["https://iptv-epg.org/files/epg-" + cc + ".xml.gz"].concat(EPGPW[cc] ? ["https://epg.pw/xmltv/epg_" + cc.toUpperCase() + ".xml.gz"] : []);
-    const names = {}, frags = [], logos = {};
+    const names = {}, frags = [], logos = {}, matches = [], had = new Set();
     let programmes = 0;
     for (const url of urls) {
         let g;
         try { g = await readGuide(url, from, to); } catch (e) { console.log("  " + url + ": " + e.message); continue; }
         let added = 0;
+        // (3.2) a channel in both guides: said once
+        for (const l of matchLines(g, cc)) { const k = compact(l[3]) + "|" + Math.round(l[0] / 1800000); if (!had.has(k)) { had.add(k); matches.push(l); } }
         // the logos: every channel with one, even without programmes in the window (the first guide's first, as its names)
         for (const [id, ic] of g.icons) for (const k of g.chans.get(id) || []) if (!(k in logos)) logos[k] = ic;
         for (const [id, ns] of g.chans) {
@@ -216,6 +300,12 @@ export async function country(cc, from, to, io) {
     let more = 0;
     if (io) for (const [k, u] of io) if (!(k in logos)) { logos[k] = u; more++; }
     if (io) console.log("  iptv-org: " + more + " more names with a logo");
+    // (3.2) who shows each match, as two more names (a country without any channel has no guide to put them in)
+    if (frags.length) {
+        const tv = await tvLines(cc).catch(() => []);
+        for (const [k, l] of [["#matches", matchPack(matches)], ["#tv", tv]]) if (l.length) { names[k] = frags.length; frags.push(fragment(l)); }
+        console.log("  matches: " + matches.length + " in the guides, " + tv.length + " with their channels at 365scores");
+    }
     // the shards: fragments one after the other; the index says where each name's programmes are
     const shards = [""], where = frags.map((f) => {
         if (shards[shards.length - 1].length + f.length > SHARD_CHARS && shards[shards.length - 1].length) shards.push("");

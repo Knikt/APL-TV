@@ -100,7 +100,7 @@
               has: ["Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
-              has: ["Trailers on Home", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
+              has: ["Trailers on Home", "Trailers in APL TV", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
             { id: "sports", label: T("Sports"), icon: "star", desc: T("Your sports channels and competitions, the scores, the reminders."),
               has: ["Hide Scores", "Sports Channels", "Countries First", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match", "Stadium Mode", "Radio Commentary", "Couch Cup"] },
             { id: "hidden", label: T("Hidden Content"), icon: "eyeOff", desc: T("What you hid, to bring it back: countries, categories, themes, titles, channels, adult content."),
@@ -113,7 +113,8 @@
         rows.forEach(function (r) {
             var g = gs.filter(function (x) { return inGroup(x, r); })[0];
             // a group with a single row here (a phone, a browser): the row itself
-            if (!g || rows.filter(function (x) { return inGroup(g, x); }).length < 2) { out.push(r); return; }
+            // (3.2, #219) but for the trailers of a box with little memory: turned on, their other choices come, on the same page
+            if (!g || rows.filter(function (x) { return inGroup(g, x); }).length < (g.id === "trailers" && TV.YT_TIGHT && !TV.SMALL ? 1 : 2)) { out.push(r); return; }
             if (done[g.id]) return;
             done[g.id] = 1;
             out.push({ label: g.label, icon: g.icon, acc: "chevron", desc: g.desc, run: function () { push(groupPageOf(g.id)); } });
@@ -220,7 +221,9 @@
             run: function () { TV.setPref("homeTrailers", TV.pref("homeTrailers") === false); redraw(); } });
         /* (2.4.2, #154) js/preview.js: the trailer of the title you stay on, behind the page (a TV, a computer, a tablet on its
            side), off at first; its delay and its sound once it is on */
-        if (TV.preview && !TV.PORTRAIT) {
+        // (3.2, #219) a box with little memory: said here, with the choice (js/core.js TV.ytRoom); nothing below it does anything until then
+        if (TV.YT_TIGHT && !TV.SMALL) rows.push(toggleRow(T("Trailers in APL TV"), "ytTight", T("This screen has little memory: trailers open in YouTube and don't start by themselves. On: they play in APL TV, which may close if memory runs out.")));
+        if (TV.preview && !TV.PORTRAIT && (TV.ytRoom() || TV.SMALL)) {
             rows.push(toggleRow(T("Trailer Previews"), "trailerPreviews", T("When you stay on a movie or a series, its trailer plays in the picture behind it, as on Netflix, and stops as soon as you move. Not with Light Mode.")));
             var delayRow = choiceRow(T("Preview Delay"), "previewDelay", [0, 1, 2, 3, 5, 10].map(function (n) { return [n, n > 1 ? T("{n} seconds", { n: n }) : n ? T("1 second") : T("Right Away")]; }), T("How long a title stays highlighted before its trailer starts."));
             if (TV.pref("trailerPreviews")) {
