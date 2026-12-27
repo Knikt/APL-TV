@@ -447,6 +447,7 @@ window.TV_LANG_CA = {
     "All Channels": "Tots els canals",
     "Channels": "Canals",
     "LIVE": "DIRECTE",
+    "NEW": "NOU",
     "Category": "Categoria",
     "Categories": "Categories",
     "Sort the Categories": "Ordena les categories",
