@@ -1105,13 +1105,15 @@
             var html = "<div class='mc__ev'><i style='background-image:" + esc(crestBg(logos[sl.lkey] || "", 160)) + "'></i><b>" + esc(T("Konferenz")) + "</b>" +
                 (tick ? "<span class='spoil mc__tick'>" + esc(tick) + "</span>" : "<span>" + esc(TV.hhmm(sl.start)) + "</span>") + "</div>" +
                 (live ? "<span class='mc__badge is-live'>" + esc(T("Live")) + "</span>" : "");
-            var tv = w && w.guess ? w.net : l.length ? l[0].name : "";
+            var tv = w && w.guess ? w.net : "", chs = w && w.guess ? [] : l.slice(0, 1);
+            html = footHtml(chs) + html;
             var subHtml = leagueLogo(sl, 40) + "<span>" + esc(T(sl.league[1])) + "</span>" + (tv ? "<b class='mc__dot'>·</b><span class='mc__tv is-on'>" + TV.icon("tv", 20) + esc(tv) + "</span>" : "");
-            var sig = html + subHtml + live;
+            var sig = html + subHtml + live + logoSig(chs);
             if (sig === c._sig) return;
             c._sig = sig;
             art.style.background = "var(--mc-tex), linear-gradient(112deg, #2b2340 0%, #121620 100%)";
             art.innerHTML = html;
+            putLogos(art, chs);
             cap.textContent = T("{n} matches · {l} live", { n: sl.ms.length, l: live });
             sub.innerHTML = subHtml;
         };
@@ -1295,10 +1297,33 @@
         return [];
     }
     // on a match's card: the channel your guide names, rather than its network ("beIN SPORTS 3", not "beIN SPORTS")
-    function guideName(w) {
+    function guideChan(w) {
         var l = w && w.n && !w.guess ? w.langs[w.order[0]] || [] : [], i;
-        for (i = 0; i < l.length; i++) if (l[i].how === "guide" || l[i].how === "tv") return l[i].ch.cname || l[i].ch.name;
-        return "";
+        for (i = 0; i < l.length; i++) if (l[i].how === "guide" || l[i].how === "tv") return l[i].ch;
+        return null;
+    }
+    function guideName(w) { var ch = guideChan(w); return ch ? ch.cname || ch.name : ""; }
+    /* A card's channels as their logos at the foot of its tile, instead of their names in its line. names: the
+       broadcasters it would name, each found among the match's channels; one that is not yours: [], and the line keeps the names */
+    function footChans(w, names) {
+        var all = [], out;
+        if (!w || !w.n) return [];
+        w.order.forEach(function (l) { w.langs[l].forEach(function (x) { all.push(x.ch); }); });
+        out = names.map(function (n) { var k = bcKey(n); return all.filter(function (ch) { return bcKey(ch.cname || ch.name) === k; })[0]; });
+        return out.every(Boolean) ? out : [];
+    }
+    function footHtml(chs) { return chs.length ? "<div class='mc__chans'>" + logoHtml(chs) + "</div>" : ""; }
+    function logoHtml(chs) { return chs.map(function () { return "<i class='is-chan'></i>"; }).join(""); }
+    function logoSig(chs) { return chs.map(function (ch) { return ch.id + "|" + (ch.logo || ""); }).join("|"); }
+    function putLogos(box, chs) { var l = box.querySelectorAll(".is-chan"); chs.forEach(function (ch, i) { TV.logoBox(l[i], ch); fitLogo(l[i], ch); }); }
+    // its box as wide as the logo is at that height (a square one, a long one): no hole beside it
+    function fitLogo(box, ch) {
+        TV.chanLogo(ch, function (a) {
+            if (!a) return;
+            var im = new global.Image();
+            im.onload = function () { if (im.naturalHeight) box.style.width = Math.min(150, Math.round(box.clientHeight * im.naturalWidth / im.naturalHeight)) + "px"; };
+            im.src = a;
+        });
     }
     function pubAsk() {
         var k = TV.cloud && TV.cloud.known ? TV.cloud.known() : null, now = Date.now(), l;
@@ -2135,15 +2160,18 @@
             if (withLeague) bits.push(T(m.league[1])); else if (m.note) bits.push(m.note);
             // (2.4.2) a network's channels, the match not in the guide yet: "Likely on beIN SPORTS"
             var off = tvOf(m, true), tv = st.done ? "" : off.length ? off.slice(0, 2).join(", ") : w && w.net ? (w.guess && w.n ? T("Likely on {net}", { net: w.net }) : guideName(w) || w.net) : !w ? "" : w.n ? (w.n > 1 ? T("{n} channels", { n: w.n }) : T("1 channel")) : farAhead(m) ? "" : T("Not in your lists");
+            var gc = guideChan(w), chs = st.done ? [] : off.length ? footChans(w, off.slice(0, 2)) : w && w.net && gc ? [gc] : [];
+            if (chs.length) { tv = ""; html = footHtml(chs) + html; }
             var subHtml = (withLeague ? leagueLogo(m, 40) : "") + (bits.length ? "<span>" + esc(bits.join(" · ")) + "</span>" : "") + (bits.length && tv ? "<b class='mc__dot'>·</b>" : "") +
                 (tv ? "<span class='mc__tv" + (w && w.n ? " is-on" : "") + "'>" + (w && w.n ? TV.icon("tv", 20) : "") + esc(tv) + "</span>" : "");
             /* the channels found, a refresh of the scores: each tile was made again from nothing (a screen of 120
                tiles froze 300 to 700 ms on the M8, and pressing ▼ then waited); now only what changed */
-            var sig = paintBg + html + subHtml;
+            var sig = paintBg + html + subHtml + logoSig(chs);
             if (sig === c._sig) return;
             c._sig = sig;
             art.style.background = paintBg;
             art.innerHTML = html;
+            putLogos(art, chs);
             cap.textContent = names2(m);
             sub.innerHTML = subHtml;
         };
@@ -2320,9 +2348,10 @@
         var cd = isLive(m) || st.done ? { text: st.text } : countdown(m), when = cd.text;
         var meta = [cd.dated ? "" : longDay(m.start) + " · " + TV.hhmm(m.start), m.venue].filter(Boolean).join(" · ");
         var list = w ? (w.langs[w.order[0]] || []) : [], soon = isLive(m) || m.start - Date.now() < 45 * 60000;
-        // "TF1, France 2 · French · Also in English, Spanish"
+        // the channels sure to show it, as their logos (one for a channel's qualities), then "· French · Also in English, Spanish"
+        var keys = {}, uniq = w && w.n && !w.guess ? list.map(function (x) { return x.ch; }).filter(function (ch) { var k = bcKey(ch.cname || ch.name); return keys[k] ? false : (keys[k] = true); }) : [], chs = uniq.slice(0, 3);
         var tv = !w ? "" : w.n && w.guess ? (w.here ? T("On {net} where you live", { net: w.net }) : T("Likely on {net}", { net: w.net })) + " · " + list.slice(0, 2).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 2 ? " +" + (list.length - 2) : "")
-               : w.n ? list.slice(0, 3).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 3 ? " +" + (list.length - 3) : "") + " · " + langName(w.order[0]) +
+               : w.n ? (uniq.length > 3 ? "+" + (uniq.length - 3) + " " : "") + "· " + langName(w.order[0]) +
                                  (w.order.length > 1 ? " · " + T("Also in {langs}", { langs: w.order.slice(1, 4).map(langName).join(", ") }) : "")
                            : w.net ? T("On {net} where you live", { net: w.net }) : farAhead(m) ? T("The channel comes with your TV guide, the day before.") : T("Not in your lists");
         var score = m.state !== "pre" && !/CANCEL|POSTPONED/.test(m.status);
@@ -2350,17 +2379,18 @@
                         "<div class='sh__team sh__team--ev'><span>" + esc(evTitle(m)) + "</span>" + (evLine(m) ? "<b>" + esc(evLine(m)) + "</b>" : "") + "</div>"
                       : line(two[0]) + line(two[1])) +
             (meta ? "<div class='sh__meta'>" + esc(meta) + "</div>" : "") +
-            "<div class='sh__tv'>" + (w && w.n ? TV.icon("tv", 26) : "") + "<span>" + esc(tv) + "</span></div>" +
+            "<div class='sh__tv'>" + (chs.length ? logoHtml(chs) : w && w.n ? TV.icon("tv", 26) : "") + "<span>" + esc(tv) + "</span></div>" +
             "<div class='sh__btns'></div></div>" +
             (this.items.length > 1 ? "<div class='sh__dots'>" + this.items.map(function (x, i) { return "<i" + (i === self.index ? " class='is-on'" : "") + "></i>"; }).join("") + "</div>" : "");
         // the other matches' layers made ahead, one at a time while you stay at the top of the page
         this.ahead();
         /* The scores' refresh every 30 s drew the banner again even when nothing in it had changed: its text
            (1920x800) and its buttons were painted again each time (an LG G5's graphics chip: 13 ms, and the buttons) */
-        var sig = fg + "|" + m.id + "|" + (list.length && soon ? list.map(function (x) { return x.ch.id; }).join(",") : "");
+        var sig = fg + "|" + m.id + "|" + logoSig(chs) + "|" + (list.length && soon ? list.map(function (x) { return x.ch.id; }).join(",") : "");
         if (sig === this._sig && this.nav.tiles.length) return;
         this._sig = sig;
         this.fgEl.innerHTML = fg;
+        putLogos(this.fgEl, chs);
         var box = this.fgEl.querySelector(".sh__btns"), tiles = [];
         this.acts = [];
         function btn(html, run, cls) { var b = el("div", "btn " + cls, html); box.appendChild(b); tiles.push(b); self.acts.push(run); }
