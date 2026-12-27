@@ -70,6 +70,12 @@ for _lang, _file in (("French", "lang-fr.js"), ("Spanish", "lang-es.js"), ("Cata
     if missing:
         errors.append("%s translation missing for %d texts:\n  %s" % (_lang, len(missing), "\n  ".join(missing)))
 
+# Portugal's texts lie over Brazil's (js/i18n.js): every one of them must still be a text of lang-pt.js
+_txt = lambda f: set(re.findall(r'^\s*"((?:[^"\\]|\\.)*)"\s*:', read(os.path.join(APP, "js", f)), re.M))
+_gone = _txt("lang-ptpt.js") - _txt("lang-pt.js")
+if _gone:
+    errors.append("lang-ptpt.js: %d texts are not in lang-pt.js:\n  %s" % (len(_gone), "\n  ".join(sorted(_gone))))
+
 # ---- version ----
 v_config = re.search(r'<widget[^>]*\sversion="([^"]+)"', read(os.path.join(APP, "config.xml"))).group(1)
 v_app = re.search(r'TV\.VERSION = "([^"]+)"', read(os.path.join(APP, "js", "app.js"))).group(1)
