@@ -27,7 +27,7 @@
     };
 
     /* ---------- the player, as AVPlay ---------- */
-    var listener = {}, state = "NONE", onPrepared = null, onPrepareFail = null, seekCbs = {}, seekId = 0;
+    var listener = {}, state = "NONE", onPrepared = null, onPrepareFail = null, seekCbs = {}, seekId = 0, drm = "";
     function call(name, a, b) { var f = listener && listener[name]; if (f) { try { f(a, b); } catch (e) { if (global.TV && TV.log) TV.log("player event " + name + ": " + e.message); } } }
 
     global.__aplEvent = function (name, a) {
@@ -71,13 +71,18 @@
     };
 
     var avplay = {
-        open: function (url) { state = "IDLE"; onPrepared = onPrepareFail = null; B.open(String(url)); },
+        setDrm: function (d) { drm = d ? JSON.stringify(d) : ""; },
+        open: function (url) {
+            state = "IDLE"; onPrepared = onPrepareFail = null;
+            var d = drm; drm = "";
+            if (d && B.openDrm) B.openDrm(String(url), d); else B.open(String(url));
+        },
         setListener: function (l) { listener = l || {}; },
         prepareAsync: function (ok, fail) { onPrepared = ok || function () {}; onPrepareFail = fail || null; B.prepare(); },
         play: function () { state = "PLAYING"; B.play(); },
         pause: function () { state = "PAUSED"; B.pause(); },
         stop: function () { state = "IDLE"; B.stop(); },
-        close: function () { state = "NONE"; listener = {}; onPrepared = onPrepareFail = null; B.close(); },
+        close: function () { state = "NONE"; listener = {}; onPrepared = onPrepareFail = null; drm = ""; B.close(); },
         getState: function () { return state; },
         getDuration: function () { return B.duration(); },
         seekTo: function (ms, ok, fail) {

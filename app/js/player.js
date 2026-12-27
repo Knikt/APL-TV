@@ -1156,6 +1156,7 @@
             return;
         }
         try {
+            if (av.setDrm) { try { av.setDrm(opts.drm || null); } catch (e) { TV.log("DRM: " + e.message); } }
             av.open(url);
             // A server that only lets some players in (core.js remembered which): the same name for its streams
             // (2.5, #134) the helper's copy of a master: the name its server wants, for the helper's request and the player's
@@ -1229,7 +1230,7 @@
             if (opts.uhd && canUhd()) { try { av.setStreamingProperty("SET_MODE_4K", "TRUE"); } catch (e) { TV.log("4K mode: " + e.message); } }
             // A stream with several qualities (HLS, DASH): the best one from the start, never the lowest
             // (by default the TV starts low and can stay there: the picture looked compressed)
-            if (opts._adaptive || /\.(m3u8|mpd)(\?|$)|\/hls\/|format=m3u8/i.test(url)) {
+            if (opts._adaptive || (opts.drm && opts.drm.manifest === "mpd") || /\.(m3u8|mpd)(\?|$)|\/hls\/|format=m3u8/i.test(url)) {
                 try { av.setStreamingProperty("ADAPTIVE_INFO", "STARTBITRATE=HIGHEST|SKIPBITRATE=LOWEST"); } catch (e) { TV.log("adaptive: " + e.message); }
             }
             // A cushion against small network hiccups: 3 s before starting, 8 s after a pause in the stream

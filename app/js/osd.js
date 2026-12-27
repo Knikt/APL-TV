@@ -1790,7 +1790,7 @@
         var start = o.start || 0;
         stateBox.classList.add("is-on");
         var usingAlt = null, allAlts = (o.alts || []).slice(), began = Date.now();
-        var popts = { shapeKey: o.item && o.item.id ? "vod:" + o.item.id : "",
+        var popts = { shapeKey: o.item && o.item.id ? "vod:" + o.item.id : "", drm: o.drm,
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length) || o.rounds > 0,
             replay: (o.item || {}).kind === "replay" ? {} : null,             // (3.2) js/player.js tryNames: its names tried once, not for each address
@@ -1821,7 +1821,7 @@
                 if (o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
                     usingAlt = a;
-                    freshOpts();
+                    freshOpts(a);
                     // (2.5, #148) its own 4K or not (an HD version was opened in Samsung's 4K mode when the first one was 4K)
                     if (a.uhd !== undefined) { uhd0 = !!a.uhd; popts.uhd = uhd0; }
                     if (!o.alts.length && !o.rounds) popts.quickFail = false;
@@ -1893,10 +1893,11 @@
            tried before (where a relinker's link led, _hop and _adaptive: the next one was taken for HLS and its own link
            never asked, and a reconnect asked the old one; its portal link, its 4K tries...) */
         var uhd0 = popts.uhd;
-        function freshOpts() {
+        function freshOpts(alt) {
             var n = {};
             Object.keys(popts).forEach(function (k) { if (k.charAt(0) !== "_") n[k] = popts[k]; });
             n.uhd = uhd0;
+            n.drm = alt && "drm" in alt ? alt.drm : o.drm;            // a replay's other version has its own key, or none
             if (vodOpts === popts) vodOpts = n;
             popts = n;
             return n;

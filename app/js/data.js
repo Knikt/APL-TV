@@ -643,6 +643,52 @@
     }
     function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 
+    /* TiviMate / Kodi #KODIPROP lines: inputstream.adaptive.manifest_type, license_type and license_key.
+       Only what the Android MPD player can use is kept: a manifest hint, and a ClearKey key or a license URL. */
+    function kodipropSet(kp, line) {
+        var c = line.indexOf(":");
+        if (c < 0) return;
+        var eq = line.indexOf("=", c + 1);
+        if (eq < 0) return;
+        var k = line.slice(c + 1, eq).trim().toLowerCase(), v = line.slice(eq + 1).trim();
+        if (v.length > 1 && ((v.charAt(0) === "\"" && v.charAt(v.length - 1) === "\"") || (v.charAt(0) === "'" && v.charAt(v.length - 1) === "'"))) v = v.slice(1, -1);
+        if (k === "inputstream.adaptive.manifest_type") kp.manifest = v;
+        else if (k === "inputstream.adaptive.license_type") kp.type = v;
+        else if (k === "inputstream.adaptive.license_key") kp.key = v;
+    }
+    function drmType(s) {
+        s = String(s || "").trim().toLowerCase();
+        if (s.indexOf("clearkey") >= 0 || s === "e2719d58-a985-b3c9-781a-b030af78d30e" || s === "1077efec-c0b2-4d02-ace3-3c1e52e2fb4b") return "clearkey";
+        if (s.indexOf("widevine") >= 0 || s === "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") return "widevine";
+        if (s.indexOf("playready") >= 0 || s === "9a04f079-9840-4286-ab92-e65be0885f95") return "playready";
+        return "";
+    }
+    function drmHeaders(s) {
+        var out = {}, any = false, parts = String(s || "").split(/[&\r\n]+/);
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i].trim(), j = p.indexOf("=");
+            if (j < 1) j = p.indexOf(":");
+            if (j < 1) continue;
+            var k = p.slice(0, j).trim(), v = p.slice(j + 1).trim();
+            if (k && v) { out[k] = v; any = true; }
+        }
+        return any ? out : undefined;
+    }
+    function drmFrom(kp) {
+        if (!kp) return undefined;
+        var out = {}, type = drmType(kp.type), man = String(kp.manifest || "").trim().toLowerCase(), raw = String(kp.key || "").trim();
+        if (man === "mpd" || man === "dash") out.manifest = "mpd";
+        if (raw) {
+            // "key or address|headers|…"; a KID:KEY pair without a license_type is ClearKey
+            var parts = raw.split("|"), val = parts[0].trim();
+            if (/^[a-z][a-z0-9+.-]*:\/\//i.test(val)) {
+                var h = drmHeaders(parts[1]);
+                if (type) { out.type = type; out.url = val; if (h) out.headers = h; }
+            } else if (type === "clearkey" || (!type && val.indexOf(":") > 0)) { out.type = "clearkey"; out.key = val; }
+        }
+        return out.manifest || out.type ? out : undefined;
+    }
+
     function parseM3U(text, src, progress) {
         return new Promise(function (resolve, reject) {
             if (!/#EXTM3U|#EXTINF/i.test(String(text).slice(0, 4096))) { reject(new Error(src.file ? T("This file is not an M3U playlist.") : T("This address does not give an M3U playlist."))); return; }
@@ -670,6 +716,7 @@
                 return idx[key].id;
             }
             var head = {};
+            var pendingKp = null;
             function step() {
                 var stop = Math.min(n, i + 6000);
                 for (; i < stop; i++) {
@@ -680,8 +727,13 @@
                             var title = afterComma(l);
                             cur = { title: title.trim() || attr(l, "tvg-name"), id: attr(l, "tvg-id"), logo: attr(l, "tvg-logo"), group: attr(l, "group-title"),
                                     chno: attr(l, "tvg-chno"), type: attr(l, "tvg-type"), catchup: attr(l, "catchup-days") || attr(l, "tvg-rec") || attr(l, "timeshift") || head.days,
-                                    cx: attr(l, "catchup") || attr(l, "catchup-type") || head.cx, cs: attr(l, "catchup-source") || head.cs, sh: attr(l, "tvg-shift") || head.sh };
+                                    cx: attr(l, "catchup") || attr(l, "catchup-type") || head.cx, cs: attr(l, "catchup-source") || head.cs, sh: attr(l, "tvg-shift") || head.sh,
+                                    kp: pendingKp };
+                            pendingKp = null;
                             grp = "";
+                        } else if (/^#KODIPROP\s*:/i.test(l)) {
+                            if (cur) { cur.kp = cur.kp || {}; kodipropSet(cur.kp, l); }
+                            else { pendingKp = pendingKp || {}; kodipropSet(pendingKp, l); }
                         } else if (/^#EXTGRP:/i.test(l)) grp = l.slice(8).trim();
                         // the playlist's own line: a replay for every channel ("catchup", "catchup-source", "catchup-days")
                         else if (/^#EXTM3U/i.test(l)) head = { cx: attr(l, "catchup") || attr(l, "catchup-type"), cs: attr(l, "catchup-source"), days: attr(l, "catchup-days") || attr(l, "tvg-rec") || attr(l, "timeshift"), sh: attr(l, "tvg-shift") };
@@ -700,7 +752,7 @@
                         num++;
                         out.live.chans.push({ id: liveId(url, cur.title), src: src.id, url: url, num: parseInt(cur.chno, 10) || num, name: info.name, raw: cur.title, q: info.quality,
                                               key: info.key, logo: cur.logo, cat: cat("live", group), epg: cur.id || "", arch: parseInt(cur.catchup, 10) || (cur.cx && cur.cx !== "none" ? 7 : 0),
-                                              cx: cur.cx || undefined, cs: cur.cs || undefined, tsh: shiftHours(cur.sh) });
+                                              cx: cur.cx || undefined, cs: cur.cs || undefined, tsh: shiftHours(cur.sh), drm: drmFrom(cur.kp) });
                     } else if (kind === "movie") {
                         var t = S.title(cur.title);
                         out.movies.items.push({ id: src.id + "|" + hash(url), src: src.id, kind: "movie", url: url, name: cur.title, title: t.title, year: t.year,
@@ -1061,7 +1113,7 @@
        every field name, the source and the category written once. The screen gives the app 80 MB in all:
        a big Xtream account (27,000 channels, 100,000 movies) fits only this way. */
     var FIELDS = {
-        live: ["id", "sid", "url", "num", "name", "raw", "q", "key", "logo", "cat", "epg", "arch", "cx", "cs", "tsh"],
+        live: ["id", "sid", "url", "num", "name", "raw", "q", "key", "logo", "cat", "epg", "arch", "cx", "cs", "tsh", "drm"],
         // srvDone (watched on your Jellyfin or Emby server) last: the other sources' rows end before it, no bigger
         movies: ["id", "sid", "url", "name", "title", "year", "poster", "cat", "rating", "added", "ext", "srvDone", "tmdb"],
         series: ["id", "seriesId", "name", "title", "year", "poster", "cat", "rating", "added", "backdrop", "eps"]

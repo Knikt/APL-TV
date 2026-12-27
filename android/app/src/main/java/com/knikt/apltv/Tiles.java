@@ -37,6 +37,7 @@ final class Tiles {
     private final ExoPlayer[] exo = new ExoPlayer[N];
     private final PlayerView[] view = new PlayerView[N];
     private final String[] url = new String[N];
+    private final Drm[] drm = new Drm[N];          // #KODIPROP of each tile's channel (Drm.java)
     private final double[][] rect = new double[N][];
     private final boolean[] loud = new boolean[N];
     // (2.3) a movie or an episode: where it starts (ms, -1 live), and where it is, read every second for the page
@@ -63,8 +64,9 @@ final class Tiles {
         // a small cushion each: four players share the memory the app may use
         DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(8000, 20000, 2000, 4000).setTargetBufferBytes(16 << 20).build();
         // (2.4.2) the main player's renderers: MP2 and Dolby sound with our own decoders where the device has none (or a silent one)
+        DefaultMediaSourceFactory sources = new DefaultMediaSourceFactory(http, ex);
         ExoPlayer p = new ExoPlayer.Builder(act, new Player.SyncedRenderers(act).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(new TsSounds(null).with(new DefaultMediaSourceFactory(http, ex), http))       // (3.5, #152) not the description for the blind
+            .setMediaSourceFactory(new TsSounds(null).with(sources, http).setDrmSessionManagerProvider(new Drm.Provider(http)))       // (3.5, #152) not the description for the blind
             .setLoadControl(load)
             .build();
         p.addListener(new androidx.media3.common.Player.Listener() {
@@ -104,7 +106,8 @@ final class Tiles {
         MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url[i]));
         String l = url[i].toLowerCase();
         if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-        else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
+        else if (Drm.dash(url[i], drm[i])) b.setMimeType(MimeTypes.APPLICATION_MPD);
+        Drm.apply(b, drm[i]);
         p.setVolume(loud[i] ? level : 0f);
         if (at[i] > 0) p.setMediaItem(b.build(), at[i]); else p.setMediaItem(b.build());
         p.setPlayWhenReady(true);
@@ -139,9 +142,12 @@ final class Tiles {
     /* ---------- the page's calls (js/multiview.js through MainActivity's bridge) ---------- */
     void play(int i, String u, double x, double y, double w, double h) { play(i, u, x, y, w, h, -1); }
     // (2.3) start (s): a movie or an episode from there (0 from the beginning); -1 a channel
-    void play(int i, String u, double x, double y, double w, double h, double start) {
+    void play(int i, String u, double x, double y, double w, double h, double start) { play(i, u, x, y, w, h, start, null); }
+    // #KODIPROP of the channel (Drm.java): the JSON js/multiview.js sent, empty when none
+    void play(int i, String u, double x, double y, double w, double h, double start, String drmJson) {
         if (i < 0 || i >= N) return;
-        ui.post(() -> { url[i] = u; rect[i] = new double[]{x, y, w, h}; loud[i] = false; at[i] = start < 0 ? -1 : Math.round(start * 1000); if (!away) start(i); if (at[i] >= 0) ticking(); });
+        final Drm d = Drm.parse(drmJson);
+        ui.post(() -> { url[i] = u; drm[i] = d; rect[i] = new double[]{x, y, w, h}; loud[i] = false; at[i] = start < 0 ? -1 : Math.round(start * 1000); if (!away) start(i); if (at[i] >= 0) ticking(); });
     }
     double pos(int i) { long[] p = posMs; return i < 0 || i >= N ? 0 : p[i] / 1000.0; }
     double dur(int i) { long[] d = durMs; return i < 0 || i >= N ? 0 : d[i] / 1000.0; }
@@ -151,7 +157,7 @@ final class Tiles {
     }
     void stop(int i) {
         if (i < 0 || i >= N) return;
-        ui.post(() -> { url[i] = null; rect[i] = null; loud[i] = false; free(i); told(); });
+        ui.post(() -> { url[i] = null; drm[i] = null; rect[i] = null; loud[i] = false; free(i); told(); });
     }
     // (2.5.7) lowered or silent while another app speaks (Player.java soundFocus)
     private float level = 1f;
@@ -165,5 +171,5 @@ final class Tiles {
     void suspend() { ui.post(() -> { away = true; for (int i = 0; i < N; i++) free(i); told(); }); }
     void restore() { ui.post(() -> { if (!away) return; away = false; for (int i = 0; i < N; i++) start(i); ticking(); }); }
     /* The page is gone (MainActivity.pageGone) or the app closes: at once, on Android's main thread, before a new page goes over the video */
-    void releaseNow() { for (int i = 0; i < N; i++) { url[i] = null; rect[i] = null; loud[i] = false; free(i); } away = false; }
+    void releaseNow() { for (int i = 0; i < N; i++) { url[i] = null; drm[i] = null; rect[i] = null; loud[i] = false; free(i); } away = false; }
 }

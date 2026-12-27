@@ -80,6 +80,7 @@ final class Player {
     private TsSounds sounds;                     // (3.5, #152) the sounds of a channel in HLS
     private WebView web;
     private String url = null;
+    private Drm drm = null;                       // #KODIPROP of the channel (Drm.java), cleared by open()
     private boolean prepared = false, wantPlay = false, suspended = false, wasPlaying = false;
     private volatile double durationMs = 0, positionMs = 0;
     private volatile String tracksJson = "[]", currentJson = "[]", statsJson = "{}", videoJson = "{}";
@@ -234,11 +235,12 @@ final class Player {
         SyncedRenderers renderers = new SyncedRenderers(act);
         guard = renderers.guard; loud = renderers.loud;
         sounds = new TsSounds(() -> ui.post(this::readTracks));
-        androidx.media3.datasource.DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(act, http);
+        androidx.media3.datasource.DataSource.Factory files = new androidx.media3.datasource.DefaultDataSource.Factory(act, http);
+        DefaultMediaSourceFactory sources = new DefaultMediaSourceFactory(files, ex);     // (2.5) also a file: a download (js/downloads.js)
         exo = new ExoPlayer.Builder(act, renderers.setEnableDecoderFallback(true))
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
-            .setMediaSourceFactory(sounds.with(new DefaultMediaSourceFactory(data, ex), data))     // (2.5) also a file: a download (js/downloads.js)
+            .setMediaSourceFactory(sounds.with(sources, files).setDrmSessionManagerProvider(new Drm.Provider(files)))
             .setLoadControl(load)
             .build();
         view.setPlayer(exo);
@@ -406,13 +408,15 @@ final class Player {
     void page(WebView w) { web = w; }
 
     /* ---------- AVPlay's calls ---------- */
-    void open(String u) {
+    void open(String u) { open(u, null); }
+    void open(String u, String drmJson) {
+        final Drm d = Drm.parse(drmJson);
         // (2.4.2) cleared at once too: the page asks the tracks right after open, before the lines below run on the UI
         // thread, and was still given the video before's (zapping from an AAC channel to a Dolby one on the emulator)
         tracksJson = "[]"; currentJson = "[]";
         ui.post(() -> {
             ensure();
-            url = u; prepared = false; wantPlay = false; waiting = false; gone = false; durationMs = 0; positionMs = 0; lastSummary = "";
+            url = u; drm = d; prepared = false; wantPlay = false; waiting = false; gone = false; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
             // (2.4.2) the tracks of the video before are not this one's: the page asked them at once and logged them as this one's
@@ -437,12 +441,14 @@ final class Player {
             if (exo == null || url == null) return;
             MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url));
             String l = url.toLowerCase();
+            boolean dashNow = Drm.dash(url, drm);
             if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
-            else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
+            else if (dashNow) b.setMimeType(MimeTypes.APPLICATION_MPD);
+            Drm.apply(b, drm);
             hlsNow = l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8");
             auNow = false; auTried = false;
             String h = Uri.parse(url).getHost();
-            if (!hlsNow && !l.contains(".mpd") && h != null && auHosts.contains(h)) { auNow = true; exo.setMediaSource(new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http, exAu).createMediaSource(b.build())); }
+            if (!hlsNow && !dashNow && h != null && auHosts.contains(h)) { auNow = true; exo.setMediaSource(new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http, exAu).createMediaSource(b.build())); }
             else exo.setMediaItem(b.build());
             exo.setPlayWhenReady(false);
             exo.prepare();
@@ -461,6 +467,7 @@ final class Player {
     private boolean tsAgain(String why) {
         Format vf = exo.getVideoFormat();
         if (auTried || url == null || hlsNow || vf == null || !MimeTypes.VIDEO_H264.equals(vf.sampleMimeType)) return false;
+        if (Drm.dash(url, drm)) return false;
         // MPEG-TS: a live stream (no length) or a .ts file, not a film in MP4 or MKV (ExoPlayer doesn't say the container here)
         String path = Uri.parse(url).getPath(); path = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
         if (path.matches(".*\\.(mp4|m4v|mkv|mov|webm|avi|mpd)$") || (!path.endsWith(".ts") && exo.getDuration() != C.TIME_UNSET)) return false;
@@ -478,7 +485,7 @@ final class Player {
     private boolean hlsNow = false, rescued = false;
     private String rescuedAs = "";
     private boolean rescue(PlaybackException e) {
-        if (rescued || firstFrameAt != 0 || exo == null || url == null || url.toLowerCase().contains(".mpd")) return false;
+        if (rescued || firstFrameAt != 0 || exo == null || url == null || Drm.dash(url, drm)) return false;
         int c = e.errorCode;
         boolean notTs = c == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || c == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED;
         boolean notHls = c == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED || c == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED;
@@ -568,7 +575,7 @@ final class Player {
     private float volume = 1f;
     void close() {
         ui.post(() -> {
-            wantPlay = false; url = null; prepared = false;
+            wantPlay = false; url = null; drm = null; prepared = false;
             if (exo != null) { exo.stop(); exo.clearMediaItems(); }
             view.setVisibility(View.GONE);
             tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";

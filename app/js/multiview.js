@@ -116,7 +116,12 @@
             this.onErr = onErr;
             this.kind = "native";
             // (2.3) a movie: from where you stopped (an older app without it: from the beginning)
-            try { if (o.vod && B.mvPlayAt) B.mvPlayAt(this.i, String(url), r[0], r[1], r[2], r[3], o.start || 0); else B.mvPlay(this.i, String(url), r[0], r[1], r[2], r[3]); } catch (e) { onErr(e.message); }
+            try {
+                var dj = o.drm ? JSON.stringify(o.drm) : "";
+                if (dj && B.mvPlayDrm) B.mvPlayDrm(this.i, String(url), r[0], r[1], r[2], r[3], o.vod ? o.start || 0 : -1, dj);
+                else if (o.vod && B.mvPlayAt) B.mvPlayAt(this.i, String(url), r[0], r[1], r[2], r[3], o.start || 0);
+                else B.mvPlay(this.i, String(url), r[0], r[1], r[2], r[3]);
+            } catch (e) { onErr(e.message); }
             TV.log("multiview: tile " + this.i + " with ExoPlayer");
             return;
         }
@@ -200,11 +205,11 @@
         s.err = false;
         if (s.vod) { startVod(i, s, r); return; }
         if (i === main) {
-            TV.player.play(D.streamUrl(s.ch), { live: true, rect: r, onError: function (e) { TV.log("multiview main: " + e); } });
+            TV.player.play(D.streamUrl(s.ch), { live: true, rect: r, drm: s.ch.drm, onError: function (e) { TV.log("multiview main: " + e); } });
             D.pushRecent(s.ch.id);
         } else {
             players[i] = players[i] || new Extra(i);
-            players[i].play(D.streamUrl(s.ch), r, function (e) { TV.log("multiview tile " + i + ": " + e); if (slots[i] === s && !s.err) { s.err = true; draw(); } });
+            players[i].play(D.streamUrl(s.ch), r, function (e) { TV.log("multiview tile " + i + ": " + e); if (slots[i] === s && !s.err) { s.err = true; draw(); } }, { drm: s.ch.drm });
         }
     }
     /* (2.3) a movie or an episode: its episode found first (a series), then the main player (it asks the real link itself)

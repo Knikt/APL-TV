@@ -713,6 +713,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void typeEnd() { runOnUiThread(() -> endTyping(false, false)); }
         // The player (Player.java): the same calls as Samsung's AVPlay, through js/android.js
         @JavascriptInterface public void open(String url) { player.open(url); }
+        // #KODIPROP DRM of a channel (Drm.java): with the URL, before prepare()
+        @JavascriptInterface public void openDrm(String url, String drm) { player.open(url, drm); }
         @JavascriptInterface public void prepare() { player.prepare(); }
         // (2.5) what plays, for the lock screen, the notification and the media keys (js/mediasession.js, NowPlaying.java)
         @JavascriptInterface public void nowPlaying(String json) { final NowPlaying n = nowPlaying; if (n != null) runOnUiThread(() -> n.update(json)); }
@@ -797,6 +799,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void mvPlay(int i, String url, double x, double y, double w, double h) { tiles.play(i, url, x, y, w, h); }
         // (2.3) a movie or an episode in a tile: from a moment (s), and where it is now
         @JavascriptInterface public void mvPlayAt(int i, String url, double x, double y, double w, double h, double start) { tiles.play(i, url, x, y, w, h, start); }
+        // #KODIPROP DRM of a channel in a tile (Drm.java); start: -1 for a live channel
+        @JavascriptInterface public void mvPlayDrm(int i, String url, double x, double y, double w, double h, double start, String drm) { tiles.play(i, url, x, y, w, h, start, drm); }
         @JavascriptInterface public double mvPos(int i) { return tiles.pos(i); }
         @JavascriptInterface public double mvDur(int i) { return tiles.dur(i); }
         @JavascriptInterface public void mvVolume(int i, boolean on) { tiles.volume(i, on); }

@@ -450,7 +450,7 @@
         // (2.4, #139) Samsung: the cushion this channel needs, and what tells it comes unevenly (timeshift's copy aside)
         var even = TV.TIZEN && (!url || more.ts || more.srv);
         TV.player.play(addr, playOpts = { shapeKey: "live:" + ch.id,
-            live: !own, src: ch.src, start: own ? own.start : 0, rect: rect || FULL, uhd: ch.q === "4K",
+            live: !own, src: ch.src, start: own ? own.start : 0, rect: rect || FULL, uhd: ch.q === "4K", drm: ch.drm,
             onEnded: own ? function () { TV.own.ended(ch, own); } : null,
             buf: even ? LIVE_BUF[bufLevel(ch)] : null,
             onHiccup: even ? function (why) { hiccup(ch, why, rect); } : null,
@@ -1115,11 +1115,12 @@
             alts.push({ url: catchupUrl(ch, p[0], p[1], other), fmt: other });
         }
         // (3.2, #218) then its other versions that keep a replay, then the first one's HLS address (some servers give only that one)
-        archsOf(ch, p[0]).slice(0, 2).forEach(function (v) { var u = catchupUrl(v, p[0], p[1]); if (u) alts.push({ url: u, by: v }); });
+        archsOf(ch, p[0]).slice(0, 2).forEach(function (v) { var u = catchupUrl(v, p[0], p[1]); if (u) alts.push({ url: u, by: v, drm: v.drm }); });
         if (src && src.type === "xtream" && ac.sid) alts.push({ url: catchupUrl(ch, p[0], p[1], "hls"), hls: true });
         // (2.4, #132) the version whose replay plays, when it is another one (a favorite's FHD, its HD keeps the archive)
         var named = ac === ch ? ch.name : ac.name === ch.name && ac.q ? ac.name + " " + ac.q : ac.name;
-        var o = { url: url, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
+        // drm: the #KODIPROP of the version that has the replay (its key), each other version its own (js/osd.js freshOpts)
+        var o = { url: url, drm: ac.drm, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
                      start: 0, noResume: true, onClose: function () { if (onClose && !o.goesOn) onClose(); }, alts: alts, rounds: 2,
                      nextWord: T("Next Program"), toLive: !!onClose, findNext: function () { return replayAfter(ch, p); }, onEpisode: function (x) { playCatchup(ch, x, onClose); },
                      onAlt: function (a, e) { TV.log("replay: " + (a.by ? (a.by.raw || a.by.name) + "'s" : a.hls ? "its .m3u8" : a.fmt === "php" ? "/streaming/timeshift.php" : "/timeshift/") + " tried, the address before did not play (" + String(e).slice(0, 80) + ")"); },
