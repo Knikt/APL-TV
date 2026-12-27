@@ -374,7 +374,8 @@ function img(p, size) { return p ? IMG + (size || "w780") + p : ""; }
    country of its locale, for French and Portuguese; its Spanish is Spain's wherever it is) */
 function artOf(lang, locale, art) {
     if (art === "orig") return { orig: true, cc: "" };
-    return { orig: false, cc: /^[A-Z]{2}$/.test(art || "") ? art : lang === "fr" || lang === "pt" ? locale.split("-")[1] || "" : "" };
+    const imageLang = String(locale || "").split("-")[0] || lang;
+    return { orig: false, cc: /^[A-Z]{2}$/.test(art || "") ? art : imageLang === "fr" || imageLang === "es" || imageLang === "pt" ? locale.split("-")[1] || "" : "" };
 }
 /* The lower, the better: the screen's language and country, that language elsewhere, English, no words, Quebec's for the
    others who read French (but for a film made in French: a Quebec film), another language. sus: a French picture that is most likely Quebec's, put under France
@@ -446,7 +447,8 @@ async function title(kind, id, locale, lang, key, art) {
     const mk = titleKey(kind, id, locale, lang, art), A = artOf(lang, locale, art), hit = recall(mk);
     if (hit !== undefined) return hit;
     return once(mk, async () => {
-        const q = "api_key=" + encodeURIComponent(key) + "&language=" + locale + "&append_to_response=credits,external_ids,images,videos,keywords," + (kind === "tv" ? "content_ratings" : "release_dates") + (A.orig || lang === "fr" || lang === "es" || lang === "pt" ? ",translations" : "") + "&include_image_language=" + (A.orig ? ALL_ART : lang + ",en,null") + "&include_video_language=" + lang + ",en,null";
+        const imageLang = String(locale || "").split("-")[0] || lang;
+        const q = "api_key=" + encodeURIComponent(key) + "&language=" + locale + "&append_to_response=credits,external_ids,images,videos,keywords," + (kind === "tv" ? "content_ratings" : "release_dates") + (A.orig || imageLang === "fr" || imageLang === "es" || imageLang === "pt" ? ",translations" : "") + "&include_image_language=" + (A.orig ? ALL_ART : imageLang + ",en,null") + "&include_video_language=" + lang + ",en,null";
         const d = await getJSON(TMDB + "/" + kind + "/" + id + "?" + q, 12000);
         if (!d.overview && lang !== "en") {
             try { const en = await getJSON(TMDB + "/" + kind + "/" + id + "?api_key=" + encodeURIComponent(key) + "&language=en-US", 10000); d.overview = en.overview; d.tagline = d.tagline || en.tagline; } catch (e) {}
@@ -455,16 +457,16 @@ async function title(kind, id, locale, lang, key, art) {
         const ol = d.original_language || "", first = d.original_title || d.original_name || "", trs = (d.translations && d.translations.translations) || [];
         const said = (l, c) => { const x = trs.find((y) => y.iso_639_1 === l && (!c || y.iso_3166_1 === c)); return (x && x.data) || {}; }, named = (x) => x.title || x.name || "";
         let shown = d.title || d.name || "";
-        const quebec = lang === "fr" && !A.orig && A.cc !== "CA" ? named(said("fr", "CA")) : "", english = named(said("en", "US")) || (ol === "en" ? first : "");
+        const quebec = imageLang === "fr" && !A.orig && A.cc !== "CA" ? named(said("fr", "CA")) : "", english = named(said("en", "US")) || (ol === "en" ? first : "");
         // a title with pictures of Quebec's own was sorted by TMDB's people: those under France are France's (Inception)
         const sorted = ["logos", "posters"].some((k) => ((d.images && d.images[k]) || []).some((p) => p && p.iso_639_1 === "fr" && p.iso_3166_1 === "CA"));
         const sus = !sorted && !!quebec && fold(quebec) !== fold(shown) && !!english && fold(shown) === fold(english);
-        if (A.orig) { if (first && (ol === lang || latin(first))) shown = first; else if (english) shown = english; }
+        if (A.orig) { if (first && (ol === imageLang || latin(first))) shown = first; else if (english) shown = english; }
         else if (A.cc && A.cc !== locale.split("-")[1]) {              // French in Canada, Spanish in Latin America, Portuguese in Portugal: theirs when TMDB has it
-            const t = said(lang, A.cc);
+            const t = said(imageLang, A.cc);
             shown = named(t) || shown; d.overview = t.overview || d.overview; d.tagline = t.tagline || d.tagline;
         }
-        const rank = (p) => artRank(p, lang, A, ol, sus);
+        const rank = (p) => artRank(p, imageLang, A, ol, sus);
         const imdbId = d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || "";
         const crew = (d.credits && d.credits.crew) || [];
         let directors = crew.filter((c) => c.job === "Director").slice(0, 2);

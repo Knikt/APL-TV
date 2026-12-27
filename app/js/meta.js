@@ -150,15 +150,18 @@
        profile its own). The same choice as APL TV's server (tools/data/worker.js artOf, artRank: kept alike). */
     var ART_IN = { fr: ["FR", "CA"], es: ["ES", "MX"], pt: ["BR", "PT"] }, LATIN_AMERICA = " MX AR CO CL PE VE EC GT CU BO DO HN PY SV NI CR PA UY PR US ";
     var ALL_ART = "en,null,fr,es,pt,it,de,ja,ko,zh,cn,hi,ta,te,ml,ru,uk,tr,ar,fa,he,da,sv,no,nb,fi,is,nl,pl,cs,hu,ro,el,th,id,vi";
+    function artLanguage() { return String(TV.askLocale || TV.locale || TV.lang || "en").slice(0, 2); }
     function artHere() {
         var c = (TV.epg && TV.epg.homeCountry ? TV.epg.homeCountry() : "").toUpperCase();
+        var l = artLanguage();
         // Spanish on a clock of the Americas is Latin America's (Bogota, Lima, Buenos Aires, Miami)
-        if (TV.lang === "es" && c !== "ES") try { if (/^America\//.test(global.Intl.DateTimeFormat().resolvedOptions().timeZone || "")) return "MX"; } catch (e) {}
-        return TV.lang === "fr" ? (c === "CA" ? "CA" : "FR") : TV.lang === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : TV.lang === "pt" ? (/^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : TV.lang === "zh" ? String(TV.locale).split("-")[1] || "CN" : "";       // (2.5.8) Chinese: the mainland's, Hong Kong's or Taiwan's, from its writing and the screen
+        if (l === "es" && c !== "ES") try { if (/^America\//.test(global.Intl.DateTimeFormat().resolvedOptions().timeZone || "")) return "MX"; } catch (e) {}
+        return l === "fr" ? (c === "CA" ? "CA" : "FR") : l === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : l === "pt" ? (/^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : l === "zh" ? String(TV.locale).split("-")[1] || "CN" : "";       // (2.5.8) Chinese: the mainland's, Hong Kong's or Taiwan's, from its writing and the screen
     }
     function artNow() {
         var p = TV.pref("titleArt");
-        return p === "orig" ? "orig" : ART_IN[TV.lang] ? (ART_IN[TV.lang].indexOf(p) >= 0 ? p : artHere()) : TV.lang === "zh" ? artHere() : "";
+        var l = artLanguage();
+        return p === "orig" ? "orig" : ART_IN[l] ? (ART_IN[l].indexOf(p) >= 0 ? p : artHere()) : l === "zh" ? artHere() : "";
     }
     // what a title's page kept here was asked in: "fr:FR"
     function askedIn() { var a = artNow(); return TV.langKey + "/" + TV.askLocale + (a ? ":" + a : ""); }
@@ -166,7 +169,7 @@
     function artRank(p, ol, sus) {
         var l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, c = (p && p.iso_3166_1) || "", a = artNow();
         if (a === "orig") return l === ol ? 0 : l === "en" ? 1 : l === null ? 2 : 3;
-        if (l === TV.lang) return l === "fr" && a !== "CA" && c === "CA" ? (ol === "fr" ? 0.5 : 2.5) : sus ? 1.5 : !a || !c || c === a ? 0 : 0.5;
+        if (l === artLanguage()) return l === "fr" && a !== "CA" && c === "CA" ? (ol === "fr" ? 0.5 : 2.5) : sus ? 1.5 : !a || !c || c === a ? 0 : 0.5;
         return l === "en" ? 1 : l === null ? 2 : 3;
     }
     function artOk(r) { return r <= 1 || r === 2; }
@@ -313,7 +316,7 @@
     // (2.5.8) TMDB writes its genres in Simplified Chinese for Hong Kong and Taiwan too
     function hantGenres(m) { if (TV.hant && m && m.genres && m.genres.map) m.genres = m.genres.map(function (g) { return TV.toHant(g); }); return m; }
     function details(kind, id, cover) {
-        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + TV.lang + "&art=" + artNow() + (cover ? "&p=" + cover + ".jpg" : ""), function () { return detailsHere(kind, id, cover); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return hantGenres(d); });
+        return fromServer("/v1/title?kind=" + kind + "&id=" + id + "&lang=" + artLanguage() + "&art=" + artNow() + (cover ? "&p=" + cover + ".jpg" : ""), function () { return detailsHere(kind, id, cover); }).then(function (d) { keepCerts(kind, d); d.at = Date.now(); return hantGenres(d); });
     }
     /* (2.4.2) the age ratings the server read with the title's page (tools/data/worker.js certsOf): kept as certs() keeps
        its own, so Home's banner and the title's page don't ask them again (a server from before 2.4.2 sends none) */
@@ -345,7 +348,7 @@
     function sendMatch() {
         clearTimeout(matchT); matchT = null;
         if (!matchQ.length || matchFly >= 2) return;              // two at a time: the next one when one comes back
-        var q = matchQ.splice(0, MATCH_N), body = { items: q.map(function (j) { return j.x; }), locale: TV.askLocale, lang: TV.lang, art: artNow() };
+        var q = matchQ.splice(0, MATCH_N), body = { items: q.map(function (j) { return j.x; }), locale: TV.askLocale, lang: artLanguage(), art: artNow() };
         if (KEY) body.key = KEY;                                   // this screen's own key: in the body, never in an address
         matchFly++;
         TV.cloud.post("/v1/match", body, 30000).then(function (j) {
@@ -376,22 +379,22 @@
         return t ? t.key : "";
     }
     function detailsHere(kind, id, cover) {
-        var lang = TV.askLocale, art = artNow();
-        return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords" + (art === "orig" || ART_IN[TV.lang] ? ",translations" : "") + "&include_image_language=" + (art === "orig" ? ALL_ART : TV.lang + ",en,null") + "&include_video_language=" + TV.lang + ",en,null").then(function (d) {
-            var needEn = !d.overview && TV.lang !== "en";
+        var lang = TV.askLocale, imageLang = artLanguage(), art = artNow();
+        return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords" + (art === "orig" || ART_IN[imageLang] ? ",translations" : "") + "&include_image_language=" + (art === "orig" ? ALL_ART : imageLang + ",en,null") + "&include_video_language=" + TV.lang + ",en,null").then(function (d) {
+            var needEn = !d.overview && imageLang !== "en";
             return (needEn ? tmdb("/" + kind + "/" + id, "language=en-US").then(function (en) { d.overview = en.overview; d.tagline = d.tagline || en.tagline; return d; }, function () { return d; }) : Promise.resolve(d));
         }).then(function (d) {
             // (2.5.3, #188) its title in each country of the language (the same as title() of tools/data/worker.js)
             var ol = d.original_language || "", first = d.original_title || d.original_name || "", trs = d.translations && d.translations.translations || [], shown = d.title || d.name || "";
             function said(l, c) { for (var i = 0; i < trs.length; i++) if (trs[i].iso_639_1 === l && trs[i].iso_3166_1 === c) return trs[i].data || {}; return {}; }
             function named(x) { return x.title || x.name || ""; }
-            var quebec = TV.lang === "fr" && art === "FR" ? named(said("fr", "CA")) : "", english = named(said("en", "US")) || (ol === "en" ? first : "");
+            var quebec = imageLang === "fr" && art === "FR" ? named(said("fr", "CA")) : "", english = named(said("en", "US")) || (ol === "en" ? first : "");
             // a title with pictures of Quebec's own was sorted by TMDB's people: those under France are France's (Inception)
             var sorted = ["logos", "posters"].some(function (k) { return (d.images && d.images[k] || []).some(function (p) { return p && p.iso_639_1 === "fr" && p.iso_3166_1 === "CA"; }); });
             var sus = !sorted && !!quebec && S.fold(quebec) !== S.fold(shown) && !!english && S.fold(shown) === S.fold(english);
-            if (art === "orig") { if (first && (ol === TV.lang || latin(first))) shown = first; else if (english) shown = english; }
+            if (art === "orig") { if (first && (ol === imageLang || latin(first))) shown = first; else if (english) shown = english; }
             else if (art && art !== lang.split("-")[1]) {
-                var tr = said(TV.lang, art);
+                var tr = said(imageLang, art);
                 shown = named(tr) || shown; d.overview = tr.overview || d.overview; d.tagline = tr.tagline || d.tagline;
             }
             var poster = pickPoster(d.images, d.poster_path, ol, sus), ok = {};
@@ -456,7 +459,7 @@
         if (altBusy >= 2 || !altQ.length) return;
         var job = altQ.pop(), m = job.m;            // the most recent first, as the covers' line
         altBusy++;
-        tmdb("/" + (m.kind === "tv" ? "tv" : "movie") + "/" + m.tmdbId + "/images", "include_image_language=" + (artNow() === "orig" && m.lang && m.lang !== "en" ? m.lang : TV.lang) + ",en,null").then(function (j) {
+        tmdb("/" + (m.kind === "tv" ? "tv" : "movie") + "/" + m.tmdbId + "/images", "include_image_language=" + (artNow() === "orig" && m.lang && m.lang !== "en" ? m.lang : artLanguage()) + ",en,null").then(function (j) {
             m.posters = rankPosters(j && j.posters, m.lang, m.sus).filter(function (p) { return artOk(artRank(p, m.lang, m.sus)); }).slice(0, 4).map(function (p) { return img(p.file_path, "w500"); });
             TV.idb.set("meta:" + cacheKey(job.item), m);
             return m.posters;
@@ -1548,7 +1551,7 @@
     TV.meta = { comingSeries: comingSeries, imdbOf: imdbOf, imdbFill: imdbFill, episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, coming: coming, releaseDays: releaseDays, pause: function () { return Math.max(0, tmdbDownUntil - Date.now()); }, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, forAll: forAll, trailerOk: trailerOk, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
     // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
     TV.meta.ask = tmdb;
-    TV.meta.known = known; TV.meta.cover = cover; TV.meta.wrongCover = wrongCover; TV.meta.artIn = ART_IN; TV.meta.artHere = artHere;          // (2.5.3, #188) js/ui.js, js/settings.js
+    TV.meta.known = known; TV.meta.cover = cover; TV.meta.wrongCover = wrongCover; TV.meta.artIn = ART_IN; TV.meta.artHere = artHere; TV.meta.artLanguage = artLanguage; // (2.5.3, #188) js/ui.js, js/settings.js
     TV.meta.seasonTrailer = seasonTrailer;
     TV.meta.listOf = listOf;          // (2.6) js/ask.js: a wish's titles, all its pages in one request
 })(window);

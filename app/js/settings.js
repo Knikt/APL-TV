@@ -548,7 +548,7 @@
         /* (2.5.3, #188) France's titles and posters, not Quebec's; Latin America's Spanish, Portugal's Portuguese; or the
            original ones (js/meta.js artNow) */
         if (TV.meta.enabled()) {
-            var artName = function (c) { return c === "orig" ? T("Original Titles") : c === "MX" ? T("Latin America") : countryName(c); }, artIn = TV.meta.artIn[TV.lang] || [], artWas = TV.pref("titleArt");
+            var artName = function (c) { return c === "orig" ? T("Original Titles") : c === "MX" ? T("Latin America") : countryName(c); }, artIn = TV.meta.artIn[TV.meta.artLanguage()] || [], artWas = TV.pref("titleArt");
             var metaLanguage = TV.pref("metaLanguage") || "auto";
             rows.push({ label: T("Information Language"), value: metaLanguage === "es-ES" ? "Español" : T("Automatic"), acc: "chevron",
                 desc: ownDesc(T("The language of movie and series information from TMDB. Automatic follows the interface language.")),
