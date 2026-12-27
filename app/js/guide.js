@@ -191,7 +191,9 @@
         TV.grow(catBtn); TV.grow(findBtn);
         if (!ch) return;
         var real = p && !p[4];
-        top.appendChild(el("div", "guide__title", esc(real ? p[2] : ch.name)));
+        var title = el("div", "guide__title", esc(real ? p[2] : ch.name));
+        top.appendChild(title);
+        if (!TV.PHONE && !TV.PORTRAIT) { about(title, real ? p : null, ch); return; }
         top.appendChild(el("div", "guide__meta", "<span class='badge'>" + ch.num + "</span><span>" + esc(ch.name) + "</span>" +
             (real ? "<span class='dot'></span><span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
             (real && p[0] <= Date.now() && p[1] > Date.now() ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "")));
@@ -202,7 +204,50 @@
             TV.epg.plotOf(ch, p).then(function (d) { if (d && tok === descTok && visible) top.appendChild(el("div", "guide__desc", esc(d))); });
         }
     }
-    var descTok = 0;
+    var descTok = 0, aboutKey = "", aboutTimer = null;
+    /* On a TV, under the title: the channel's logo with the hours and the time left, then what the guide says of the programme
+       (age rating, genre, episode), its year and score, then its plot (the guide's, else TMDB's). What is missing takes no room. The
+       later programme's own details, and TMDB's, are asked once you stay on it */
+    function about(title, p, ch) {
+        var tok = descTok, now = Date.now(), on = p && p[0] <= now && p[1] > now, logo = el("div", "guide__logo"),
+            meta = el("div", "guide__meta", "<span class='badge'>" + ch.num + "</span>" +
+                (p ? "<span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
+                (on ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(p) * 100) + "%'></i></div><span>" +
+                    esc(T("{n} min left", { n: Math.max(1, Math.round((p[1] - now) / 60000)) })) + "</span>" : "")),
+            facts = el("div", "guide__facts"), desc = el("div", "guide__desc"), more = null;
+        TV.logoBox(logo, ch);
+        TV.live.logoFits(logo, 44, 116);
+        meta.insertBefore(logo, meta.firstChild);
+        top.appendChild(meta);
+        clearTimeout(aboutTimer);
+        if (!p) { aboutKey = ""; return; }
+        top.appendChild(facts);
+        top.appendChild(desc);
+        function draw() {
+            var f = TV.epg.factsOf(p), m = more || {}, plot = f.plot || m.plot || "",
+                ep = f.season && f.episode ? T("S{s} E{e}", { s: f.season, e: f.episode }) : f.episode ? "E" + f.episode : f.season ? "S" + f.season : "";
+            TV.live.logoFits(logo, 44, 116);                        // (its logo may have come since)
+            if (p[2].indexOf(f.name) >= 0) f.name = "";              // (the title says it already)
+            var bits = [f.genre, ep, f.name, f.name.indexOf(m.year) < 0 ? m.year : "", m.vote ? "TMDB " + m.vote.toLocaleString(TV.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : ""].filter(Boolean);
+            facts.innerHTML = (f.age ? "<span class='badge'>" + esc(f.age) + "</span>" : "") + bits.map(function (b) { return "<span>" + esc(b) + "</span>"; }).join("<span class='dot'></span>");
+            facts.style.display = f.age || bits.length ? "" : "none";
+            desc.textContent = plot;
+            desc.style.display = plot ? "" : "none";
+            desc.classList.toggle("is-short", title.offsetHeight > 70);          // a title on two lines: room for less
+        }
+        function here() { return tok === descTok && visible; }
+        function ask() {
+            Promise.all([TV.epg.picOf(ch, p), TV.epg.plotOf(ch, p)]).then(function () {
+                if (!here()) return null;
+                draw();
+                return TV.epg.aboutOf(ch, p).then(function (m) { if (m && here()) { more = m; draw(); } });
+            }).then(null, function (e) { TV.log("guide details: " + (e && e.message)); });
+        }
+        draw();
+        var key = ch.id + "|" + p[0];
+        if (key === aboutKey) ask(); else aboutTimer = setTimeout(ask, 300);
+        aboutKey = key;
+    }
 
     function pipOn() { return !!(TV.osd.pip && TV.osd.pip.on()); }
     function schedulePreview() {

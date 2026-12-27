@@ -274,9 +274,9 @@
     /* ---------- the programme, at the top left ---------- */
     /* (2.5) the logo's box as wide as the logo: a square one left a hole of 140 px before LIVE */
     var logoW = {};
-    function logoFits(box) {
+    function logoFits(box, high, max) {
         var m = /^url\("?(.+?)"?\)$/.exec(box.style.backgroundImage || ""), u = m && m[1], im;
-        function set() { var h = TV.PORTRAIT ? 54 : 76; box.style.width = Math.ceil(Math.min(TV.PORTRAIT ? 200 : 220, h * logoW[u])) + "px"; }
+        function set() { var h = high || (TV.PORTRAIT ? 54 : 76); box.style.width = Math.ceil(Math.min(max || (TV.PORTRAIT ? 200 : 220), h * logoW[u])) + "px"; }
         if (!u) return;
         if (logoW[u]) { set(); return; }
         im = new Image();
@@ -1240,7 +1240,7 @@
         return true;
     }
     if (TV.turned) TV.turned(function () { if (visible && TV.WIDE) rectNow(); });
-    TV.live = { logosAgain: function () { if (built && cards) cards.refresh(); },          // (2.5.2) js/epg.js: a logo pack came or went
+    TV.live = { logoFits: logoFits, logosAgain: function () { if (built && cards) cards.refresh(); },          // (2.5.2) js/epg.js: a logo pack came or went
         stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
         // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
         stopped: function () { if (!TV.osd.playing()) { clearTimeout(previewTimer); playing = null; markPlaying(); } },          // (2.5) js/guide.js stopped it, or the sleep timer (js/osd.js)

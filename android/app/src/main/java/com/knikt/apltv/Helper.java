@@ -2705,6 +2705,7 @@ final class Helper {
         // (2.2, #105) a backdrop before the icon (often a poster), and the guide's TMDB id (js: service.js progPic)
         BACKDROP = Pattern.compile("<image\\b[^>]*\\btype=\"backdrop\"[^>]*>\\s*([^<\\s]+)\\s*</image>"), LANDPIC = Pattern.compile("<image\\b[^>]*\\borient=\"L\"[^>]*>\\s*([^<\\s]+)\\s*</image>"),
         TMDBID = Pattern.compile("<episode-num[^>]*system=\"themoviedb(?:\\.org)?\"[^>]*>\\s*(movie|tv)/(\\d+)", Pattern.CASE_INSENSITIVE),
+        GENRE = Pattern.compile("<category[^>]*>\\s*([^<\\s][^<]{0,59})</category>"), AGE = Pattern.compile("<rating[^>]*>\\s*<value>\\s*([^<\\s][^<]{0,11})</value>"),
         CDATA = Pattern.compile("<!\\[CDATA\\[(.*?)\\]\\]>", Pattern.DOTALL), ENT = Pattern.compile("&(amp|lt|gt|quot|apos|#(\\d+)|#x([0-9a-fA-F]+));");
 
     private static String grab(Pattern p, String s) { Matcher m = p.matcher(s); return m.find() ? m.group(1) : null; }
@@ -2715,8 +2716,12 @@ final class Helper {
         url = url == null ? "" : decodeXml(url).trim();
         if (inner.contains("themoviedb")) {
             Matcher m = TMDBID.matcher(inner);
-            if (m.find()) return url + "\ntmdb:" + m.group(1).toLowerCase() + "/" + m.group(2);
+            if (m.find()) url += "\ntmdb:" + m.group(1).toLowerCase() + "/" + m.group(2);
         }
+        // its genre and its age rating, for the Guide's header (js/epg.js factsOf)
+        String cat = decodeXml(grab(GENRE, inner)).trim(), age = decodeXml(grab(AGE, inner)).trim();
+        if (!cat.isEmpty()) url += "\ncat:" + cat;
+        if (!age.isEmpty()) url += "\nage:" + age;
         return url.isEmpty() ? null : url;
     }
     /* A programme's episode, put before its plot (#67), as in service.js: <episode-num system="onscreen"> ("S13E06"),

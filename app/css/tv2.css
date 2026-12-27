@@ -93,6 +93,16 @@
 .lv__empty { position: absolute; left: 96px; right: 96px; top: 50px; font-size: 26px; line-height: 1.35; color: rgba(255,255,255,0.85); }      /* (2.5.1) under the buttons, not on the screen's edge */
 
 /* ---------- the guide over the picture: the channel plays behind, the grid sits on clear glass ---------- */
+.guide__logo { flex: none; width: 116px; height: 44px; background: left center / contain no-repeat; font-size: 26px; font-weight: 700; color: #fff; }
+.guide__logo:not([style*="url"]):not(:empty) { width: auto; max-width: 320px; line-height: 44px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide__meta .bar { flex: none; width: 150px; }
+.guide__facts { display: flex; align-items: center; font-size: 22px; line-height: 30px; color: rgba(255,255,255,0.86); margin-bottom: 8px; white-space: nowrap; overflow: hidden; }
+.guide__facts .badge { flex: none; margin-right: 14px; }
+.guide__facts .dot { flex: none; }
+html:not(.is-phone):not(.is-portrait) .guide__cat { margin-bottom: 14px; }
+html:not(.is-phone):not(.is-portrait) .guide__title { margin-bottom: 8px; }
+html:not(.is-phone):not(.is-portrait) .guide__meta { margin-bottom: 8px; }
+.guide__desc.is-short { -webkit-line-clamp: 1; }
 .guide__hole { display: none; }
 .guide__shade { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 0;
     background: linear-gradient(90deg, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.2) 45%, rgba(0,0,0,0) 70%),
