@@ -298,7 +298,7 @@
         if (!ch || Date.now() - dayAt < 800) return true;
         dayAt = Date.now();
         var now = Date.now(), target = (now - pressAt < 1500 ? pressFocus : focusTime) + dir * 86400000;
-        var rc = TV.catchup ? TV.catchup.archOf(ch) : ch, back = rc && rc.arch && TV.catchup && TV.catchup.can(rc, now - 60000) ? Math.min(30, rc.arch) * 86400000 : 2 * 3600000;
+        var rc = TV.catchup ? TV.catchup.archOf(ch) : ch, back = Math.max(TV.epg.backMs(), rc && rc.arch && TV.catchup && TV.catchup.can(rc, now - 60000) ? Math.min(30, rc.arch) * 86400000 : 0);
         var off = dir < 0 ? target < now - back : target > now + 7 * 86400000 || (target > now + 24 * 3600000 && !TV.epg.range(ch, target - 3 * 3600000, target + 3 * 3600000).length);
         if (off) { TV.sound.edge(); return true; }
         focusTime = target; pressAt = 0;
@@ -375,7 +375,7 @@
                     var c = focusedCell(), p = c && c._p;
                     var target = p ? p[0] - 60000 : focusTime - 30 * 60000;
                     // as far back as the channel's replay goes (up to 30 days), else two hours
-                    var rc = chans[row] && TV.catchup ? TV.catchup.archOf(chans[row]) : chans[row], back = rc && rc.arch && TV.catchup && TV.catchup.can(rc, Date.now() - 60000) ? Math.min(30, rc.arch) * 86400000 : 2 * 3600000;
+                    var rc = chans[row] && TV.catchup ? TV.catchup.archOf(chans[row]) : chans[row], back = Math.max(TV.epg.backMs(), rc && rc.arch && TV.catchup && TV.catchup.can(rc, Date.now() - 60000) ? Math.min(30, rc.arch) * 86400000 : 0);
                     // (2.4, a user's mail) as far back as it goes: the categories, without going up to the first channel
                     if (target < Date.now() - back) { TV.sound.tick(); pickCategory(); return true; }
                     focusTime = Math.max(target, t0 - 1);
@@ -388,7 +388,7 @@
                     pressed();
                     var cc = focusedCell(), pp = cc && cc._p;
                     focusTime = pp ? pp[1] + 1 : focusTime + 30 * 60000;
-                    if (focusTime > Math.max(Date.now() + 24 * 3600000, farDay)) { focusTime = pp ? pp[0] : focusTime; TV.sound.edge(); return true; }
+                    if (focusTime > Math.max(Date.now() + TV.epg.aheadMs(), farDay)) { focusTime = pp ? pp[0] : focusTime; TV.sound.edge(); return true; }
                     // as many hours on as it takes to see it: after a programme longer than the grid, one hour was not enough and
                     // the focus went back to the first programme in sight
                     var on = 0;

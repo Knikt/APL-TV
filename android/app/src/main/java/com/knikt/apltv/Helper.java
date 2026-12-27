@@ -742,9 +742,9 @@ final class Helper {
             if (b == null || !b.optString("url").matches("(?i)^https?://.*")) { json(out, r, 400, err("bad request")); return; }
             learnUa(b);
             Epg e;
-            try { e = loadXmltv(b.getString("url")); } catch (Exception x) { json(out, r, 502, err(x.getMessage())); return; }
             long now = System.currentTimeMillis();
             long from = b.optLong("from", now - 3 * 3600 * 1000L), to = b.optLong("to", now + 24 * 3600 * 1000L);
+            try { e = loadXmltv(b.getString("url"), from, to); } catch (Exception x) { json(out, r, 502, err(x.getMessage())); return; }
             /* (2.0.3) plots and pictures only for the programmes starting before descUntil: a big guide's answer for thousands of
                channels was tens of MB, all read at once by the page (a Fire TV Stick with 0.9 GB closed while reading it) */
             long descUntil = b.optLong("descUntil", Long.MAX_VALUE);
@@ -2692,7 +2692,7 @@ final class Helper {
     /* ---------- XMLTV, read as it arrives ---------- */
     private static final class Prog { long st, sp; String title, desc, pic; }
     private static final class Epg {
-        long at, used; int count, cut; volatile boolean ready = false; Exception error;
+        long at, used, from, to; int count, cut; volatile boolean ready = false; Exception error;
         final Map<String, List<Prog>> chans = new HashMap<>();
         final Map<String, String> names = new HashMap<>();
     }
@@ -2879,15 +2879,18 @@ final class Helper {
     }
     // not kept: over before from, or starting after to (one without its end: started more than a day before from)
     private static boolean skip(long st, long sp, long from, long to) { return (sp > st ? sp < from : st < from - 86400000L) || st > to; }
-    private Epg loadXmltv(String target) throws Exception {
+    /* wantFrom, wantTo: the hours asked (Settings > TV Guide: up to 7 days each way). A copy read for fewer is read again */
+    private Epg loadXmltv(String target, long wantFrom, long wantTo) throws Exception {
         Epg mine = new Epg(), e = epgCache.putIfAbsent(target, mine);
         if (e != null) {
             synchronized (e) { while (!e.ready) e.wait(1000); }
-            if (e.error == null && System.currentTimeMillis() - e.at < 3 * 3600 * 1000L) { e.used = System.currentTimeMillis(); return e; }
+            // (4 hours less will do at the end: a copy up to 3 hours old ends that much sooner)
+            if (e.error == null && System.currentTimeMillis() - e.at < 3 * 3600 * 1000L && e.from <= wantFrom && e.to >= wantTo - 4 * 3600 * 1000L) { e.used = System.currentTimeMillis(); return e; }
             epgCache.remove(target, e);
-            return loadXmltv(target);
+            return loadXmltv(target, wantFrom, wantTo);
         }
-        final long from = System.currentTimeMillis() - 6 * 3600 * 1000L, to = System.currentTimeMillis() + 3 * 86400 * 1000L;
+        final long from = Math.min(System.currentTimeMillis() - 6 * 3600 * 1000L, wantFrom), to = Math.max(System.currentTimeMillis() + 3 * 86400 * 1000L, wantTo);
+        mine.from = from; mine.to = to;
         final Room room = new Room();
         log("epg: loading " + redact(target));
         try {

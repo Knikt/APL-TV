@@ -685,6 +685,10 @@ window.TV_LANG_PT = {
     "Update the TV Guide": "Atualizar o guia de TV",
     "Off: no programs are downloaded or shown. Lighter on a slow TV, where a large guide keeps the processor busy for minutes.":
         "Desativado: nenhum programa é baixado nem exibido. Mais leve em uma TV lenta, onde um guia grande deixa o processador ocupado por minutos.",
+    "Past Programs": "Programas anteriores",
+    "Upcoming Programs": "Próximos programas",
+    "How far back the TV guide goes, to choose a replay from the days before. More days take more memory; a very large playlist keeps fewer.": "Até onde o guia de TV volta, para escolher um replay dos dias anteriores. Mais dias usam mais memória; uma lista muito grande guarda menos.",
+    "How far ahead the TV guide goes. More days take more memory; a very large playlist keeps fewer.": "Até onde o guia de TV avança. Mais dias usam mais memória; uma lista muito grande guarda menos.",
     "Downloads the programs of the next 24 hours again.": "Baixa de novo os programas das próximas 24 horas.",
     "Updating the TV guide…": "Atualizando o guia de TV…",
     "TV guide updated": "Guia de TV atualizado",

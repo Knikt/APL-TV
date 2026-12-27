@@ -535,12 +535,17 @@
         if (TV.pref("tvGuide")) rows.push({ label: T("Automatic Update"), value: TV.pref("guideEvery") ? everyLabel(+TV.pref("guideEvery")) : T("Automatic"), acc: "chevron",
             desc: T("How often the programs are downloaded again while APL TV is open. Automatic: every 3 hours."),
             run: function () { choose(T("Automatic Update"), "guideEvery", [[0, T("Automatic")]].concat([1, 3, 6, 12].map(function (h) { return [h, everyLabel(h)]; }))); } });
+        // how far the guide goes (js/epg.js backH, aheadH); not in a browser nor in the package without a helper: they read its usual hours
+        if (TV.pref("tvGuide") && !TV.WEB && !TV.readers) [["guideBack", T("Past Programs"), 2, T("How far back the TV guide goes, to choose a replay from the days before. More days take more memory; a very large playlist keeps fewer.")],
+            ["guideAhead", T("Upcoming Programs"), 24, T("How far ahead the TV guide goes. More days take more memory; a very large playlist keeps fewer.")]].forEach(function (g) {
+            var was = +TV.pref(g[0]) || 0, name = function (h) { return h > 24 ? T("{n} days", { n: h / 24 }) : T("{n} hours", { n: h || g[2] }); };
+            rows.push({ label: g[1], value: name(was), acc: "chevron", desc: g[3], run: function () {
+                choose(g[1], g[0], (g[2] === 2 ? [0, 24, 72, 168] : [0, 72, 168]).map(function (h) { return [h, name(h)]; }), function () { if ((+TV.pref(g[0]) || 0) !== was) guideAgain(); });
+            } });
+        });
         // (3.4, #223) as on a playlist's page
         if (TV.pref("tvGuide") && TV.epg.updatedAt()) rows.push({ label: T("Last Updated"), value: whenLabel(TV.epg.updatedAt()) });
-        if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programs of the next 24 hours again."), run: function () {
-            TV.toast(T("Updating the TV guide…"));
-            TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); if (visible && !TV.$("menu").classList.contains("is-open") && !pages[pages.length - 1].custom) redraw(); });
-        } });
+        if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: +TV.pref("guideAhead") ? undefined : T("Downloads the programs of the next 24 hours again."), run: guideAgain });
         // (2.3) not in a browser: an XMLTV guide is read by the helper (no helper there; the provider's guide is shown)
         if (TV.pref("tvGuide") && !TV.WEB) rows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
             desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programs fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
@@ -1484,6 +1489,10 @@
         if (phoneLook()) return { label: label, desc: desc, chips: list.map(function (o) {
             return { label: o[1], on: (cur === undefined || cur === null ? list[0][0] : cur) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } }; }) };
         return { label: label, value: v, acc: "chevron", desc: desc, run: function () { choose(label, key, list, after); } };
+    }
+    function guideAgain() {
+        TV.toast(T("Updating the TV guide…"));
+        TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); if (visible && !TV.$("menu").classList.contains("is-open") && !pages[pages.length - 1].custom) redraw(); });
     }
     function choose(title, key, list, after) {
         TV.menu(title, list.map(function (o) {

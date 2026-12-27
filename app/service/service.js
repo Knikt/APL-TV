@@ -4567,7 +4567,7 @@ function guideSave(entry, name) {
                 var c = entry.idx[id];
                 chans[id] = [Array.prototype.slice.call(c.s), Array.prototype.slice.call(c.e), c.t, Array.prototype.slice.call(c.o), Array.prototype.slice.call(c.l)];
             });
-            require("fs").writeFileSync(dir + "/" + name + ".idx", JSON.stringify({ v: 1, at: entry.at, count: entry.count, names: entry.names, icons: entry.icons, chans: chans }));
+            require("fs").writeFileSync(dir + "/" + name + ".idx", JSON.stringify({ v: 1, at: entry.at, from: entry.from, to: entry.to, count: entry.count, names: entry.names, icons: entry.icons, chans: chans }));
         } catch (e) { log("epg: index not saved: " + e.message); }
     }, 2000);
 }
@@ -4580,7 +4580,7 @@ function guideRead(name, stale) {
         if (Date.now() - st.mtime.getTime() > max) return null;
         var j = JSON.parse(fs.readFileSync(dir + "/" + name + ".idx", "utf8"));
         if (!j || j.v !== 1 || !j.chans || Date.now() - j.at > max) return null;
-        var entry = { at: j.at, count: j.count || 0, names: j.names || {}, icons: j.icons || {}, idx: {}, fd: fs.openSync(dir + "/" + name + ".dat", "r"), waiting: null };
+        var entry = { at: j.at, from: j.from, to: j.to, count: j.count || 0, names: j.names || {}, icons: j.icons || {}, idx: {}, fd: fs.openSync(dir + "/" + name + ".dat", "r"), waiting: null };
         Object.keys(j.chans).forEach(function (id) {
             var a = j.chans[id];
             entry.idx[id] = { n: a[0].length, s: Int32Array.from ? Int32Array.from(a[0]) : new Int32Array(a[0]), e: Int32Array.from ? Int32Array.from(a[1]) : new Int32Array(a[1]),
@@ -4593,10 +4593,17 @@ function guideRead(name, stale) {
    this helper up to a day old is then given at once, marked stale, while the new file is read behind it (the app asks
    again 10 minutes later); before, nothing came until the whole file was read again (up to 4 minutes). */
 var guideBusy = {};
-function loadXmltv(target, cb, fresh, stale) {
+/* win: { from, to } the hours asked (Settings > TV Guide: up to 7 days each way). A copy read for fewer is read again
+   (4 hours less will do at the end: a copy up to 3 hours old ends that much sooner) */
+function guideCovers(c, win) { return !win || ((c.from || c.at - 6 * 3600000) <= win.from && (c.to || c.at + 3 * 86400000) >= win.to - 4 * 3600000); }
+function loadXmltv(target, cb, fresh, stale, win) {
     var c = epgCache[target], busy = guideBusy[target];
+    if (busy && busy.waiting && !guideCovers(busy, win) && !(c && !c.waiting && stale)) {
+        busy.waiting.push(function (e) { if (e) cb(e); else loadXmltv(target, cb, false, stale, win); });
+        return;
+    }
     // fresh: the app asked for the provider's guide again (its Refresh); a copy of the last minute is that one already
-    if (c && !c.waiting && Date.now() - c.at < (fresh ? 60000 : GUIDE_FRESH_MS)) { c.used = Date.now(); cb(null, c); return; }
+    if (c && !c.waiting && Date.now() - c.at < (fresh ? 60000 : GUIDE_FRESH_MS) && guideCovers(c, win)) { c.used = Date.now(); cb(null, c); return; }
     if (c && c.waiting) { c.waiting.push(cb); return; }
     var name = guideFile(target), back = c || fresh ? null : guideRead(name, stale);
     if (back) {
@@ -4604,21 +4611,21 @@ function loadXmltv(target, cb, fresh, stale) {
         epgCache[target] = back;
         c = back;
         log("epg: " + back.count + " programmes, " + Object.keys(back.idx).length + " channels, read back from the screen's storage" + (Date.now() - back.at > GUIDE_FRESH_MS ? " (" + Math.round((Date.now() - back.at) / 60000) + " min old)" : ""));
-        if (Date.now() - back.at < GUIDE_FRESH_MS) { cb(null, back); return; }
+        if (Date.now() - back.at < GUIDE_FRESH_MS && guideCovers(back, win)) { cb(null, back); return; }
     }
     if (c && stale && !fresh) {
         c.used = Date.now(); c.stale = true;
         // the new file read once at a time, and not again for 10 minutes after one that failed
-        if (!busy && !(Date.now() - (c.tried || 0) < 600000)) { c.tried = Date.now(); guideFetch(target, name, c, null); }
+        if (!busy && !(Date.now() - (c.tried || 0) < 600000)) { c.tried = Date.now(); guideFetch(target, name, c, null, win); }
         cb(null, c);
         return;
     }
     if (busy) { busy.waiting.push(cb); return; }
     if (c && !busy) { guideClose(c); delete epgCache[target]; c = null; }
-    guideFetch(target, name, c, cb);
+    guideFetch(target, name, c, cb, win);
 }
 // the provider's file read; old: the copy given meanwhile, which stays until this one is whole
-function guideFetch(target, name, old, cb) {
+function guideFetch(target, name, old, cb, win) {
     var fs = require("fs"), dir = guideDir(), fd = null, pos = 0;
     // (2.4) written beside the copy in use, put in its place once whole (a failed download keeps the copy of before)
     if (dir) { try { fd = fs.openSync(dir + "/" + name + "-n.dat", "w"); } catch (e) { fd = null; } }
@@ -4626,7 +4633,7 @@ function guideFetch(target, name, old, cb) {
     var tmp = {};
     guideBusy[target] = entry;
     if (!old) epgCache[target] = entry;
-    var from = Date.now() - 6 * 3600 * 1000, to = Date.now() + 3 * 86400 * 1000;
+    var from = entry.from = Math.min(Date.now() - 6 * 3600 * 1000, win ? win.from : Infinity), to = entry.to = Math.max(Date.now() + 3 * 86400 * 1000, win ? win.to : 0);
     log("epg: loading " + redact(target) + (old ? ", the copy of before given meanwhile" : ""));
     getGuide(target, 240000, function (err, res) {
         function done(e) {
@@ -6644,9 +6651,9 @@ function handler(req, res) {
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(b.url || "")) { send(res, 400, { error: "bad request" }); return; }
             learnUa(b);
+            var from = b.from || Date.now() - 3 * 3600 * 1000, to = b.to || Date.now() + 24 * 3600 * 1000;
             loadXmltv(b.url, function (err, e) {
                 if (err) { send(res, 502, { error: err.message }); return; }
-                var from = b.from || Date.now() - 3 * 3600 * 1000, to = b.to || Date.now() + 24 * 3600 * 1000;
                 // (2.0.3) plots only before descUntil (an app from before asks none: all of them, as it expects)
                 var descUntil = typeof b.descUntil === "number" ? b.descUntil : Infinity;
                 var want = b.ids || Object.keys(e.idx), out = {}, names = {};
@@ -6658,7 +6665,7 @@ function handler(req, res) {
                 e.used = Date.now();
                 // (2.4, #138) a copy older than 3 hours (asked for with stale): its time, so the app asks again
                 send(res, 200, { v: 2, chans: out, names: names, total: e.count, at: e.at, stale: !!e.stale });
-            }, !!b.fresh, !!b.stale);
+            }, !!b.fresh, !!b.stale, { from: from, to: to });
         });
         return;
     }

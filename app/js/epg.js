@@ -22,6 +22,13 @@
     var listeners = [], loading = null, loadedAt = 0;
     // (#179) how often the guide is read again: every 3 hours, or as chosen (Settings > TV Guide)
     function maxAge() { var h = +TV.pref("guideEvery"); return (h > 0 ? h : 3) * 3600 * 1000; }
+    /* How far the guide goes, in hours (Settings > TV Guide > Past Programs, Upcoming Programs). 0: not chosen, as before
+       (2 hours back, a day on) */
+    function backH() { var h = +TV.pref("guideBack"); return h > 2 ? h : 0; }
+    function aheadH() { var h = +TV.pref("guideAhead"); return h > 24 ? h : 0; }
+    function backMs() { return (backH() || 2) * 3600000; }
+    function aheadMs() { return (aheadH() || 24) * 3600000; }
+    function span() { return backH() + "/" + aheadH(); }
 
     function onUpdate(fn) { listeners.push(fn); }
     function fireNow() { if (TV.mark) TV.mark("guide"); listeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }
@@ -218,14 +225,15 @@
     function off() { return TV.pref("tvGuide") === false; }
     /* Answers still on their way when the guide is switched off must not come back later: each load keeps
        the number of the guide it was started for, and clear() moves on to the next number. */
-    var gen = 0, loadingGen = 0;
+    var gen = 0, loadingGen = 0, loadingSpan = "";
     function clear() { gen++; past = {}; pastAsked = {}; pastWait = {}; progs = {}; extra = {}; mine = {}; byName = {}; guideNames = {}; shortDone = {}; queue = []; loadedAt = 0; warmed = {}; fire(); }
     function loadAll(force) {
         // (2.5, #84) the guide off: the logos kept for channels without one still come (they are not the guide's)
         if (off()) { if (TV.data.catalog()) glogoLoad().then(giveKept); return Promise.resolve(); }
         // Off then On while a load was running: its answers are dropped, so a new one starts right after it
-        if (loading) return loadingGen === gen ? loading : loading.then(function () { return loadAll(force); });
+        if (loading) return loadingGen === gen && loadingSpan === span() ? loading : loading.then(function () { return loadAll(force); });
         var g = loadingGen = gen;
+        loadingSpan = span();
         var cat = TV.data.catalog();
         if (!cat) return Promise.resolve();
         glogoLoad().then(giveKept);              // (2.1.3) the guides' logos kept from before, at once
@@ -285,7 +293,7 @@
             /* (2.4, #138) the copy kept (big guides too, up to a day old), already on screen since the start (warm):
                fresh, it is the guide; older than 3 hours, it stays until the new one replaces it, channel by channel */
             var kept = saved && saved.url === e.url && Date.now() - saved.at < KEEP_MAX;
-            if (kept && Date.now() - saved.at < maxAge() && !force) {
+            if (kept && (saved.sp || "0/0") === span() && Date.now() - saved.at < maxAge() && !force) {
                 win[src.id] = saved.win || null;
                 if (warmed[src.id] !== saved.at) apply(src.id, saved);
                 if (saved.noAll) namesLater(src.id, e.url);
@@ -302,10 +310,14 @@
                guide or the public ones came on top (crash reports #128 and #135); the later hours still come when the
                guide is scrolled to them (wantLater) */
             var tight = big && TV.LOW_RAM, before = tight ? 1 : big ? 2 : 4, after = tight ? 6 : big ? 12 : 26;
+            // the days chosen, fewer for a very large playlist (6,000 days of a channel in all, 1,000 with little memory)
+            var fit = Math.min(1, (TV.LOW_RAM ? 1000 : 6000) * 24 / Math.max(1, all.length * (backH() + aheadH())));
+            if (backH()) before = Math.max(before, Math.round(backH() * fit));
+            if (aheadH()) after = Math.max(after, Math.round(aheadH() * fit));
             var from = now0 - before * 3600 * 1000, to = now0 + after * 3600 * 1000, descUntil = now0 + (tight ? 2 : big ? 3 : 6) * 3600 * 1000;
             win[src.id] = big ? { url: e.url, from: from, to: to } : null;
             laterTo = {};
-            TV.log("guide: asking the helper for " + all.length + " channels" + (big ? ", " + BATCH + " at a time, " + (before + after) + " hours" : ""));
+            TV.log("guide: asking the helper for " + all.length + " channels" + (big ? ", " + BATCH + " at a time" : "") + ", " + before + " hours back, " + after + " on");
             var parts = [], keep = {}, have = {}, guideAll = null, total = 0, helperAt = 0;
             for (var i = 0; i < all.length || i === 0; i += big ? BATCH : Math.max(all.length, 1)) parts.push(all.slice(i, i + (big ? BATCH : all.length)));
             function ask(list, first) {
@@ -355,7 +367,7 @@
         if (!ch || off()) return;
         var k = keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", w = win[srcId];
         if (!w || to <= w.to || (laterTo[k] || w.to) >= to) return;
-        laterTo[k] = Math.min(to + 6 * 3600 * 1000, Date.now() + 3 * 86400 * 1000);
+        laterTo[k] = Math.min(to + 6 * 3600 * 1000, Date.now() + Math.max(3 * 86400000, aheadMs()));
         (laterQ[srcId] = laterQ[srcId] || { w: w, ids: {}, to: 0 }).ids[k.slice(srcId.length + 1)] = 1;
         laterQ[srcId].to = Math.max(laterQ[srcId].to, laterTo[k]);
         clearTimeout(laterTimer);
@@ -412,7 +424,7 @@
        list back (the last 300 used are kept ready). */
     var BASE = 1700000000;
     function slim(list) {
-        var from = Date.now() - 2 * 3600000, plotUntil = Date.now() + 6 * 3600000, keep = [];
+        var from = Date.now() - backMs(), plotUntil = Date.now() + 6 * 3600000, keep = [];
         for (var i = 0; i < list.length; i++) {
             var q = list[i], last = keep[keep.length - 1];
             if (q[1] < from) continue;
@@ -458,7 +470,7 @@
        screen with little memory): past that, your favorites, recent channels and last channel first. Refreshed every
        3 hours while APL TV stays open too, when no video plays. */
     var KEEP_MAX = 24 * 3600 * 1000, warmed = {}, staleAt = 0, againT = null;
-    function keepBudget() { return TV.SMALL || TV.LOW_RAM ? 2000000 : 8000000; }
+    function keepBudget() { return TV.SMALL || TV.LOW_RAM ? 2000000 : backH() || aheadH() ? 16000000 : 8000000; }
     function packed(c) { return { s: c.s, e: c.e, t: c.t, d: c.d || null, im: c.im || null, n: c.n }; }
     function weight(c) {
         var w = 16 + c.n * 8, i;
@@ -469,9 +481,9 @@
         }
         return w;
     }
-    // a kept list without the programmes over for 2 hours (a copy of yesterday evening)
+    // a kept list without the programmes over for 2 hours, or the days chosen (a copy of yesterday evening)
     function recent(c) {
-        var cut = Math.round((Date.now() - 2 * 3600000) / 1000) - BASE, i = 0;
+        var cut = Math.round((Date.now() - backMs()) / 1000) - BASE, i = 0;
         while (i < c.n && c.e[i] < cut) i++;
         if (!i) return c;
         return { s: c.s.subarray(i), e: c.e.subarray(i), t: c.t.slice(i), d: c.d ? c.d.slice(i) : null, im: c.im ? c.im.slice(i) : null, n: c.n - i };
@@ -501,7 +513,7 @@
         firstKeys(srcId).forEach(add);
         Object.keys(progs).forEach(function (k) { if (k.indexOf(pre) === 0) add(k); });
         TV.log("guide kept for the next start: " + n + " channels, " + Math.round(used / 104857.6) / 10 + " MB" + (cut ? ", " + cut + " left out (no room)" : "") + (all || !data.all ? "" : ", without the guide's list of names"));
-        return { v: 2, url: data.url, at: data.at, pk: pk, names: data.names || {}, all: all || null, noAll: !all && !!data.all, win: data.win || null };
+        return { v: 2, sp: span(), url: data.url, at: data.at, pk: pk, names: data.names || {}, all: all || null, noAll: !all && !!data.all, win: data.win || null };
     }
     // a copy kept without the guide's names (a very big guide): asked of the helper alone, after the start
     function namesLater(srcId, url) {
@@ -1542,7 +1554,7 @@
         });
     }
 
-    TV.epg = { touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
+    TV.epg = { backMs: backMs, aheadMs: aheadMs, touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
                chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; },
                findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels
