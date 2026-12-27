@@ -388,6 +388,39 @@
         else if (d.length < 150 || !/[0-9A-Za-zÀ-ɏ]$/.test(d)) return d;
         return d.replace(/\s+\S*$/, "").replace(/[\s,;:.!?«(-]+$/, "") + "…";
     }
+    /* The same for pictures (Home's Tomorrow Evening, js/tonight.js): kept for the next 6 hours only (slim), a later
+       programme's is asked here and put on it (p[5], for artOf). The cards of a row ask together: one request a guide */
+    var picGot = {}, picWait = [], picTimer = null;
+    function picOf(ch, p) {
+        if (!p || p[5]) return Promise.resolve(p && p[5] || "");
+        var k = ch && keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", cat = TV.data.catalog(),
+            e = k && cat && (cat.epg || []).filter(function (x) { return x.src === srcId; })[0], url = win[srcId] ? win[srcId].url : e && e.url;      // (only a big guide has its win)
+        if (!url || !TV.helper || !TV.helper.epg) return Promise.resolve("");
+        var ask = k + "@" + p[0];
+        if (picGot[ask] !== undefined) { if (picGot[ask]) p[5] = picGot[ask]; return Promise.resolve(picGot[ask]); }
+        return new Promise(function (res) {
+            picWait.push({ url: url, id: k.slice(srcId.length + 1), ask: ask, p: p, res: res });
+            clearTimeout(picTimer); picTimer = setTimeout(picAsk, 80);
+        });
+    }
+    function picAsk() {
+        var by = {};
+        picWait.forEach(function (x) { (by[x.url] = by[x.url] || []).push(x); });
+        picWait = [];
+        if (Object.keys(picGot).length > 400) picGot = {};
+        Object.keys(by).forEach(function (url) {
+            var l = by[url], ids = {}, from = Infinity, to = 0, last = 0;
+            l.forEach(function (x) { ids[x.id] = 1; from = Math.min(from, x.p[0]); last = Math.max(last, x.p[0]); to = Math.max(to, x.p[1]); });
+            TV.helper.epg(url, Object.keys(ids), from - 1000, to, false, last + 1000).then(function (j) {
+                l.forEach(function (x) {
+                    var hit = (j.chans && j.chans[x.id] || []).filter(function (y) { return y[0] === x.p[0]; })[0], u = hit && hit[4] || "";
+                    picGot[x.ask] = u;
+                    if (u) x.p[5] = u;
+                    x.res(u);
+                });
+            }, function () { l.forEach(function (x) { x.res(""); }); });
+        });
+    }
     function plotOf(ch, p) {
         if (!p || p[3]) return Promise.resolve(p && p[3] || "");
         var k = ch && keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", w = win[srcId];
@@ -1542,7 +1575,7 @@
         });
     }
 
-    TV.epg = { touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
+    TV.epg = { touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, picOf: picOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
                chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; },
                findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels
