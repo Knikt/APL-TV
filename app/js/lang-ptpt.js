@@ -52,6 +52,7 @@ window.TV_LANG_PTPT = {
     "The channels of these countries come first on every match, in your order: the United Kingdom's for the Premier League, even if you live elsewhere.": "Os canais destes países vêm primeiro em cada jogo, na sua ordem: os do Reino Unido para a Premier League, mesmo que more noutro lado.",
     "Titles and Posters": "Títulos e posters",
     "The titles, the logos and the posters of movies and series: those of your country, or the original ones. APL TV restarts to apply it.": "Os títulos, os logótipos e os posters dos filmes e das séries: os do seu país ou os originais. O APL TV reinicia para aplicar.",
+    "The large pictures behind Home, the lists and a title's page. High: 1920 x 1080 instead of 1280 x 720, sharper on a big screen, with more memory and data used.": "As imagens grandes atrás do Início, das listas e da página de um título. Alta: 1920 x 1080 em vez de 1280 x 720, mais nítidas num ecrã grande, com mais memória e dados.",
     "Top Scorers": "Melhores marcadores",
     "Top Assists": "Assistências",
     "Goals": "Golos",

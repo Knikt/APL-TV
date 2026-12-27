@@ -342,7 +342,16 @@
         hiYes = h > 1500;
         return hiYes;
     };
-    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (!TV.SMALL && BIGGER[w] && !TV.PHONE && TV.hires()) w = BIGGER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
+    /* Backdrop Quality (Settings > Movie and Series Information): a backdrop that fills the screen in 1920 x 1080 instead of 1280 x 720.
+       Jellyfin, Emby and Plex write the size in the picture's address, kept with the library: changed here, without loading
+       the library again. Not in Light Mode (memory), nor on a phone (its own sizes, above) */
+    TV.canFineBackdrops = function () { return !TV.SMALL && !TV.PHONE; };
+    function fullHd(u) {
+        return u.replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1w1920/")
+            .replace(/\/Images\/Backdrop\?maxWidth=1280&/, "/Images/Backdrop?maxWidth=1920&")
+            .replace("/photo/:/transcode?width=1280&height=720&", "/photo/:/transcode?width=1920&height=1080&");
+    }
+    TV.sized = function (u, w) { if (u && w === "w1280" && TV.canFineBackdrops() && TV.pref("backdropQuality") === "high") return fullHd(String(u)); if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (!TV.SMALL && BIGGER[w] && !TV.PHONE && TV.hires()) w = BIGGER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */
     TV.spinner = function (size) { return "<span class='aspin' style='width:" + (size || 64) + "px;height:" + (size || 64) + "px'><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>"; };
@@ -552,7 +561,7 @@
     TV.fullKey = sk;
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
-    var DEFAULTS = { skipSec: 10, whoAtStart: true, kidLeaveCode: true, kidsCodeOnly: false, guideEvery: 0, guideBack: 0, guideAhead: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
+    var DEFAULTS = { skipSec: 10, whoAtStart: true, kidLeaveCode: true, kidsCodeOnly: false, guideEvery: 0, guideBack: 0, guideAhead: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", backdropQuality: "standard", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, leavePip: true, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     /* a store's package: the services' logos are for those who ask for them (Settings > Streaming Services). Shown first to someone

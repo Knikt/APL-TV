@@ -572,6 +572,8 @@
                     });
                 } });
         }
+        if (TV.canFineBackdrops()) rows.push(choiceRow(T("Backdrop Quality"), "backdropQuality", [["standard", T("Standard")], ["high", T("High")]],
+            T("The large pictures behind Home, the lists and a title's page. High: 1920 x 1080 instead of 1280 x 720, sharper on a big screen, with more memory and data used.")));
         var src = TV.meta.keySource();
         rows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : src === "server" ? T("Not Needed") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
             // (2.0) APL TV's server has its own key: nobody needs one; a key typed here is used first
