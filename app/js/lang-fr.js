@@ -458,6 +458,7 @@ window.TV_LANG_FR = {
     "All Channels": "Toutes les chaînes",
     "Channels": "Chaînes",
     "LIVE": "DIRECT",
+    "NEW": "INÉDIT",
     "Category": "Catégorie",
     "Categories": "Catégories",
     "Sort the Categories": "Ranger les catégories",

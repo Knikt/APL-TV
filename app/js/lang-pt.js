@@ -484,6 +484,7 @@ window.TV_LANG_PT = {
     "All Channels": "Todos os canais",
     "Channels": "Canais",
     "LIVE": "AO VIVO",
+    "NEW": "NOVO",
     "Category": "Categoria",
     "Categories": "Categorias",
     "Sort the Categories": "Ordenar as categorias",

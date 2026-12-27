@@ -333,6 +333,7 @@ window.TV_LANG_PL = {
     "All Channels": "Wszystkie kanały",
     "Channels": "Kanały",
     "LIVE": "NA ŻYWO",
+    "NEW": "NOWOŚĆ",
     "Category": "Kategoria",
     "Categories": "Kategorie",
     "Sort the Categories": "Porządkuj kategorie",

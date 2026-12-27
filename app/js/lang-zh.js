@@ -447,6 +447,7 @@ window.TV_LANG_ZH = {
     "All Channels": "所有频道",
     "Channels": "频道",
     "LIVE": "直播中",
+    "NEW": "新",
     "Category": "分类",
     "Categories": "分类",
     "Sort the Categories": "排序分类",

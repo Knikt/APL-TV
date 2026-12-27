@@ -449,6 +449,7 @@ window.TV_LANG_AR = {
     "All Channels": "كل القنوات",
     "Channels": "القنوات",
     "LIVE": "مباشر",
+    "NEW": "جديد",
     "Category": "الفئة",
     "Categories": "الفئات",
     "Sort the Categories": "ترتيب الفئات",

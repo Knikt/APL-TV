@@ -4084,8 +4084,11 @@ function progPic(inner) {
     var cat = inner.match(/<category[^>]*>\s*([^<\s][^<]{0,59})<\/category>/), age = inner.match(/<rating[^>]*>\s*<value>\s*([^<\s][^<]{0,11})<\/value>/);
     if (cat) url += "\ncat:" + decodeXml(cat[1]).trim();
     if (age) url += "\nage:" + decodeXml(age[1]).trim();
+    if (isNew(inner)) url += "\nnew";
     return url;
 }
+// <new/>: never shown before. Always the last of progPic's lines, and sent alone for the hours without pictures (guideProgs)
+function isNew(inner) { return /<new\s*\/?>/.test(inner); }
 function decodeXml(s) {
     return String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&(amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi, function (m, n, d, h) {
         if (d) return String.fromCharCode(parseInt(d, 10));
@@ -4555,6 +4558,7 @@ function guideProgs(entry, id, from, to, descUntil) {
         if (sp <= from || st >= to) continue;
         var dp = st < descUntil ? guideDesc(entry, c, i) : null, p = [st, sp, c.t[i], dp && dp[0] || ""];
         if (dp && dp[1]) p.push(dp[1]);
+        else if (c.w[i]) p.push("\nnew");
         out.push(p);
     }
     return out;
@@ -4578,11 +4582,12 @@ function guidePack(tmp, ram) {
         var a = tmp[id], n = a.s.length, order = new Array(n), i;
         for (i = 0; i < n; i++) order[i] = i;
         order.sort(function (x, y) { return a.s[x] - a.s[y]; });
-        var c = { n: n, s: new Int32Array(n), e: new Int32Array(n), t: new Array(n), o: new Int32Array(n), l: new Int32Array(n), d: ram ? new Array(n) : null };
+        var c = { n: n, s: new Int32Array(n), e: new Int32Array(n), t: new Array(n), o: new Int32Array(n), l: new Int32Array(n), d: ram ? new Array(n) : null, w: {} };        // w: the new ones
         for (i = 0; i < n; i++) {
             var k = order[i];
             c.s[i] = a.s[k]; c.e[i] = a.e[k]; c.t[i] = a.t[k]; c.o[i] = a.o[k]; c.l[i] = a.l[k];
             if (ram) c.d[i] = a.d[k];
+            if (a.w[k]) c.w[i] = 1;
         }
         guideEnds(c.s, c.e, n, 3600);
         idx[id] = c;
@@ -4598,7 +4603,7 @@ function guideSave(entry, name) {
             var chans = {};
             Object.keys(entry.idx).forEach(function (id) {
                 var c = entry.idx[id];
-                chans[id] = [Array.prototype.slice.call(c.s), Array.prototype.slice.call(c.e), c.t, Array.prototype.slice.call(c.o), Array.prototype.slice.call(c.l)];
+                chans[id] = [Array.prototype.slice.call(c.s), Array.prototype.slice.call(c.e), c.t, Array.prototype.slice.call(c.o), Array.prototype.slice.call(c.l), c.w];
             });
             require("fs").writeFileSync(dir + "/" + name + ".idx", JSON.stringify({ v: 1, at: entry.at, from: entry.from, to: entry.to, count: entry.count, names: entry.names, icons: entry.icons, chans: chans }));
         } catch (e) { log("epg: index not saved: " + e.message); }
@@ -4617,7 +4622,7 @@ function guideRead(name, stale) {
         Object.keys(j.chans).forEach(function (id) {
             var a = j.chans[id];
             entry.idx[id] = { n: a[0].length, s: Int32Array.from ? Int32Array.from(a[0]) : new Int32Array(a[0]), e: Int32Array.from ? Int32Array.from(a[1]) : new Int32Array(a[1]),
-                              t: a[2], o: Int32Array.from ? Int32Array.from(a[3]) : new Int32Array(a[3]), l: Int32Array.from ? Int32Array.from(a[4]) : new Int32Array(a[4]), d: null };
+                              t: a[2], o: Int32Array.from ? Int32Array.from(a[3]) : new Int32Array(a[3]), l: Int32Array.from ? Int32Array.from(a[4]) : new Int32Array(a[4]), d: null, w: a[5] || {} };
         });
         return entry;
     } catch (e) { return null; }
@@ -4721,7 +4726,8 @@ function guideFetch(target, name, old, cb, win) {
                 var title = ownStr(decodeXml((inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]));
                 var desc = withEp(inner, title, decodeXml((inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]));
                 var pic = progPic(inner);                // (2.0) the programme's picture, for the channel cards (2.2: its backdrop first, and its TMDB id)
-                var a = tmp[ch] || (tmp[ch = ownStr(ch)] = { s: [], e: [], t: [], o: [], l: [], d: entry.ram ? [] : null });
+                var a = tmp[ch] || (tmp[ch = ownStr(ch)] = { s: [], e: [], t: [], o: [], l: [], d: entry.ram ? [] : null, w: {} });
+                if (isNew(inner)) a.w[a.s.length] = 1;
                 a.s.push(Math.round(st / 1000) - GUIDE_BASE); a.e.push(Math.round(sp / 1000) - GUIDE_BASE); a.t.push(title);
                 if (!desc && !pic) { a.o.push(-1); a.l.push(0); if (a.d) a.d.push(null); }
                 else if (a.d) { a.o.push(-1); a.l.push(0); a.d.push([ownStr(desc), ownStr(pic)]); }

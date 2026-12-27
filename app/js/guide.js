@@ -155,8 +155,9 @@
                 if (w < 8) return;
                 var c = el("div", "gcell" + (p[4] ? " is-empty" : "") + (p[0] <= now && p[1] > now ? " is-now" : "") + (p[1] <= now ? " is-past" : "") + (w < 60 ? " is-tiny" : w > 220 ? " is-two" : "") +
                                (since && !p[4] && !p[6] && p[1] <= now && p[0] > since ? " has-replay" : ""));
+                var fresh = !p[4] && TV.epg.isNew(p);             // the guide's <new/>: its tag beside the hours, alone in a cell too narrow for them
                 TV.start(c, x + "px"); c.style.width = w + "px";
-                c.innerHTML = "<div class='gcell__t'>" + (!p[4] && p[0] > now && reminded(ch, p) ? "<span class='gcell__bell'>" + TV.icon("bell", 20) + "</span>" : "") + esc(p[2] || (p[4] ? "" : "")) + "</div>" + (w > 150 && !p[4] ? "<div class='gcell__h'>" + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</div>" : "");
+                c.innerHTML = "<div class='gcell__t'>" + (!p[4] && p[0] > now && reminded(ch, p) ? "<span class='gcell__bell'>" + TV.icon("bell", 20) + "</span>" : "") + esc(p[2] || (p[4] ? "" : "")) + "</div>" + (!p[4] && (w > 150 || fresh) ? "<div class='gcell__h'>" + (fresh ? "<span class='gcell__new'>" + esc(T("NEW")) + "</span>" : "") + (w > 150 ? TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) : "") + "</div>" : "");
                 c._p = p;
                 pr.appendChild(c);
                 cells[i].push(c);
@@ -196,6 +197,7 @@
         if (c && zone === "grid" && TV.shell.focusOn() === "view") c.classList.add("is-focused");
         describe(c ? c._p : null, chans[row]);
     }
+    function newBadge(p) { return TV.epg.isNew(p) ? "<span class='badge'>" + esc(T("NEW")) + "</span>" : ""; }
     function describe(p, ch) {
         descTok++;
         var cat = catId === "fav" ? { name: T("Favorites") } : catId === "all" ? { name: T("All Channels") } : catId === "own" ? { name: T("Your Channels") } : String(catId).indexOf("grp:") === 0 ? (D.chanGroupOf(catId) || {}) : D.catOf({ cat: catId });
@@ -224,7 +226,7 @@
         if (!TV.PHONE && !TV.PORTRAIT) { about(title, real ? p : null, ch); return; }
         top.appendChild(el("div", "guide__meta", (TV.chNum(ch) ? "<span class='badge'>" + esc(TV.chNum(ch)) + "</span>" : "") + "<span>" + esc(ch.name) + "</span>" +
             (real ? "<span class='dot'></span><span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
-            (real && p[0] <= Date.now() && p[1] > Date.now() ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "")));
+            (real && p[0] <= Date.now() && p[1] > Date.now() ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "") + (real ? newBadge(p) : "")));
         if (real && p[3]) top.appendChild(el("div", "guide__desc", esc(p[3])));
         // (2.0.3) a big guide's later programme: its plot asked now, shown if it is still the one chosen
         else if (real && TV.epg.plotOf) {
@@ -240,7 +242,7 @@
         var tok = descTok, now = Date.now(), on = p && p[0] <= now && p[1] > now, logo = el("div", "guide__logo"),
             meta = el("div", "guide__meta", (TV.chNum(ch) ? "<span class='badge'>" + esc(TV.chNum(ch)) + "</span>" : "") +
                 (p ? "<span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
-                (on ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(p) * 100) + "%'></i></div><span>" +
+                (on ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "") + (p ? newBadge(p) : "") + (on ? "<div class='bar'><i style='width:" + Math.round(TV.epg.progress(p) * 100) + "%'></i></div><span>" +
                     esc(T("{n} min left", { n: Math.max(1, Math.round((p[1] - now) / 60000)) })) + "</span>" : "")),
             facts = el("div", "guide__facts"), desc = el("div", "guide__desc"), more = null;
         TV.logoBox(logo, ch);

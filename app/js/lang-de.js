@@ -450,6 +450,7 @@ window.TV_LANG_DE = {
     "All Channels": "Alle Sender",
     "Channels": "Sender",
     "LIVE": "LIVE",
+    "NEW": "NEU",
     "Category": "Kategorie",
     "Categories": "Kategorien",
     "Sort the Categories": "Kategorien sortieren",

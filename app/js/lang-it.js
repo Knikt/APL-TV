@@ -319,6 +319,7 @@ window.TV_LANG_IT = {
     "All Channels": "Tutti i canali",
     "Channels": "Canali",
     "LIVE": "LIVE",
+    "NEW": "NUOVO",
     "Category": "Categoria",
     "Categories": "Categorie",
     "Sort the Categories": "Ordina le categorie",

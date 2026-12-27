@@ -451,6 +451,7 @@ window.TV_LANG_TR = {
     "All Channels": "Tüm Kanallar",
     "Channels": "Kanallar",
     "LIVE": "CANLI",
+    "NEW": "YENİ",
     "Category": "Kategori",
     "Categories": "Kategoriler",
     "Sort the Categories": "Kategorileri Sırala",
