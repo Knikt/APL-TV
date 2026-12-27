@@ -125,6 +125,9 @@ html:not(.is-phone):not(.is-portrait) .guide__meta { margin-bottom: 8px; }
                 linear-gradient(180deg, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0) 18%, rgba(0,0,0,0.55) 38%, rgba(5,7,12,0.86) 48%, rgba(5,7,12,0.92) 100%); }
 .grow__ch { background: rgba(255,255,255,0.14); }
 .grow__ch.is-current { background: rgba(255,255,255,0.26); }
+/* Settings > TV Guide > Channel Names in the Guide, off: the logo takes the name's room (a channel without a logo has its name there) */
+.is-nameless .grow__logo { flex: 1; min-width: 0; height: 60px; font-size: 20px; }
+.is-nameless .grow__txt { flex: none; }
 .gcell { background: rgba(255,255,255,0.13); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); transition: none; }
 .gcell.is-now { background: rgba(255,255,255,0.24); }
 .gcell.is-past { opacity: 0.6; }

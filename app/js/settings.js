@@ -534,6 +534,8 @@
             function () { if (TV.pref("tvGuide")) { TV.setPref("guideTab", true); TV.epg.loadAll(true); } else TV.epg.clear(); if (TV.shell && TV.shell.retab) TV.shell.retab(); }));
         // (3.6, #223)
         if (TV.pref("tvGuide")) rows.push(choiceRow(T("Row Height in the Guide"), "guideRows", [["normal", T("Normal")], ["compact", T("Compact")]], T("Compact: smaller rows, more channels at once.")));
+        // a phone held upright has no room for the names: its guide shows the logos only (css/tv2.css .is-portrait .grow__txt)
+        if (TV.pref("tvGuide") && !TV.PORTRAIT) rows.push(toggleRow(T("Channel Names in the Guide"), "guideNames", T("The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.")));
         // (2.4, #84) a channel without a logo of its own: one of the public lists' (js/epg.js guideLogo), by its name
         rows.push({ label: T("Logos for Channels Without One"), value: TV.pref("logoLibrary") === false ? T("Off") : T("On"),
             desc: T("A channel your provider gives no logo gets the one of the public TV guides or of iptv-org's list of channels, found by its name and its country. Off: its name is shown instead."),

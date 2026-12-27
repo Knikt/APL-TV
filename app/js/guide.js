@@ -137,14 +137,14 @@
         var first = Math.max(0, from !== undefined ? from : row - ABOVE), last = Math.min(chans.length, to !== undefined ? to : first + Math.max(11, Math.ceil(VIS / ROW_H) + 6));
         var spacer = el("div"); spacer.style.height = (first * ROW_H) + "px";
         rowsEl.appendChild(spacer);
-        var now = Date.now();
+        var now = Date.now(), names = TV.pref("guideNames");
         for (var i = first; i < last; i++) {
             var ch = chans[i], r = el("div", "grow");
-            var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : ""));
+            var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : "") + (names ? "" : " is-nameless"));
             var logo = el("div", "grow__logo");
             TV.logoBox(logo, ch);
             chEl.appendChild(logo);
-            chEl.appendChild(el("div", "grow__txt", (TV.chNum(ch) ? "<div class='grow__num'>" + esc(TV.chNum(ch)) + "</div>" : "") + "<div class='grow__name'>" + esc(ch.name) + "</div>"));
+            chEl.appendChild(el("div", "grow__txt", (TV.chNum(ch) ? "<div class='grow__num'>" + esc(TV.chNum(ch)) + "</div>" : "") + (names ? "<div class='grow__name'>" + esc(ch.name) + "</div>" : "")));
             r.appendChild(chEl);
             var pr = el("div", "grow__progs");
             cells[i] = [];

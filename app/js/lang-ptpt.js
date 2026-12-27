@@ -1688,5 +1688,6 @@ window.TV_LANG_PTPT = {
     "{name} refused your key. Sign in again in Settings › {name}.": "{name} recusou a sua chave. Inicie sessão de novo em Definições › {name}.",
     "“{name}” is ready in My Cloud": "“{name}” está pronto na Minha nuvem",
     "Off: your addons are asked only when you open or play a title. On: up to 40 titles a day are checked ahead, and the ones your addons don't have leave the lists.": "Desativado: os seus complementos só são consultados quando abre ou reproduz um título. Ativado: até 40 títulos por dia são verificados antes, e os que os seus complementos não têm saem das listas.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Uma cabine em órbita: o seu filme na janela dela, a Terra à noite atrás dos seus filmes."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Uma cabine em órbita: o seu filme na janela dela, a Terra à noite atrás dos seus filmes.",
+    "The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.": "O nome do canal ao lado do logótipo no guia de TV. Desativado: só um logótipo maior e o número; um canal sem logótipo mantém o nome."
 };

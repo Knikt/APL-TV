@@ -3843,5 +3843,7 @@ window.TV_LANG_FR = {
     "Sign in there with {email}.": "Connecte-toi là-bas avec {email}.",
     "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Une cabine en orbite : ton film dans son hublot, la Terre de nuit derrière tes films.",
     "{name} Tab": "Onglet {name}",
-    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "L'onglet de ton serveur multimédia dans la barre du haut. Désactivé : il disparaît ; ses films et séries restent sur l'Accueil, dans Films et dans Séries."
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "L'onglet de ton serveur multimédia dans la barre du haut. Désactivé : il disparaît ; ses films et séries restent sur l'Accueil, dans Films et dans Séries.",
+    "Channel Names in the Guide": "Noms des chaînes dans le Guide",
+    "The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.": "Le nom de la chaîne à côté de son logo dans le Guide TV. Désactivé : seulement un logo plus grand et le numéro ; une chaîne sans logo garde son nom."
 };

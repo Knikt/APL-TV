@@ -3811,5 +3811,7 @@ window.TV_LANG_DE = {
     "Sign in there with {email}.": "Melde dich dort mit {email} an.",
     "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Eine Kabine in der Umlaufbahn: dein Film in ihrem Fenster, die Erde bei Nacht hinter deinen Filmen.",
     "{name} Tab": "{name}-Tab",
-    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "Der Tab deines Medienservers in der oberen Leiste. Aus: Er verschwindet; seine Filme und Serien bleiben auf der Startseite sowie unter Filme und Serien."
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "Der Tab deines Medienservers in der oberen Leiste. Aus: Er verschwindet; seine Filme und Serien bleiben auf der Startseite sowie unter Filme und Serien.",
+    "Channel Names in the Guide": "Sendernamen im Programm",
+    "The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.": "Der Name des Senders neben seinem Logo im TV-Programm. Aus: nur ein größeres Logo und die Nummer; ein Sender ohne Logo behält seinen Namen."
 };

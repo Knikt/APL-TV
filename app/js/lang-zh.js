@@ -3777,5 +3777,7 @@ window.TV_LANG_ZH = {
     "Sign in there with {email}.": "请在网站上用 {email} 登录。",
     "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "轨道上的舱室：你的电影在舷窗里放映，影片背后是夜晚的地球。",
     "{name} Tab": "{name} 标签页",
-    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "媒体服务器在顶部栏中的标签页。关闭后：标签页不再显示，其电影和剧集仍保留在首页、电影和剧集中。"
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "媒体服务器在顶部栏中的标签页。关闭后：标签页不再显示，其电影和剧集仍保留在首页、电影和剧集中。",
+    "Channel Names in the Guide": "节目单中的频道名称",
+    "The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.": "在节目单中，台标旁显示频道名称。关闭后：只显示更大的台标和频道号；没有台标的频道仍显示名称。"
 };
