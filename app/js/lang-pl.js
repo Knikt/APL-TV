@@ -3843,5 +3843,7 @@ window.TV_LANG_PL = {
     "VAT not included": "bez VAT",
     "See Everything": "Zobacz wszystko",
     "Sign in there with {email}.": "Zaloguj się tam jako {email}.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Kabina na orbicie: twój film w jej oknie, a za twoimi filmami Ziemia nocą."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Kabina na orbicie: twój film w jej oknie, a za twoimi filmami Ziemia nocą.",
+    "{name} Tab": "Karta {name}",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "Karta twojego serwera multimediów na górnym pasku. Wyłączone: znika; jego filmy i seriale zostają na stronie głównej oraz w Filmach i Serialach."
 };

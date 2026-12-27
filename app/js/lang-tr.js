@@ -3767,5 +3767,7 @@ window.TV_LANG_TR = {
     "VAT not included": "KDV hariç",
     "See Everything": "Tümünü gör",
     "Sign in there with {email}.": "Orada {email} ile giriş yap.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Yörüngede bir kabin: filminiz penceresinde, filmlerinizin arkasında gece vakti Dünya."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Yörüngede bir kabin: filminiz penceresinde, filmlerinizin arkasında gece vakti Dünya.",
+    "{name} Tab": "{name} Sekmesi",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "Medya sunucunuzun üst çubuktaki sekmesi. Kapalı: kaybolur; filmleri ve dizileri Ana Sayfa'da, Filmler'de ve Diziler'de kalır."
 };

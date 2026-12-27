@@ -454,6 +454,8 @@
             if (!gtab && TV.pref("tvGuide") === false) { TV.setPref("tvGuide", true); TV.epg.loadAll(true); }
             TV.shell.retab(); redraw();
         } });
+        var servers = TV.library ? TV.library.serverNames() : "";
+        if (servers) rows.push(toggleRow(T("{name} Tab", { name: servers }), "serverTab", ownDesc(T("The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.")), function () { TV.shell.retab(); }));
         if (TV.podcasts) rows.push(toggleRow(T("Podcasts Tab"), "podcastsTab", ownDesc(T("Podcasts in the top bar and on Home. Off: they go away, and nothing is loaded for them.")), function () { TV.shell.retab(); if (TV.homeRows) TV.homeRows.changed(); }));      // (3.0)
         rows.push({ label: T("Adult Content"), value: TV.pref("showAdult") ? T("Shown") : T("Hidden"), desc: T("Categories and channels for adults are hidden everywhere."),
             run: function () {

@@ -3821,5 +3821,7 @@ window.TV_LANG_FR = {
     "VAT not included": "TVA en plus",
     "See Everything": "Tout voir",
     "Sign in there with {email}.": "Connecte-toi là-bas avec {email}.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Une cabine en orbite : ton film dans son hublot, la Terre de nuit derrière tes films."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Une cabine en orbite : ton film dans son hublot, la Terre de nuit derrière tes films.",
+    "{name} Tab": "Onglet {name}",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "L'onglet de votre serveur multimédia dans la barre du haut. Désactivé : il disparaît ; ses films et séries restent sur l'Accueil, dans Films et dans Séries."
 };

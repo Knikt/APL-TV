@@ -3755,5 +3755,7 @@ window.TV_LANG_ZH = {
     "VAT not included": "不含增值税",
     "See Everything": "查看全部",
     "Sign in there with {email}.": "请在网站上用 {email} 登录。",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "轨道上的舱室：你的电影在舷窗里放映，影片背后是夜晚的地球。"
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "轨道上的舱室：你的电影在舷窗里放映，影片背后是夜晚的地球。",
+    "{name} Tab": "{name} 标签页",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "媒体服务器在顶部栏中的标签页。关闭后：标签页不再显示，其电影和剧集仍保留在首页、电影和剧集中。"
 };

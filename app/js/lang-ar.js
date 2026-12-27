@@ -3758,5 +3758,7 @@ window.TV_LANG_AR = {
     "VAT not included": "الضريبة غير مشمولة",
     "See Everything": "عرض الكل",
     "Sign in there with {email}.": "سجّل الدخول هناك بحساب {email}.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "مقصورة في المدار: فيلمك في نافذتها، والأرض ليلاً خلف أفلامك."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "مقصورة في المدار: فيلمك في نافذتها، والأرض ليلاً خلف أفلامك.",
+    "{name} Tab": "قسم {name}",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "قسم خادم الوسائط في الشريط العلوي. عند الإيقاف: يختفي، وتبقى أفلامه ومسلسلاته في الرئيسية وفي الأفلام والمسلسلات."
 };

@@ -3789,5 +3789,7 @@ window.TV_LANG_DE = {
     "VAT not included": "zzgl. MwSt.",
     "See Everything": "Alles ansehen",
     "Sign in there with {email}.": "Melde dich dort mit {email} an.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Eine Kabine in der Umlaufbahn: dein Film in ihrem Fenster, die Erde bei Nacht hinter deinen Filmen."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Eine Kabine in der Umlaufbahn: dein Film in ihrem Fenster, die Erde bei Nacht hinter deinen Filmen.",
+    "{name} Tab": "{name}-Tab",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "Der Tab deines Medienservers in der oberen Leiste. Aus: Er verschwindet; seine Filme und Serien bleiben auf der Startseite sowie unter Filme und Serien."
 };

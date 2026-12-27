@@ -570,6 +570,7 @@
     DEFAULTS.watchLog = true;                       // (2.5) js/watchlog.js: the minutes watched, noted on the screen
     DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
     DEFAULTS.screenOffIdle = 0;                     // (2.5, #84) minutes paused or with nothing playing before the screen turns off (js/saver.js; 0: never)
+    DEFAULTS.serverTab = true;                                       // js/library.js: the media servers' tabs
     DEFAULTS.podcastsTab = true; DEFAULTS.podSpeed = 1;              // (3.0) js/podcasts.js
     DEFAULTS.showTrailers = 1;                      // (3.1, #197) js/beforemovie.js: the trailers of Showtime (0, 1 or 2)
     var prefs = TV.load("prefs", {}) || {};
@@ -585,6 +586,7 @@
                      picksGenres: 1, picksFrom: 1, ytChannels: 1, autoLike: 1,                    // (2.4.3, #158 #128) its Top Picks, its YouTube channels
                      learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js
                      yearSeen: 2,                                   // (3.0) js/year.js: the year it has seen, on any of its screens
+                     serverTab: 1,
                      podcastsTab: 1, podSpeed: 2,                   // (3.0) js/podcasts.js
                      timeFormat: 1, bannerMine: 2,                  // (3.1, #119) 12 or 24 hours, #196 My List in Home's banner
                      showTrailers: 1,                               // (3.1) js/beforemovie.js

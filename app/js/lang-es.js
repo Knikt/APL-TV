@@ -3915,5 +3915,7 @@ window.TV_LANG_ES = {
     "VAT not included": "IVA no incluido",
     "See Everything": "Ver todo",
     "Sign in there with {email}.": "Inicia sesión allí con {email}.",
-    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Una cabina en órbita: tu película en su ventana, la Tierra de noche detrás de tus películas."
+    "A cabin in orbit: your film in its window, the Earth by night behind your movies.": "Una cabina en órbita: tu película en su ventana, la Tierra de noche detrás de tus películas.",
+    "{name} Tab": "Pestaña {name}",
+    "The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.": "La pestaña de tu servidor multimedia en la barra superior. Desactivado: desaparece; sus películas y series siguen en Inicio, en Películas y en Series."
 };
