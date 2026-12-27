@@ -34,12 +34,14 @@
         }
         return [0, top, TV.PW, Math.round(TV.PW * 9 / 16)];
     }
-    var root, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0, lens = false, lensEl = null;
+    var root, back, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0, lens = false, lensEl = null;
     var zone = "cards", playing = null, playOpts = null, visible = false, built = false, previewTimer = null, chipTimer = null;
 
     function build() {
         root = TV.$("v-live");
         root.innerHTML = "";
+        back = TV.progBack();
+        root.appendChild(back.el);
         root.appendChild(el("div", "lv__scrim"));
         stage = el("div", "lv__stage");          // (iPhone 08/12) upright, nothing playing yet: the channel's logo where its picture goes
         root.appendChild(stage);
@@ -285,6 +287,8 @@
     }
     function showInfo(ch) {
         if (TV.mark) TV.mark("info");
+        var on = ch && TV.epg.now(ch);
+        back.show(ch, on && on.cur);
         if (!ch) { hero.innerHTML = ""; nextBox.innerHTML = ""; return; }
         var n = TV.epg.now(ch), cur = n && n.cur, now = Date.now();
         var logo = el("div", "lv__logo");

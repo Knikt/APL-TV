@@ -1109,6 +1109,41 @@
         if (!u || logoOk[u] || logoBad[u] || logoWait[u]) return;
         loadLogo(u, function () {}, true);
     };
+    /* The picture of a programme, large and faded at the top right behind its title, as in Google TV's guide: Live TV and the
+       Guide (css/tv2.css .lv__art: gone while a channel plays behind, and on a phone). None for it: the plain page.
+       wait: ms on a programme before its picture is asked (the Guide, crossed quickly) */
+    TV.progBack = function (wait) {
+        var box = el("div", "lv__art", "<div class='lv__artimg'></div><div class='lv__artimg'></div>"), shown = "", key = "", flip = 0, timer = null;
+        function paint(url) {
+            if (url === shown) return;
+            shown = url;
+            var a = box.children[flip = 1 - flip], o = box.children[1 - flip];
+            if (url) a.style.backgroundImage = TV.cssUrl(url);
+            a.classList.toggle("is-on", !!url);
+            o.classList.remove("is-on");
+        }
+        function ask(ch, p, k) {
+            function none() { if (key === k) paint(""); }
+            TV.epg.picOf(ch, p).then(function () { return TV.epg.artOf(ch, p); }).then(function (url) {
+                if (key !== k) return;
+                if (!url) { paint(""); return; }
+                var im = new Image();
+                im.onload = function () { TV.calm(function () { if (key === k) paint(url); }, 220); };
+                im.onerror = none;
+                im.src = url;
+            }).then(null, none);
+        }
+        return { el: box, show: function (ch, p) {
+            if (TV.PHONE || TV.PORTRAIT || !TV.epg.artOf) return;
+            var k = ch && p ? ch.id + "|" + p[0] + "|" + p[2] : "";
+            if (k && k === key) return;
+            key = k;
+            clearTimeout(timer);
+            if (!k) paint("");
+            else if (wait) timer = setTimeout(function () { ask(ch, p, k); }, wait);
+            else ask(ch, p, k);
+        } };
+    };
     TV.logoBox = function (node, ch) {
         node.textContent = "";
         node.style.backgroundImage = "";

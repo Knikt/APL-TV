@@ -21,13 +21,15 @@
         // (iPhone 08/12) down to the tabs at the bottom, from under the status bar (css/tv2.css .is-portrait .guide__grid)
         VIS = TV.PORTRAIT ? Math.max(260, (global.innerHeight || 1080) - (TV.WIDE ? 222 : 336) - TV.safe.top - TV.barRoom() - (TV.headRoom ? TV.headRoom() : 0)) : 580;
     }
-    var root, top, gridBody, rowsEl, ruler, nowLine, catBtn, findBtn, lensEl, lens = false, catAt = 0;
+    var root, top, art, gridBody, rowsEl, ruler, nowLine, catBtn, findBtn, lensEl, lens = false, catAt = 0;
     var chans = [], row = 0, focusTime = 0, t0 = 0, scrollY = 0, cells = {}, visible = false, zone = "grid", previewTimer = null, playingId = null;
     var catId = null, overlay = null;     // overlay: the guide was opened from the full-screen player (GUIDE key, ▶ in its list): Back returns there
 
     function build() {
         root = TV.$("v-guide");
         root.innerHTML = "";
+        art = TV.progBack(300);
+        root.appendChild(art.el);
         root.appendChild(el("div", "guide__shade"));
         top = el("div", "guide__top");
         root.appendChild(top);
@@ -189,8 +191,9 @@
         cr.appendChild(findBtn);
         top.appendChild(cr);
         TV.grow(catBtn); TV.grow(findBtn);
-        if (!ch) return;
         var real = p && !p[4];
+        art.show(ch, real ? p : null);
+        if (!ch) return;
         top.appendChild(el("div", "guide__title", esc(real ? p[2] : ch.name)));
         top.appendChild(el("div", "guide__meta", "<span class='badge'>" + ch.num + "</span><span>" + esc(ch.name) + "</span>" +
             (real ? "<span class='dot'></span><span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
