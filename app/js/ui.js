@@ -941,8 +941,10 @@
             var se = x.item.kind === "series" && /^\D*(\d+)\D+(\d+)/.exec(String(r.epLabel || "").split(" · ")[0]);
             return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0), episode: se ? { s: +se[1], e: +se[2] } : null });
         },
+        /* opts.prog: a programme to come instead of what is on now (js/tonight.js): no LIVE badge nor progress, opts.cap under
+           the card, opts.pic() its picture's address, opts.item what the card stands for */
         channel: function (ch, opts) {
-            var c = el("div", "card card--channel"), art = el("div", "card__art");
+            var prog = opts && opts.prog, c = el("div", "card card--channel"), art = el("div", "card__art");
             // a long name without a logo ("EVENT 01 : ALBANIE VS FINLANDE 20:45") in smaller letters, under the LIVE badge
             var txt = " card__logo--txt" + (String(ch.name).length > 16 ? " is-long" : "");
             var logo = el("div", "card__logo" + (ch.logo ? "" : txt), ch.logo ? "" : esc(ch.name));
@@ -950,9 +952,9 @@
             var now = el("div", "card__now"), bar = el("div", "card__bar");
             bar.innerHTML = "<i style='width:0'></i>";
             art.appendChild(now); art.appendChild(bar);
-            art.appendChild(el("div", "card__live", "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>"));
+            if (!prog) art.appendChild(el("div", "card__live", "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>"));
             c.appendChild(art);
-            c.appendChild(el("div", "card__cap", esc(ch.name)));
+            c.appendChild(el("div", "card__cap", esc(prog && opts.cap || ch.name)));
             c._art = function () {
                 c._shown = true;
                 loadShot();
@@ -983,11 +985,11 @@
             function loadProg() {
                 if (!TV.epg.artOf) return;
                 // the picture's address is in the key: a guide refreshed with a corrected one is tried at once
-                var n = TV.epg.now(ch), p = n && n.cur, key = p ? p[0] + "|" + p[2] + "|" + (p[5] || "") : "";
+                var n = prog ? null : TV.epg.now(ch), p = prog || n && n.cur, key = p ? p[0] + "|" + p[2] + "|" + (p[5] || "") : "";
                 if (key === art._prog) return;
                 art._prog = key;
                 if (!p) { if (art._progUrl) fallBack(); return; }
-                TV.epg.artOf(ch, p).then(function (url) {
+                (prog && opts.pic ? opts.pic() : TV.epg.artOf(ch, p)).then(function (url) {
                     if (art._prog !== key) return;
                     if (!url) { if (art._progUrl) fallBack(); return; }
                     var im = new Image();
@@ -1002,13 +1004,14 @@
             }
             c._update = function () {
                 if (c._shown) loadShot();
+                if (prog) { now.textContent = prog[2]; bar.style.display = "none"; return; }
                 var n = TV.epg.now(ch);
                 now.textContent = n && n.cur ? n.cur[2] : "";
                 bar.style.display = n && n.cur ? "" : "none";
                 bar.firstChild.style.width = Math.round(TV.epg.progress(n && n.cur) * 100) + "%";
             };
             c._update();
-            c._item = ch;
+            c._item = opts && opts.item || ch;
             return c;
         }
     };
