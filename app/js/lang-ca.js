@@ -95,6 +95,8 @@ window.TV_LANG_CA = {
     "The channels of these countries come first on every match, in your order: the United Kingdom's for the Premier League, even if you live elsewhere.": "Els canals d'aquests països surten primer a cada partit, en el teu ordre: els del Regne Unit per a la Premier League, encara que visquis en un altre lloc.",
     "Group {x}": "Grup {x}",
     "Titles and Posters": "Títols i caràtules",
+    "Channel Names in the Guide": "Noms dels canals a la guia",
+    "The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.": "El nom del canal al costat del logotip a la guia de TV. Desactivat: només un logotip més gran i el número; un canal sense logotip conserva el nom.",
     "Original Titles": "Títols originals",
     "The titles, the logos and the posters of movies and series: those of your country, or the original ones. APL TV restarts to apply it.": "Els títols, els logotips i les caràtules de pel·lícules i sèries: els del teu país o els originals. APL TV es reinicia per aplicar-ho.",
     "Top Scorers": "Golejadors",
