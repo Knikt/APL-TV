@@ -1793,7 +1793,7 @@
         var popts = { shapeKey: o.item && o.item.id ? "vod:" + o.item.id : "",
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length) || o.rounds > 0,
-            replay: (o.item || {}).kind === "replay" ? {} : null,             // (3.2) js/player.js tryNames: its names tried once, not for each address
+            replay: (o.item || {}).kind === "replay" ? { from: Math.round(o.from || 0), to: Math.round(o.to || 0) } : null,             // (3.2) js/player.js tryNames: its names tried once, not for each address
             lengthNow: o.lengthNow || null,                     // (2.0) a recording still being written: its length so far
             live: false, src: o.item && o.item.src, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
