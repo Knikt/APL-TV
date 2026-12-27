@@ -2,7 +2,8 @@
    i18n.js: interface language (same system as APL Launcher).
    The app is written in English; js/lang-fr.js holds the French,
    js/lang-es.js the Spanish, js/lang-pl.js the Polish, js/lang-it.js the
-   Italian, js/lang-de.js the German and js/lang-tr.js the Turkish, keyed
+   Italian, js/lang-de.js the German, js/lang-tr.js the Turkish and
+   js/lang-ca.js the Catalan, keyed
    by the English text.
    TV.t("Live TV") -> "TV en direct" in French, "TV na żywo" in Polish.
    "context|Text" tells apart two meanings of one English word.
@@ -13,7 +14,7 @@
 
     var TV = global.TV = global.TV || {};
     // (2.5.1, #184) an update downloaded by itself keeps the languages packed (tools/make-update-pack.js): only the one in use is read
-    var TABLES = { fr: "TV_LANG_FR", es: "TV_LANG_ES", pl: "TV_LANG_PL", it: "TV_LANG_IT", pt: "TV_LANG_PT", de: "TV_LANG_DE", tr: "TV_LANG_TR", ar: "TV_LANG_AR", zh: "TV_LANG_ZH" };
+    var TABLES = { fr: "TV_LANG_FR", es: "TV_LANG_ES", ca: "TV_LANG_CA", pl: "TV_LANG_PL", it: "TV_LANG_IT", pt: "TV_LANG_PT", de: "TV_LANG_DE", tr: "TV_LANG_TR", ar: "TV_LANG_AR", zh: "TV_LANG_ZH" };
 
     /* (2.1.3, #116) each profile its own language: the profile in use's (js/core.js PER_PREF), else the one of the
        first profile, which every profile had until then. Read before core.js, so from the storage itself. */
@@ -33,7 +34,7 @@
     function screenLanguage() {
         var l = String((global.navigator && (global.navigator.language || global.navigator.userLanguage)) || "en").toLowerCase();
         if (/^(zh|yue)\b/.test(l) && traditional(l)) return "zh-hant";
-        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : l.indexOf("tr") === 0 ? "tr" : l.indexOf("ar") === 0 ? "ar" : l.indexOf("zh") === 0 ? "zh" : "en";
+        return l.indexOf("fr") === 0 ? "fr" : l.indexOf("es") === 0 ? "es" : l.indexOf("ca") === 0 ? "ca" : l.indexOf("pl") === 0 ? "pl" : l.indexOf("it") === 0 ? "it" : l.indexOf("pt") === 0 ? "pt" : l.indexOf("de") === 0 ? "de" : l.indexOf("tr") === 0 ? "tr" : l.indexOf("ar") === 0 ? "ar" : l.indexOf("zh") === 0 ? "zh" : "en";
     }
 
     // the language a choice of Settings gives ("auto", or one APL TV doesn't have: the screen's)
@@ -64,6 +65,8 @@
               touch: [[/(^|· )OK(?=[   ]:)/g, "$1Toucher"], [/(^|· )OK maintenu/g, "$1Appui long"], [/avec OK maintenu/g, "avec un appui long"], [/OK maintenu/g, "appui long"], [/Maintiens OK/g, "Appuie longuement"], [/maintiens OK/g, "appuie longuement"]] },
         es: { mouse: [[/(^|· )OK(?=: )/g, "$1Clic"], [/(^|· )Mantén OK/g, "$1Clic derecho"], [/Mantén OK/g, "Haz clic derecho"], [/mantén OK/g, "haz clic derecho"]],
               touch: [[/(^|· )OK(?=: )/g, "$1Toca"], [/Mantén OK/g, "Mantén pulsado"], [/mantén OK/g, "mantén pulsado"]] },
+        ca: { mouse: [[/(^|· )OK(?=: )/g, "$1Clic"], [/(^|· )Mantén OK/g, "$1Clic dret"], [/Mantén OK/g, "Fes clic dret"], [/mantén OK/g, "fes clic dret"]],
+              touch: [[/(^|· )OK(?=: )/g, "$1Toca"], [/Mantén OK/g, "Mantén premut"], [/mantén OK/g, "mantén premut"]] },
         it: { mouse: [[/(^|· )OK(?=: )/g, "$1Clic"], [/(^|· )Tieni premuto OK/g, "$1Clic destro"], [/Tieni premuto OK/g, "Fai clic destro"], [/tieni premuto OK/g, "fai clic destro"], [/tenendo premuto OK/g, "con un clic destro"], [/Tenere premuto OK/g, "Il clic destro"]],
               touch: [[/(^|· )OK(?=: )/g, "$1Tocca"], [/([Tt])ieni premuto OK/g, "$1ieni premuto"], [/([Tt])en(ere|endo) premuto OK/g, "$1en$2 premuto"]] },
         pt: { mouse: [[/(^|· )OK(?=: )/g, "$1Clique"], [/(^|· )Segure OK(?=:)/g, "$1Botão direito"], [/Segure OK/g, "Clique com o botão direito"], [/segure OK/g, "clique com o botão direito"], [/mantém OK/g, "clica com o botão direito"], [/segurando OK/g, "com o botão direito"], [/Segurar OK/g, "O botão direito"]],
@@ -117,7 +120,7 @@
     TV.hant = hant;
     TV.toHant = toHant;
     TV.langFor = langFor;          // (2.1.3) js/app.js: a profile chosen at the start in another language starts again in it
-    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : hant ? (/^(yue|zh)\b.*[-_](hk|mo)\b|^yue/i.test(String(global.navigator && global.navigator.language || "")) || !/[-_]tw\b/i.test(String(global.navigator && global.navigator.language || "")) ? "zh-HK" : "zh-TW") : lang === "zh" ? "zh-CN" : "en-US";
+    TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "ca" ? "ca-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : hant ? (/^(yue|zh)\b.*[-_](hk|mo)\b|^yue/i.test(String(global.navigator && global.navigator.language || "")) || !/[-_]tw\b/i.test(String(global.navigator && global.navigator.language || "")) ? "zh-HK" : "zh-TW") : lang === "zh" ? "zh-CN" : "en-US";
     /* (3.1, crash report 413) The language as TMDB and APL TV's server are asked for it: without the "Latin digits" of Arabic,
        which the server refused (400). Every Arabic screen then took it for down, and did all of its work itself */
     TV.askLocale = TV.locale.replace(/-u-.*$/, "");

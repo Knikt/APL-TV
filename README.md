@@ -131,7 +131,7 @@ The same app on every screen: same look, same features, same updates.
 - **Voice with Alexa.** The small [APL TV skill](alexa-skill/) brings your searches and channels to APL TV: "Alexa, ask APL TV to put on M6".
 - **Automatic updates.** On TVs and computers, APL TV checks this repository every 6 hours and updates itself when nothing is playing; your playlists and settings stay. Store versions are updated by their store. Settings › Updates, with a Stable or Beta channel.
 - **Send a Report and crash reports**, never without your OK.
-- English, French, German, Spanish, Italian, Polish, Brazilian Portuguese, Turkish, Arabic and Simplified Chinese (it follows your screen's language).
+- English, French, German, Spanish, Catalan, Italian, Polish, Brazilian Portuguese, Turkish, Arabic and Simplified Chinese (it follows your screen's language).
 
 ## Sports
 
