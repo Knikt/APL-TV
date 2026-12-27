@@ -161,7 +161,7 @@
         return p === "orig" ? "orig" : ART_IN[TV.lang] ? (ART_IN[TV.lang].indexOf(p) >= 0 ? p : artHere()) : TV.lang === "zh" ? artHere() : "";
     }
     // what a title's page kept here was asked in: "fr:FR"
-    function askedIn() { var a = artNow(); return TV.langKey + (a ? ":" + a : ""); }
+    function askedIn() { var a = artNow(); return TV.langKey + "/" + TV.askLocale + (a ? ":" + a : ""); }
     // the lower, the better (0 to 2: a picture you can be shown); ol: the original language; sus: a French picture that is Quebec's
     function artRank(p, ol, sus) {
         var l = p && p.iso_639_1 && p.iso_639_1 !== "xx" ? p.iso_639_1 : null, c = (p && p.iso_3166_1) || "", a = artNow();
@@ -498,12 +498,13 @@
                (Reddit); one in another language is asked again. (2.5.3) tl: that language, with the country; it was in lang,
                over the title's original language, which More Like This, Top Picks and Original Version read there. One kept
                before 2.5.3 stays good where the country changes nothing and the playlist's cover is not TMDB's */
-            if (saved && !again && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.tl === tl || (!saved.tl && saved.lang === tl && !cover))) return saved;
+            if (saved && !again && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) &&
+                (saved.none ? saved.tl === tl : saved.tl === tl || (!saved.tl && saved.lang === tl && !cover))) return saved;
             var t = S.title(item.name || item.title);
             function byHand() {
                 var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);
                 return id.then(function (r) {
-                    if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
+                    if (!r) { var none = { none: true, at: Date.now(), tl: tl }; TV.idb.set("meta:" + key, none); return none; }
                     return details(kind, r.id, cover).then(function (m) { if (m) m.tl = tl; TV.idb.set("meta:" + key, m); return m; });
                 });
             }
@@ -512,7 +513,7 @@
             return matchOne(kind, t.title || item.title, t.year || item.year, tmdbId, own, cover).then(function (m) {
                 if (m === undefined) return byHand();
                 if (own) ownTried[key + "#" + own] = 1;
-                if (m.none) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
+                if (m.none) { var none = { none: true, at: Date.now(), tl: tl }; TV.idb.set("meta:" + key, none); return none; }
                 keepCerts(kind, m);
                 m.at = Date.now(); m.tl = tl;
                 TV.idb.set("meta:" + key, m);

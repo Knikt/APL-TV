@@ -851,6 +851,8 @@ window.TV_LANG_AR = {
     "Pick Up Where You Left Off": "المتابعة من حيث توقفت",
     "When APL TV opens, it offers the movie or episode you were watching at the minute you stopped, or the last channel.": "عند فتح APL TV، يقترح عليك الفيلم أو الحلقة التي كنت تشاهدها من الدقيقة التي توقفت عندها، أو آخر قناة.",
     "Movie and Series Information": "معلومات الأفلام والمسلسلات",
+    "Information Language": "لغة المعلومات",
+    "The language of movie and series information from TMDB. Automatic follows the interface language.": "لغة معلومات الأفلام والمسلسلات من TMDB. يتبع الخيار التلقائي لغة الواجهة.",
     "TMDB Key": "مفتاح TMDB",
     "From APL Launcher Setup": "من APL Launcher Setup",
     "Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here.": "القصة والصور والتقييمات والأنواع والأعمال المشابهة تأتي من TMDB. احصل على مفتاح مجاني من themoviedb.org › Settings › API، ثم اكتبه هنا.",

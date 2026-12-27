@@ -849,6 +849,8 @@ window.TV_LANG_ZH = {
     "Pick Up Where You Left Off": "从上次停下的地方继续",
     "When APL TV opens, it offers the movie or episode you were watching at the minute you stopped, or the last channel.": "启动 APL TV 时，可从上次停下的位置继续观看电影或剧集，也可回到上次观看的频道。",
     "Movie and Series Information": "电影和剧集信息",
+    "Information Language": "信息语言",
+    "The language of movie and series information from TMDB. Automatic follows the interface language.": "TMDB 电影和剧集信息的语言。自动选项会跟随界面语言。",
     "TMDB Key": "TMDB 密钥",
     "From APL Launcher Setup": "来自 APL Launcher Setup",
     "Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here.": "剧情简介、图片、评分、类型和“相似推荐”来自 TMDB。在 themoviedb.org › 设置 › API 获取免费密钥，然后在此输入。",

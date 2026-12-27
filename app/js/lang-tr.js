@@ -853,6 +853,8 @@ window.TV_LANG_TR = {
     "Pick Up Where You Left Off": "Kaldığınız Yerden Devam Edin",
     "When APL TV opens, it offers the movie or episode you were watching at the minute you stopped, or the last channel.": "APL TV açıldığında, izlediğiniz filmi veya bölümü durduğunuz dakikadan ya da son kanalı önerir.",
     "Movie and Series Information": "Film ve Dizi Bilgileri",
+    "Information Language": "Bilgi dili",
+    "The language of movie and series information from TMDB. Automatic follows the interface language.": "TMDB'deki film ve dizi bilgilerinin dili. Otomatik, arayüz dilini kullanır.",
     "TMDB Key": "TMDB Anahtarı",
     "From APL Launcher Setup": "APL Launcher Setup'tan",
     "Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here.": "Özetler, görseller, puanlar, türler ve Benzerleri TMDB'den gelir. themoviedb.org › Settings › API adresinden ücretsiz bir anahtar alın, sonra buraya yazın.",

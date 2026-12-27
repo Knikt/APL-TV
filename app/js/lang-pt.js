@@ -925,6 +925,8 @@ window.TV_LANG_PT = {
     "When APL TV opens, it offers the movie or episode you were watching at the minute you stopped, or the last channel.":
         "Quando o APL TV abre, ele sugere o filme ou episódio que você estava assistindo no minuto em que parou, ou o último canal.",
     "Movie and Series Information": "Informações de filmes e séries",
+    "Information Language": "Idioma das informações",
+    "The language of movie and series information from TMDB. Automatic follows the interface language.": "O idioma das informações de filmes e séries do TMDB. A opção automática segue o idioma da interface.",
     "TMDB Key": "Chave do TMDB",
     "From APL Launcher Setup": "Do APL Launcher Setup",
     "Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here.":

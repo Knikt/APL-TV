@@ -27,6 +27,12 @@
         var mine = who && who !== "main" ? stored("prefs@" + who) : {};
         return Object.prototype.hasOwnProperty.call(mine, "language") ? mine.language : stored("prefs").language;
     }
+    function savedMetaLanguage() {
+        var who = null;
+        try { who = JSON.parse(global.localStorage.getItem("apltv.profileNow") || "null"); } catch (e) {}
+        var mine = who && who !== "main" ? stored("prefs@" + who) : {};
+        return Object.prototype.hasOwnProperty.call(mine, "metaLanguage") ? mine.metaLanguage : stored("prefs").metaLanguage;
+    }
     /* (2.5.8) Traditional Chinese (Hong Kong and its Cantonese, Taiwan, Macau): the Simplified text of js/lang-zh.js, turned
        into it on the screen by the small table of js/hant.js. For the rest of the app the language is still "zh"
        (its titles, its categories, its channels); TV.hant says which writing, TV.langKey tells the two apart */
@@ -123,6 +129,7 @@
     TV.locale = lang === "fr" ? "fr-FR" : lang === "es" ? "es-ES" : lang === "ca" ? "ca-ES" : lang === "pl" ? "pl-PL" : lang === "it" ? "it-IT" : lang === "pt" ? "pt-BR" : lang === "de" ? "de-DE" : lang === "tr" ? "tr-TR" : lang === "ar" ? "ar-EG-u-nu-latn" : hant ? (/^(yue|zh)\b.*[-_](hk|mo)\b|^yue/i.test(String(global.navigator && global.navigator.language || "")) || !/[-_]tw\b/i.test(String(global.navigator && global.navigator.language || "")) ? "zh-HK" : "zh-TW") : lang === "zh" ? "zh-CN" : "en-US";
     /* (3.1, crash report 413) The language as TMDB and APL TV's server are asked for it: without the "Latin digits" of Arabic,
        which the server refused (400). Every Arabic screen then took it for down, and did all of its work itself */
-    TV.askLocale = TV.locale.replace(/-u-.*$/, "");
+    var metaLanguage = savedMetaLanguage();
+    TV.askLocale = metaLanguage === "es-ES" ? "es-ES" : TV.locale.replace(/-u-.*$/, "");
     try { document.documentElement.lang = hant ? "zh-Hant" : lang; } catch (e) {}
 })(window);
