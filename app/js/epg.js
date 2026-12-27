@@ -594,7 +594,7 @@
         punjabi: "in", hindi: "in", tamil: "in", telugu: "in", malayalam: "in", marathi: "in", kannada: "in", gujarati: "in", bengali: "in", bollywood: "in", india: "in",
         urdu: "pk", pakistan: "pk" };
     var EPGPW = { fr: 1, gb: 1, us: 1, de: 1, es: 1, br: 1, ca: 1, ru: 1, au: 1, "in": 1, jp: 1, kr: 1, cn: 1 };
-    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: "br", de: "de", tr: "tr", ar: "ae", zh: TV.hant ? String(TV.locale).slice(-2).toLowerCase() : "cn" };
+    var LANG_COUNTRY = { fr: "fr", en: "gb", es: "es", pl: "pl", it: "it", pt: TV.langKey === "pt-pt" ? "pt" : "br", de: "de", tr: "tr", ar: "ae", zh: TV.hant ? String(TV.locale).slice(-2).toLowerCase() : "cn" };
     function compact(s) {
         s = String(s || "").toLowerCase();
         try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
@@ -1219,7 +1219,7 @@
         var up = String(c || "").toUpperCase();
         if (up === "ZZ") return TV.t("International");
         try {
-            if (ccLang !== TV.lang && global.Intl && global.Intl.DisplayNames) { ccNames = new global.Intl.DisplayNames([TV.hant ? TV.locale : TV.lang || "en"], { type: "region" }); ccLang = TV.lang; }
+            if (ccLang !== TV.lang && global.Intl && global.Intl.DisplayNames) { ccNames = new global.Intl.DisplayNames([TV.hant || TV.langKey === "pt-pt" ? TV.locale : TV.lang || "en"], { type: "region" }); ccLang = TV.lang; }
             var n = ccNames && ccNames.of(up);
             if (n && n !== up) return n;
         } catch (e) {}

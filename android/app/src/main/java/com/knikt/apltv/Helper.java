@@ -2361,7 +2361,7 @@ final class Helper {
     /** The language of the phone's pages (tools/make-android.py makes them in English, French, Polish, Italian, Portuguese, German, Turkish, Spanish, Arabic and Chinese). */
     private static String pageLang(String lang) {
         String l = lang == null ? "" : lang.toLowerCase(Locale.US);
-        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : l.startsWith("tr") ? "tr" : l.startsWith("es") ? "es" : l.startsWith("ar") ? "ar" : l.startsWith("zh") ? "zh" : "en";
+        return l.startsWith("fr") ? "fr" : l.startsWith("pl") ? "pl" : l.startsWith("it") ? "it" : l.matches("pt[-_](pt|ao|mz|cv|gw|st|tl)\\b.*") ? "pt-pt" : l.startsWith("pt") ? "pt" : l.startsWith("de") ? "de" : l.startsWith("tr") ? "tr" : l.startsWith("es") ? "es" : l.startsWith("ar") ? "ar" : l.startsWith("zh") ? "zh" : "en";
     }
     private String editPage(String lang, String token) {
         String name = (token != null ? "edit-" : "edit-expired-") + pageLang(lang) + ".html";

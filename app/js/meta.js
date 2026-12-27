@@ -154,7 +154,7 @@
         var c = (TV.epg && TV.epg.homeCountry ? TV.epg.homeCountry() : "").toUpperCase();
         // Spanish on a clock of the Americas is Latin America's (Bogota, Lima, Buenos Aires, Miami)
         if (TV.lang === "es" && c !== "ES") try { if (/^America\//.test(global.Intl.DateTimeFormat().resolvedOptions().timeZone || "")) return "MX"; } catch (e) {}
-        return TV.lang === "fr" ? (c === "CA" ? "CA" : "FR") : TV.lang === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : TV.lang === "pt" ? (/^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : TV.lang === "zh" ? String(TV.locale).split("-")[1] || "CN" : "";       // (2.5.8) Chinese: the mainland's, Hong Kong's or Taiwan's, from its writing and the screen
+        return TV.lang === "fr" ? (c === "CA" ? "CA" : "FR") : TV.lang === "es" ? (c && LATIN_AMERICA.indexOf(" " + c + " ") >= 0 ? "MX" : "ES") : TV.lang === "pt" ? (TV.langKey === "pt-pt" || /^(PT|AO|MZ|CV)$/.test(c) ? "PT" : "BR") : TV.lang === "zh" ? String(TV.locale).split("-")[1] || "CN" : "";       // (2.5.8) Chinese: the mainland's, Hong Kong's or Taiwan's, from its writing and the screen
     }
     function artNow() {
         var p = TV.pref("titleArt");
@@ -379,7 +379,10 @@
         var lang = TV.askLocale, art = artNow();
         return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords" + (art === "orig" || ART_IN[TV.lang] ? ",translations" : "") + "&include_image_language=" + (art === "orig" ? ALL_ART : TV.lang + ",en,null") + "&include_video_language=" + TV.lang + ",en,null").then(function (d) {
             var needEn = !d.overview && TV.lang !== "en";
-            return (needEn ? tmdb("/" + kind + "/" + id, "language=en-US").then(function (en) { d.overview = en.overview; d.tagline = d.tagline || en.tagline; return d; }, function () { return d; }) : Promise.resolve(d));
+            // (Portugal: TMDB has far fewer of its texts than Brazil's, asked before the English one)
+            if (needEn && TV.langKey === "pt-pt") return tmdb("/" + kind + "/" + id, "language=pt-BR").then(function (br) { d.overview = br.overview; d.tagline = d.tagline || br.tagline; return d.overview ? d : english(); }, english);
+            return needEn ? english() : d;
+            function english() { return tmdb("/" + kind + "/" + id, "language=en-US").then(function (en) { d.overview = en.overview; d.tagline = d.tagline || en.tagline; return d; }, function () { return d; }); }
         }).then(function (d) {
             // (2.5.3, #188) its title in each country of the language (the same as title() of tools/data/worker.js)
             var ol = d.original_language || "", first = d.original_title || d.original_name || "", trs = d.translations && d.translations.translations || [], shown = d.title || d.name || "";
