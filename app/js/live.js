@@ -60,8 +60,19 @@
         hint = el("div", "lv__hint", esc(T("OK: full screen · Hold OK: favorites, multiview")));
         root.appendChild(hint);
         cards = new TV.HList({ clip: cardsBox, inner: inner, step: 336, viewW: 1728, render: renderCard, onFocus: onCardFocus,
-            onWindow: function (a, b) { for (var i = a; i < b; i++) { var c = cards.items[i]; if (c) TV.prefetchLogo(c.logo); } } });
+            onWindow: function (a, b) { for (var i = a; i < b; i++) { var c = cards.items[i]; if (c) TV.prefetchLogo(c.logo); } wantPics(); } });
         built = true;
+    }
+    /* The picture of what is on now, on the cards on screen only and once the row is still: the row holds hundreds of
+       channels, and a move must stay light. A phone held upright keeps its small logos (.is-down) */
+    var picJob = null;
+    function wantPics() {
+        TV.uncalm(picJob);
+        picJob = TV.calm(function () {
+            if (!cards || cards.vert) return;
+            var a = Math.floor(cards.scroll / cards.step), b = Math.ceil((cards.scroll + cards.viewW) / cards.step);
+            for (var k in cards.cards) if (+k >= a && +k <= b && cards.cards[k]._pic) cards.cards[k]._pic();
+        }, 340);
     }
     /* (2.0, iPhone 08/12) a phone held upright: the channels one under the other down to the tabs, as phone apps list
        them (css/tv2.css .is-portrait .lcard), the remote's Up and Down moving in them; sideways, the row of cards */
@@ -231,6 +242,8 @@
         if (TV.mark) TV.mark("card");
         var c = el("div", "lcard" + (playing && playing.id === ch.id ? " is-playing" : "")), art = el("div", "lcard__art"), logo = el("div", "lcard__logo" + (String(ch.name).length > 40 ? " is-xlong" : String(ch.name).length > 24 ? " is-long" : ""));
         TV.logoBox(logo, ch);
+        var pic = el("div", "lcard__pic");
+        art.appendChild(pic);
         art.appendChild(el("span", "lcard__num", String(ch.num)));
         if (ch.q && ch.q !== "SD") art.appendChild(el("span", "lcard__q", esc(ch.q)));
         art.appendChild(logo);
@@ -253,6 +266,30 @@
             if (t !== c._pt) { c._pt = t; p.innerHTML = t ? esc(t) : "&nbsp;"; }
             b.style.display = cur2 ? "" : "none";
             if (cur2) b.firstChild.style.width = Math.round(TV.epg.progress(cur2) * 100) + "%";
+        };
+        /* The programme's picture (js/epg.js artOf, as on Home: TV.card.channel), the logo then small in the corner; none, or
+           one that does not load: the logo alone, as before. Asked again only when the programme or its picture changes */
+        c._pic = function () {
+            if (!TV.epg.artOf) return;
+            var n3 = TV.epg.now(ch), p3 = n3 && n3.cur, key = p3 ? p3[0] + "|" + p3[2] + "|" + (p3[5] || "") : "";
+            if (key === pic._key) return;
+            pic._key = key;
+            function show(url) {
+                TV.later(function () {
+                    if (pic._key !== key) return;
+                    pic.style.backgroundImage = url ? TV.cssUrl(url) : "";
+                    art.classList.toggle("has-pic", !!url);
+                });
+            }
+            if (!p3) { show(""); return; }
+            TV.epg.artOf(ch, p3).then(function (url) {
+                if (pic._key !== key) return;
+                if (!url) { show(""); return; }
+                var im = new Image();
+                im.onload = function () { show(url); };
+                im.onerror = function () { show(""); };
+                im.src = url;
+            }, function () { show(""); });
         };
         return c;
     }
@@ -972,6 +1009,7 @@
                 if (!visible || TV.osd.isOpen() || TV.multiview.isOpen()) return;
                 if (TV.mark) TV.mark("refresh");
                 for (var k in cards.cards) if (cards.cards[k]._update) cards.cards[k]._update();
+                wantPics();
                 if (infoFor === cards.current()) showInfo(cards.current());
             }, 500);
         },
