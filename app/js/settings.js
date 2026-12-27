@@ -251,6 +251,12 @@
             desc: TV.WEBOS ? T("What the color keys of your remote do: a tab, Search, the previous channel, the categories.") : T("What the color keys and the other free keys of your remote do: a tab, Search, the previous channel, the categories."),
             run: function () { push(TV.remoteKeys.page(redraw)); } });
         rows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
+        // (3.6, #222 #223) js/catcol.js; a phone has no room for the column
+        if (!TV.PORTRAIT) rows.push(choiceRow(T("Categories in Live TV"), "catsPlace", [["top", T("Row at the Top")], ["left", T("Column on the Left")]],
+            T("In Live TV and the TV Guide. Column on the left: every category in sight beside the channels; Left or Back goes to it.")));
+        // (3.6, #223)
+        rows.push({ label: T("Channel Numbers"), value: TV.pref("chanNums") === false ? T("Off") : T("On"), desc: T("Off: a channel's logo and name only. The digits of your remote still go to it."),
+            run: function () { TV.setPref("chanNums", TV.pref("chanNums") === false); redraw(); } });
         rows.push(toggleRow(T("Sort the Categories"), "tidyCats", T("Your screen's language first, adult ones last. Off: the order of your playlist."), function () { D.rebuild(); }));
         rows.push(toggleRow(T("Tidy the Names"), "tidyNames", T("Country and quality tags (FR|, FHD, 4K…) taken out of the names. Off: the names of your playlist."), function () { D.rebuild(); }));
         rows.push(toggleRow(T("Group HD, FHD and 4K"), "mergeQuality", T("One line per channel, the best quality first. Hold OK on it to choose another."), function () { D.rebuild(); }));
@@ -454,6 +460,8 @@
             if (!gtab && TV.pref("tvGuide") === false) { TV.setPref("tvGuide", true); TV.epg.loadAll(true); }
             TV.shell.retab(); redraw();
         } });
+        var servers = TV.library ? TV.library.serverNames() : "";
+        if (servers) rows.push(toggleRow(T("{name} Tab", { name: servers }), "serverTab", ownDesc(T("The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.")), function () { TV.shell.retab(); }));
         if (TV.podcasts) rows.push(toggleRow(T("Podcasts Tab"), "podcastsTab", ownDesc(T("Podcasts in the top bar and on Home. Off: they go away, and nothing is loaded for them.")), function () { TV.shell.retab(); if (TV.homeRows) TV.homeRows.changed(); }));      // (3.0)
         rows.push({ label: T("Adult Content"), value: TV.pref("showAdult") ? T("Shown") : T("Hidden"), desc: T("Categories and channels for adults are hidden everywhere."),
             run: function () {
@@ -508,8 +516,8 @@
                 }));
             } });
         // A list rather than OK going round the languages: each change restarts APL TV
-        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"], ["ar", "العربية"], ["zh", "简体中文"], ["zh-hant", "繁體中文"]];
-        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe", ar: "العربية", zh: "简体中文", "zh-hant": "繁體中文" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
+        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["ca", "Català"], ["it", "Italiano"], ["pl", "Polski"], ["pt-pt", "Português (Portugal)"], ["pt", "Português (Brasil)"], ["de", "Deutsch"], ["tr", "Türkçe"], ["ar", "العربية"], ["zh", "简体中文"], ["zh-hant", "繁體中文"]];
+        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", ca: "Català", it: "Italiano", pl: "Polski", "pt-pt": "Português (Portugal)", pt: "Português (Brasil)", de: "Deutsch", tr: "Türkçe", ar: "العربية", zh: "简体中文", "zh-hant": "繁體中文" }[TV.pref("language")] || T("Automatic"), desc: ownDesc(T("APL TV restarts in the new language.")),
             run: function () {
                 var was = TV.pref("language");
                 choose(T("Language"), "language", LANGUAGES, function () {
@@ -524,6 +532,8 @@
         rows.push(toggleRow(T("TV Guide"), "tvGuide", T("Off: no programs are downloaded or shown. Lighter on a slow TV, where a large guide keeps the processor busy for minutes."),
             // (3.0, #159) turned on: its tab too, whatever hid it before
             function () { if (TV.pref("tvGuide")) { TV.setPref("guideTab", true); TV.epg.loadAll(true); } else TV.epg.clear(); if (TV.shell && TV.shell.retab) TV.shell.retab(); }));
+        // (3.6, #223)
+        if (TV.pref("tvGuide")) rows.push(choiceRow(T("Row Height in the Guide"), "guideRows", [["normal", T("Normal")], ["compact", T("Compact")]], T("Compact: smaller rows, more channels at once.")));
         // (2.4, #84) a channel without a logo of its own: one of the public lists' (js/epg.js guideLogo), by its name
         rows.push({ label: T("Logos for Channels Without One"), value: TV.pref("logoLibrary") === false ? T("Off") : T("On"),
             desc: T("A channel your provider gives no logo gets the one of the public TV guides or of iptv-org's list of channels, found by its name and its country. Off: its name is shown instead."),
@@ -535,12 +545,17 @@
         if (TV.pref("tvGuide")) rows.push({ label: T("Automatic Update"), value: TV.pref("guideEvery") ? everyLabel(+TV.pref("guideEvery")) : T("Automatic"), acc: "chevron",
             desc: T("How often the programs are downloaded again while APL TV is open. Automatic: every 3 hours."),
             run: function () { choose(T("Automatic Update"), "guideEvery", [[0, T("Automatic")]].concat([1, 3, 6, 12].map(function (h) { return [h, everyLabel(h)]; }))); } });
+        // how far the guide goes (js/epg.js backH, aheadH); not in a browser nor in the package without a helper: they read its usual hours
+        if (TV.pref("tvGuide") && !TV.WEB && !TV.readers) [["guideBack", T("Past Programs"), 2, T("How far back the TV guide goes, to choose a replay from the days before. More days take more memory; a very large playlist keeps fewer.")],
+            ["guideAhead", T("Upcoming Programs"), 24, T("How far ahead the TV guide goes. More days take more memory; a very large playlist keeps fewer.")]].forEach(function (g) {
+            var was = +TV.pref(g[0]) || 0, name = function (h) { return h > 24 ? T("{n} days", { n: h / 24 }) : T("{n} hours", { n: h || g[2] }); };
+            rows.push({ label: g[1], value: name(was), acc: "chevron", desc: g[3], run: function () {
+                choose(g[1], g[0], (g[2] === 2 ? [0, 24, 72, 168] : [0, 72, 168]).map(function (h) { return [h, name(h)]; }), function () { if ((+TV.pref(g[0]) || 0) !== was) guideAgain(); });
+            } });
+        });
         // (3.4, #223) as on a playlist's page
         if (TV.pref("tvGuide") && TV.epg.updatedAt()) rows.push({ label: T("Last Updated"), value: whenLabel(TV.epg.updatedAt()) });
-        if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programs of the next 24 hours again."), run: function () {
-            TV.toast(T("Updating the TV guide…"));
-            TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); if (visible && !TV.$("menu").classList.contains("is-open") && !pages[pages.length - 1].custom) redraw(); });
-        } });
+        if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: +TV.pref("guideAhead") ? undefined : T("Downloads the programs of the next 24 hours again."), run: guideAgain });
         // (2.3) not in a browser: an XMLTV guide is read by the helper (no helper there; the provider's guide is shown)
         if (TV.pref("tvGuide") && !TV.WEB) rows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
             desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programs fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
@@ -1154,7 +1169,7 @@
         rows.push({ label: T("Sync Now"), value: syncedLabel(), icon: "refresh", desc: A.lastError() || T("Your screens sync by themselves: as soon as a video stops and when APL TV opens. Stop on the TV, go on on your phone."),
             run: function () { busyToast(T("Syncing…")); A.syncNow().then(function () { TV.toast(T("Synced")); redraw(); }, function (e) { TV.toast(A.why(e), true); redraw(); }); } });
         // (2.1.1) your playlists and accounts on your other screens too, when you ask (js/account.js syncs)
-        rows.push(toggleRow(T("Sync Playlists and Accounts"), "syncSources", (TV.NO_TORRENTS ? T("Your playlists and their accounts on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses.") : T("Your playlists, your Plex, Jellyfin and Stremio accounts and your debrid and TMDB keys on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses. MAC portals stay on their screen.")),
+        rows.push(toggleRow(T("Sync Playlists and Accounts"), "syncSources", (TV.NO_TORRENTS ? T("Your playlists, their accounts and your TV guides on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses.") : T("Your playlists, your TV guides, your Plex, Jellyfin and Stremio accounts and your debrid and TMDB keys on your other screens too, encrypted like the rest: the server cannot read them. Each screen chooses. MAC portals stay on their screen.")),
             function () { if (TV.pref("syncSources")) { busyToast(T("Syncing…")); A.syncNow().then(function () { TV.toast(T("Synced")); redraw(); }, function (e) { TV.toast(A.why(e), true); redraw(); }); } }));
         rows.push({ label: T("Your Screens"), icon: "tv", acc: "chevron", desc: T("The screens signed in to your account. Sign one out from here."), run: function () { push(screensPage()); } });
         // (2.3) a TV: APL TV on a phone of the account can control it and send it what it plays (js/remote.js)
@@ -1484,6 +1499,10 @@
         if (phoneLook()) return { label: label, desc: desc, chips: list.map(function (o) {
             return { label: o[1], on: (cur === undefined || cur === null ? list[0][0] : cur) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } }; }) };
         return { label: label, value: v, acc: "chevron", desc: desc, run: function () { choose(label, key, list, after); } };
+    }
+    function guideAgain() {
+        TV.toast(T("Updating the TV guide…"));
+        TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); if (visible && !TV.$("menu").classList.contains("is-open") && !pages[pages.length - 1].custom) redraw(); });
     }
     function choose(title, key, list, after) {
         TV.menu(title, list.map(function (o) {

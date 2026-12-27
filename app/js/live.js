@@ -34,12 +34,14 @@
         }
         return [0, top, TV.PW, Math.round(TV.PW * 9 / 16)];
     }
-    var root, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0, lens = false, lensEl = null;
+    var root, back, stage, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0, lens = false, lensEl = null;
     var zone = "cards", playing = null, playOpts = null, visible = false, built = false, previewTimer = null, chipTimer = null;
 
     function build() {
         root = TV.$("v-live");
         root.innerHTML = "";
+        back = TV.progBack();
+        root.appendChild(back.el);
         root.appendChild(el("div", "lv__scrim"));
         stage = el("div", "lv__stage");          // (iPhone 08/12) upright, nothing playing yet: the channel's logo where its picture goes
         root.appendChild(stage);
@@ -60,19 +62,48 @@
         hint = el("div", "lv__hint", esc(T("OK: full screen · Hold OK: favorites, multiview")));
         root.appendChild(hint);
         cards = new TV.HList({ clip: cardsBox, inner: inner, step: 336, viewW: 1728, render: renderCard, onFocus: onCardFocus,
-            onWindow: function (a, b) { for (var i = a; i < b; i++) { var c = cards.items[i]; if (c) TV.prefetchLogo(c.logo); } } });
+            onWindow: function (a, b) { for (var i = a; i < b; i++) { var c = cards.items[i]; if (c) TV.prefetchLogo(c.logo); } wantPics(); } });
         built = true;
+    }
+    /* The picture of what is on now, on the cards on screen only and once the row is still: the row holds hundreds of
+       channels, and a move must stay light. A phone held upright keeps its small logos (.is-down) */
+    var picJob = null;
+    function wantPics() {
+        TV.uncalm(picJob);
+        picJob = TV.calm(function () {
+            if (!cards || cards.vert) return;
+            var a = Math.floor(cards.scroll / cards.step), b = Math.ceil((cards.scroll + cards.viewW) / cards.step);
+            for (var k in cards.cards) if (+k >= a && +k <= b && cards.cards[k]._pic) cards.cards[k]._pic();
+        }, 340);
     }
     /* (2.0, iPhone 08/12) a phone held upright: the channels one under the other down to the tabs, as phone apps list
        them (css/tv2.css .is-portrait .lcard), the remote's Up and Down moving in them; sideways, the row of cards */
     function shapeCards() {
         var tall = TV.PORTRAIT, h = cardsBox.clientHeight;
-        var step = tall ? 128 : 336, view = tall ? Math.max(256, (h || 700) - 20) : 1728;
+        var step = tall ? 128 : 336, view = tall ? Math.max(256, (h || 700) - 20) : col ? 1384 : 1728;
         if (cards.vert === tall && cards.step === step && cards.viewW === view) return false;
         cards.vert = tall; cards.step = step; cards.viewW = view;
         cardsBox.classList.toggle("is-down", tall);
         return true;
     }
+
+    /* (3.6, #223) the categories in a column on the left (js/catcol.js), when Settings say so: the row of buttons leaves its place
+       to it, and the channels start on its right */
+    var col = null, colMade = null;
+    function layCol() {
+        var on = TV.catCol.on();
+        if (on && !colMade) colMade = TV.catCol.make(root, {
+            pick: function (x) { catIndex = catAt(x.id); loadCategory(); },
+            leave: function () { if (!cards.items.length) return false; zone = "cards"; cards.setActive(true); paintChips(); return true; },
+            act: function (id) { if (id === "pick") chooseCategory(); else TV.openSearch(); }
+        });
+        if (colMade) colMade.show(on);
+        col = on ? colMade : null;
+        root.classList.toggle("has-col", on);
+        if (on) lens = false;
+    }
+    function catAt(id) { for (var i = 0; i < cats.length; i++) if (cats[i].id === id) return i; return catIndex; }
+    function toCol() { zone = "chips"; cards.setActive(false); paintChips(); TV.sound.tick(); }
 
     /* ---------- categories ---------- */
     function categories() {
@@ -140,11 +171,14 @@
                 if (c.id === currentId) curGroup = g;
             });
             var other = by[""];
-            if (other) { groups.splice(groups.indexOf(other), 1); groups.push(other); }    // the categories of no country last
+            if (other) groups.splice(groups.indexOf(other), 1);
             rows = rows.concat(groups.map(function (g) {
                 return { label: g.name + "  ·  " + g.cats.length, check: g.id === curGroup, focus: g.id === curGroup && !inTop,
                          run: function () { TV.menu(g.name, g.cats.map(item)); } };
             }));
+            /* (3.6, #223) the categories of no country, last: listed there, no longer behind a line of their own (a provider
+               that writes no country had all of them one press further) */
+            if (other) { if (groups.length) rows.push({ header: other.name }); rows = rows.concat(other.cats.map(item)); }
         });
         TV.menu(title || T("Category"), rows);
     }
@@ -162,6 +196,7 @@
     /* (2.0) The chips made again only when what they show changed (coming back to Live TV made them all again) */
     var chipsSig = "";
     function buildChips() {
+        if (col) { col.set(TV.catCol.lines(cats, { id: "find", name: T("Search"), icon: "search", act: true }, isPinned), cats[catIndex] && cats[catIndex].id); return; }
         var sig = cats.map(function (c) { return c.id + ":" + c.count + ":" + c.name + ":" + (c.srcName || "") + (isPinned(c) ? ":p" : ""); }).join("|");
         if (sig === chipsSig && chipEls.length) return;
         chipsSig = sig;
@@ -183,6 +218,7 @@
     }
     function paintChips() {
         var focusOn = zone === "chips" && TV.shell.focusOn() === "view";
+        if (col) { col.focus(focusOn); return; }
         if (lensEl) lensEl.classList.toggle("is-focused", focusOn && lens);
         chipEls.forEach(function (e, i) {
             if (focusOn && !lens && i === catIndex) TV.grow(e);
@@ -206,6 +242,7 @@
         var c = cats[catIndex];
         if (!c || c.id === "pick") return;
         TV.setPref("liveCat", c.id);
+        if (col) col.used(c.id);
         var items = D.channelsIn(c.id), idx = 0;
         var want = keepId || (playing && playing.id);
         if (want) for (var i = 0; i < items.length; i++) if (items[i].id === want || (items[i].variants && items[i].variants.some(function (v) { return v.id === want; }))) { idx = i; break; }
@@ -231,7 +268,9 @@
         if (TV.mark) TV.mark("card");
         var c = el("div", "lcard" + (playing && playing.id === ch.id ? " is-playing" : "")), art = el("div", "lcard__art"), logo = el("div", "lcard__logo" + (String(ch.name).length > 40 ? " is-xlong" : String(ch.name).length > 24 ? " is-long" : ""));
         TV.logoBox(logo, ch);
-        art.appendChild(el("span", "lcard__num", String(ch.num)));
+        var pic = el("div", "lcard__pic");
+        art.appendChild(pic);
+        if (TV.chNum(ch)) art.appendChild(el("span", "lcard__num", TV.chNum(ch)));
         if (ch.q && ch.q !== "SD") art.appendChild(el("span", "lcard__q", esc(ch.q)));
         art.appendChild(logo);
         var n = TV.epg.now(ch), cur = n && n.cur;
@@ -244,7 +283,7 @@
         var p = el("div", "lcard__p", cur ? esc(cur[2]) : "&nbsp;");
         c.appendChild(p);
         // (22/12) a phone's list: the number and the quality at the end of the line, never over its small logo (css .is-down)
-        c.appendChild(el("div", "lcard__side", (ch.q && ch.q !== "SD" ? "<b>" + esc(ch.q) + "</b>" : "") + "<span>" + esc(String(ch.num)) + "</span>"));
+        c.appendChild(el("div", "lcard__side", (ch.q && ch.q !== "SD" ? "<b>" + esc(ch.q) + "</b>" : "") + (TV.chNum(ch) ? "<span>" + esc(TV.chNum(ch)) + "</span>" : "")));
         c._pt = cur ? cur[2] : "";
         c._item = ch;                                 // (2.5, #129) its channel, for "Select <name>" (js/voice.js)
         // New guide data or a minute later: only the programme line and its bar change, the card stays
@@ -253,6 +292,30 @@
             if (t !== c._pt) { c._pt = t; p.innerHTML = t ? esc(t) : "&nbsp;"; }
             b.style.display = cur2 ? "" : "none";
             if (cur2) b.firstChild.style.width = Math.round(TV.epg.progress(cur2) * 100) + "%";
+        };
+        /* The programme's picture (js/epg.js artOf, as on Home: TV.card.channel), the logo then small in the corner; none, or
+           one that does not load: the logo alone, as before. Asked again only when the programme or its picture changes */
+        c._pic = function () {
+            if (!TV.epg.artOf) return;
+            var n3 = TV.epg.now(ch), p3 = n3 && n3.cur, key = p3 ? p3[0] + "|" + p3[2] + "|" + (p3[5] || "") : "";
+            if (key === pic._key) return;
+            pic._key = key;
+            function show(url) {
+                TV.later(function () {
+                    if (pic._key !== key) return;
+                    pic.style.backgroundImage = url ? TV.cssUrl(url) : "";
+                    art.classList.toggle("has-pic", !!url);
+                });
+            }
+            if (!p3) { show(""); return; }
+            TV.epg.artOf(ch, p3).then(function (url) {
+                if (pic._key !== key) return;
+                if (!url) { show(""); return; }
+                var im = new Image();
+                im.onload = function () { show(url); };
+                im.onerror = function () { show(""); };
+                im.src = url;
+            }, function () { show(""); });
         };
         return c;
     }
@@ -274,9 +337,9 @@
     /* ---------- the programme, at the top left ---------- */
     /* (2.5) the logo's box as wide as the logo: a square one left a hole of 140 px before LIVE */
     var logoW = {};
-    function logoFits(box) {
+    function logoFits(box, high, max) {
         var m = /^url\("?(.+?)"?\)$/.exec(box.style.backgroundImage || ""), u = m && m[1], im;
-        function set() { var h = TV.PORTRAIT ? 54 : 76; box.style.width = Math.ceil(Math.min(TV.PORTRAIT ? 200 : 220, h * logoW[u])) + "px"; }
+        function set() { var h = high || (TV.PORTRAIT ? 54 : 76); box.style.width = Math.ceil(Math.min(max || (TV.PORTRAIT ? 200 : 220), h * logoW[u])) + "px"; }
         if (!u) return;
         if (logoW[u]) { set(); return; }
         im = new Image();
@@ -285,6 +348,8 @@
     }
     function showInfo(ch) {
         if (TV.mark) TV.mark("info");
+        var on = ch && TV.epg.now(ch);
+        back.show(ch, on && on.cur);
         if (!ch) { hero.innerHTML = ""; nextBox.innerHTML = ""; return; }
         var n = TV.epg.now(ch), cur = n && n.cur, now = Date.now();
         var logo = el("div", "lv__logo");
@@ -301,7 +366,7 @@
         brand.appendChild(logo);
         logoFits(logo);
         brand.appendChild(el("span", "badge badge--live", esc(T("LIVE"))));
-        brand.appendChild(el("span", "badge", String(ch.num)));
+        if (TV.chNum(ch)) brand.appendChild(el("span", "badge", TV.chNum(ch)));
         if (D.isFav(ch.id)) brand.appendChild(el("span", "", "<span style='color:#ffd60a;display:flex'>" + TV.icon("star", 28) + "</span>"));
         hero.appendChild(brand);
         hero.appendChild(el("div", "lv__title", esc(cur ? cur[2] : ch.name)));
@@ -666,7 +731,7 @@
             TV.own.menu(ch, { move: mv, after: function () { cats = categories(); buildChips(); paintChips(); loadCategory(); }, back: function () { fullScreen(ch); } });
             return;
         }
-        TV.menu(ch.num + "  " + ch.name, function () { return channelItems(ch); }); }
+        TV.menu(TV.chTitle(ch), function () { return channelItems(ch); }); }
     // (2.4.9, #174) made again after each Move Up or Move Down: the menu stays open on it
     function channelItems(ch) {
         var at = -1, shown = cards.items || [];
@@ -797,6 +862,14 @@
             TV.toast(on ? T("Live TV opens on the last category used") : T("Live TV opens on “{name}”", { name: c.name })); done();
         } }];
     }
+    function pinItem(c) {
+        return [{ label: isPinned(c) ? T("Unpin") : T("Pin to the Front"), icon: "pin", run: function (done) {
+            var on = !isPinned(c);
+            setPinned(c, on);
+            TV.toast(on ? T("“{name}” is pinned to the front", { name: c.name }) : T("“{name}” is no longer pinned", { name: c.name }));
+            done();
+        } }];
+    }
     /* (2.2.1, asked by mail) OK held on a category: all its channels in Favorites at once, or out again */
     function catFavItem(c) {
         var ids = D.channelsIn(c.id).map(function (x) { return x.id; });
@@ -855,8 +928,9 @@
             if (!built) build();
             visible = true;
             document.body.classList.add("in-live");
+            layCol();
             cats = categories();
-            buildChips();
+            if (!col) buildChips();
             // (#206) the category you chose to open Live TV on, while it is there and nothing plays; else the last one used
             var want = TV.pref("liveStart"), there = want && !playing && (want !== "fav" || D.favIds().length) && cats.some(function (c) { return c.id === want; });
             if (!there) want = TV.pref("liveCat");
@@ -867,6 +941,7 @@
             catIndex = D.favIds().length ? 1 : Math.min(catIndex, cats.length - 1);
             for (var i = 0; i < cats.length; i++) if (cats[i].id === want) { catIndex = i; break; }
             zone = "cards";
+            if (col) buildChips();
             paintChips();
             if (shapeCards()) cards.refresh();
             loadCategory(TV.pref("lastChannel"));
@@ -887,7 +962,8 @@
            category did nothing, and it took several taps (an iPhone); each channel on the way was also asked for */
         pointAt: function (el) {
             if (!built) return false;
-            for (var i = 0; i < chipEls.length; i++) if (chipEls[i] && chipEls[i].contains(el)) {
+            if (col && col.over(el)) { zone = "chips"; cards.setActive(false); return true; }
+            for (var i = 0; !col && i < chipEls.length; i++) if (chipEls[i] && chipEls[i].contains(el)) {
                 if (zone !== "chips" || catIndex !== i) { clearTimeout(chipTimer); zone = "chips"; catIndex = i; cards.setActive(false); paintChips(); }
                 return true;
             }
@@ -903,6 +979,7 @@
             var K = TV.KEY, d = TV.digit(code);
             if (d >= 0) { TV.osd.number(d, function (num) { var at = cards && cards.current && cards.current(), ch = findNumber(num, at && at.src); if (ch) { select(ch.id); fullScreen(ch); } else TV.toast(T("No channel {n}", { n: num })); }); return true; }
             if (code === K.CH_UP || code === K.CH_DOWN) { lens = false; zone = "cards"; cards.setActive(true); paintChips(); if (!cards.move(code === K.CH_UP ? -1 : 1)) TV.sound.edge(); return true; }
+            if (zone === "chips" && col) { var done = col.key(code); return done === null ? false : done; }
             if (zone === "chips") {
                 if (code === K.LEFT || code === K.RIGHT) {
                     if (lens) { if (code === K.LEFT) TV.sound.edge(); else { lens = false; TV.sound.tick(); paintChips(); } return true; }
@@ -924,15 +1001,16 @@
                 TV.sound.edge(); return true;
             }
             switch (code) {
-                case K.LEFT: if (!cards.move(-1)) TV.sound.edge(); return true;
+                case K.LEFT: if (!cards.move(-1)) { if (col) toCol(); else TV.sound.edge(); } return true;
                 case K.RIGHT: if (!cards.move(1)) TV.sound.edge(); return true;
-                case K.UP: zone = "chips"; cards.setActive(false); paintChips(); TV.sound.tick(); return true;
+                case K.UP: if (col) return false; zone = "chips"; cards.setActive(false); paintChips(); TV.sound.tick(); return true;
                 case K.DOWN: TV.sound.edge(); return true;
                 case K.PLAY: case K.PLAYPAUSE: if (cards.current()) fullScreen(cards.current()); return true;
             }
             return false;
         },
         ok: function () {
+            if (zone === "chips" && col) { col.ok(); return; }
             if (zone === "chips" && lens) { TV.openSearch(); return; }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") { chooseCategory(); return; }
             if (zone === "chips") { clearTimeout(chipTimer); loadCategory(); if (cards.items.length) { zone = "cards"; cards.setActive(true); paintChips(); } return; }
@@ -941,8 +1019,9 @@
             if (ch && TV.PORTRAIT && !(playing && playing.id === ch.id && TV.player.state() !== "NONE")) { clearTimeout(previewTimer); playChannel(ch, rectNow()); return; }
             if (ch) fullScreen(ch);
         },
-        canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && cats[catIndex].id !== "pick"); },          // (#206) Favorites, Recent and All Channels too: OK held on them opened nothing
+        canHold: function () { if (zone === "chips" && col) { var x = col.item(); return !!x && !x.act; } return zone === "cards" ? !!cards.current() : zone === "chips" && !lens && !!(cats[catIndex] && cats[catIndex].id !== "pick"); },          // (#206) Favorites, Recent and All Channels too: OK held on them opened nothing
         longOk: function () {
+            if (zone === "chips" && col) { var x = col.item(); if (!x || x.act) return; col.now(); }
             if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
             if (zone === "chips" && !lens && cats[catIndex] && cats[catIndex].own) { TV.own.manage(function () { afterGroups(); }); return; }
             if (zone === "chips" && !lens) {                 // OK held on a category: pin it to the front (#48), hide it, or its whole country
@@ -955,12 +1034,7 @@
                     catIndex = Math.min(catIndex, cats.length - 1);
                     for (var i = 0; i < cats.length; i++) if (cats[i].id === keep) { catIndex = i; break; }
                     buildChips(); paintChips(); loadCategory();
-                }, startItem(hc).concat([{ label: isPinned(hc) ? T("Unpin") : T("Pin to the Front"), icon: "pin", run: function (done) {
-                    var on = !isPinned(hc);
-                    setPinned(hc, on);
-                    TV.toast(on ? T("“{name}” is pinned to the front", { name: hc.name }) : T("“{name}” is no longer pinned", { name: hc.name }));
-                    done();
-                } }], catFavItem(hc)));
+                }, startItem(hc).concat(pinItem(hc), catFavItem(hc)));
                 return;
             }
             var ch = cards.current(); if (ch) channelMenu(ch);
@@ -972,11 +1046,13 @@
                 if (!visible || TV.osd.isOpen() || TV.multiview.isOpen()) return;
                 if (TV.mark) TV.mark("refresh");
                 for (var k in cards.cards) if (cards.cards[k]._update) cards.cards[k]._update();
+                wantPics();
                 if (infoFor === cards.current()) showInfo(cards.current());
             }, 500);
         },
         /* Back (#47, as in TiviMate): deep in a list, to its first channel; there, to All Channels; then out as before */
         backHandled: function () {
+            if (col) { if (zone === "chips") return false; toCol(); return true; }          // (3.6) from the channels to the column, from there out
             if (zone === "chips") { zone = "cards"; cards.setActive(true); paintChips(); return true; }
             if (cards.items.length && cards.index > 0) { cards.focus(0); TV.sound.tick(); return true; }
             var all = -1;
@@ -1121,7 +1197,7 @@
         var named = ac === ch ? ch.name : ac.name === ch.name && ac.q ? ac.name + " " + ac.q : ac.name;
         // drm: the #KODIPROP of the version that has the replay (its key), each other version its own (js/osd.js freshOpts)
         var o = { url: url, drm: ac.drm, item: { id: "replay:" + ch.id, name: p[2] || ch.name, kind: "replay" }, title: p[2] || ch.name, sub: named + " · " + day + " · " + TV.hhmm(p[0]),
-                     start: 0, noResume: true, onClose: function () { if (onClose && !o.goesOn) onClose(); }, alts: alts, rounds: 2,
+                     start: 0, noResume: true, from: p[0], to: p[1], onClose: function () { if (onClose && !o.goesOn) onClose(); }, alts: alts, rounds: 2,
                      nextWord: T("Next Program"), toLive: !!onClose, findNext: function () { return replayAfter(ch, p); }, onEpisode: function (x) { playCatchup(ch, x, onClose); },
                      onAlt: function (a, e) { TV.log("replay: " + (a.by ? (a.by.raw || a.by.name) + "'s" : a.hls ? "its .m3u8" : a.fmt === "php" ? "/streaming/timeshift.php" : "/timeshift/") + " tried, the address before did not play (" + String(e).slice(0, 80) + ")"); },
                      onAltPlays: function (a) { if (a.fmt && src && src.tsFmt !== (a.fmt === "php" ? "php" : undefined)) { D.updateSource(src.id, { tsFmt: a.fmt === "php" ? "php" : "" }); TV.log("replay: this server's address kept"); } } };
@@ -1241,17 +1317,18 @@
         return true;
     }
     if (TV.turned) TV.turned(function () { if (visible && TV.WIDE) rectNow(); });
-    TV.live = { logosAgain: function () { if (built && cards) cards.refresh(); },          // (2.5.2) js/epg.js: a logo pack came or went
+    TV.live = { logoFits: logoFits, logosAgain: function () { if (built && cards) cards.refresh(); },          // (2.5.2) js/epg.js: a logo pack came or went
         stageTap: stageTap, current: current, playingNow: function () { return playing; }, play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
         // (2.3) js/sports.js: the channel behind its banner stopped (not one you watch)
         stopped: function () { if (!TV.osd.playing()) { clearTimeout(previewTimer); playing = null; markPlaying(); } },          // (2.5) js/guide.js stopped it, or the sleep timer (js/osd.js)
         release: function () { if (quiet && playing === quiet && !TV.osd.playing()) { TV.player.stop(); playing = null; markPlaying(); } quiet = null; }, pickCategory: pickCategory, listMarks: listMarks, severalLists: severalLists, guideMenu: guideMenu,
         // (3.1, #200) js/ownedit.js: one of Your Channels came or went (a season, a theme found, one made)
         regroup: function (changed) { if (!built || !visible || !changed()) return; var c = cats[catIndex], x = cards.current(); afterGroups(); if (c && c.own) loadCategory(x && x.id); },
-        recall: recall, categories: function () { if (!built || !visible) return false; chooseCategory(); return true; }, catFavItem: catFavItem };          // (2.4) the Guide's category held: all its channels in Favorites
+        recall: recall, categories: function () { if (!built || !visible) return false; if (col && zone !== "chips") toCol(); else chooseCategory(); return true; }, catFavItem: catFavItem, pinItem: pinItem, isPinned: isPinned, catList: categories };          // (2.4) the Guide's category held: all its channels in Favorites
     // a phone turned while Live TV shows: the picture at the top (upright) or behind everything (sideways)
     if (TV.turned) TV.turned(function () {
         if (visible && playing && !TV.osd.isOpen() && !(TV.multiview && TV.multiview.isOpen())) TV.player.setRect(rectNow());
+        if (built && visible && !!col !== TV.catCol.on()) { layCol(); buildChips(); paintChips(); }
         if (built && shapeCards()) cards.refresh();
     });
 })(window);

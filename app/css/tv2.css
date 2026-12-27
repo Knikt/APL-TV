@@ -41,6 +41,14 @@
 .lv__scrim { position: absolute; top: 0; right: 0; bottom: 0; left: 0;
     background: linear-gradient(90deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.25) 42%, rgba(0,0,0,0) 65%),
                 linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 20%, rgba(0,0,0,0) 40%, rgba(0,0,0,0.55) 58%, rgba(0,0,0,0.86) 78%, rgba(0,0,0,0.92) 100%); }
+/* The programme's picture behind its title in Live TV and the Guide (js/ui.js TV.progBack): at the top right, faded into the page on its left and its foot */
+.lv__art { position: absolute; top: 0; right: 0; width: 1240px; height: 698px; opacity: 0.62; transition: opacity 300ms ease; pointer-events: none;
+    -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.35) 28%, #000 62%); mask-image: linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.35) 28%, #000 62%); }
+.lv__artimg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: center 30% / cover no-repeat; opacity: 0; transition: opacity 460ms ease;
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 45%, rgba(0,0,0,0) 96%); mask-image: linear-gradient(180deg, #000 0%, #000 45%, rgba(0,0,0,0) 96%); }
+.lv__artimg.is-on { opacity: 1; }
+.has-video .lv__art { opacity: 0; }
+.is-phone .lv__art, .is-portrait .lv__art { display: none; }
 .lv__wait { position: absolute; left: 0; right: 0; top: 300px; display: flex; justify-content: center; }
 .lv__wait.is-hidden { display: none; }
 .lv__hero { position: absolute; left: 96px; top: 150px; width: 1100px; }
@@ -50,7 +58,7 @@
    ran into the LIVE badge (TELEMUNDO) or over the title under it on three lines (beIN SPORTS 3 TR). Empty (its logo
    on the way): the logo's place kept */
 .lv__logo:not([style*="url"]):not(:empty) { flex: none; width: auto; min-width: 0; max-width: 620px; display: block; line-height: 76px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lv__title { font-size: 62px; font-weight: 700; letter-spacing: -1px; line-height: 1.05; margin-bottom: 16px; text-shadow: 0 2px 24px rgba(0,0,0,0.5);
+.lv__title { font-size: 62px; font-weight: 700; letter-spacing: -1px; line-height: 1.05; margin-bottom: calc(16px - 0.08em); text-shadow: 0 2px 24px rgba(0,0,0,0.5);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .lv__meta { display: flex; align-items: center; gap: 18px; font-size: 25px; font-weight: 500; color: rgba(255,255,255,0.92); margin-bottom: 14px; }
 .lv__meta .bar { width: 220px; height: 6px; background: rgba(255,255,255,0.3); }
@@ -78,6 +86,14 @@
 .lcard__fav { position: absolute; right: 12px; bottom: 16px; color: #ffd60a; display: flex; }
 .lcard__bar { position: absolute; left: 16px; right: 16px; bottom: 12px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.25); overflow: hidden; }
 .lcard__bar i { display: block; height: 100%; background: #fff; }
+/* The programme on now (js/live.js _pic): its picture, darker at the top and the bottom for the number and the bar, the logo small in the corner */
+.lcard__pic { display: none; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; background: center / cover no-repeat; }
+.lcard__pic::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit;
+    background: linear-gradient(to top, rgba(0,0,0,0.7) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.5) 100%); }
+.lv__cards:not(.is-down) .has-pic .lcard__pic { display: block; }
+.lv__cards:not(.is-down) .has-pic .lcard__logo { left: auto; right: 12px; top: 10px; bottom: auto; width: 92px; height: 46px; font-size: 0; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.8)); }
+.lv__cards:not(.is-down) .has-pic .lcard__q { right: auto; left: 14px; top: 36px; }
+.lv__cards:not(.is-down) .has-pic .lcard__num { text-shadow: 0 1px 4px rgba(0,0,0,0.8); }
 .lcard__t { margin-top: 12px; font-size: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lcard__p { margin-top: 2px; font-size: 19px; color: rgba(255,255,255,0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lcard.is-focused { transform: scale(1.1); z-index: 2; }
@@ -93,6 +109,16 @@
 .lv__empty { position: absolute; left: 96px; right: 96px; top: 50px; font-size: 26px; line-height: 1.35; color: rgba(255,255,255,0.85); }      /* (2.5.1) under the buttons, not on the screen's edge */
 
 /* ---------- the guide over the picture: the channel plays behind, the grid sits on clear glass ---------- */
+.guide__logo { flex: none; width: 116px; height: 44px; background: left center / contain no-repeat; font-size: 26px; font-weight: 700; color: #fff; }
+.guide__logo:not([style*="url"]):not(:empty) { width: auto; max-width: 320px; line-height: 44px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide__meta .bar { flex: none; width: 150px; }
+.guide__facts { display: flex; align-items: center; font-size: 22px; line-height: 30px; color: rgba(255,255,255,0.86); margin-bottom: 8px; white-space: nowrap; overflow: hidden; }
+.guide__facts .badge { flex: none; margin-right: 14px; }
+.guide__facts .dot { flex: none; }
+html:not(.is-phone):not(.is-portrait) .guide__cat { margin-bottom: 14px; }
+html:not(.is-phone):not(.is-portrait) .guide__title { margin-bottom: 8px; }
+html:not(.is-phone):not(.is-portrait) .guide__meta { margin-bottom: 8px; }
+.guide__desc.is-short { -webkit-line-clamp: 1; }
 .guide__hole { display: none; }
 .guide__shade { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 0;
     background: linear-gradient(90deg, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.2) 45%, rgba(0,0,0,0) 70%),
@@ -103,6 +129,29 @@
 .gcell.is-now { background: rgba(255,255,255,0.24); }
 .gcell.is-past { opacity: 0.6; }
 .gcell.is-empty { background: rgba(255,255,255,0.07); }
+/* (3.6, #223) js/catcol.js: the categories in a column on the left of Live TV and the Guide */
+.catcol { position: absolute; left: 50px; top: 150px; width: 350px; height: 908px; z-index: 2; border-radius: 30px; background: rgba(18, 20, 27, 0.72); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.09); }
+.catcol__clip { position: absolute; left: 0; top: 12px; right: 0; bottom: 12px; overflow: hidden; padding: 0 12px; box-sizing: border-box; border-radius: 24px; }
+.catcol .live__list { margin: 0; }
+.catcol .lrow { height: 60px; margin: 4px 0; padding: 0 20px; border-radius: 22px; font-size: 23px; box-sizing: border-box; }
+.catcol__t { font-size: 23px; }
+.catcol .is-long .catcol__t { font-size: 19px; line-height: 1.16; white-space: normal; overflow-wrap: break-word; word-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.catcol .lrow__ico { flex: none; margin-right: 12px; }
+.catcol .lrow__flag { flex: none; }
+.catcol .lrow__n { flex: none; font-size: 18px; }
+.catcol .lrow.is-current { background: rgba(255,255,255,0.18); font-weight: 600; }
+.catcol .lrow.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.02); }
+.catcol__head { height: 68px; box-sizing: border-box; padding: 34px 20px 0; font-size: 19px; line-height: 24px; font-weight: 600; color: var(--faint); white-space: nowrap; overflow: hidden; }
+.catcol__head span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.has-col .lv__chips { display: none; }
+.has-col .lv__hero { left: 444px; }
+.has-col .lv__wait { left: 420px; }
+.has-col .lv__cards { left: 420px; top: 636px; height: 336px; overflow: hidden; }
+.has-col .lv__cardin { left: 24px; top: 24px; }
+.has-col .lv__empty { left: 24px; top: 74px; }
+.has-col .lv__next { left: 444px; }
+.has-col .guide__top { left: 440px; }
+.has-col .guide__grid { left: 420px; width: 1450px; }
 /* the red line of the time: under the hours, and behind the programs' names (it ran through both) */
 .guide__now { opacity: 1; z-index: 0; top: 44px; }
 .guide__body { z-index: 1; }
@@ -226,7 +275,10 @@ html.is-web.is-desktop .status__fs:hover { background: rgba(255, 255, 255, 0.16)
    pushes the rows below further down instead of running under them. The seasons row peeks at the bottom. */
 .detail__main { height: auto; min-height: 870px; padding: 140px 96px 30px; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; }
 .detail__main > :first-child { margin-top: auto; }
-.detail__title { margin-bottom: 20px; }
+.detail__title { margin-bottom: calc(20px - 0.08em); }
+/* (3.6) the big titles are cut at two lines (or one) by their box: the bottom of a g or a y and the accent of a capital were cut with them.
+   A little room above and under, taken back from the margins so nothing moves */
+.hero__title, .detail__title, .guide__title, .lv__title { padding-top: 0.08em; margin-top: -0.08em; padding-bottom: 0.08em; }
 .detail__logo { margin-bottom: 22px; }
 .detail__meta { margin-bottom: 16px; }
 .detail__desc { -webkit-line-clamp: 4; margin-bottom: 28px; }
@@ -921,7 +973,7 @@ html.is-portrait #tabs.is-many .tab .tab__name { display: none; }
 .is-portrait .home { width: var(--pw, 760px); }
 .is-portrait .hero { height: auto; box-sizing: border-box; padding: calc(96px + 250px) var(--pad) 40px; }
 .is-portrait .hero__logo { max-width: 500px; max-height: 140px; margin-bottom: 20px; }
-.is-portrait .hero__title { font-size: 58px; letter-spacing: -1px; max-width: min(var(--cw), 900px); margin-bottom: 16px; }
+.is-portrait .hero__title { font-size: 58px; letter-spacing: -1px; max-width: min(var(--cw), 900px); margin-bottom: calc(16px - 0.08em); }
 .is-portrait .hero__kicker { font-size: 20px; margin-bottom: 10px; }
 .is-portrait .hero__meta { font-size: 22px; flex-wrap: wrap; row-gap: 0; margin-bottom: 16px; }
 /* the lines of facts on a phone: a dot where the line breaks is the break (js/ui.js TV.trimDots); the space between
@@ -996,7 +1048,7 @@ html.is-portrait:not(.is-wide) .hero { height: calc(min(74vh, calc(var(--pw, 760
 html.is-portrait:not(.is-wide) .home.is-rows .hero, html.is-portrait:not(.is-wide) .home.is-rows .home__head { opacity: 1; }
 html.is-portrait:not(.is-wide) .hero__kicker { font-size: 19px; margin-bottom: 12px; color: rgba(255,255,255,0.8); }
 html.is-portrait:not(.is-wide) .hero__logo { max-width: 560px; max-height: 190px; margin: 0 auto 22px; object-position: center bottom; }
-html.is-portrait:not(.is-wide) .hero__title { font-size: 66px; margin-bottom: 18px; max-width: var(--cw); }
+html.is-portrait:not(.is-wide) .hero__title { font-size: 66px; margin-bottom: calc(18px - 0.08em); max-width: var(--cw); }
 html.is-portrait:not(.is-wide) .hero__meta { justify-content: center; font-size: 22px; margin-bottom: 12px; }
 html.is-portrait:not(.is-wide) .hero__desc { max-width: 640px; font-size: 24px; line-height: 1.38; color: rgba(255,255,255,0.8); -webkit-line-clamp: 2; margin-bottom: 30px; }
 html.is-portrait:not(.is-wide) .hero__btns { flex-wrap: nowrap; justify-content: center; align-items: center; }
@@ -1136,7 +1188,7 @@ html.is-portrait { --lvh: calc(var(--pw, 760px) * 0.5625); }            /* the c
 .is-portrait .lv__brand { height: 56px; margin-bottom: 10px; gap: 16px; }
 .is-portrait .lv__logo { height: 54px; width: 200px; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 54px; }
 .is-portrait .lv__logo[style*="url"] { font-size: 0; }
-.is-portrait .lv__title { font-size: 40px; margin-bottom: 10px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.is-portrait .lv__title { font-size: 40px; margin-bottom: calc(10px - 0.08em); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .is-portrait .lv__meta { font-size: 22px; gap: 14px; margin-bottom: 10px; }
 .is-portrait .lv__meta .bar { width: 160px; }
 .is-portrait .lv__desc { width: auto; font-size: 22px; -webkit-line-clamp: 2; }
@@ -1307,7 +1359,7 @@ html.is-wide { --lvw: calc((var(--pw) - var(--safe-left, 0px) - var(--safe-right
 .is-wide .live__info { left: var(--pad); width: calc(var(--lvw) - 40px); }
 /* the Guide sideways: the programme in two lines, the grid under it */
 .is-wide .guide__top { height: 150px; top: 106px; }
-.is-wide .guide__title { font-size: 32px; margin-bottom: 6px; }
+.is-wide .guide__title { font-size: 32px; margin-bottom: calc(6px - 0.08em); }
 .is-wide .guide__desc { display: none; }
 .is-wide .guide__grid { top: 266px; height: calc(100vh - 170px - var(--safe-top, 0px) - var(--bar-room)); }
 /* Films and Series: the categories and the grid sit higher */
@@ -2006,6 +2058,20 @@ html.is-wide .who__new, html.is-wide .alert__msg--top { display: none; }
 html[class] .osd--vod .osd__bar { background: none; box-shadow: none; }
 html[class] .osd--vod .osd__bar::before { display: none; }
 /* (2.1.3) Multiview's add-a-channel list: the category's name between its arrows, cut when long */
+/* (3.6) Multiview's list, over a tile: nothing of the tile through it (its "+", its white frame crossed the channels' names) */
+.mvui .osd__list { background: rgb(27, 29, 36); }
+html.w-on .mvui .osd__list { background: var(--lacquer); }
+/* a phone upright (the web version, which can't turn an iPhone): under Back, as wide as the screen (it was past its right edge) */
+html.is-portrait:not(.is-wide) .mvui .osd__list { left: 18px !important; right: 18px; width: auto; top: calc(var(--safe-top, 0px) + 112px); bottom: 10px; }
+.mvui__hint.is-top { z-index: 3; top: 18px; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); padding: 9px 22px; border-radius: 24px; background: rgb(24, 26, 32); color: #fff; white-space: nowrap; }
+/* and its head for a finger or a mouse: the list before, its name, the list after */
+.mvh { flex: none; height: 60px; min-width: 60px; border-radius: 30px; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.1); cursor: pointer; }
+.mvh--prev svg { transform: rotate(180deg); }
+.mvh--name { flex: 1 1 auto; min-width: 0; margin: 0 10px; padding: 0 22px; }
+.mvh--name b { font-weight: 600; font-size: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mvh.is-pressed { background: rgba(255, 255, 255, 0.24); }
+.mvh ~ small { flex: none; margin-left: 16px; min-width: 34px; text-align: right; }
+.is-rtl .mvh ~ small { margin: 0 16px 0 0; text-align: left; }
 .osd__listhead > span { flex: none; }
 /* (3.2) the programmes of the channel you watch, in the same panel (js/osd.js openProgs) */
 .crow--prog .crow__num { width: 104px; font-size: 24px; font-variant-numeric: tabular-nums; text-align: start; }
@@ -3566,3 +3632,29 @@ html.has-tx.is-portrait .osd:not(.osd--vod) .osd__next { font-size: calc(20px * 
 .card__wait { position: absolute; left: 12px; bottom: 12px; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(12,14,20,0.82); color: #fff; }
 .is-portrait .alert__box.is-soon { width: 100%; } .is-portrait .soon { margin-bottom: 30px; } .is-portrait .soon__pic { width: 200px; height: 300px; border-radius: 18px; } .is-portrait .soon__t { margin-left: 28px; } .is-portrait .soon__dates { display: block; } .is-portrait .soon__dates span { display: block; margin: 0 0 12px; }
 .is-portrait .alert__box.is-soon .alert__buttons { flex-direction: column; } .is-portrait .alert__box.is-soon .alert__btn { width: 100%; margin: 0; } .is-portrait .alert__box.is-soon .alert__buttons > * + * { margin-top: 14px; } .is-portrait .alert__box.is-soon .alert__title { font-size: 42px; margin-bottom: 24px; }
+/* (3.6, #223) the Guide with compact rows (js/guide.js ROW_H 64) */
+.view--guide.is-compact .grow { height: 56px; }
+.view--guide.is-compact .grow__ch, .view--guide.is-compact .grow__progs, .view--guide.is-compact .gcell { height: 56px; }
+.view--guide.is-compact .grow__ch, .view--guide.is-compact .gcell { border-radius: 12px; }
+.view--guide.is-compact .grow__logo { width: 72px; height: 40px; font-size: 15px; }
+.view--guide.is-compact .grow__num { display: none; }
+.view--guide.is-compact .grow__name { font-size: 19px; }
+html .view--guide.is-compact .gcell:not(.is-tiny) .gcell__t { font-size: 20px; line-height: 1.2; white-space: nowrap; display: block; }
+.view--guide.is-compact .gcell__h { font-size: 16px; line-height: 1.2; }
+html.has-tx .view--guide.is-compact .gcell:not(.is-tiny) .gcell__t { font-size: calc(20px * var(--tx, 1)); }
+html.has-tx .view--guide.is-compact .grow__name { font-size: calc(19px * var(--tx, 1)); }
+html.has-tx .view--guide.is-compact .gcell__h { display: none; }
+.is-portrait .view--guide.is-compact .grow__logo { width: 120px; height: 44px; font-size: 17px; }
+/* (3.6) Multiview, a small one on top: over the main video, its edge seen over a picture of the same color */
+.pvideo.is-top { z-index: 1; }
+.mvt.is-top { box-shadow: 0 0 0 2px rgba(0,0,0,0.55), 0 12px 40px rgba(0,0,0,0.5); z-index: 3; }
+.mvt.is-top.is-focused { box-shadow: 0 0 0 5px #fff, 0 12px 40px rgba(0,0,0,0.6); z-index: 3; }
+.mvt.is-top .mvt__label { left: 12px; bottom: 10px; padding: 6px 12px; font-size: 18px; border-radius: 12px; max-width: calc(100% - 24px); box-sizing: border-box; }
+/* a phone held upright (a browser): the keys' hint beside Back, on two lines if it must, never under it */
+html.is-portrait:not(.is-wide) .mvui__hint.is-top { left: 122px; right: 18px; top: calc(var(--safe-top, 0px) + 18px); transform: none; white-space: normal; line-height: 1.3; box-sizing: border-box; }
+.mvt.is-top .mvt__plus { width: 64px; height: 64px; border-radius: 32px; }
+.mvt.is-top .mvt__empty { font-size: 22px; gap: 12px; text-align: center; padding: 0 14px; box-sizing: border-box; }
+/* (3.6) Supporter in China: Alipay and WeChat Pay, their logos (js/ui.js cnPay) */
+.supn__t .supn__cn { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 22px; font-size: 26px; line-height: 40px; color: rgba(255,255,255,0.8); }
+.supn__cn svg { width: 38px; height: 38px; margin: 0 9px 0 14px; flex: none; } .supn__cn b { color: #fff; font-weight: 600; } .supn__cn b + span { margin-left: 14px; }
+.is-portrait .supn__t .supn__cn { font-size: 25px; }

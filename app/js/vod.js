@@ -30,8 +30,8 @@
             return TV.meta.lookup(it).then(function (m) { return m && m.tmdbId ? TV.meta.airing(m.tmdbId) : null; }).then(function (a) {
                 if (!a) return;
                 var now = Date.now(), lt = a.last && a.last.date ? Date.parse(a.last.date + "T12:00:00") : 0, nt = a.next && a.next.date ? Date.parse(a.next.date + "T12:00:00") : 0;
-                if (nt && nt >= now - day && nt - now <= 60 * day) found.push({ it: it, when: nt, ep: a.next, isNew: false });
-                else if (lt && now - lt <= 7 * day) found.push({ it: it, when: lt, ep: a.last, isNew: true });
+                if (nt && nt >= now - day && nt - now <= 60 * day) found.push({ it: it, when: nt, ep: a.next, isNew: false, cc: a.cc });
+                else if (lt && now - lt <= 7 * day) found.push({ it: it, when: lt, ep: a.last, isNew: true, cc: a.cc });
             }, function () {}).then(next);
         }
         Promise.all(tmdb ? [next(), next(), next()] : []).then(function () {
@@ -57,12 +57,13 @@
         return true;
     }
     // "Tomorrow · S2 E5", "Friday · S1 E8", "12 Dec · S3 E1"
+    // (3.6, #209) TMDB has one day per episode, the one of the series' own country: said when it isn't yours, "12 Dec (US) · S3 E1"
     function calLabel(f) {
         var ep = T("S{s} E{e}", { s: f.ep.s, e: f.ep.e }), d = new Date(f.when), now = new Date();
         var days = Math.floor((f.when - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000);
         var when = days === 0 ? T("Today") : days === 1 ? T("Tomorrow") : days === -1 ? T("Yesterday") : days > 1 && days < 7 ? d.toLocaleDateString(TV.locale, { weekday: "long" })
                  : d.toLocaleDateString(TV.locale, { day: "numeric", month: "short" });
-        return when.charAt(0).toUpperCase() + when.slice(1) + " · " + ep;
+        return when.charAt(0).toUpperCase() + when.slice(1) + (f.cc && f.cc !== TV.meta.watchRegion() ? " (" + f.cc + ")" : "") + " · " + ep;
     }
 
     /* (2.1, asked on Reddit) The plot of the poster you are on, at the top, as Netflix and tvOS show it: once you
@@ -241,10 +242,11 @@
             infoEl = el("div", "vod__info");
             showInfo = plotPanel(root, infoEl, function () { return visible && grid.current(); });
             root.appendChild(chipsEl); root.appendChild(infoEl); root.appendChild(gridClip); root.appendChild(countEl);
-            grid = new TV.Grid({ clip: gridClip, cols: 7, cw: 256, ch: 444, viewH: 820, onFocus: function (i, it) { bgFor(it); paintInfo(); },
+            grid = new TV.Grid({ clip: gridClip, cols: 7, cw: 256, ch: 444, viewH: 820, onFocus: function (i, it) { bgFor(it); paintInfo(); askMore(); },
                 /* (2.1) a phone: the categories float over the posters (css/tv2.css), go away while you scroll down and
                    come back as soon as you scroll up, as Netflix's do */
                 onScroll: function (sc, d) {
+                    if (d > 0) askMore();
                     if (!TV.PORTRAIT) return;
                     var away = sc > 24 && (d > 2 ? true : d < -2 ? false : chipsEl.classList.contains("is-away"));
                     chipsEl.classList.toggle("is-away", away);
@@ -508,6 +510,24 @@
                     esc(emptyText(id)) + "</div></div>";
             }
             paintChips();
+            if (!keep) moreTries = 0;
+            askMore(true);
+        }
+        /* (3.6, #226) An addon's catalog comes a page at a time (js/data.js nextPage): the next one is asked four rows before
+           the end. The titles join at the end, so the ones you see don't move; in another order than the addon's (Sort),
+           once you stop pressing keys. again: asked by the page itself, six times at most (a filter may leave none of them) */
+        var moreTries = 0;
+        function askMore(again) {
+            if (!visible || (catId !== "all" && !inList(catId)) || String(catId).indexOf("g:") === 0) return;
+            if (!again) moreTries = 0;
+            var rows = Math.ceil(grid.items.length / grid.cols), at = Math.max(Math.floor(grid.index / grid.cols), Math.floor((grid.scroll + grid.viewH) / grid.ch)), id = catId;
+            if (rows - at > 4 || moreTries >= 6) return;
+            if (D.nextPage(key, id, function (n) {
+                if (!visible) { dirty = dirty || !!n; return; }
+                if (!n || id !== catId) askMore(true);
+                else if (sortNow() === "default" || !grid.items.length) load(id, true);
+                else refreshSoon();
+            })) moreTries++;
         }
 
         function emptyText(id) {

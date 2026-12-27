@@ -383,6 +383,7 @@
         this.clipEl.appendChild(this.strip);
         this.root.appendChild(this.clipEl);
         this.cards = [];
+        this.far = !!opts.far;
         this.build();
         var self = this;
         this.nat = !!TV.NATIVE;
@@ -424,6 +425,7 @@
         return this._step || (this.cardW() + this.gap);
     };
     Strip.prototype.lazy = function () {
+        if (this.far) return;                              // (3.6) a row still far below: its pictures wait (js/podcastpages.js)
         var w = this.cardW() + this.gap, first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(this.width / w) + 3;
         for (var i = Math.max(0, first); i < Math.min(this.cards.length, last); i++) {
             var c = this.cards[i];
@@ -639,7 +641,7 @@
         this.items = items;
         this.index = Math.max(0, idx);
         if (!this.nat) this.scroll = Math.max(0, this.scroll + (Math.floor(this.index / this.cols) - oldRow) * this.ch);
-        this.inner.style.height = Math.ceil(items.length / this.cols) * this.ch + "px";
+        this.inner.style.height = Math.ceil(items.length / this.cols) * this.ch + (this.nat && TV.barRoom ? TV.barRoom() + 20 : 0) + "px";     // (a phone: as in set)
         this.marked = -1;
         this.draw();
         return true;
@@ -941,8 +943,10 @@
             var se = x.item.kind === "series" && /^\D*(\d+)\D+(\d+)/.exec(String(r.epLabel || "").split(" · ")[0]);
             return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0), episode: se ? { s: +se[1], e: +se[2] } : null });
         },
+        /* opts.prog: a programme to come instead of what is on now (js/tonight.js): no LIVE badge nor progress, opts.cap under
+           the card, opts.pic() its picture's address, opts.item what the card stands for */
         channel: function (ch, opts) {
-            var c = el("div", "card card--channel"), art = el("div", "card__art");
+            var prog = opts && opts.prog, c = el("div", "card card--channel"), art = el("div", "card__art");
             // a long name without a logo ("EVENT 01 : ALBANIE VS FINLANDE 20:45") in smaller letters, under the LIVE badge
             var txt = " card__logo--txt" + (String(ch.name).length > 16 ? " is-long" : "");
             var logo = el("div", "card__logo" + (ch.logo ? "" : txt), ch.logo ? "" : esc(ch.name));
@@ -950,9 +954,9 @@
             var now = el("div", "card__now"), bar = el("div", "card__bar");
             bar.innerHTML = "<i style='width:0'></i>";
             art.appendChild(now); art.appendChild(bar);
-            art.appendChild(el("div", "card__live", "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>"));
+            if (!prog) art.appendChild(el("div", "card__live", "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>"));
             c.appendChild(art);
-            c.appendChild(el("div", "card__cap", esc(ch.name)));
+            c.appendChild(el("div", "card__cap", esc(prog && opts.cap || ch.name)));
             c._art = function () {
                 c._shown = true;
                 loadShot();
@@ -983,11 +987,11 @@
             function loadProg() {
                 if (!TV.epg.artOf) return;
                 // the picture's address is in the key: a guide refreshed with a corrected one is tried at once
-                var n = TV.epg.now(ch), p = n && n.cur, key = p ? p[0] + "|" + p[2] + "|" + (p[5] || "") : "";
+                var n = prog ? null : TV.epg.now(ch), p = prog || n && n.cur, key = p ? p[0] + "|" + p[2] + "|" + (p[5] || "") : "";
                 if (key === art._prog) return;
                 art._prog = key;
                 if (!p) { if (art._progUrl) fallBack(); return; }
-                TV.epg.artOf(ch, p).then(function (url) {
+                (prog && opts.pic ? opts.pic() : TV.epg.artOf(ch, p)).then(function (url) {
                     if (art._prog !== key) return;
                     if (!url) { if (art._progUrl) fallBack(); return; }
                     var im = new Image();
@@ -1002,13 +1006,14 @@
             }
             c._update = function () {
                 if (c._shown) loadShot();
+                if (prog) { now.textContent = prog[2]; bar.style.display = "none"; return; }
                 var n = TV.epg.now(ch);
                 now.textContent = n && n.cur ? n.cur[2] : "";
                 bar.style.display = n && n.cur ? "" : "none";
                 bar.firstChild.style.width = Math.round(TV.epg.progress(n && n.cur) * 100) + "%";
             };
             c._update();
-            c._item = ch;
+            c._item = opts && opts.item || ch;
             return c;
         }
     };
@@ -1108,6 +1113,41 @@
     TV.prefetchLogo = function (u) {
         if (!u || logoOk[u] || logoBad[u] || logoWait[u]) return;
         loadLogo(u, function () {}, true);
+    };
+    /* The picture of a programme, large and faded at the top right behind its title, as in Google TV's guide: Live TV and the
+       Guide (css/tv2.css .lv__art: gone while a channel plays behind, and on a phone). None for it: the plain page.
+       wait: ms on a programme before its picture is asked (the Guide, crossed quickly) */
+    TV.progBack = function (wait) {
+        var box = el("div", "lv__art", "<div class='lv__artimg'></div><div class='lv__artimg'></div>"), shown = "", key = "", flip = 0, timer = null;
+        function paint(url) {
+            if (url === shown) return;
+            shown = url;
+            var a = box.children[flip = 1 - flip], o = box.children[1 - flip];
+            if (url) a.style.backgroundImage = TV.cssUrl(url);
+            a.classList.toggle("is-on", !!url);
+            o.classList.remove("is-on");
+        }
+        function ask(ch, p, k) {
+            function none() { if (key === k) paint(""); }
+            TV.epg.picOf(ch, p).then(function () { return TV.epg.artOf(ch, p); }).then(function (url) {
+                if (key !== k) return;
+                if (!url) { paint(""); return; }
+                var im = new Image();
+                im.onload = function () { TV.calm(function () { if (key === k) paint(url); }, 220); };
+                im.onerror = none;
+                im.src = url;
+            }).then(null, none);
+        }
+        return { el: box, show: function (ch, p) {
+            if (TV.PHONE || TV.PORTRAIT || !TV.epg.artOf) return;
+            var k = ch && p ? ch.id + "|" + p[0] + "|" + p[2] : "";
+            if (k && k === key) return;
+            key = k;
+            clearTimeout(timer);
+            if (!k) paint("");
+            else if (wait) timer = setTimeout(function () { ask(ch, p, k); }, wait);
+            else ask(ch, p, k);
+        } };
     };
     TV.logoBox = function (node, ch) {
         node.textContent = "";
@@ -1361,10 +1401,14 @@
        on the site (its QR code on a TV), with the APL TV account of the screen: js/account.js then turns it on here by
        itself (or at once with Check Again). what: the feature that was asked for; after: called when it closes. */
     var SUPPORT_URL = "https://aplsuite.com/supporter";
-    // (2.6) China pays in yuan, once a year or once for good (WeChat Pay, Alipay when Stripe opens it: no monthly payment there).
+    // (2.6) China pays in yuan, once a year or once for good (Alipay and WeChat Pay, both open at Stripe since 12/27/2026: no monthly payment there).
     // YUAN: the site takes yuan since 12/25/2026 (CN_PAY of its payment server); false: dollars for all, as when it is closed there
     var YUAN = true;
     function yuan() { return YUAN && TV.lang === "zh" && !TV.hant; }
+    // (3.6) both said with their own logos, as on the site (in Chinese only: nobody else sees the yuan)
+    var ALIPAY = "<svg viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='#1677ff'/><path fill='#fff' fill-rule='evenodd' transform='translate(24 24) scale(.0435) translate(-512 -512)' d='M557.2 129a6.68 6.68 0 016.72 6.65V250.2h243.8a6.74 6.74 0 016.65 6.84c.02 23.92-6.05 54.69-19.85 54.69H563.94v81.1h166.18c7.69 0 13.8 6.51 13.25 14.18l-.11 1.51c-.7 90.2-30.63 180.64-79.52 259.65l8.71 3.82c77.3 33.48 162.15 60.85 267.15 64.14a21.08 21.08 0 0120.38 22.07l-.2 3.95c-3.34 59.57-20 132.85-79.85 132.85-8.8 0-17.29-.55-25.48-1.61-78.04-9.25-156.28-57.05-236.32-110.27l-17.33-11.57-13.15-8.83a480.83 480.83 0 01-69.99 57.25 192.8 192.8 0 01-19.57 11.08c-65.51 39.18-142.21 62.6-227.42 62.62-118.2 0-204.92-77.97-206.64-175.9l-.03-2.95.03-1.7c1.66-98.12 84.77-175.18 203-176.72l3.64-.03c102.92 0 186.66 33.54 270.48 73.14l.44.38 1.7-3.47c21.27-44.14 36.44-94.95 42.74-152.06h-324.8a6.64 6.64 0 01-6.63-6.62c-.04-21.86 6-54.91 19.85-54.91h162.1v-81.1H191.92a6.71 6.71 0 01-6.64-6.85c-.01-22.61 6.06-54.68 19.86-54.68h231.4v-64.85l.02-1.99c.9-30.93 23.72-54.36 120.64-54.36M256.9 619c-74.77 0-136.53 39.93-137.88 95.6l-.02 1.26.08 3.24a92.55 92.55 0 001.58 13.64c20.26 96.5 220.16 129.71 364.34-36.59l-8.03-4.72C405.95 650.11 332.94 619 256.9 619'/></svg>",
+        WECHAT = "<svg viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='#07c160'/><path fill='#fff' transform='translate(24 24) scale(1.5) translate(-12 -11.17)' d='M9.001 14.278a.73.73 0 0 1-.97-.296l-2.05-4.5a.367.367 0 0 1 .551-.448l2.363 1.683a1.1 1.1 0 0 0 .977.111l11.113-4.946C18.993 3.534 15.713 2 12 2C5.925 2 1 6.104 1 11.167c0 2.762 1.482 5.248 3.8 6.929a.73.73 0 0 1 .27.83l-.496 1.85c-.023.087-.059.177-.059.268c0 .202.164.367.367.367c.08 0 .144-.03.212-.069l2.408-1.39a1.15 1.15 0 0 1 .584-.17q.169.001.323.05a13 13 0 0 0 3.591.502c6.075 0 11-4.104 11-9.167c0-1.534-.454-2.978-1.253-4.248L9.081 14.232z'/></svg>";
+    function cnPay() { return "<p class='supn__cn'><span>\u652f\u6301</span>" + ALIPAY + "<b>\u652f\u4ed8\u5b9d</b><span>\u548c</span>" + WECHAT + "<b>\u5fae\u4fe1\u652f\u4ed8</b></p>"; }
     // the page opens on the prices this window says, wherever the screen is
     function supportLink() { return SUPPORT_URL + (yuan() ? "?pay=cn" : ""); }
     function usd(n) { try { return new Intl.NumberFormat(TV.locale, { style: "currency", currency: "USD" }).format(n); } catch (e) { return "$" + n; } }
@@ -1402,7 +1446,7 @@
         function line(x) { return "<span>" + TV.icon(x[0], 30) + "<b>" + esc(x[1]) + "</b></span>"; }
         function price(n, l) { return "<span><b dir='ltr'>" + esc(String(n).replace(/[\u200e\u200f]/g, "")) + "</b><i>" + esc(l) + "</i></span>"; }
         if (!here) side.appendChild(TV.qr.canvas(supportLink(), 176));
-        side.appendChild(el("div", "supn__t", "<div class='supn__p'>" + (yuan() ? price("¥100", T("a year")) + price("¥200", T("for life")) : price(usd(2.49), T("a month")) + price(usd(14.99), T("a year")) + price(usd(29.99), T("for life"))) + "</div><p class='is-soft'>" +
+        side.appendChild(el("div", "supn__t", "<div class='supn__p'>" + (yuan() ? price("¥100", T("a year")) + price("¥200", T("for life")) : price(usd(2.49), T("a month")) + price(usd(14.99), T("a year")) + price(usd(29.99), T("for life"))) + "</div>" + (yuan() ? cnPay() : "") + "<p class='is-soft'>" +
             esc(SUPPORT_URL.replace(/^https:\/\//, "")) + (yuan() ? "" : " <span class='dot'></span> " + esc(T("VAT not included"))) + "</p>" + (inn ? "<p class='is-soft'>" + esc(T("Sign in there with {email}.", { email: A.email() })) + "</p>" : "")));
         node.appendChild(side);
         var msg = what ? T("{what} comes with Supporter.", { what: what }) : T("APL TV stays free. Supporter adds more.");
