@@ -641,10 +641,11 @@
 
     /* ---------- import ---------- */
     function importMenu() {
-        var K = TV.trakt, items = [];
+        var K = TV.trakt, S = TV.simkl, items = [], NAMES = { trakt: T("Remove What Came From Trakt"), simkl: T("Remove What Came From Simkl"), file: T("Remove What Came From Files") };
         if (K) items.push({ label: T("From Trakt"), icon: "link", sub: K.linked() ? T("What your Trakt account says you watched.") : T("Link your account first: Settings > Trakt."), run: function () { if (K.linked()) fromTrakt(); else TV.toast(T("Link your account first: Settings > Trakt.")); } });
+        if (S && S.linked()) items.push({ label: T("From Simkl"), icon: "link", sub: T("What your Simkl account says you watched."), run: fromSimkl });
         if (TV.imports && TV.imports.available()) items.push({ label: T("From a File"), icon: "download", sub: T("Netflix, Letterboxd or IMDb"), run: function () { TV.imports.open(); } });
-        ["trakt", "file"].forEach(function (k) { if (W.has(k)) items.push({ label: k === "trakt" ? T("Remove What Came From Trakt") : T("Remove What Came From Files"), icon: "trash", danger: true, run: function () { W.imported(k, []); refresh(); } }); });
+        ["trakt", "simkl", "file"].forEach(function (k) { if (W.has(k)) items.push({ label: NAMES[k], icon: "trash", danger: true, run: function () { W.imported(k, []); refresh(); } }); });
         TV.menu(T("Import"), items);
     }
     function refresh() { if (!view) return; view.s = stats(); draw(0, true); more(); }
@@ -660,6 +661,15 @@
             refresh();
         }).catch(function (e) { TV.log("passport: trakt: " + e.message); TV.toast(T("Trakt does not answer right now ({e}).", { e: e.message }), true); });
     }
+    // (3.8.3) the same from Simkl (js/simkl.js watched), which has no country: found later, as for a file's titles
+    function fromSimkl() {
+        TV.toast(T("Reading your Simkl history…"));
+        TV.simkl.watched().then(function (l) {
+            W.imported("simkl", l.map(function (x) { return { k: x.k, id: x.id, name: x.name, y: x.y, c: [], g: [], n: x.n, last: x.last }; }));
+            TV.toast(T("{n} titles from {from}", { n: l.length, from: "Simkl" }));
+            refresh();
+        }).catch(function (e) { TV.log("passport: simkl: " + e.message); TV.toast(e.later ? T("Simkl takes no more requests from you today. APL TV goes on tomorrow.") : T("Simkl does not answer right now ({e}).", { e: e.message }), true); });
+    }
     /* What a file of Netflix, Letterboxd or IMDb said (js/imports.js, Bring Your History), once it was accepted there: its titles
        are counted here too. movies, series: [{ t: name, y: year, n: episodes }]. Several files one after the other add up */
     function took(movies, series) {
@@ -671,7 +681,7 @@
 
     // Settings, and a child's My Space (js/settings.js)
     function row() {
-        return { label: T("Cinema Passport"), acc: "chevron", icon: "film", desc: T("Your movies and series on a world map, your decades, your actors, your hours, and stamps to earn. It fills up as you watch."), run: open };
+        return { label: T("Cinema Passport"), acc: "chevron", icon: "film", tip: "passport", desc: T("Your movies and series on a world map, your decades, your actors, your hours, and stamps to earn. It fills up as you watch."), run: open };
     }
     TV.passport = { took: took, open: open, close: close, row: row, isOpen: function () { return !!view; },
                     map: map, country: country, card: { save: saveCard, phone: toPhone, photo: photo },          // (3.0) js/year.js

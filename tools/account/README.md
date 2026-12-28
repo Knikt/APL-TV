@@ -64,6 +64,23 @@ A new Trakt app lets in its owner and up to 16 invited accounts; for everyone, a
 Trakt"). Production gives a new Client ID: change `TRAKT_ID`, the screens already linked link again once.
 Trying it on a PC: `TRAKT_ID=... node local.mjs` with `apltv.traktApi` and `apltv.traktAuth` set to a stand-in.
 
+### Simkl (3.8.3)
+
+The same as Trakt: the screens link a Simkl account with a code (Simkl's AUTH V2 device flow, no secret), then talk to
+Simkl themselves; this server only gives them APL TV's public id, and no Simkl token ever comes here. Until the variable
+is set, `/v1/simkl/info` answers 503 and the apps show nothing of Simkl.
+
+1. On [Simkl](https://simkl.com/settings/developer/), signed in with your own account: create an app for **AUTH V2**, of
+   the type **TV, devices & command line** (no redirect address, no secret: the code is the only way in that APL TV uses).
+   Name: APL TV; site: `https://aplsuite.com`. The type can't be changed afterwards. Copy its **Client ID**.
+2. The Worker › **Settings › Variables and Secrets › Add**: a **Text** variable `SIMKL_ID`, the Client ID. Deploy.
+3. `https://apl-tv-account.<your account>.workers.dev/v1/simkl/info` answers `{"id": "..."}`. The Simkl row comes in
+   Settings by itself, within 12 hours on a screen that had asked before.
+
+Simkl's [API rules](https://api.simkl.org/api-rules): free while the app earns less than $150 a month; from there a
+commercial license is needed first. Once the app is live, ask for its verification on the same page (free).
+Trying it on a PC: `SIMKL_ID=... node local.mjs` with `apltv.simklApi` set to a stand-in.
+
 ### The phone as a remote, Watch on TV (2.3)
 
 A phone sends keys, text and "play this" to the account's TVs through a WebSocket: one Durable Object per account

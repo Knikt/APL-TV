@@ -43,10 +43,10 @@
             var on = TV.$(bgFlip ? "bgImgB" : "bgImgA");         // the picture on screen: its shade follows
             if (bgUrl && on.classList.contains("is-on")) on.style.backgroundImage = bgPicture(bgUrl);
         }
-        if (TV.worlds && !document.body.classList.contains("in-rows")) TV.worlds.light(url);             // (2.6) the film's light on a theme's hall
+        if (TV.worlds && !document.body.classList.contains("in-rows") && !document.body.classList.contains("no-banner")) TV.worlds.light(url);             // (2.6) the film's light on a theme's hall
         if (url === bgUrl) return;
         // under a theme the rows and the grids are in the lobby: their pictures are not seen. The banner's stays, and is there when you come back up
-        if (!TV.PHONE && TV.worlds && TV.worlds.on() && (dark || document.body.classList.contains("in-rows"))) return;
+        if (!TV.PHONE && TV.worlds && TV.worlds.on() && (dark || document.body.classList.contains("in-rows") || document.body.classList.contains("no-banner"))) return;
         bgUrl = url;
         TV.uncalm(bgTimer);
         bgTimer = TV.calm(function () {
@@ -228,6 +228,7 @@
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.onWindow = opts.onWindow || null;
         this.vert = !!opts.vert;          // (2.0, iPhone) down instead of across (Live TV on a phone held upright): step and viewW are heights
+        this.lead = 1;                    // the cards kept before the one you are on
         var self = this;
         this.nat = !!TV.NATIVE;
         if (this.nat) {
@@ -260,7 +261,7 @@
         // The focused card stays second from the left once the row has moved, as in the Apple TV app (a phone: where
         // the finger left it)
         if (!this.nat) {
-            this.scroll = Math.max(0, Math.min((this.index - 1) * step, n * step - this.viewW + step * 0.4));
+            this.scroll = Math.max(0, Math.min((this.index - this.lead) * step, n * step - this.viewW + step * 0.4));
             if (this.scroll < 0 || n * step <= this.viewW) this.scroll = 0;
         }
         // The cards on screen now; spare cards on each side a moment later, once the move is drawn
@@ -341,7 +342,7 @@
             settle: function () {
                 var n = self.items.length;
                 if (!n) return;
-                var i = self.scroll <= 0 ? 0 : TV.clamp(Math.round(self.scroll / self.step) + 1, 0, n - 1);
+                var i = self.scroll <= 0 ? 0 : TV.clamp(Math.round(self.scroll / self.step) + self.lead, 0, n - 1);
                 if (i !== self.index) self.focus(i); else self.draw();
             } };
     };
@@ -548,7 +549,7 @@
         this.draw();
     };
     Grid.prototype.draw = function () {
-        var row = Math.floor(this.index / this.cols), y = row * this.ch;
+        var row = Math.floor(this.index / this.cols), y = (row - (this.lead || 0)) * this.ch;          // (3.6.2) lead: whole rows kept above the one you are on (js/live.js)
         if (!this.nat && !this.free) {                     // (a phone: where the finger left it; the mouse: below)
             // (2.6) whole rows: the one you are on at the top, the last ones together at the end (the row above was cut in two)
             this.scroll = Math.max(0, Math.min(y, (Math.ceil(this.items.length / this.cols) - Math.max(1, Math.floor(this.viewH / this.ch))) * this.ch));
@@ -673,13 +674,21 @@
                 var row = TV.clamp(Math.floor(self.index / cols), lo, Math.max(lo, hi));
                 if (!keep) self.index = Math.min(n - 1, row * cols + self.index % cols);
                 self.scroll = s;
-                self.free = !!keep; self.draw(); self.free = false;
+                self.free = !!keep || !!self.lead; self.draw(); self.free = false;          // (3.6.2) lead: it follows the wheel, whole rows once it stops (settle)
             },
             prepare: function (a, b) {
                 var lo = Math.min(a, b), hi = Math.max(a, b), ch = self.ch;
                 self.fill(Math.floor(lo / ch) - 1, Math.ceil((hi + self.viewH) / ch) + 1, false);
             },
-            settle: function () { if (self.active) self.onFocus(self.index, self.items[self.index], self.cards[self.index]); } };
+            settle: function () {
+                if (self.lead && !self.nat && self.items.length) {
+                    var ch = self.ch, see = Math.max(1, Math.round(self.viewH / ch)), rows = Math.ceil(self.items.length / self.cols), r = TV.clamp(Math.round(self.scroll / ch), 0, Math.max(0, rows - see));
+                    self.scroll = r * ch;
+                    self.index = Math.min(self.items.length - 1, TV.clamp(Math.floor(self.index / self.cols), r, r + see - 1) * self.cols + self.index % self.cols);
+                    self.free = true; self.draw(); self.free = false;
+                }
+                if (self.active) self.onFocus(self.index, self.items[self.index], self.cards[self.index]);
+            } };
     };
     TV.Grid = Grid;
 
@@ -1389,7 +1398,9 @@
             onSelect: function (i) { close(); if (buttons[i].run) buttons[i].run(); },
             onBack: function () { close(); if (o.onCancel) o.onCancel(); }
         });
-        function close() { root.classList.remove("is-open"); TV.popNav(nav); }
+        // soft: the page stays in sight behind, blurred (the word on support); taken off once it has faded away
+        function close() { root.classList.remove("is-open"); TV.popNav(nav); if (o.soft) setTimeout(function () { if (root.firstChild !== box || !root.classList.contains("is-open")) root.classList.remove("is-soft"); }, 260); }
+        root.classList.toggle("is-soft", !!o.soft);
         root.classList.add("is-open");
         TV.pushNav(nav);
         nav.setTiles(tiles, o.focus || 0);
@@ -1420,6 +1431,33 @@
         return false;
     }
     TV.openSite = openSite;
+    /* (3.7.1) The word on support (js/app.js supportNote, now and then; Settings > About on a TV): a card over the page, a
+       few posters of the page you are on, APL TV's icon, one sentence. On a phone or a computer a button opens the site;
+       on a TV, its code to scan. It was a black screen with six lines of text. */
+    TV.supportCard = function () {
+        var here = TV.DESKTOP || TV.TOUCH, node = el("div", "give"), mine = !!(TV.supporter && TV.supporter()), art = el("div", "give__art"), fan = el("div", "give__ps"), src = [], buttons = [];
+        Array.prototype.forEach.call(document.querySelectorAll("#v-home img"), function (i) {
+            if (src.length < 5 && i.complete && i.naturalHeight > i.naturalWidth * 1.3 && src.indexOf(i.currentSrc || i.src) < 0) src.push(i.currentSrc || i.src);
+        });
+        if (src.length > 2) src.slice(0, src.length > 4 ? 5 : 3).forEach(function (u, i, l) {
+            var im = el("img", "give__p is-" + (i - (l.length - 1) / 2 + 3)); im.alt = ""; im.src = u; fan.appendChild(im);
+        });
+        else art.classList.add("is-bare");
+        art.appendChild(fan);
+        var ic = el("img", "give__ic"); ic.alt = ""; ic.onerror = function () { ic.style.display = "none"; }; ic.src = "icon-square.png"; art.appendChild(ic);
+        node.appendChild(art);
+        node.appendChild(el("h2", "give__t", esc(T("Support APL TV"))));
+        node.appendChild(el("p", "give__m", esc(mine ? T("Scan the code with your phone's camera to open the Supporter page on aplsuite.com. Thank you!")
+            : T("Free, no ads, made by one person. Supporters pay for its servers and for what comes next."))));
+        if (here) buttons.push({ label: T("Become a Supporter"), run: function () { if (!openSite(supportLink())) TV.toast(SUPPORT_URL.replace(/^https:\/\//, "")); } });
+        else {
+            var q = el("div", "give__qr"); q.appendChild(TV.qr.canvas(supportLink(), 190));
+            q.appendChild(el("div", "give__q", "<b>" + esc(mine ? T("Supporter") : T("Become a Supporter")) + "</b>" + (mine ? "" : "<span>" + esc(T("Scan it with your phone's camera")) + "</span>") + "<i dir='ltr'>" + esc(SUPPORT_URL.replace(/^https:\/\//, "")) + "</i>"));
+            node.appendChild(q);
+        }
+        buttons.push({ label: T("Close") });
+        return TV.alert({ title: "", cls: "is-give" + (here ? " is-here" : ""), soft: true, node: node, buttons: buttons });
+    };
     // what it adds, by the names these things have in the app; the ones this screen cannot do are left out
     function supports() {
         return [["film", T("Showtime")], ["grid", T("Video Store"), !TV.store3d], ["tv", T("Your Channels"), !TV.own], ["thumbUp", T("Choose Together")], ["mic", T("Talk While You Watch")], ["phone", T("Subtitles on Your Phone")],

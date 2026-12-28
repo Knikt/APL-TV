@@ -93,7 +93,7 @@
             busy[m.id] = 1;
             look([m.id]).then(function () { delete busy[m.id]; TV.sports.fresh(); }, function (e) { setTimeout(function () { delete busy[m.id]; }, 60000); TV.log("league: " + (e && (e.code || e.message))); });
         }
-        if (open4(m)) { btn(TV.icon("cup", 28) + esc(g && g.me ? T("Your Score: {s}", { s: both(m, g.me) }) : T("Predict the Score")), function () { predict(m); }); return; }
+        if (open4(m)) { btn(TV.icon("cup", 28) + esc(g && g.me ? T("Your Score: {s}", { s: both(m, g.me) }) : T("Predict the Score")), function () { predict(m); }, false, g && g.me ? "" : "league"); return; }
         if (g && g.picks.length && !spoil()) btn(TV.icon("cup", 28) + esc(NAME), function () { board(m); });
     }
     // a score as the match's page writes it (the visitors first in American sports)

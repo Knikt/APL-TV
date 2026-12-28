@@ -927,7 +927,7 @@
 
     migrate();
     TV.debrid = {
-        services: SVC, on: function () { return active().length > 0; }, list: active, names: names, check: check, ready: ready, tag: tag, link: link,
+        services: SVC, on: function () { return active().length > 0; }, list: active, namesText: names, check: check, ready: ready, tag: tag, link: link,
         load: load, seriesInfo: seriesInfo, resolve: resolve, info: function () { return null; }, fresh: fresh, hasCloud: hasCloud,
         add: addMagnet, fromPhone: fromPhone,
         // (3.1) js/folders.js: what the names of the files say

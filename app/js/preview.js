@@ -26,7 +26,7 @@
     function delay() { var d = +TV.pref("previewDelay"); return Math.max(300, ([0, 1, 2, 3, 5, 10].indexOf(d) >= 0 ? d : 2) * 1000); }
     function sound() { return TV.pref("previewSound") === "on"; }
     /* Where it can play: not on a phone's layout (TV.PORTRAIT: its own trailer at the top of Home), not on Light Mode, not
-       on an Android box of 2.5 GB or less unless you ask for it (js/core.js TV.ytRoom) */
+       on an Android box of 2.5 GB or less, or a TV that a trailer closed, unless you ask for it (js/core.js TV.ytRoom) */
     function can() {
         return !TV.PORTRAIT && !TV.SMALL && TV.ytRoom() && (TV.WEB || !!TV.ytPage());
     }
@@ -222,16 +222,29 @@
     // memory short (js/core.js TV.memoryLow): stopped, and none for 10 minutes
     if (TV.onMemoryLow) TV.onMemoryLow(function () { var was = !!(cur && cur.f); restUntil = Date.now() + 600000; stop(); return was ? "trailer preview" : ""; });
 
-    /* (3.2, #219) a box with little memory that was asked to play trailers here, and stopped while one played: YouTube's
-       own app has them again, and it is said. Not a TV left alone (its standby), nor one that left the screen */
-    if (TV.YT_TIGHT && TV.pref("ytTight")) TV.blackbox.ready.then(function () {
-        var p = TV.blackbox.prev;
-        if (!p || !p.yt || p.end || p.away || !p.shown || p.idle > 600000) return;
+    /* (3.2, #219) APL TV closed while YouTube's player was in the page: YouTube's own app has the videos again, and it is
+       said. js/crash.js calls it for a real stop only (not a TV turned off, nor the app left).
+       (3.8.3) On a box with little memory, or when Android's own account of the crash names the drawing of a page's video (a
+       Realtek TV: #426 #428 #316), the first time. On another TV (a Samsung #478, an LG #442 #195) the second time in two
+       weeks: a trailer plays so often while you browse that one stop alone says nothing */
+    TV.ytStopped = function (p, sure) {
+        if (!p || (!p.yt && !sure) || p.idle > 600000 || !TV.ytRoom()) return false;
+        if (!TV.YT_TIGHT) {
+            var l = (TV.load("ytStops", null) || []).filter(function (t) { return Date.now() - t < 14 * 86400000 && t !== p.at; });
+            l.push(p.at);
+            TV.save("ytStops", l.slice(-5));
+            TV.log("the last session stopped with a YouTube video in the page (" + l.length + (sure ? ", Android names its drawing" : "") + ")");
+            if (l.length < 2 && !sure) return false;
+            TV.save("ytBad", 1);
+            TV.YT_TIGHT = true;
+        }
         TV.setPref("ytTight", false);
         TV.save("ytClosed", 1);                                         // (3.3, #219) said beside the choice (js/settings.js)
-        TV.log("trailers in APL TV: off again, the last session stopped while one played");
+        TV.log("trailers in APL TV: off, the last session stopped while one played");
+        stop();
         setTimeout(function () { TV.toast(T("APL TV closed during a trailer: they open in YouTube again."), 9000); }, 6000);
-    });
+        return true;
+    };
 
     TV.preview = { delay: delay,
         want: want, leave: leave, stop: stop,

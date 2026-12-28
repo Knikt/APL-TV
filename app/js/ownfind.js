@@ -103,18 +103,30 @@
 
     /* ---------- one version of each title ----------
        The same movie in several categories and languages: the one Play takes (js/data.js rankVersions), your language's
-       copies first; the other languages' only when there is nothing else. The order never depends on when a list came. */
-    function tidy(list) {
-        var by = {}, keys = [], mine = [], rest = [];
+       copies first; the other languages' only when there is nothing else. The order never depends on when a list came.
+       (3.8.5, #249) Movies and series weighed together (a series counts for 3): 5 in your language are a channel. It took 12
+       of each: under it every other language came in, and an English profile's documentaries were all in French.
+       few: kept to your language; other: other languages are in it, for want of yours. */
+    var FEW = 5, SURE = 40;
+    function tidy(movies, series) {
+        var a = byTongue(movies), b = byTongue(series), from = 0;
+        function worth(t) { var n = 0; for (var i = t; i < 3; i++) n += a[i].length + 3 * b[i].length; return n; }
+        function pick(g) { return g.slice(from).reduce(function (o, l) { return o.concat(l); }, []).sort(function (x, y) { return x.id < y.id ? -1 : x.id > y.id ? 1 : 0; }); }
+        var mixed = a[0].length + b[0].length > 0;
+        if (mixed) from = worth(2) >= SURE ? 2 : worth(1) >= FEW ? 1 : 0;
+        return { m: pick(a), s: pick(b), few: mixed && from > 0, other: mixed && !from };
+    }
+    // one version of each title, by what it speaks: [another language, nobody says, yours]
+    function byTongue(list) {
+        var by = {}, keys = [], out = [[], [], []];
         list.forEach(function (x) {
             if (!x || x.virtual) return;
             var k = S.fold(x.title || x.name) + ":" + (x.year || "");
             if (!by[k]) { by[k] = []; keys.push(k); }
             if (by[k].indexOf(x) < 0) by[k].push(x);
         });
-        keys.forEach(function (k) { var x = D.rankVersions(by[k])[0]; (D.foreign(x) ? rest : mine).push(x); });
-        var out = mine.length >= 12 ? mine : mine.concat(rest);
-        return out.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+        keys.forEach(function (k) { var x = D.rankVersions(by[k])[0]; out[D.speaks(x)].push(x); });
+        return out;
     }
     // at most CAP of a long category, taken evenly
     function some(a, max) {
@@ -195,7 +207,7 @@
                 function sort(id) {
                     var r = ruleOf(id), no = kid && r.kidsNot || r.not;
                     function clean(l) { return no ? l.filter(function (x) { var c = D.catOf(x); return !no.test((c.name || "") + " " + (c.raw || "")); }) : l; }
-                    n.got[id] = { m: tidy(clean(res[id].movies)), s: tidy(clean(res[id].series)) };
+                    n.got[id] = tidy(clean(res[id].movies), clean(res[id].series));
                     (n.late || (n.late = {}))[id] = lateOf(id);
                 }
             });
@@ -271,12 +283,15 @@
         var n = known(), parts = ids.map(function (id) { return titles(TOPICS[id].rule || "d:" + id); }), key = ids.map(function (id) { return id + tp[id]; }).join(), was = n.docs && n.docs[key], seen = {}, r;
         if (parts.some(function (p) { return !p; })) return null;
         if (was && was.parts.every(function (p, i) { return p === parts[i]; })) return was.r;
+        var got = parts;
+        // (3.8.5, #249) a topic your playlists have in other languages only leaves the channel to the ones they have in yours
+        if (D.speaksHere() && parts.some(function (p) { return !p.other && p.m.length + p.s.length; })) parts = parts.map(function (p) { return p.other ? { m: [], s: [] } : p; });
         function mine(l) { return l.filter(function (x) { var k = x.kind + S.fold(x.title || x.name) + ":" + (x.year || ""); return seen[k] ? false : (seen[k] = 1); }); }
         r = { m: [], s: [], lanes: parts.map(function (p, i) { return { w: ids[i] === "other" ? 0.4 : tp[ids[i]] > 1 ? 3 : 1, m: mine(p.m), s: mine(p.s) }; }) };
         r.lanes.forEach(function (l) { r.m = r.m.concat(l.m); r.s = r.s.concat(l.s); });
         r.all = r.m.concat(r.s);
         if (!n.docs || Object.keys(n.docs).length > 20) n.docs = {};
-        n.docs[key] = { parts: parts, r: r };
+        n.docs[key] = { parts: got, r: r };
         return r;
     }
 

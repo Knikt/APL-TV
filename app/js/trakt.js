@@ -16,8 +16,8 @@
     "use strict";
     var TV = global.TV, T = TV.t;
     var API = "https://api.trakt.tv", AUTH = "https://auth.trakt.tv";
-    // (2.5) js/tracker.js (the public id, a title's TMDB id, My List as such ids)
-    var C = TV.tracker, ls = C.ls, tmdbNow = C.tmdbNow, tmdbOf = C.tmdbOf, isSeries = C.isSeries, keyOf = C.keyOf;
+    // (2.5) js/tracker.js: what js/simkl.js does the same way (the public id, a title's TMDB id, My List as such ids)
+    var C = TV.tracker, ls = C.ls, tmdbNow = C.tmdbNow, tmdbOf = C.tmdbOf, isSeries = C.isSeries, keyOf = C.keyOf, refOf = C.refOf;
     // (tests: another Trakt)
     function api() { return ls("apltv.traktApi") || API; }
     function auth() { return ls("apltv.traktAuth") || AUTH; }
@@ -102,9 +102,9 @@
         if (renewing) return renewing;
         renewing = post(auth() + "/oauth/token", { grant_type: "refresh_token", refresh_token: s.refresh, client_id: s.id, redirect_uri: REDIRECT }).then(function (r) {
             renewing = null;
+            var n = state();
+            if (!n || n.refresh !== s.refresh) throw new Error("not linked");          // (3.8.3) unlinked meanwhile, or linked again
             if (r.status === 200 && r.j.access_token) {
-                var n = state();
-                if (!n) throw new Error("not linked");
                 n.access = r.j.access_token; n.refresh = r.j.refresh_token || n.refresh; n.exp = expOf(r.j);
                 setState(n);
                 return n;
@@ -263,40 +263,6 @@
        one side goes from the other. A title of the watchlist found in no playlist is not added (looked for again next
        time); a title of My List with no TMDB id stays here only. */
     var applying = false;
-    /* (3.0, #209) Trakt names a title in English only. A playlist in French has it under its French name: the only copy
-       found was another language's, kept under the English one (the Arabic "Harry Potter and the..." on a French profile, its
-       Arabic cover in My List), or none at all. The titles not found in your language are looked for again by the name
-       TMDB gives them in it; the copies found that way come first. */
-    function findMine(kind, list, only) {
-        var M = TV.meta;
-        return D().findTitles(kind, list, only).then(function (first) {
-            var good = {};
-            first.forEach(function (x) { if (x._ref && !x.virtual && !(D().foreign && D().foreign(x))) good[+x._ref.id] = 1; });
-            var ask = TV.lang === "en" || !M || !M.enabled() || !M.want ? [] : list.filter(function (r) { return r.id && r.t && !good[+r.id]; }).slice(0, TV.SMALL ? 40 : 100);
-            if (!ask.length) return first;
-            return Promise.all(ask.map(function (r) {
-                return new Promise(function (done) {
-                    setTimeout(function () { done(null); }, 25000);
-                    M.want({ kind: kind === "series" ? "series" : "movie", name: r.t, title: r.t, year: r.y, _ref: { id: r.id } }, function (m) {
-                        if (!m || !m.title || +m.tmdbId !== +r.id || TV.smart.fold(m.title) === TV.smart.fold(r.t)) { done(null); return; }
-                        var o = {}, k; for (k in r) o[k] = r[k];
-                        o.t = m.title; o.o = r.t;
-                        done(o);
-                    });
-                });
-            })).then(function (named) {
-                named = named.filter(Boolean);
-                if (!named.length) return first;
-                return D().findTitles(kind, named, true).then(function (more) {
-                    // the copies in your language first (findTitles ranks them), the others of the same title after
-                    var got = {};
-                    more.forEach(function (x) { got[x.id] = 1; });
-                    TV.log("trakt: " + more.length + " copies found by their names in " + TV.lang);
-                    return more.concat(first.filter(function (x) { return !got[x.id]; }));
-                });
-            });
-        });
-    }
     function pullList() {
         return Promise.all([all("/sync/watchlist/movies"), all("/sync/watchlist/shows")]).then(function (rs) {
             var R = {};
@@ -323,7 +289,7 @@
             for (k in B) if (!L[k] && R[k]) (k.charAt(0) === "s" ? drop.shows : drop.movies).push({ ids: { tmdb: +k.slice(1) } });   // taken out here
             var finds = ["movies", "series"].map(function (kind) {
                 var want = adds.filter(function (a) { return a.kind === kind; });
-                return want.length ? findMine(kind, want.map(function (a) { return { id: a.id, t: a.t, y: a.y }; })) : Promise.resolve([]);
+                return want.length ? C.findMine(kind, want.map(function (a) { return { id: a.id, t: a.t, y: a.y }; })) : Promise.resolve([]);
             });
             return Promise.all(finds).then(function (found) {
                 var added = {};
@@ -380,7 +346,6 @@
     var MORE_MS = 12 * 3600000;
     function more() { return TV.load("traktMore", null) || {}; }
     function setMore(k, v) { var m = more(); m[k] = v; TV.save("traktMore", m); }
-    function refOf(k, x) { return x && x.ids && +x.ids.tmdb ? { k: k, id: +x.ids.tmdb, t: x.title || "", y: +x.year || 0 } : null; }
     function arr(r) { return r && Array.isArray(r.j) ? r.j : []; }
     // Trakt's recommendations for this account, movies and series one after the other (what you watched and keep left out)
     function pullRecs() {
@@ -437,35 +402,14 @@
             });
             setMore("pbUsed", keep);
             if (!todo.length || !d || !d.findTitles || !d.syncResumes) return;
-            function refs(type) { return todo.filter(function (x) { return x.type === type; }).map(function (x) { return refOf("", type === "movie" ? x.movie : x.show); }).filter(Boolean); }
-            return Promise.all([findMine("movies", refs("movie"), true), findMine("series", refs("episode"), true)]).then(function (f) {
-                var out = [], eps = 0;
-                function mine(list, id) { for (var i = 0; i < list.length; i++) { var it = list[i], s = d.sourceOf && d.sourceOf(it); if (+(it._ref && it._ref.id) === id && !(s && (s.type === "jellyfin" || s.type === "plex"))) return it; } return null; }
-                function newer(key, at) { var e = d.resumeOf(key); return !e || e.at < at - 300000; }
-                return Promise.all(todo.map(function (x) {
-                    var at = Date.parse(x.paused_at), p = +x.progress / 100;
-                    if (x.type === "movie" && x.movie && x.movie.ids) {
-                        var it = mine(f[0], +x.movie.ids.tmdb), dur = (+x.movie.runtime || 0) * 60, pos = Math.round(dur * p);
-                        if (it && dur && pos >= d.BEGUN && !d.finished(pos, dur, true) && newer(it.id, at)) out.push({ key: it.id, at: at, item: it.id, pos: pos, dur: dur });
-                        return null;
-                    }
-                    var sh = x.type === "episode" && x.show && x.show.ids && mine(f[1], +x.show.ids.tmdb), e = x.episode;
-                    if (!sh || !e || eps >= 5 || !newer(sh.id, at)) return null;
-                    eps++;                                          // (each one asks the provider for the series' episodes)
-                    return d.seriesInfo(sh).then(function (info) {
-                        var list = (info && info.seasons && info.seasons[e.season]) || [], ep = null;
-                        list.forEach(function (y) { if (+y.episode === +e.number) ep = ep || y; });
-                        var len = (+e.runtime || 0) * 60 || +(ep && ep.dur) || 0, at2 = Math.round(len * p);
-                        if (!ep || !len || at2 < d.BEGUN || d.finished(at2, len, false)) return;
-                        var label = T("S{s} E{e}", { s: e.season, e: e.number }) + ((ep.title || e.title) ? " · " + (ep.title || e.title) : "");
-                        out.push({ key: sh.id + "|" + ep.id, at: at, item: sh.id, ep: ep.id, pos: at2, dur: len, epLabel: label });
-                        out.push({ key: sh.id, at: at, item: sh.id, ep: ep.id, pos: at2, dur: len, epLabel: label, series: true });
-                    }, function () {});
-                })).then(function () {
-                    if (out.length) d.syncResumes(out);
-                    TV.log("trakt: " + todo.length + " pauses read, " + out.length + " resume points taken");
-                });
-            });
+            // (3.8.3) js/tracker.js, the same for Simkl
+            return C.takePauses("trakt", todo.map(function (x) {
+                var film = x.type === "movie", r = refOf(film ? "m" : "s", film ? x.movie : x.show), e = x.episode;
+                if (!r || (!film && (x.type !== "episode" || !e))) return null;
+                r.at = Date.parse(x.paused_at); r.p = +x.progress / 100; r.dur = (+(film ? x.movie : e).runtime || 0) * 60;
+                if (!film) { r.s = +e.season; r.e = +e.number; r.name = e.title || ""; }
+                return r;
+            }).filter(Boolean));
         });
     }
     /* The titles of one of these lists your playlists have, in Trakt's order: [{ it, ref }] (ref: its date, its episode).
@@ -476,14 +420,7 @@
         if (!linked() || (name === "hist" && !opt("history")) || !m || !m.list || !m.list.length || !d || !d.findTitles || !d.catalog || !d.catalog()) return Promise.resolve([]);
         var f = finds[name];
         if (f && f.at === m.at && f.gen === catGen) return f.p;
-        var only = name !== "recs", refs = m.list.map(function (x) { var r = {}, k; for (k in x) r[k] = x[k]; return r; });
-        var p = Promise.all([findMine("movies", refs.filter(function (x) { return x.k === "m"; }), only), findMine("series", refs.filter(function (x) { return x.k === "s"; }), only)]).then(function (rs) {
-            var by = {}, out = [];
-            rs[0].forEach(function (it) { var id = it._ref && +it._ref.id; if (id && !by["m" + id]) by["m" + id] = it; });
-            rs[1].forEach(function (it) { var id = it._ref && +it._ref.id; if (id && !by["s" + id]) by["s" + id] = it; });
-            refs.forEach(function (x) { var it = by[x.k + x.id]; if (it) out.push({ it: it, ref: x }); });
-            return out;
-        }, function () { return []; });
+        var p = C.matched(m.list, name !== "recs").then(null, function () { return []; });
         finds[name] = { at: m.at, gen: catGen, p: p };
         return p;
     }

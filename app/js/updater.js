@@ -154,7 +154,10 @@
     }
     /* (#178) Windows: the app itself, its pages in it, downloaded and installed (desktop/winupdate.js). By itself, it is
        installed when APL TV is left; asked for in Settings, at once if you want. false: nothing for the app, its pages then */
-    var deskTold = "";
+    var deskTold = "", deskLoading = false;
+    function deskCut(v) { var k = TV.load("deskDl", null); return k && k.v === v ? k : { n: 0, at: 0 }; }
+    // left while it downloads: not a closing by itself
+    global.addEventListener("pagehide", function () { if (deskLoading) { deskLoading = false; TV.drop("deskDl"); } });
     function deskUpdate(manual) {
         var D = global.APLDesktop && global.APLDesktop.update;
         if (!D) return Promise.resolve(false);
@@ -162,10 +165,16 @@
         return D.look(global.TV_UPDATE_RAW || betaRaw()).then(function (r) {
             if (r && r.error) TV.log("app update: " + r.error);
             if (!r || !r.version) return false;
-            var v = r.version, said = 0;
+            var v = r.version, said = 0, cut = deskCut(v);
+            /* (3.8.3, report 467) APL TV gone in the middle of this download, twice (something on the computer that stops it, an
+               antivirus for one): no more by itself, it closed at each start. A day after the first time; asked for: always */
+            if (!manual && (cut.n > 1 || (cut.n && Date.now() - cut.at < 86400000))) { TV.log("app update " + v + ": APL TV closed during its download (" + cut.n + "): not by itself" + (cut.n > 1 ? "" : " before tomorrow")); return false; }
             D.onProgress(function (p) { if (manual && p < 100 && Date.now() - said > 1500) { said = Date.now(); TV.toast(T("Downloading APL TV {v}… {p} %", { v: v, p: p })); } });
             TV.log("app update " + v + ": downloading");
+            TV.save("deskDl", { v: v, n: cut.n + 1, at: Date.now() });
+            deskLoading = true;
             return D.fetch().then(function (f) {
+                deskLoading = false; TV.drop("deskDl");
                 if (!f || !f.version) { TV.log("app update: " + (f && f.error || "?")); return false; }
                 TV.log("app update " + v + " downloaded and checked");
                 if (!manual) {
@@ -209,6 +218,15 @@
                 // (2.0) LG with the Homebrew Channel: the new .ipk installs itself when APL TV is left; without it, the message
                 if (TV.WEBOS) return ipkUpdate(manual).then(function (ok) { if (!ok) reinstallNotice(v, manual); });
                 reinstallNotice(v, manual);
+                return;
+            }
+            /* (3.8.3) A version without its files' sums is on GitHub but not announced yet: its light files are missing, and its
+               whole ones (8 million characters) were downloaded for nothing, twice, by every TV opened meanwhile ("not enough
+               space on the screen", crash report #478). Again in 10 minutes. */
+            if (!v.sums && !TV.IOS && !betaRaw() && !global.TV_UPDATE_RAW) {
+                TV.log("update " + v.version + ": not announced yet, again in 10 minutes");
+                if (manual) TV.toast(T("APL TV {v} is still being put online: it is tried again in 10 minutes.", { v: v.version }));
+                clearTimeout(againTimer); againTimer = setTimeout(function () { check(false); }, 600000);
                 return;
             }
             /* (2.4.2) An iPhone or an iPad: the downloaded version never fits in its page storage (WebKit keeps 5 MB, some 2.5
@@ -381,7 +399,9 @@
        our own MP2 decoder is in the app since 2.4.2, and nothing told it was the app. APP_LAST: the last version that changed
        the app itself, offered quietly in Settings > Updates; and said (crash report #432: a TCL with the app of 2.5.9, four
        stops in a day) after a freeze, since that version no longer makes Android wait for the device's storage. */
-    var APP_MIN = "2.5.7", APP_LAST = "3.6.0";
+    // (3.8.2) every Android device: what a pause keeps is no longer in the cache Android empties, the moment of the pause is kept, a movie's controls in Multiview
+    // (3.8.4, #483) opened again right after an update, the app waits for the one of before to be gone (it closed)
+    var APP_MIN = "2.5.7", APP_LAST = "3.8.4";
     function appBelow(v) { return TV.ANDROID && !TV.IOS && !store() && !!U.installed && U.cmp(U.installed, v) < 0; }
     function newerApp() { return appBelow(APP_LAST); }
     function oldApp() { return appBelow(APP_MIN) || newerApp() && !!TV.crash && TV.crash.froze(); }

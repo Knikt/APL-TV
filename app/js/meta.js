@@ -91,27 +91,48 @@
             .replace(/\s*[\-–:|(]?\s*(s\d{1,2}\s*[ex]\s*\d{1,3}|saison\s*\d+.*|season\s*\d+.*|[ée]p(isode)?\.?\s*\d+.*|\d+x\d+.*)\)?\s*$/i, "")
             .replace(/\s*\((\d{4})\)\s*$/, "").replace(/\s*\[[^\]]*\]\s*/g, " ").trim();
     }
-    function progArt(raw) {
+    /* Which of TMDB's answers is the program. Its exact title, and known enough (a few votes), as before. (3.6.1, #239) Or a
+       show made in the channel's own country, however few voted for it: the magazines, games and talk shows of a country
+       have one vote or none there ("66 Minutes", "Un jour, un doc"), and stayed without a picture. That show also comes
+       before another country's of the same name (M6's Capital, not the British drama), and before a movie when the
+       program is too short to be one (France 3's Slam). how: { lands: ["fr"], min: its length } */
+    function theOne(results, fold, how, kind) {
+        var lands = (how && how.lands || []).map(function (c) { return String(c).toUpperCase(); }), min = how && how.min || 0;
+        var same = (results || []).filter(function (r) {
+            if (r.media_type !== "tv" && (kind || r.media_type !== "movie")) return false;
+            return [r.title, r.name, r.original_title, r.original_name].filter(Boolean).map(S.fold).indexOf(fold) >= 0;
+        });
+        function ofHere(r) { return r.media_type === "tv" && (r.origin_country || []).some(function (c) { return lands.indexOf(c) >= 0; }); }
+        var known = same.filter(function (r) { return (r.vote_count || 0) >= 5 || (r.popularity || 0) >= 8; })[0], here = same.filter(ofHere)[0];
+        if (known && here && !ofHere(known) && (known.media_type === "tv" || (min && min < 75))) return here;
+        return known || here;
+    }
+    // "Un jour, un doc : the title of the day": the show's own name, before it ("" when there is none)
+    function showName(t) { var m = /^(.{5,}?)\s*(?::| [\-–|] )\s*\S/.exec(t); return m ? m[1].trim() : ""; }
+    function progArt(raw, how) {
         if (!on()) return Promise.resolve("");
-        var t = progName(raw), key = S.fold(t);
-        if (key.length < 3) return Promise.resolve("");
+        var t = progName(raw), fold = S.fold(t), lands = how && how.lands || [], key = fold + (lands.length ? "|" + lands.join() + (how.min && how.min < 75 ? "<" : "") : "");
+        if (fold.length < 3) return Promise.resolve("");
         if (!progMem) progMem = TV.load("progArt", {}) || {};
         if (key in progMem) return Promise.resolve(progMem[key]);
-        return new Promise(function (resolve) { progQ.push({ t: t, key: key, done: resolve }); progNext(); });
+        return new Promise(function (resolve) { progQ.push({ t: t, key: key, fold: fold, how: how, done: resolve }); progNext(); });
     }
     function progNext() {
         if (progBusy >= 2 || !progQ.length) return;
         var job = progQ.shift();
         if (job.key in progMem) { job.done(progMem[job.key]); progNext(); return; }
         progBusy++;
-        tmdb("/search/multi", "language=" + TV.askLocale + "&include_adult=false&query=" + enc(job.t)).then(function (j) {
-            var hit = ((j && j.results) || []).filter(function (r) {
-                if (r.media_type !== "movie" && r.media_type !== "tv") return false;
-                var names = [r.title, r.name, r.original_title, r.original_name].filter(Boolean).map(S.fold);
-                return names.indexOf(job.key) >= 0 && r.backdrop_path && ((r.vote_count || 0) >= 5 || (r.popularity || 0) >= 8);
-            })[0];
-            return hit ? img(hit.backdrop_path, "w780") : "";
-        }, function () { return null; }).then(function (url) {
+        var look = function (t, fold, kind, how) {
+            return tmdb("/search/multi", "language=" + TV.askLocale + "&include_adult=false&query=" + enc(t)).then(function (j) {
+                return theOne(((j && j.results) || []).filter(function (r) { return r.backdrop_path; }), fold, how, kind);
+            });
+        };
+        look(job.t, job.fold, "", job.how).then(function (hit) {
+            var head = hit || !job.how || !(job.how.lands || []).length ? "" : showName(job.t), f = S.fold(head);
+            if (f.length < 5) return hit;
+            // the name before the colon says less: a show of the channel's country only
+            return look(head, f, "tv", job.how).then(function (r) { return r && (r.origin_country || []).some(function (c) { return job.how.lands.indexOf(c.toLowerCase()) >= 0; }) ? r : null; });
+        }).then(function (hit) { return hit ? img(hit.backdrop_path, "w780") : ""; }, function () { return null; }).then(function (url) {
             progBusy--;
             if (url !== null) {
                 var ks = Object.keys(progMem);
@@ -126,17 +147,14 @@
     /* The plot, year and score of a programme (the Guide's header, js/epg.js aboutOf): of the TMDB id the guide gives
        ("movie/603"), else of the movie or series with exactly its title. kind "tv": a series only. null: not found */
     var aboutMem = {}, aboutN = 0;
-    function progAbout(raw, kind, id) {
-        var t = progName(raw), fold = S.fold(t), key = id || kind + ":" + fold;
+    function progAbout(raw, kind, id, how) {
+        var t = progName(raw), fold = S.fold(t), key = id || kind + ":" + fold + (how ? "|" + (how.lands || []).join() + (how.min && how.min < 75 ? "<" : "") : "");
         if (!on() || (!id && fold.length < 3)) return Promise.resolve(null);
         if (aboutMem[key]) return aboutMem[key];
         if (++aboutN > 300) { aboutMem = {}; aboutN = 1; }
         function search(locale) {
             return tmdb("/search/multi", "language=" + locale + "&include_adult=false&query=" + enc(t)).then(function (j) {
-                return ((j && j.results) || []).filter(function (r) {
-                    if (r.media_type !== "tv" && (kind || r.media_type !== "movie")) return false;
-                    return [r.title, r.name, r.original_title, r.original_name].filter(Boolean).map(S.fold).indexOf(fold) >= 0 && ((r.vote_count || 0) >= 5 || (r.popularity || 0) >= 8);
-                })[0];
+                return theOne(j && j.results, fold, how, kind);
             });
         }
         var ask = id ? tmdb("/" + id, "language=" + TV.askLocale).then(function (r) { r.media_type = id.split("/")[0]; return r; })
@@ -566,11 +584,12 @@
        rating x 10; 0: IMDb has none), since the details above are in memory only once their cover was shown. imdbFill asks for
        the ones of a list not known yet, through the same requests as the covers (20 titles each), 800 at most each time a
        list is opened (200 with Light Mode); it waits while a video plays. Gives how many it asks for. */
-    var IMDB_MAX = 15000, imdbs = {}, imdbN = 0, imdbT = null, fillGen = 0;
-    var imdbsReady = TV.idb.get("imdbs").then(function (o) { if (o && typeof o === "object") { imdbs = Object.assign(o, imdbs); imdbN = Object.keys(imdbs).length; } }, function () {});
+    var IMDB_MAX = 15000, imdbs = {}, imdbN = 0, imdbT = null, fillGen = 0, imdbTicks = 0;
+    var imdbsReady = TV.idb.get("imdbs").then(function (o) { if (o && typeof o === "object") { imdbs = Object.assign(o, imdbs); imdbN = Object.keys(imdbs).length; imdbTicks++; } }, function () {});
     function imdbNote(key, m) {
         var v = m && m.imdb ? Math.round(parseFloat(m.imdb) * 10) || 0 : 0;
         if (imdbs[key] === v) return;
+        imdbTicks++;
         if (imdbs[key] === undefined && ++imdbN > IMDB_MAX) { Object.keys(imdbs).slice(0, IMDB_MAX / 5).forEach(function (k) { delete imdbs[k]; }); imdbN = Object.keys(imdbs).length + 1; }
         imdbs[key] = v;
         clearTimeout(imdbT);
@@ -1576,7 +1595,7 @@
     function testKey(k) {
         return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { progAbout: progAbout, comingSeries: comingSeries, imdbOf: imdbOf, imdbFill: imdbFill, episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, coming: coming, releaseDays: releaseDays, pause: function () { return Math.max(0, tmdbDownUntil - Date.now()); }, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, forAll: forAll, trailerOk: trailerOk, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
+    TV.meta = { progAbout: progAbout, comingSeries: comingSeries, imdbOf: imdbOf, imdbFill: imdbFill, imdbTick: function () { return imdbTicks; }, imdbKnown: function (x) { return imdbs[cacheKey(x)] !== undefined; }, episodeCast: episodeCast, goodOnes: goodOnes, sagaWord: sagaWord, coming: coming, releaseDays: releaseDays, pause: function () { return Math.max(0, tmdbDownUntil - Date.now()); }, airing: airing, extrasOf: extrasOf, trendingToday: trendingToday, segments: segments, setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : (viaServer ? "server" : "")); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: function (item) { return bannerSafe(item); }, bannerStrict: function () { return bannerStrict; }, bannerLoose: bannerLoose, bannerKnown: bannerKnown, allAges: allAges, forAll: forAll, trailerOk: trailerOk, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, tallArt: tallArt, posters: posters, imdbIdOf: imdbIdOf, searchTitles: searchTitles, progArt: progArt, backdropOf: backdropOf, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: on, lookupTitle: lookupTitle };
     // (2.4) js/nuvio.js: a provider's TMDB request answered here (the key, this screen's or APL TV's server's, never given to it)
     TV.meta.ask = tmdb;
     TV.meta.known = known; TV.meta.cover = cover; TV.meta.wrongCover = wrongCover; TV.meta.artIn = ART_IN; TV.meta.artHere = artHere;          // (2.5.3, #188) js/ui.js, js/settings.js

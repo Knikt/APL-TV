@@ -109,6 +109,8 @@ final class Helper {
     synchronized void start() {
         if (running) return;
         running = true;
+        final long now0 = System.currentTimeMillis();
+        bg(() -> tsClean(now0));
         bg(() -> {
             try {
                 server = open();
@@ -476,6 +478,14 @@ final class Helper {
         if (p.equals("/ts/info")) {
             TsRec t = tsRec;
             if (t == null || (r.q.get("id") != null && !r.q.get("id").equals(t.id))) { json(out, r, 404, err("none")); return; }
+            json(out, r, 200, tsInfo());
+            return;
+        }
+        // (3.8.2, #248) t: the moment paused at, 0 once it goes on
+        if (p.equals("/ts/hold") && post) {
+            TsRec t = tsRec;
+            if (t == null || (r.q.get("id") != null && !r.q.get("id").equals(t.id))) { json(out, r, 404, err("none")); return; }
+            try { t.hold = Long.parseLong(r.q.get("t")); } catch (Exception ignored) { t.hold = 0; }
             json(out, r, 200, tsInfo());
             return;
         }
@@ -1794,13 +1804,27 @@ final class Helper {
     private static final class Seg { int n; long t, bytes; File file; boolean done; }
     private static final class TsRec {
         String id, url, err = ""; final ArrayList<Seg> segs = new ArrayList<>(); int next = 0, retries = 0; long total = 0, max = TS_MAX_BYTES, started = System.currentTimeMillis();
-        volatile boolean stopped = false, live = false; volatile Got got;
+        volatile boolean stopped = false, live = false; volatile Got got; volatile long hold = 0, full = 0;
         String ua = "", alt = "", lang = "", failed; boolean useAlt, rawOk; volatile RecJob job; volatile Raw raw;
         final java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1); volatile String why;     // its first bytes kept, or why not
     }
     private volatile TsRec tsRec = null;
     private final Object tsLock = new Object();
-    private File tsDir() { File d = new File(ctx.getCacheDir(), "timeshift"); if (!d.exists()) d.mkdirs(); return d; }
+    /* (3.8.2) not in the cache: Android empties that one, oldest files first, as soon as the device is short of room, so the start of a
+       pause was gone (404) while its list still had it */
+    private File tsDir() { File d = new File(ctx.getNoBackupFilesDir(), "timeshift"); if (!d.exists()) d.mkdirs(); return d; }
+    // half of what is free, and enough left for Android not to say that the device is nearly full (5 % of it, 500 MB at most)
+    private static long tsRoom(File d) {
+        long free = d.getUsableSpace(), low = Math.min(500L << 20, d.getTotalSpace() / 20);
+        return Math.max(0, Math.min(TS_MAX_BYTES, Math.max(free / 3, Math.min(free / 2, free - low * 3 / 2 - (64L << 20)))));
+    }
+    // what an app closed in the middle of a pause left there, and in the cache before 3.8.2
+    private void tsClean(long before) {
+        for (File d : new File[] { new File(ctx.getCacheDir(), "timeshift"), new File(ctx.getNoBackupFilesDir(), "timeshift") }) {
+            File[] l = d.listFiles();
+            if (l != null) for (File f : l) if (f.lastModified() < before) f.delete();
+        }
+    }
     private void tsStop() {
         final TsRec t;
         synchronized (tsLock) { t = tsRec; tsRec = null; if (t != null) { t.stopped = true; for (Seg sg : t.segs) sg.file.delete(); } tsLock.notifyAll(); }
@@ -1823,8 +1847,29 @@ final class Helper {
         if (t.stopped) j.stopped = true;
         return j;
     }
+    /* (3.8.2, #248) A pause longer than the room there is: the oldest pieces went first, the very moment of the pause. hold:
+       that moment (/ts/hold). Its piece and the ones after it stay; with no room left the channel is let go and what is
+       kept is read to its end (full: the moment it ends at). As service.js. Called with tsLock held */
+    private static boolean tsHeld(TsRec t) { return t.hold > 0 && t.segs.size() > 1 && t.segs.get(1).t > t.hold; }
+    private void tsFull(TsRec t) {
+        if (t.full > 0 || t.stopped) return;
+        List<RawSeg> v = t.raw != null ? t.raw.v.all : null;
+        RawSeg e = v == null || v.isEmpty() ? null : v.get(v.size() - 1);
+        t.full = e != null ? Math.round(e.t + e.dur * 1000) : System.currentTimeMillis();
+        t.live = false;
+        if (!t.segs.isEmpty()) t.segs.get(t.segs.size() - 1).done = true;
+        log("timeshift: " + (t.total >> 20) + " MB, no more room: what was kept since the pause stays, the channel is let go");
+        final RecJob j = t.job; final Got g = t.got;
+        if (j != null) j.stopped = true;
+        bg(() -> {
+            for (Got x : new Got[] { g, j != null ? j.got : null }) try { if (x != null && x.conn != null) x.conn.disconnect(); } catch (Throwable ignored) {}
+            rawStop(t, false);
+        });
+        tsLock.notifyAll();
+    }
     // it can't be kept (any more): what is kept is read to its end
     private void tsEnd(TsRec t, String why) {
+        if (t.full > 0) return;
         RecJob j = t.job;
         if (j != null) j.stopped = true;
         t.live = false;
@@ -1844,7 +1889,7 @@ final class Helper {
             JSONObject o = new JSONObject();
             JSONArray a = new JSONArray();
             synchronized (tsLock) { for (Seg sg : t.segs) a.put(sg.t); o.put("from", t.segs.isEmpty() ? 0 : t.segs.get(0).t); o.put("bytes", t.total); }
-            o.put("id", t.id); o.put("hls", 1); o.put("live", t.live); o.put("err", t.err); o.put("to", System.currentTimeMillis()); o.put("segs", a);
+            o.put("id", t.id); o.put("hls", 1); o.put("full", t.full); o.put("live", t.live); o.put("err", t.err); o.put("to", System.currentTimeMillis()); o.put("segs", a);
             return o.toString();
         } catch (Exception e) { return err(e.getMessage()); }
     }
@@ -1855,7 +1900,7 @@ final class Helper {
         if (old != null) for (File f : old) f.delete();
         final TsRec t = new TsRec();
         t.id = newToken(); t.url = url; t.ua = ua; t.alt = alt; t.lang = lang; t.rawOk = rawOk;
-        t.max = Math.min(TS_MAX_BYTES, Math.max(0, tsDir().getUsableSpace() / 2));
+        t.max = tsRoom(tsDir());
         synchronized (tsLock) { tsRec = t; }
         log("timeshift: recording " + redact(url).replaceAll("^(https?://[^/]+).*$", "$1/...") + ", " + (t.max >> 20) + " MB at most");
         bg(() -> tsRun(t));
@@ -1886,7 +1931,7 @@ final class Helper {
     }
     private void tsRun(TsRec t) {
         byte[] buf = new byte[65536], rest;
-        while (!t.stopped) {
+        while (!t.stopped && t.full == 0) {
             Got g = null;
             try {
                 String target = t.useAlt ? t.alt : t.url;
@@ -1907,7 +1952,7 @@ final class Helper {
                 boolean synced = false, first = true, again = false;
                 rest = new byte[0];
                 int n;
-                while (!t.stopped && (n = g.in.read(buf)) > 0) {
+                while (!t.stopped && t.full == 0 && (n = g.in.read(buf)) > 0) {
                     if (first) {
                         first = false;
                         if (n >= 7 && new String(buf, 0, 7, StandardCharsets.ISO_8859_1).equals("#EXTM3U")) {
@@ -1936,13 +1981,13 @@ final class Helper {
                     rest = java.util.Arrays.copyOfRange(c, off + whole, c.length);
                     if (whole > 0) tsWrite(t, c, off, whole);
                 }
-                if (t.stopped) break;
+                if (t.stopped || t.full > 0) break;
                 if (again) continue;
                 throw new IOException("the channel stopped");
             } catch (Exception e) {
                 String why = String.valueOf(e.getMessage());
                 t.live = false;
-                if (t.stopped) break;
+                if (t.stopped || t.full > 0) break;
                 if (t.first.getCount() > 0) {
                     if (tsOther(t, why)) continue;
                     tsEnd(t, why);
@@ -1955,6 +2000,7 @@ final class Helper {
         }
     }
     private void tsWrite(TsRec t, byte[] c, int off, int len) throws IOException {
+        if (t.full > 0) return;
         long now = System.currentTimeMillis();
         Seg cur;
         synchronized (tsLock) {
@@ -1969,7 +2015,7 @@ final class Helper {
         synchronized (tsLock) {
             cur.bytes += len; t.total += len;
             if (t.retries > 0 && now - t.started > 60000) t.retries = 0;
-            while (t.segs.size() > 2 && (t.total > t.max || now - t.segs.get(0).t > TS_MAX_MS)) { Seg o = t.segs.remove(0); t.total -= o.bytes; o.file.delete(); }
+            while (t.segs.size() > 2 && (t.total > t.max || now - t.segs.get(0).t > TS_MAX_MS)) { if (tsHeld(t)) { tsFull(t); break; } Seg o = t.segs.remove(0); t.total -= o.bytes; o.file.delete(); }
             tsLock.notifyAll();
         }
         t.first.countDown();                                       // kept from here: the player can read it
@@ -2231,6 +2277,7 @@ final class Helper {
     private void rawTrim(TsRec t) {
         RawTrack v = t.raw.v, a = t.raw.a; long now = System.currentTimeMillis();
         while (v.all.size() - v.from > 4 && (t.total > t.max || now - v.all.get(v.from).t > TS_MAX_MS)) {
+            if (t.hold > 0 && v.all.get(v.from + 1).t > t.hold) { tsFull(t); return; }
             rawDrop(t, v);
             while (a != null && a.all.size() - a.from > 4 && a.all.get(a.from).t + a.all.get(a.from).dur * 1000 < v.all.get(v.from).t - 1000) rawDrop(t, a);
         }
@@ -2244,7 +2291,7 @@ final class Helper {
                 for (int i = v.from; i < to && i < v.all.size(); i++) a.put(v.all.get(i).t);
                 o.put("from", a.length() > 0 ? a.getLong(0) : 0); o.put("bytes", t.total);
             }
-            o.put("id", t.id); o.put("hls", 1); o.put("m3u8", 1); o.put("live", t.live); o.put("err", t.err); o.put("to", System.currentTimeMillis()); o.put("segs", a);
+            o.put("id", t.id); o.put("hls", 1); o.put("m3u8", 1); o.put("full", t.full); o.put("live", t.live); o.put("err", t.err); o.put("to", System.currentTimeMillis()); o.put("segs", a);
             return o.toString();
         } catch (Exception e) { return err(e.getMessage()); }
     }
@@ -2285,7 +2332,7 @@ final class Helper {
                     b.append("#EXTM3U\n#EXT-X-VERSION:").append(first.map >= 0 ? 7 : 3).append("\n#EXT-X-TARGETDURATION:").append((int) k.td).append("\n#EXT-X-MEDIA-SEQUENCE:").append(from)
                      .append("\n#EXT-X-DISCONTINUITY-SEQUENCE:").append(first.d).append("\n#EXT-X-START:TIME-OFFSET=0\n").append(rawHead(t, first)).append(first.line.substring(first.bare));
                     for (int i = from + 1; i < to; i++) b.append(k.all.get(i).line);
-                    if (!t.err.isEmpty() && !t.live) b.append("#EXT-X-ENDLIST\n");
+                    if ((!t.err.isEmpty() || t.full > 0) && !t.live) b.append("#EXT-X-ENDLIST\n");
                 }
             }
             if (b.length() == 0) { json(out, r, 404, err("none")); return; }
@@ -2332,7 +2379,7 @@ final class Helper {
                     for (Seg sg : t.segs) if (sg.n == n) { cur = sg; break; }
                     if (cur == null) {
                         if (!t.segs.isEmpty() && t.segs.get(0).n > n) { n = t.segs.get(0).n; pos = 0; if (f != null) { f.close(); f = null; } continue; }
-                        if (!t.err.isEmpty()) return;
+                        if (!t.err.isEmpty() || t.full > 0) return;
                         try { tsLock.wait(1000); } catch (InterruptedException e) { return; }
                         continue;
                     }
@@ -2344,7 +2391,7 @@ final class Helper {
                 boolean done; long size;
                 synchronized (tsLock) { done = cur.done; size = cur.bytes; }
                 if (done && pos >= size) { f.close(); f = null; n++; pos = 0; continue; }
-                if (!t.err.isEmpty()) return;
+                if (!t.err.isEmpty() || t.full > 0) return;
                 synchronized (tsLock) { try { tsLock.wait(500); } catch (InterruptedException e) { return; } }
             }
         } finally { if (f != null) try { f.close(); } catch (IOException ignored) {} }
@@ -2710,6 +2757,10 @@ final class Helper {
         GENRE = Pattern.compile("<category[^>]*>\\s*([^<\\s][^<]{0,59})</category>"), AGE = Pattern.compile("<rating[^>]*>\\s*<value>\\s*([^<\\s][^<]{0,11})</value>"),
         CDATA = Pattern.compile("<!\\[CDATA\\[(.*?)\\]\\]>", Pattern.DOTALL), ENT = Pattern.compile("&(amp|lt|gt|quot|apos|#(\\d+)|#x([0-9a-fA-F]+));");
 
+    // <new/>: never shown before. Always the last of progPic's lines, and sent alone for the hours without pictures (progs)
+    private static final Pattern NEW = Pattern.compile("<new\\s*/?>");
+    private static final String IS_NEW = "\nnew";
+
     private static String grab(Pattern p, String s) { Matcher m = p.matcher(s); return m.find() ? m.group(1) : null; }
     private static String progPic(String inner) {
         String url = null;
@@ -2724,6 +2775,7 @@ final class Helper {
         String cat = decodeXml(grab(GENRE, inner)).trim(), age = decodeXml(grab(AGE, inner)).trim();
         if (!cat.isEmpty()) url += "\ncat:" + cat;
         if (!age.isEmpty()) url += "\nage:" + age;
+        if (NEW.matcher(inner).find()) url += IS_NEW;
         return url.isEmpty() ? null : url;
     }
     /* A programme's episode, put before its plot (#67), as in service.js: <episode-num system="onscreen"> ("S13E06"),
@@ -2919,7 +2971,7 @@ final class Helper {
                 if (ch.isEmpty()) return;
                 Prog p = new Prog();
                 p.st = st; p.sp = sp; p.title = decodeXml(grab(TITLE, inner));
-                if (room.light) p.desc = "";
+                if (room.light) { p.desc = ""; if (NEW.matcher(inner).find()) p.pic = IS_NEW; }
                 else { p.desc = withEp(inner, p.title, decodeXml(grab(DESC, inner))); p.pic = progPic(inner); }
                 List<Prog> l = mine.chans.get(ch);
                 if (l == null) { l = new ArrayList<>(); mine.chans.put(ch, l); }
@@ -2975,6 +3027,7 @@ final class Helper {
             boolean full = p.st < descUntil;
             sb.append('[').append(p.st).append(',').append(p.sp).append(',').append(JSONObject.quote(p.title)).append(',').append(JSONObject.quote(full ? p.desc : ""));
             if (full && p.pic != null) sb.append(',').append(JSONObject.quote(p.pic));        // (2.0) the programme's picture, for the channel cards
+            else if (p.pic != null && p.pic.endsWith(IS_NEW)) sb.append(',').append(JSONObject.quote(IS_NEW));
             sb.append(']');
         }
         sb.append(']');
@@ -3025,7 +3078,7 @@ final class Helper {
             if (st == 0 || skip(st, sp, from, to) || room.full) return;
             Prog p = new Prog();
             p.st = st; p.sp = sp; p.title = decodeXml(grab(TITLE, inner));
-            if (room.light) p.desc = "";
+            if (room.light) { p.desc = ""; if (NEW.matcher(inner).find()) p.pic = IS_NEW; }
             else { p.desc = withEp(inner, p.title, decodeXml(grab(DESC, inner))); p.pic = progPic(inner); }
             for (String n : who) { List<Prog> l = out.get(n); if (l == null) { l = new ArrayList<>(); out.put(n, l); } l.add(p); }
             if ((++count[0] & 2047) == 0) room(room, null);

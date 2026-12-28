@@ -66,6 +66,8 @@
         });
         return out.sort(function (a, b) { return a.name.length - b.name.length; });
     }
+    // (3.8.5, #247) the 4K "TF1 (Résolution Exclus)" is first of its line now: its programmes are TF1's
+    function nameOf(c) { return S.bare(c.cname || c.name); }
     function keyOf(ch) {
         var c = chosen(ch);
         if (c && c.id) return (c.src || ch.src) + "|" + c.id;
@@ -73,7 +75,7 @@
         // the folded name kept on the channel (never saved): S.fold for every channel at every look was the most of the
         // time the guide, the channel lists and Sports spent finding programmes
         var nm = ch.cname || ch.name;
-        if (ch._gn !== nm) { ch._gf = S.fold(nm); ch._gn = nm; }
+        if (ch._gn !== nm) { ch._gf = S.fold(S.bare(nm)); ch._gn = nm; }
         var n = byName[ch.src + "|" + ch._gf];
         return n || (ch.epg ? ch.src + "|" + ch.epg : null);
     }
@@ -90,7 +92,11 @@
         if (first) return first;
         prov = filled(k && progs[k]) || filled(progs["id|" + v.id]);
         fromProv = !!prov;
-        return prov || extra[v.id] || mine[v.id] || null;
+        if (prov || extra[v.id] || mine[v.id]) return prov || extra[v.id] || mine[v.id];
+        // (3.8.5, #247) a line of several versions whose first has no guide (no guide id on the 4K one): another version's
+        for (var i = 0, o; v.variants && i < v.variants.length; i++) if ((o = v.variants[i]).id !== v.id && !o.variants && (o = pick(o))) return o;
+        fromProv = false;
+        return null;
     }
     /* (2.3) A guide an hour or more off (the programme it says at 20:00 is on at 21:00): moved by the hours set on the
        channel (hold OK on it > Guide Time Shift), or else by its playlist's (Settings > the playlist > Guide Time Shift)
@@ -209,6 +215,9 @@
         });
     }
     function tmdbId(p) { return /\ntmdb:(movie|tv)\/(\d+)/.exec(p[5] || ""); }
+    // the guide's <new/>: never shown before. The last line of p[5], alone for the later hours (service.js progPic, guideProgs)
+    var NEW = "\nnew";
+    function isNew(p) { return /\nnew$/.test(p[5] || ""); }
     /* What the guide says of a programme besides its title (the Guide's header, js/guide.js): genre, age rating, its episode
        ("S07E10 · Name", or a short line of its own) and its plot. p[3] has the episode first, then the plot (service.js withEp) */
     function factsOf(p) {
@@ -216,7 +225,7 @@
         var num = /^(?:S(\d+))?(?:E(\d+))?(?= · |$)/i.exec(one), isEp = !!(num && num[0]) || (one.length <= 80 && !/[.!?…]$/.test(one));
         var age = (/\nage:([^\n]+)/.exec(x) || [])[1] || "";
         return { genre: (/\ncat:([^\n]+)/.exec(x) || [])[1] || "", age: /^(nc|nr|n\/a|unrated|not rated|none|0)$/i.test(age) ? "" : age,
-            season: num && num[1] ? +num[1] : 0, episode: num && num[2] ? +num[2] : 0,
+            isNew: isNew(p), season: num && num[1] ? +num[1] : 0, episode: num && num[2] ? +num[2] : 0,
             name: isEp ? one.slice(num ? num[0].length : 0).replace(/^ · /, "") : "", plot: isEp ? rest : s };
     }
     /* TMDB's words on it: { plot, year, vote }, or null. By the guide's TMDB id, else by its exact title; never for the news, a
@@ -227,7 +236,12 @@
         if (!TV.meta || !TV.meta.progAbout) return Promise.resolve(null);
         var tm = tmdbId(p), t = String(p[2] || "").trim(), f = factsOf(p), cat = TV.data.catOf ? TV.data.catOf(ch) : null;
         if (!tm && (t.length < 3 || NO_ART.test(t) || NO_ABOUT.test(f.genre) || (cat && NOT_ART_CAT.test(cat.name || "")))) return Promise.resolve(null);
-        return TV.meta.progAbout(t, f.season || f.episode || SHOW.test(f.genre) ? "tv" : "", tm ? tm[1] + "/" + tm[2] : "");
+        return TV.meta.progAbout(t, f.season || f.episode || SHOW.test(f.genre) ? "tv" : "", tm ? tm[1] + "/" + tm[2] : "", howOf(ch, p, cat));
+    }
+    // (3.6.1, #239) what tells one show from another of the same name: the channel's countries, and how long the program is
+    function howOf(ch, p, cat) {
+        var l = []; try { l = ch && cat ? logoCountries(ch, cat) : []; } catch (e) {}
+        return { lands: l, min: p[1] > p[0] ? Math.round((p[1] - p[0]) / 60000) : 0 };
     }
     function artOf(ch, p) {
         if (!p) return Promise.resolve("");
@@ -238,7 +252,7 @@
             if (ok) return url;
             if (!TV.meta) return "";
             if (tm && TV.meta.backdropOf) return TV.meta.backdropOf(tm[1], tm[2]);
-            return byTitle && TV.meta.progArt ? TV.meta.progArt(t) : "";
+            return byTitle && TV.meta.progArt ? TV.meta.progArt(t, howOf(ch, p, cat)) : "";
         });
     }
 
@@ -365,8 +379,8 @@
                 Object.keys(guideAll || {}).forEach(function (id) { names[S.fold(guideAll[id])] = id; });
                 chans.forEach(function (c) {
                     if (c.epg && have[c.epg]) return;
-                    var id = names[S.fold(c.cname || c.name)];
-                    if (id) { nameMap[S.fold(c.cname || c.name)] = id; extraIds[id] = 1; }
+                    var fn = S.fold(nameOf(c)), id = names[fn];
+                    if (id) { nameMap[fn] = id; extraIds[id] = 1; }
                 });
                 var more = Object.keys(extraIds).filter(function (id) { return !have[id]; }), moreParts = [];
                 for (var m = 0; m < more.length; m += big ? BATCH : more.length) moreParts.push(more.slice(m, m + (big ? BATCH : more.length)));
@@ -430,7 +444,7 @@
        programme's is asked here and put on it (p[5], for artOf). The cards of a row ask together: one request a guide */
     var picGot = {}, picWait = [], picTimer = null;
     function picOf(ch, p) {
-        if (!p || p[5]) return Promise.resolve(p && p[5] || "");
+        if (!p || (p[5] && p[5] !== NEW)) return Promise.resolve(p && p[5] || "");
         var k = ch && keyOf(viaOther(ch)), srcId = k ? k.slice(0, k.indexOf("|")) : "", cat = TV.data.catalog(),
             e = k && cat && (cat.epg || []).filter(function (x) { return x.src === srcId; })[0], url = win[srcId] ? win[srcId].url : e && e.url;      // (only a big guide has its win)
         if (!url || !TV.helper || !TV.helper.epg) return Promise.resolve("");
@@ -499,6 +513,7 @@
             if (p[3] && p[0] < plotUntil) { d = d || new Array(n); d[i] = plotCut(unq(p[3])); }
             // (2.2, #105) an address, and/or after line breaks the guide's TMDB id, genre and age rating ("\ntmdb:movie/603", service.js progPic)
             if (p[4] && p[0] < plotUntil && /^(https?:\/\/|\n(tmdb|cat|age):)/i.test(p[4])) { im = im || new Array(n); im[i] = p[4]; }
+            else if (/\nnew$/.test(p[4] || "")) { im = im || new Array(n); im[i] = NEW; }
         }
         return { s: s, e: e, t: t, d: d, im: im, n: n };
     }
@@ -554,8 +569,8 @@
        it. Kept compact, as in memory (times as numbers, plots of the near hours only), up to 8 MB a playlist (2 MB on a
        screen with little memory): past that, your favorites, recent channels and last channel first. Refreshed every
        3 hours while APL TV stays open too, when no video plays. */
-    // KEEP_V: 3, with the genres and age ratings (factsOf). A copy of before is shown meanwhile and read again at once
-    var KEEP_V = 3, KEEP_MAX = 24 * 3600 * 1000, warmed = {}, staleAt = 0, againT = null;
+    // KEEP_V: 4, with the new programmes (isNew). A copy of before is shown meanwhile and read again at once
+    var KEEP_V = 4, KEEP_MAX = 24 * 3600 * 1000, warmed = {}, staleAt = 0, againT = null;
     function keepBudget() { return TV.SMALL || TV.LOW_RAM ? 2000000 : backH() || aheadH() ? 16000000 : 8000000; }
     function packed(c) { return { s: c.s, e: c.e, t: c.t, d: c.d || null, im: c.im || null, n: c.n }; }
     function weight(c) {
@@ -745,7 +760,7 @@
        "#id:" + the id in small letters). A guide whose names differ from the playlist's ("U and GOLD HD" for
        "UK: U&GOLD HD") still has the channel under the same id (#32). Helpers from before only know the names. */
     function asked(c, names, byName) {
-        var k = compact(c.cname || c.name);
+        var k = compact(nameOf(c));
         if (k) { names[k] = 1; (byName[k] = byName[k] || []).push(c); }
         if (c.epg) { var ik = "#id:" + String(c.epg).toLowerCase(); names[ik] = 1; (byName[ik] = byName[ik] || []).push(c); }
     }
@@ -961,7 +976,22 @@
 
     /* Your own XMLTV guides (Settings > TV Guide > Your Guides, #26): matched by channel name, like the public ones.
        They fill the channels without programmes, or come first for every channel they have (Your Guides First). */
+    /* An address as typed: "https://" typed twice or not at all (the field showed nothing while typing) */
+    function guideUrl(t) {
+        t = String(t || "").replace(/\s+/g, "");
+        t = t.replace(/^(?:https?:\/*)+(https?:\/\/)/i, "$1");
+        if (t && !/^https?:\/\//i.test(t)) t = "https://" + t.replace(/^\/+/, "");
+        return t;
+    }
+    // guides added long ago with "https://https://..." are put right (3.8.2: as they are read, not only when their page is opened)
+    function mendGuides() {
+        var list = (TV.pref("myGuides") || []).filter(Boolean), fixed = list.map(guideUrl).filter(function (u, i, a) { return u && a.indexOf(u) === i; });
+        if (fixed.join("\n") === list.join("\n")) return false;
+        TV.setPref("myGuides", fixed);
+        return true;
+    }
     function loadMine(g) {
+        if (!TV.WEB) mendGuides();
         var urls = TV.WEB ? [] : (TV.pref("myGuides") || []).filter(Boolean), cat = TV.data.catalog();
         if (!urls.length || !cat || off()) { mine = {}; return Promise.resolve(); }
         var first = !!TV.pref("myGuidesFirst"), next = {}, from = Date.now() - 4 * 3600 * 1000, to = Date.now() + 26 * 3600 * 1000;
@@ -1106,7 +1136,7 @@
     /* (2.5.7, #84) A channel you renamed: its logo is looked for with your name first, then with the provider's. Only the
        provider's was, so a name put right never gave its logo, though Search by Name found it */
     function yourName(c) { return c.orig !== undefined && c.name && c.name !== c.orig ? c.name : ""; }
-    function nameHere(c) { return yourName(c) || c.cname || c.name; }
+    function nameHere(c) { return yourName(c) || nameOf(c); }
     function logoKeys(c) {
         var out = [], yours = yourName(c), id = c.epg ? "#id:" + String(c.epg).toLowerCase() : "", own = compact(c.cname);
         if (id && !yours) out.push(id);
@@ -1643,7 +1673,7 @@
         });
     }
 
-    TV.epg = { backMs: backMs, aheadMs: aheadMs, touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, aboutOf: aboutOf, factsOf: factsOf, picOf: picOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, mineAgain: mineAgain, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
+    TV.epg = { guideUrl: guideUrl, mendGuides: mendGuides, backMs: backMs, aheadMs: aheadMs, touch: fire, warm: warm, guideLogo: guideLogo, otherLogo: otherLogo, plotOf: plotOf, aboutOf: aboutOf, factsOf: factsOf, isNew: isNew, picOf: picOf, searchProgrammes: searchProgrammes, searchReplay: searchReplay, busy: function () { return extraBusy || !!loading; }, prune: prune, now: now, at: at, range: range, artOf: artOf, list: list, has: has, wantPast: wantPast, lighten: lighten, reExtra: reExtra, mineAgain: mineAgain, progress: progress, loadAll: loadAll, ensure: ensure, clear: clear, onUpdate: onUpdate, b64: b64, scan: scan, scanSlices: scanSlices, ahead: ahead,
                chosen: chosen, setChannelGuide: setChannelGuide, guideShift: guideShift, setGuideShift: setGuideShift, guideSearch: guideSearch, hasGuideList: function () { return Object.keys(guideNames).length > 0; },
                findLogos: findLogos, countryName: countryName, guideFrom: guideFrom };          // (2.4.2, #151)
     // (2.4.2) a channel's countries (its tag, its category's name), for Sports' likely channels

@@ -94,10 +94,10 @@
         return [
             { id: "lang", label: T("Languages and Subtitles"), icon: "cc", desc: T("The language of the sound and of the subtitles, and how they look."),
               has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitles When Going Back", "Subtitles Without [Sounds]", "Automatic Subtitle Timing", "Subtitle Style", "My Words"] },
-            { id: "cinema", label: T("My Cinema"), icon: "film", desc: T("Your passport, with the countries, the decades and the people of what you watched, and the tickets of your shows."),
+            { id: "cinema", label: T("My Cinema"), icon: "film", tip: "passport", desc: T("Your passport, with the countries, the decades and the people of what you watched, and the tickets of your shows."),
               has: ["Cinema Passport", "Your Year", "My Tickets"] },
             { id: "live", label: T("Live TV"), icon: "tv", desc: TV.NO_HELPER ? T("The order and the names of the channels, the preview, the stream's format.") : T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
-              has: ["Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
+              has: ["Categories in Live TV", "Channels in Live TV", "Channel Numbers", "Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Live Stream Format", "Live Buffer"] },
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
               has: ["Trailers on Home", "Trailers in APL TV", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
@@ -114,10 +114,10 @@
             var g = gs.filter(function (x) { return inGroup(x, r); })[0];
             // a group with a single row here (a phone, a browser): the row itself
             // (3.2, #219) but for the trailers of a box with little memory: turned on, their other choices come, on the same page
-            if (!g || rows.filter(function (x) { return inGroup(g, x); }).length < (g.id === "trailers" && TV.YT_TIGHT && !TV.SMALL ? 1 : 2)) { out.push(r); return; }
+            if (!g || rows.filter(function (x) { return inGroup(g, x); }).length < (g.id === "trailers" && TV.YT_TIGHT && !(TV.ANDROID && TV.SMALL) ? 1 : 2)) { out.push(r); return; }
             if (done[g.id]) return;
             done[g.id] = 1;
-            out.push({ label: g.label, icon: g.icon, acc: "chevron", desc: g.desc, run: function () { push(groupPageOf(g.id)); } });
+            out.push({ label: g.label, icon: g.icon, tip: g.tip, acc: "chevron", desc: g.desc, run: function () { push(groupPageOf(g.id)); } });
         });
         return out;
     }
@@ -126,7 +126,7 @@
         return { title: g.label, icon: g.icon, desc: g.desc, rows: mainPage().rows.filter(function (r) { return !r.section && inGroup(g, r); }), rebuild: function () { return groupPageOf(id); } };
     }
     function typeLabel(s) {
-        return s.type === "debrid" ? T("Debrid Service") : s.type === "folder" ? T("On this device") : s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
+        return s.type === "debrid" ? T("Debrid Service") : s.type === "folder" ? (s.usb ? T("USB Drive") : T("On this device")) : s.type === "xtream" ? T("Xtream account") : s.type === "stalker" ? T("Stalker Portal (MAG)") : s.type === "plex" ? T("Plex server") :
                s.type === "stremio" ? (s.local && !s.authKey ? T("Stremio addons, no account") : T("Stremio account")) : s.type === "free" ? T("Free of rights, from Wikidata") :
                s.type === "jellyfin" ? (s.kind === "emby" ? T("Emby server") : T("Jellyfin server")) : T("M3U playlist");
     }
@@ -167,13 +167,16 @@
         // (2.5) js/downloads.js: what is kept on this device (a phone, a tablet, a computer), only with a server of your own
         if (TV.downloads && TV.downloads.can() && (TV.downloads.shown() || D.sources().some(function (s) { return s.type === "jellyfin" || s.type === "plex"; }))) rows.push(TV.downloads.row());
         // (2.6) js/ask.js: a sentence said or typed
-        if (TV.ask && TV.ask.can()) rows.push({ label: T("Ask APL TV"), acc: "chevron", icon: "ask", desc: T("Say what you want to watch, what to change, or what does not work."), run: function () { TV.ask.open(); } });
+        if (TV.ask && TV.ask.can()) rows.push({ label: T("Ask APL TV"), acc: "chevron", icon: "ask", tip: "ask", desc: T("Say what you want to watch, what to change, or what does not work."), run: function () { TV.ask.open(); } });
         // (2.0) Trakt, for this profile: the watchlist, the history, what you watch (js/trakt.js)
         if (TV.trakt) {
             var K = TV.trakt, ku = K.user();
             rows.push({ label: "Trakt", value: K.linked() ? (ku ? ku.name || ku.username : T("Linked")) : T("Not Linked"), acc: "chevron", icon: "link",
                 desc: T("Your Trakt watchlist becomes My List, what you watch goes to your Trakt history, and what you watched elsewhere gets its tick here."), run: function () { push(traktPage()); } });
         }
+        // (3.8.3) Simkl, the same way (js/simkl.js); not there until APL TV has its public id on Simkl
+        var sk = TV.simkl && TV.simkl.row(simklKit);
+        if (sk) rows.push(sk);
         // (2.5) js/passport.js, js/showtime.js: what is left of the movies you watched, one page of their own (groupsOf)
         if (TV.passport) rows.push(TV.passport.row());
         if (TV.year) rows.push(TV.year.row());                    // (3.0) js/year.js
@@ -199,7 +202,7 @@
             desc: T("Your favorites, their order, hidden categories and groups as they were on an earlier day. APL TV keeps a copy each day, and before a sync or the phone changes them."),
             run: function () { TV.safety.choose(redraw); } });
         // (2.0, n°7) js/party.js
-        if (TV.party) rows.push({ label: T("Watch Together"), acc: "chevron", icon: "person", value: TV.party.active() ? TV.party.code() : "",
+        if (TV.party) rows.push({ label: T("Watch Together"), acc: "chevron", icon: "person", tip: "party", value: TV.party.active() ? TV.party.code() : "",
             desc: T("With friends, each on their own APL TV at the same moment, or here in front of this one: choose a movie together, talk, a poster at the door."),
             run: function () { push(partyPage()); } });
         rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
@@ -219,7 +222,7 @@
         // (2.4, #96, #122) js/external.js: another player of this screen (VLC, MX Player, mpv…), where there is one
         var extRow = TV.external && TV.external.row(redraw);
         if (extRow) rows.push(extRow);
-        rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
+        rows.push(toggleRow(T("Automatic Preview"), "autoPreview", TV.pref("liveLook") === "grid" ? T("In Live TV, staying on a channel plays it inside its picture. Off: a channel only plays when you press OK.") : T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
         // (2.4.9, #177)
         rows.push(toggleRow(T("Keep Playing in the Channel List"), "liveKeep", T("Back from full screen, the channel goes on behind the list of channels. Off: it stops at once, picture and sound, until you press OK on a channel.")));
         // (iPhone 08/12) a phone: the featured title's trailer at the top of Home (js/home.js), on unless turned off
@@ -229,7 +232,9 @@
         /* (2.4.2, #154) js/preview.js: the trailer of the title you stay on, behind the page (a TV, a computer, a tablet on its
            side), off at first; its delay and its sound once it is on */
         // (3.2, #219) a box with little memory: said here, with the choice (js/core.js TV.ytRoom); nothing below it does anything until then
-        if (TV.YT_TIGHT && !TV.SMALL) rows.push(toggleRow(T("Trailers in APL TV"), "ytTight", !TV.pref("ytTight") && TV.load("ytClosed", 0) ? T("APL TV closed during a trailer on this screen. Leave this off: trailers open in YouTube.") :
+        // (3.8.3) and a TV with enough memory that a trailer closed twice (js/preview.js ytStopped)
+        if (TV.YT_TIGHT && !(TV.ANDROID && TV.SMALL)) rows.push(toggleRow(T("Trailers in APL TV"), "ytTight", !TV.pref("ytTight") && TV.load("ytClosed", 0) ? T("APL TV closed during a trailer on this screen. Leave this off: trailers open in YouTube.") :
+            TV.load("ytBad", 0) ? T("Trailers play in APL TV. It closed during one on this screen: turn this off if that happens again.") :
             T("This screen has little memory: trailers open in YouTube and don't start by themselves. On: they play in APL TV, which may close if memory runs out.")));
         if (TV.preview && !TV.PORTRAIT && (TV.ytRoom() || TV.SMALL)) {
             rows.push(toggleRow(T("Trailer Previews"), "trailerPreviews", T("When you stay on a movie or a series, its trailer plays in the picture behind it, as on Netflix, and stops as soon as you move. Not with Light Mode.")));
@@ -251,9 +256,12 @@
             desc: TV.WEBOS ? T("What the color keys of your remote do: a tab, Search, the previous channel, the categories.") : T("What the color keys and the other free keys of your remote do: a tab, Search, the previous channel, the categories."),
             run: function () { push(TV.remoteKeys.page(redraw)); } });
         rows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
-        // (3.6, #222 #223) js/catcol.js; a phone has no room for the column
-        if (!TV.PORTRAIT) rows.push(choiceRow(T("Categories in Live TV"), "catsPlace", [["top", T("Row at the Top")], ["left", T("Column on the Left")]],
+        // (3.6, #222 #223) js/catcol.js; a phone has no room for the column (3.6.2: a foldable open or a tablet has)
+        if (TV.catCol.can()) rows.push(choiceRow(T("Categories in Live TV"), "catsPlace", [["top", T("Row at the Top")], ["left", T("Column on the Left")]],
             T("In Live TV and the TV Guide. Column on the left: every category in sight beside the channels; Left or Back goes to it.")));
+        // (3.6.2, #239) js/live.js layGrid
+        if (!TV.PORTRAIT) rows.push(choiceRow(T("Channels in Live TV"), "liveLook", [["row", T("One Row")], ["list", T("List")], ["grid", T("Large Pictures")]],
+            T("List: one under the other, long names read whole, the picture beside them. Large Pictures: a wall of channels, each with the picture of what is on now.")));
         // (3.6, #223)
         rows.push({ label: T("Channel Numbers"), value: TV.pref("chanNums") === false ? T("Off") : T("On"), desc: T("Off: a channel's logo and name only. The digits of your remote still go to it."),
             run: function () { TV.setPref("chanNums", TV.pref("chanNums") === false); redraw(); } });
@@ -285,14 +293,22 @@
         rows.push(toggleRow(T("Two Subtitles at Once"), "subDual", T("For two people watching together: the video's own subtitles stay on when you choose OpenSubtitles', and show above them. In the player: Subtitles, choose both.")));
         rows.push({ label: T("Subtitle Style"), acc: "chevron", icon: "cc", desc: ownDesc(T("Size, color, background and position of the subtitles.")), run: function () { push(subStylePage()); } });
         // (2.0) a channel when APL TV opens
-        var lastCh = D.channel(TV.pref("lastChannel")), sp = TV.pref("startPlay"), spCh = sp && sp !== "last" ? D.channel(sp) : null;
-        rows.push({ label: T("When APL TV Opens"), value: !sp ? T("The Last Page") : sp === "last" ? T("The Last Channel") : (spCh ? spCh.name : T("The Last Page")), acc: "chevron",
-            desc: T("The page you left, or a channel playing at once: the last one you watched, or always the same."),
+        var lastCh = D.channel(TV.pref("lastChannel")), sp = TV.pref("startPlay"), spCh = sp && sp !== "last" ? D.channel(sp) : null,
+            pages = TV.shell.pages(), spTab = /^tab:/.test(sp || "") ? pages.filter(function (t) { return "tab:" + t.id === sp; })[0] : null;          // (3.6.2, #223)
+        var spIt = /^title:/.test(sp || "") ? D.titleById(sp.slice(6)) : null;          // (3.8.1, #223)
+        rows.push({ label: T("When APL TV Opens"), value: !sp ? T("The Last Page") : sp === "resume" ? T("Where You Left Off") : sp === "last" ? T("The Last Channel") : spTab ? spTab.label : spIt ? spIt.title || spIt.name : (spCh ? spCh.name : T("The Last Page")), acc: "chevron",
+            desc: sp === "resume" ? T("The movie, the episode, the channel or the video you were watching goes on by itself, at the minute you stopped. Nothing to go on with: the page you left, Live TV and the TV Guide too.") :
+                T("The page you left or always the same one, or a channel playing at once: the last one you watched, or always the same."),
             run: function () {
-                var l = [["", T("The Last Page")], ["last", T("The Last Channel")]];
+                var l = [["", T("The Last Page")], ["resume", T("Where You Left Off")], ["last", T("The Last Channel")]];
+                if (spIt) l.push([sp, T("Always {name}", { name: spIt.title || spIt.name })]);
                 if (lastCh) l.push([lastCh.id, T("Always {name}", { name: lastCh.name })]);
                 if (spCh && (!lastCh || spCh.id !== lastCh.id)) l.push([spCh.id, T("Always {name}", { name: spCh.name })]);
-                choose(T("When APL TV Opens"), "startPlay", l);
+                choose(T("When APL TV Opens"), "startPlay", l.concat(pages.map(function (t) { return ["tab:" + t.id, T("Always {name}", { name: t.label })]; }), [["@title", T("A Movie or a Series…")]]), function () {
+                    if (TV.pref("startPlay") !== "@title") return;
+                    TV.setPref("startPlay", sp || "");
+                    startTitle();
+                });
             } });
         rows.push(toggleRow(T("Pick Up Where You Left Off"), "resumePrompt", T("When APL TV opens, it offers the movie or episode you were watching at the minute you stopped, or the last channel.")));
         rows.push({ label: T("Skip Intros"), value: { button: T("Show a Button"), auto: T("Automatic"), off: T("Off") }[TV.pref("skipIntro")] || T("Show a Button"), acc: "chevron",
@@ -315,11 +331,17 @@
         if (!TV.PHONE) rows.push(toggleRow(T("Back Keeps Playing"), "backToCorner", T("Back in the player keeps the movie or channel playing in a corner while you browse. Stop closes it. Off: Back stops it, as before.")));
         // (3.4, #224) Android's own small window, on a phone or a tablet (js/osd.js sysPip, Pip.java)
         if (TV.osd.sysCan()) rows.push(toggleRow(T("Picture in Picture"), "leavePip", T("When you leave APL TV during a video, it keeps playing in a small window over your other apps.")));
+        rows.push({ label: T("Player Buttons"), acc: "chevron", desc: T("Show, hide and move the buttons of the player. A button shows when what plays has a use for it."), run: function () { push(buttonsPage()); } });
         // (3.5) js/osd.js skipSec
         rows.push(choiceRow(T("Skip Back and Forward"), "skipSec", [10, 15, 20, 30].map(function (n) { return [n, T("{n} seconds", { n: n })]; }), T("How far one press or a double tap goes in a movie, an episode or live TV you paused. Hold the arrow to go faster.")));
         // (2.5.5, #190) js/osd.js tickStay
         rows.push(choiceRow(T("Clock Over the Video"), "videoClock", [["", T("Off")], ["left", T("Top Left")], ["right", T("Top Right")]],
             T("A small dim clock that stays in a corner while a video plays full screen. It moves by a few pixels, so it never marks the screen.")));
+        // (3.8.4, #223)
+        if (TV.pref("videoClock")) {
+            rows.push(choiceRow(T("Clock Size"), "clockSize", [["", T("Normal")], ["s", T("Small")], ["xs", T("Very Small")]], T("How big the clock over the video is.")));
+            rows.push(choiceRow(T("Clock Color"), "clockTone", [["", T("White")], ["light", T("Light Gray")], ["mid", T("Medium Gray")], ["dark", T("Dark Gray")]], T("The darker, the less it catches the eye.")));
+        }
         rows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
         // (3.0, #208) js/osd.js autoNext
         if (TV.pref("autoNext")) rows.push({ label: T("Ask If You Are Still Watching"), value: TV.pref("stillAsk") === false ? T("Off") : T("On"), desc: T("After three episodes in a row without a key, the next one waits for your answer. Off: they go on by themselves."),
@@ -344,7 +366,7 @@
         if (TV.HELPED && !TV.IOS && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Automatic Timeshift"), "autoTimeshift", T("Every channel you open full screen is kept from its first second: ◀ goes back in it without pausing first, a few minutes on a TV. Channels take a little longer to start, and it uses this screen's memory.")));
         // (Supporter) js/ownchannels.js: your movies and series as channels
         if (TV.own) rows.push({ label: T("Your Channels"), value: TV.pref("ownHide") ? T("Hidden") : String(TV.own.count()), acc: "chevron", icon: TV.supporter() ? "tv" : "lock",
-            desc: T("Your movies and series as TV channels: you open one and something is already playing. Make your own, rename, hide or delete them."), run: function () { TV.own.manage(function () { redraw(); }); } });
+            desc: ownDesc(T("Your movies and series as TV channels: you open one and something is already playing. Make your own, rename, hide or delete them.")), run: function () { TV.own.manage(function () { redraw(); }); } });
         rows.push({ label: T("Live Stream Format"), value: TV.pref("liveFormat") === "m3u8" ? "HLS (m3u8)" : "MPEG-TS", desc: T("For Xtream accounts. Try HLS if channels stutter or do not start."),
             // your choice: APL TV no longer changes it by itself (a frozen picture, HLS refused; js/live.js)
             run: function () { TV.setPref("liveFormat", TV.pref("liveFormat") === "m3u8" ? "ts" : "m3u8"); TV.setPref("liveFormatMine", 1); redraw(); } });
@@ -394,7 +416,11 @@
             desc: T("In Movies and Series, the title, details and plot of the poster you are on, at the top of the screen once you go down into the posters."),
             run: function () { TV.setPref("vodInfo", TV.pref("vodInfo") === false); redraw(); } });
         // (2.2.1, #124 #125) the provider's own categories in the row of Movies and Series (js/vod.js)
-        rows.push(choiceRow(T("Categories in Movies and Series"), "vodCatMode", [["apl", T("APL TV's")], ["provider", T("Provider's")], ["both", T("Both")]],
+        // (3.8.2, #223) js/vod.js layCol. The column has your provider's categories in any case
+        if (TV.catCol.can()) rows.push(choiceRow(T("Layout of Movies and Series"), "vodCatsPlace", [["top", T("Row at the Top")], ["left", T("Column on the Left")]],
+            T("Column on the left: every category in sight beside the posters; Left or Back goes to it.")));
+        if (TV.catCol.on("vodCatsPlace")) rows.push(choiceRow(T("Categories in Movies and Series"), "vodCatMode", [["both", T("Both")], ["provider", T("Provider's")]]));
+        else rows.push(choiceRow(T("Categories in Movies and Series"), "vodCatMode", [["apl", T("APL TV's")], ["provider", T("Provider's")], ["both", T("Both")]],
             T("The row at the top of Movies and Series: APL TV's (New, Top 100, genres…), your provider's own categories in their order, or both.")));
         // (2.0) Reduce Motion: no animations nor slides, solid panels instead of glass (slow TVs, or a calmer screen)
         rows.push(toggleRow(T("Reduce Motion"), "reduceMotion", T("No animations nor slides, and solid panels instead of glass. Lighter for a slow TV."), function () { document.body.classList.toggle("reduce", !!TV.pref("reduceMotion")); }));
@@ -455,11 +481,16 @@
         /* (3.0, #159) in Light Mode the tab goes with the TV Guide itself (js/app.js buildTabs), and this row still said On:
            the tab as it is, and On brings the TV Guide back with it */
         var gtab = TV.pref("guideTab") !== false && !(TV.SMALL && TV.pref("tvGuide") === false);
-        rows.push({ label: T("Guide Tab"), value: gtab ? T("On") : T("Off"), desc: T("The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on."), run: function () {
-            TV.setPref("guideTab", !gtab);
-            if (!gtab && TV.pref("tvGuide") === false) { TV.setPref("tvGuide", true); TV.epg.loadAll(true); }
-            TV.shell.retab(); redraw();
-        } });
+        // (3.8.1, #223) or Live TV's: both tabs, or one of the two
+        var ltab = !gtab ? "live" : TV.pref("liveTabs") === "guide" ? "guide" : "both";
+        if (TV.pref("liveTabs") !== ltab) TV.setPref("liveTabs", ltab);
+        rows.push(choiceRow(T("Live TV and TV Guide"), "liveTabs", [["both", T("Both")], ["live", T("Live TV")], ["guide", T("TV Guide")]],
+            T("Their tabs: both, or only one of the two. Without the TV Guide's, Live TV and the player still show what's on."), function () {
+                var g = TV.pref("liveTabs") !== "live";
+                TV.setPref("guideTab", g);
+                if (g && TV.pref("tvGuide") === false) { TV.setPref("tvGuide", true); TV.epg.loadAll(true); }
+                TV.shell.retab();
+            }));
         var servers = TV.library ? TV.library.serverNames() : "";
         if (servers) rows.push(toggleRow(T("{name} Tab", { name: servers }), "serverTab", ownDesc(T("The tab of your media server in the top bar. Off: it goes away; its movies and series stay on Home, in Movies and in Series.")), function () { TV.shell.retab(); }));
         if (TV.podcasts) rows.push(toggleRow(T("Podcasts Tab"), "podcastsTab", ownDesc(T("Podcasts in the top bar and on Home. Off: they go away, and nothing is loaded for them.")), function () { TV.shell.retab(); if (TV.homeRows) TV.homeRows.changed(); }));      // (3.0)
@@ -483,6 +514,8 @@
         rows.push({ label: T("Hidden Channels"), value: String(D.hiddenChanList().length), acc: "chevron", icon: "eyeOff", desc: T("Channels you chose to hide. OK to see them and bring one back."),
             run: function () { push(hiddenChansPage()); } });
         rows.push(toggleRow(T("Interface Sounds"), "sounds", T("The sounds of APL Launcher when you move and press OK.")));
+        // (3.8.3) js/tips.js
+        if (TV.tips) rows.push(toggleRow(T("Feature Tips"), "tips", T("When you come near something you have never opened, a small bubble says what it does. Each one twice at most.")));
         rows.push(toggleRow(T("Animations"), "motion", T("Off: everything appears at once."), applyMotion));
         rows.push(toggleRow(T("Search Suggestions"), "searchSuggest", T("In Search, after each letter the cursor moves to the letter most titles continue with (any language). Off: it stays on the letter you typed.")));
         if (TV.saver) {
@@ -534,6 +567,15 @@
             function () { if (TV.pref("tvGuide")) { TV.setPref("guideTab", true); TV.epg.loadAll(true); } else TV.epg.clear(); if (TV.shell && TV.shell.retab) TV.shell.retab(); }));
         // (3.6, #223)
         if (TV.pref("tvGuide")) rows.push(choiceRow(T("Row Height in the Guide"), "guideRows", [["normal", T("Normal")], ["compact", T("Compact")]], T("Compact: smaller rows, more channels at once.")));
+        // (3.8.1, #223) the words of its rows alone
+        if (TV.pref("tvGuide")) rows.push(choiceRow(T("Text Size in the Guide"), "guideText", [["auto", T("As Everywhere")], ["s", T("Small")], ["m", T("Normal")], ["l", T("Large")], ["xl", T("Extra Large")]],
+            T("The channels' names and the programs, whatever the Text Size of APL TV. Small: long names read whole.")));
+        // (3.8.4, #245)
+        if (TV.pref("tvGuide")) rows.push(toggleRow(T("Glass Guide"), "guideGlass", T("The guide in clear glass: the channel that plays stays in full view behind it.")));
+        // a phone held upright has no room for the names: its guide shows the logos only (css/tv2.css .is-portrait .grow__txt)
+        if (TV.pref("tvGuide") && !TV.PORTRAIT) rows.push(toggleRow(T("Channel Names in the Guide"), "guideNames", T("The channel's name next to its logo in the TV Guide. Off: a larger logo and the number only; a channel without a logo keeps its name.")));
+        // (3.6.2, #223) channels named after their match
+        if (TV.pref("tvGuide") && !TV.PORTRAIT && TV.pref("guideNames")) rows.push(choiceRow(T("Channel Column in the Guide"), "guideCol", [["normal", T("Normal")], ["wide", T("Wide")]], T("Wide: more room for long channel names, and a little less for the programs.")));
         // (2.4, #84) a channel without a logo of its own: one of the public lists' (js/epg.js guideLogo), by its name
         rows.push({ label: T("Logos for Channels Without One"), value: TV.pref("logoLibrary") === false ? T("Off") : T("On"),
             desc: T("A channel your provider gives no logo gets the one of the public TV guides or of iptv-org's list of channels, found by its name and its country. Off: its name is shown instead."),
@@ -572,6 +614,8 @@
                     });
                 } });
         }
+        if (TV.canFineBackdrops()) rows.push(choiceRow(T("Backdrop Quality"), "backdropQuality", [["standard", T("Standard")], ["high", T("High")]],
+            T("The large pictures behind Home, the lists and a title's page. High: 1920 x 1080 instead of 1280 x 720, sharper on a big screen, with more memory and data used.")));
         var src = TV.meta.keySource();
         rows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : src === "server" ? T("Not Needed") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
             // (2.0) APL TV's server has its own key: nobody needs one; a key typed here is used first
@@ -647,7 +691,7 @@
             run: function () { TV.privateSession = !TV.privateSession; document.body.classList.toggle("is-private", !!TV.privateSession); TV.toast(TV.privateSession ? T("Private Session: nothing is kept until APL TV closes") : T("Private Session ended")); redraw(); } });
         rows.push({ label: T("Watch History"), acc: "chevron", icon: "restart", desc: T("What you watched, the latest first: open it again, or take a title out."), run: function () { push(historyPage()); } });
         // (2.5) js/imports.js: what you watched on Letterboxd, Netflix or IMDb, ticked here
-        if (TV.imports && TV.imports.available()) rows.push({ label: T("Bring Your History"), acc: "chevron", icon: "upload", desc: T("Tick what you watched on Letterboxd, Netflix or IMDb, and fill My List from their watchlists, with the file they gave you."), run: function () { TV.imports.open(); } });
+        if (TV.imports && TV.imports.available()) rows.push({ label: T("Bring Your History"), acc: "chevron", icon: "upload", tip: "history", desc: T("Tick what you watched on Letterboxd, Netflix or IMDb, and fill My List from their watchlists, with the file they gave you."), run: function () { TV.imports.open(); } });
         if (TV.watchlog) rows.push(TV.watchlog.row(function () { redraw(); }));       // (2.5) js/watchlog.js
         // (2.4, #84) the words you looked for, shown in Search before you type
         if (TV.search && TV.search.recents && TV.search.recents().length) rows.push({ label: T("Clear Recent Searches"), icon: "trash",
@@ -721,12 +765,7 @@
         else if (TV.DONATE) rows.push({ label: T("Support APL TV"), acc: "chevron", icon: "star",
             desc: fan ? T("You're a Supporter: thank you! OK shows the Supporter page, to manage it from your phone.")
                       : T("APL TV is free and made by one person. Becoming a Supporter keeps its servers running and new versions coming: OK shows a code to scan with your phone."),
-            run: function () {
-                var qr = el("div", "alert__qr");
-                qr.appendChild(TV.qr.canvas(TV.DONATE, 360));
-                qr.appendChild(el("div", "alert__qrurl", esc(TV.DONATE.replace(/^https?:\/\//, ""))));
-                TV.alert({ title: T("Support APL TV"), message: T("Scan the code with your phone's camera to open the Supporter page on aplsuite.com. Thank you!"), node: qr, buttons: [{ label: T("Close") }] });
-            } });
+            run: function () { TV.supportCard(); } });
         rows.push({ label: "APL TV", value: T("Version {v}", { v: TV.VERSION }) + (TV.updater && TV.updater.runsBeta() ? " " + T("Beta") : "") + (TV.ANDROID ? (phoneLook() ? "\n" : " · ") + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""), two: true,   // (3.4) a phone: on two lines, the package's number was cut
                     desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
         // (2.5.8) asked by the TV stores: the policy reached from the app itself
@@ -792,6 +831,9 @@
     function colList() { var l = TV.pref("collections"); return Array.isArray(l) ? l.filter(function (c) { return c && c.id; }) : []; }
     function homePage() {
         var rows = [], list = TV.homeRows ? TV.homeRows.list() : [], p = homePrefsCopy();
+        // (3.8.2, #223) js/home.js pickFeatured
+        rows.push({ label: T("Big Picture at the Top"), value: TV.pref("bannerOff") ? T("Off") : T("On"), desc: ownDesc(T("Off: Home starts with your rows.")),
+            run: function () { TV.setPref("bannerOff", !TV.pref("bannerOff")); if (TV.homeRows) TV.homeRows.changed(); redraw(); } });
         rows.push({ section: T("Rows on Home") });
         list.forEach(function (r, i) {
             // (2.5, #147) a streaming service's row is off until turned on (shown), the others on until hidden
@@ -822,7 +864,7 @@
         // (2.4.3, #158) the genres and the years you like, for Top Picks for You (js/home.js taste)
         if (TV.meta.enabled() && !TV.SMALL) rows.push({ label: T("Top Picks for You"), acc: "chevron", icon: "star", desc: T("Your favorite genres in order, and from which year: your picks follow them."), run: function () { push(picksPage()); } });
         // (3.1, #196) js/home.js pickFeatured
-        rows.push({ label: T("My List in the Banner"), value: TV.pref("bannerMine") ? T("On") : T("Off"), desc: ownDesc(T("The big titles at the top of Home also show what you keep in My List and have not watched yet.")),
+        if (!TV.pref("bannerOff")) rows.push({ label: T("My List in the Banner"), value: TV.pref("bannerMine") ? T("On") : T("Off"), desc: ownDesc(T("The big titles at the top of Home also show what you keep in My List and have not watched yet.")),
             run: function () { TV.setPref("bannerMine", !TV.pref("bannerMine")); if (TV.homeRows) TV.homeRows.changed(); redraw(); } });
         // (2.4.9, #172) the collections are the whole screen's: a kids profile shows, hides and moves their rows, no more
         if (asKid) {
@@ -1063,7 +1105,7 @@
             linked: function () { var u = TV.trakt.user(); return u ? T("Trakt linked: {name}", { name: u.name || u.username }) : T("Trakt linked"); },
             failed: function (e) { return T("Trakt does not answer right now ({e}).", { e: e.message }); } });
     }
-    /* A page with a code to scan or to type on a service's own page, its steps beside it (Trakt).
+    /* A page with a code to scan or to type on a service's own page, its steps beside it (Trakt; 2.5: Simkl, js/simkl.js).
        o: { title, log, start() -> { code, url, site (the address shown, else url), expires, wait(), check() }, one, two (the
        steps), scan (said when the page can't be opened here), open (the button), linked() and failed(e) (what is said);
        (3.0) three (the third step), other { label, run } (another button), taken(what check() gave), a Promise: the
@@ -1493,8 +1535,45 @@
         return TV.langs.name(v);
     }
     // (2.1) a choice among a few: chips under its name on a phone, a menu elsewhere
+    /* (3.8.1, #223) the buttons of the player's bar (js/osd.js barList): shown or not, moved, with shortcuts of its menu */
+    var barKit = { root: function () { return root; }, customTop: customTop, setNav: function (n) { nav = n; }, pop: function () { pop(); } };
+    function buttonsPage() {
+        // (3.8.2) js/osd.js folds
+        var rows = [toggleRow(T("Fold the Buttons Away"), "osdFold", TV.TOUCH ? T("The player shows the title and the timeline only. A tap on the small arrow opens the buttons.") : T("The player shows the title and the timeline only. ▼ opens the buttons, ▶ in Live TV."))];
+        // (3.8.4, #223) js/barpage.js
+        rows.push({ label: T("Arrange the Buttons"), icon: "sort", acc: "chevron", desc: T("The bar as the player shows it, each button moved to its place."), run: function () { push(TV.barPage(barKit)); } });
+        [["live", T("Live TV")], ["vod", T("Movies and Series")]].forEach(function (m) {
+            function change(fn, shift) {
+                var all = JSON.parse(JSON.stringify(TV.pref("osdButtons") || {})), c = all[m[0]] || (all[m[0]] = {});
+                c.off = c.off || {}; c.on = c.on || {}; c.order = TV.osd.barList(m[0]).map(function (x) { return x.id; });
+                fn(c); TV.setPref("osdButtons", all); redraw(shift ? (nav ? nav.index : 0) + shift : undefined);
+            }
+            rows.push({ section: m[1] });
+            TV.osd.barList(m[0]).forEach(function (b) {
+                rows.push({ label: b.label, icon: b.icon, value: b.on ? T("On") : T("Off"), acc: "chevron", run: function () { TV.menu(b.label, function () {
+                    var ids = TV.osd.barList(m[0]).map(function (x) { return x.id; }), at = ids.indexOf(b.id);
+                    function move(d) { if (at + d >= 0 && at + d < ids.length) change(function (c) { c.order.splice(at + d, 0, c.order.splice(at, 1)[0]); }, d); }
+                    return (b.lock ? [] : [{ label: b.on ? T("Hide") : T("Show"), icon: b.on ? "eyeOff" : "eye", run: function () { change(function (c) {
+                        if (b.short) { if (b.on) delete c.on[b.id]; else c.on[b.id] = 1; } else if (b.on) c.off[b.id] = 1; else delete c.off[b.id];
+                    }); } }]).concat(TV.moveItems(at, ids.length, move));
+                }, { side: true }); } });
+            });
+        });
+        if (TV.pref("osdButtons")) rows.push({ label: T("Back to the Usual Buttons"), icon: "restart", run: function () { TV.setPref("osdButtons", null); redraw(); } });
+        return { title: T("Player Buttons"), icon: "grid", rows: rows, rebuild: buttonsPage, desc: T("Show, hide and move the buttons of the player. A button shows when what plays has a use for it.") };
+    }
+    // (3.8.1, #223) the movie or the series whose page APL TV opens on: one of My List, or one you are watching
+    function startTitle() {
+        var seen = {}, l = [];
+        D.continueWatching().map(function (x) { return x.item; }).concat(D.itemsIn("movies", "mylist"), D.itemsIn("series", "mylist")).forEach(function (it) {
+            if (it && !seen[it.id]) { seen[it.id] = 1; l.push(["title:" + it.id, it.title || it.name]); }
+        });
+        if (l.length) setTimeout(function () { choose(T("When APL TV Opens"), "startPlay", l); }, 60);
+        else TV.toast(T("Put it in My List first: hold OK on a movie or a series."));
+    }
     function choiceRow(label, key, list, desc, after) {
         var cur = TV.pref(key), v = list[0][1];
+        if (!list.some(function (o) { return o[0] === cur; })) cur = list[0][0];
         list.forEach(function (o) { if (o[0] === cur) v = o[1]; });
         if (phoneLook()) return { label: label, desc: desc, chips: list.map(function (o) {
             return { label: o[1], on: (cur === undefined || cur === null ? list[0][0] : cur) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } }; }) };
@@ -1668,18 +1747,9 @@
         return { title: T("Hidden Themes"), icon: "eyeOff", desc: T("Themes you hide disappear from APL TV."), rows: rows, rebuild: themesPage };
     }
     /* Your own XMLTV guides (#26): an address typed with the remote; OK on one removes it */
-    /* An address as typed: "https://" typed twice or not at all (the field showed nothing while typing) */
-    function guideUrl(t) {
-        t = String(t || "").replace(/\s+/g, "");
-        t = t.replace(/^(?:https?:\/*)+(https?:\/\/)/i, "$1");
-        if (t && !/^https?:\/\//i.test(t)) t = "https://" + t.replace(/^\/+/, "");
-        return t;
-    }
     function guidesPage() {
         var list = TV.pref("myGuides") || [];
-        // guides added before the fix with "https://https://..." are put right
-        var fixed = list.map(guideUrl).filter(function (u, i, a) { return u && a.indexOf(u) === i; });
-        if (fixed.join("\n") !== list.join("\n")) { list = fixed; TV.setPref("myGuides", list); TV.epg.loadAll(true); }
+        if (TV.epg.mendGuides()) { list = TV.pref("myGuides") || []; TV.epg.loadAll(true); }
         var rows = list.map(function (u) {
             return { label: u.split("/")[2] || u, desc: u, run: function () {
                 TV.alert({ title: T("Remove this guide?"), message: u, buttons: [{ label: T("Cancel") }, { label: T("Remove"), run: function () {
@@ -1692,7 +1762,7 @@
         rows.push({ label: T("Add a Guide"), acc: "chevron", icon: "plus", desc: T("The address of an XMLTV guide, .xml or .xml.gz, for example from epgshare01.online."), run: function () {
             // shown in a box while typing (the hidden field alone showed nothing), empty: "https://" is added if missing
             TV.prompt({ title: T("Add a Guide"), placeholder: "https://…", url: true, onDone: function (t) {
-                t = guideUrl(t);
+                t = TV.epg.guideUrl(t);
                 if (!/^https?:\/\/\S+\.\S+/i.test(t)) { TV.toast(T("The address must start with http:// or https://")); return; }
                 var l = (TV.pref("myGuides") || []).slice();
                 if (l.indexOf(t) < 0) l.push(t);
@@ -1718,7 +1788,7 @@
         });
         rows.push({ label: T("Add a Logo Pack"), acc: "chevron", icon: "plus", desc: T("A folder of logos on GitHub, a JSON list, an M3U playlist, an XMLTV guide, or a text file with one address per line."), run: function () {
             TV.prompt({ title: T("Add a Logo Pack"), placeholder: "https://…", url: true, onDone: function (t) {
-                t = guideUrl(t);
+                t = TV.epg.guideUrl(t);
                 if (!/^https?:\/\/\S+\.\S+/i.test(t)) { TV.toast(T("The address must start with http:// or https://")); return; }
                 TV.toast(T("Reading the logos…"));
                 P.add(t).then(function (n) { TV.toast(n ? T("{n} logos added: hold OK on a channel, then Change Logo", { n: n }) : T("No logo found at this address"), true); if (pages[pages.length - 1].rebuild === logoPacksPage) redraw(); },
@@ -1912,6 +1982,9 @@
             rows.push({ label: T("Catalogs in Movies and Series"), value: s.noCatalogs ? T("Off") : T("On"),
                 desc: T("The lists of your addons (Popular, New, Featured, a catalog addon's) in Movies and Series, under Genres. Off: their titles only show in Search."),
                 run: function () { var off = !s.noCatalogs; s.noCatalogs = off; D.updateSource(id, { noCatalogs: off }); loadWithProgress(s, function () { replaceTop(sourcePage(id)); }); } });
+            // (3.8.4, #227) the channels and the matches of its addons, in Live TV and Sports
+            if (TV.stremio.liveJobs(s).length) rows.push({ label: T("Live Channels"), value: s.noLive ? T("Off") : T("On"), desc: T("The live channels and matches of your addons, in Live TV, Search and Sports."),
+                run: function () { var off = !s.noLive; s.noLive = off; D.updateSource(id, { noLive: off }); loadWithProgress(s, function () { replaceTop(sourcePage(id)); }); } });
             // (2.4, #128) Stremio's YouTube addon: its channels and videos (js/ytaddon.js)
             if (TV.ytAddon && TV.ytAddon.addon()) rows.push({ label: T("YouTube Channels"), icon: "tv", acc: "chevron",
                 desc: T("The channels and videos of Stremio's YouTube addon, played in APL TV's YouTube player."), run: function () { TV.ytAddon.open(); } });
@@ -1923,7 +1996,7 @@
             // (2.0) none of it in the iPhone and iPad App Store build (TV.NO_TORRENTS)
             if (!TV.NO_TORRENTS) {
             // (3.0) js/debrid.js: they have their own pages, in Settings > Playlists too
-            rows.push({ label: T("Debrid Service"), value: TV.debrid.names(), icon: "cloud", acc: "chevron",
+            rows.push({ label: T("Debrid Service"), value: TV.debrid.namesText(), icon: "cloud", acc: "chevron",
                 desc: T("TorBox, Real-Debrid, AllDebrid or Premiumize: the torrents of all your addons play as direct links, without Stremio's app."),
                 run: function () { push(TV.debrid.list().length ? TV.debrid.listPage() : TV.debrid.addPage()); } });
             // torrents play only through a Stremio streaming server (Stremio's app on a computer of your network)
@@ -2099,7 +2172,7 @@
             { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } }
         ], TV.folders.can() ? [
             // (3.1) js/folders.js
-            { label: T("A Folder or a USB Drive"), icon: "folder", acc: "chevron", desc: T("Movies and series kept on this device or a USB drive, with their posters."), run: addFolder }
+            { label: TV.folders.row().label, icon: "folder", acc: "chevron", desc: TV.folders.row().desc, run: addFolder }
         ] : [], [
             { label: T("Stremio and Nuvio Addons"), icon: "film", acc: "chevron", desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."), run: addLocalStremio }
         ], TV.NO_TORRENTS ? [] : [
@@ -3221,6 +3294,14 @@
         addons: function (id) { push(addonsPage(id)); },              // (2.5, #84) the list your Nuvio account's addons are in
         redraw: function () { var p = pages[pages.length - 1]; if (visible && root && p && p._nv) redraw(); }
     };
+    // (3.8.3) js/simkl.js's pages; grew: its row came on Settings' first page, below the account (the same row stays focused)
+    var simklKit = {
+        push: function (p) { push(p); },
+        code: codePage,
+        busy: function (m) { busyToast(m); },
+        redraw: function () { var p = pages[pages.length - 1]; if (visible && root && p && p._sk) redraw(); },
+        grew: function () { if (visible && root && pages.length === 1) redraw(nav && nav.index > 1 ? nav.index + 1 : undefined); }
+    };
     // (3.0) js/debrid.js's pages (_db), the same way; code and phone: the pages with a code to scan
     if (TV.debrid) TV.debrid.kit({
         push: function (p) { push(p); }, pop: function () { pop(); }, replaceTop: function (p) { replaceTop(p); }, edit: function (row, o) { edit(row, o); },
@@ -3305,6 +3386,7 @@
             }
             if (r.need) { var need = r.need; needs.push(function () { e.classList.toggle("is-off", !need()); }); }
             r._el = e;
+            if (r.tip) e.setAttribute("data-tip", r.tip);          // (3.8.3) js/tips.js
             holder().appendChild(e);
             if (chips) {
                 // (2.1) a few choices side by side under the row's name, one touch each (the subtitles' size, a form's type)
@@ -3421,7 +3503,8 @@
         blur: function () { if (nav) nav.blur(); },
         key: function (code) {
             if (!nav) return false;
-            var K = TV.KEY;
+            var K = TV.KEY, pg = pages[pages.length - 1], own = pg && pg.key ? pg.key(code) : undefined;          // (3.8.4) js/barpage.js
+            if (own !== undefined) return own;
             if (code === K.UP && nav.neighbour("up") === -1) return false;
             // (2.0) left and right only between buttons side by side (Trakt's page: Open Trakt's Page | Cancel; How to
             // Add an Addon: Add an Addon | Your Addons): the second one was out of reach of the arrows, a mouse's click too
@@ -3429,8 +3512,8 @@
             nav.key(code);
             return true;
         },
-        ok: function () { if (nav) nav.ok(); },
-        backHandled: function () { if (pages.length > 1) { pop(); return true; } return false; },
+        ok: function () { var pg = pages[pages.length - 1]; if (pg && pg.ok && pg.ok()) return; if (nav) nav.ok(); },
+        backHandled: function () { var pg = pages[pages.length - 1]; if (pg && pg.back && pg.back()) return true; if (pages.length > 1) { pop(); return true; } return false; },
         canBack: function () { return pages.length > 1; },                 // a page of Settings: the Back button shows (js/touch.js)
         // (2.0) its tab touched again while a page of Settings shows: back to Settings' first page, as a phone's tabs do (js/app.js tapTab)
         toTop: function () {
@@ -3451,6 +3534,7 @@
             if (name === "jellyfin") pages.push(formPage({ type: "jellyfin" }));
             if (name === "move") pages = [mainPage(), movePage()];         // (2.0, n°128) a new TV, from the old one
             if (name === "account") pages = [mainPage(), accountPage()];
+            if (name === "buttons") pages = [mainPage(), buttonsPage()];
             if (name === "history") pages = [mainPage(), historyPage()];          // (2.6) js/ask.js
             if (name === "friends" && TV.friends) pages = [mainPage(), TV.friends.page(friendsKit)];      // (2.3)
             // (2.3.2) asked from a page of the Settings themselves (Friends > Sign In): TV.shell.go has nothing to

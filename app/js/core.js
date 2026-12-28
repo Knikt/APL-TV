@@ -109,11 +109,12 @@
        whole window (TV.player.FULL), letterboxed inside it. (2.3) Also a phone's browser held sideways for a video. */
     var fitDesk = function () {
         var w = global.innerWidth || 1920, h = global.innerHeight || 1080;
-        var z = Math.round(Math.min(w / 1920, h / 1080) * 1000) / 1000;
+        var bw = TV.VIDEO_W || 1920, bh = Math.round(bw * 9 / 16);          // (3.8.5) a video on a phone: 1440 (fitPhone)
+        var z = Math.round(Math.min(w / bw, h / bh) * 1000) / 1000;
         document.documentElement.style.zoom = String(z);
         /* the page as big as the window: the OLED screen's shift (js/saver.js) moves the body, and a moved body holds
            the page's fixed layers; at 1080 high, a Steam Deck OLED had a black band under every page */
-        var pw = Math.max(1920, Math.round(w / z)), ph = Math.max(1080, Math.round(h / z));
+        var pw = Math.max(bw, Math.round(w / z)), ph = Math.max(bh, Math.round(h / z));
         document.documentElement.style.width = document.body.style.width = pw + "px";
         document.documentElement.style.height = document.body.style.height = ph + "px";
         var F = TV.player && TV.player.FULL;
@@ -140,8 +141,10 @@
     /* (iPhone 08/12) TV.PORTRAIT is the phone layout: a phone held upright, or (iOS) a phone held sideways (TV.WIDE, its short
        side under 600 points) and a bigger screen upright (an iPad, a foldable open). On iOS its width follows the screen at
        PX_PT page pixels a point (760 on a 402-point iPhone): the words keep their size whatever the shape, the rows and
-       grids take what is there. Android keeps 760 upright and the TV's 1920 sideways. */
-    TV.WIDE = false;
+       grids take what is there. Android keeps 760 upright and the TV's 1920 sideways.
+       (3.6.2, #223) Android too on a bigger screen upright (a foldable open, a tablet: its short side 600 dp or more): at 760
+       everything was twice too big there. TV.ROOMY: upright, with room for two columns (css .is-roomy, js/catcol.js) */
+    TV.WIDE = false; TV.ROOMY = false;
     var PX_PT = 760 / 402;
     /* (2.0, iPhone) TV.safe: the status bar's and the home bar's room in page pixels (js/core.js fitPhone); TV.barRoom():
        what the tabs take at the bottom of a phone held upright (css/tv2.css --bar-room) */
@@ -153,7 +156,7 @@
     if (TV.PHONE) {
         var vpTag = document.querySelector("meta[name=viewport]"), fitDone = false, lastShape = "", webVideo = false;
         // (2.3) a phone's browser follows the iPhone app's rules (the page's width from the screen's, in points)
-        var IOSLIKE = TV.IOS || TV.WEB;
+        var IOSLIKE = TV.IOS || TV.WEB, bigVideo = false;
         var fitPhone = function () {
             var A = global.APLAndroid, tall = false, sz = [0, 0];
             if (TV.WEB) {
@@ -175,15 +178,21 @@
             try { if (!TV.IOS && A && typeof A.videoStage === "function" && typeof A.density === "function") dens = +A.density() || 0; } catch (e) {}
             var side = IOSLIKE || (!tall && dens > 0), pt = IOSLIKE || !dens ? sz : [sz[0] / dens, sz[1] / dens];
             var compact = (tall && !(TV.WEB && webVideo)) || (side && !box && pt[0] > 0 && pt[1] > 0 && Math.min(pt[0], pt[1]) < 600);
-            var w = !compact ? 1920 : (IOSLIKE || !tall) && pt[0] > 0 ? Math.max(700, Math.round(pt[0] * PX_PT)) : 760;
-            var h = compact && sz[0] > 0 ? Math.round(w * sz[1] / sz[0]) : 1080;
+            var bigUp = tall && dens > 0 && Math.min(pt[0], pt[1]) >= 600;
+            /* (3.8.5, #251, reported by ahmeddouha44: "in landscape it is like forced small") the player on a phone held sideways:
+               the TV's page of 1920 on a screen 7 cm high made its names 3 mm and its buttons half a finger wide. 1440 there:
+               everything a third bigger, the video itself as before. Multiview and a match's summary keep 1920 */
+            var bigV = box && bigVideo && pt[0] > 0 && pt[1] > 0 && Math.min(pt[0], pt[1]) < 600;
+            TV.VIDEO_W = bigV ? 1440 : 0;
+            var w = !compact ? TV.VIDEO_W || 1920 : (IOSLIKE || !tall || bigUp) && pt[0] > 0 ? Math.max(700, Math.round(pt[0] * PX_PT)) : 760;
+            var h = compact && sz[0] > 0 ? Math.round(w * sz[1] / sz[0]) : bigV ? 810 : 1080;
             /* (iPad 09/12) an iPad held sideways keeps the TV's layout, but its screen is not 16:9 (an iPad mini is 1133 x 744
                points). Told width=1920 and height=1080, iOS kept the 1080 and made the page 1645 wide: the top bar sat off
                centre, the search field and the Settings list went past the right edge and their rows could not be touched.
                Told the width alone, the page is 1920 wide and as tall as the screen's shape makes it (1261 on an iPad mini):
                the pages go on lower, as on a Steam Deck (TV.DESKTOP above). TV.player.FULL stays 1080: a video sideways plays
                in iOS's 16:9 box (videoStage), where the page is 1920 x 1080 again. */
-            var tallTV = !compact && TV.IOS && sz[0] > 0 && sz[1] > 0 ? Math.max(1080, Math.round(1920 * sz[1] / sz[0])) : 0;
+            var tallTV = !compact && !bigV && TV.IOS && sz[0] > 0 && sz[1] > 0 ? Math.max(1080, Math.round(1920 * sz[1] / sz[0])) : 0;
             if (TV.IOS) [document.documentElement, document.body].forEach(function (n) { if (n) n.style.height = tallTV > 1080 ? tallTV + "px" : ""; });
             var F = TV.player && TV.player.FULL;
             if (F) { F[2] = w; F[3] = h; }
@@ -210,18 +219,20 @@
             var shape = (compact ? "c" : "t") + w + "x" + h + (TV.IOS ? "" : " " + ins.join());
             if (fitDone && shape === lastShape) return;
             var was = fitDone; fitDone = true; lastShape = shape;
-            TV.PORTRAIT = compact; TV.WIDE = compact && w > h;
+            TV.PORTRAIT = compact; TV.WIDE = compact && w > h; TV.ROOMY = compact && !TV.WIDE && w >= 1100;
             if (compact) TV.PW = w;
             rs.setProperty("--pw", w + "px");
             /* (2.1.2) iOS: the page's scale held where it is (what the screen's width makes it). iOS zooms in on a field
                whose letters are small on screen, and the page's real fields (js/ui.js TV.REAL_TYPE) would have pulled
                the whole page bigger and sideways under the finger */
             var lock = "";
-            if (IOSLIKE && sz[0] > 0) { var sc = (sz[0] / (compact ? w : 1920)).toFixed(6); lock = ", initial-scale=" + sc + ", minimum-scale=" + sc + ", maximum-scale=" + sc; }
+            if (IOSLIKE && sz[0] > 0) { var sc = (sz[0] / w).toFixed(6); lock = ", initial-scale=" + sc + ", minimum-scale=" + sc + ", maximum-scale=" + sc; }
             if (vpTag) vpTag.setAttribute("content", TV.WEB && !compact ? "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no"
-                : compact ? "width=" + w + lock + ", user-scalable=no" : TV.IOS ? "width=1920" + lock + ", user-scalable=no" : "width=1920, height=1080, user-scalable=no");
+                : compact ? "width=" + w + lock + ", user-scalable=no" : TV.IOS ? "width=" + w + lock + ", user-scalable=no" : "width=" + w + ", height=" + h + ", user-scalable=no");
             document.documentElement.classList.toggle("is-portrait", compact);
+            document.documentElement.classList.toggle("is-bigvid", !!bigV);
             document.documentElement.classList.toggle("is-wide", TV.WIDE);
+            document.documentElement.classList.toggle("is-roomy", TV.ROOMY);
             try { A.pageWidth(w); } catch (e) {}
             if (was) setTimeout(function () {
                 if (TV.player && TV.player.current && TV.player.current() && TV.player.setRect && TV.player.current().opts) TV.player.setRect(TV.player.current().opts.rect || F);
@@ -231,8 +242,20 @@
         fitPhone();
         /* (Android 08/12) a video sideways (js/osd.js, multiview, a match's video): the app turns the screen and says so
            (videoStage); a phone already sideways does not turn, so the page is laid out again at once */
-        TV.videoTurn = function (on) {
+        /* (3.8.1) free: sideways because the phone was turned: turned upright again, the page follows (js/live.js), so the
+           screen is not held sideways (landscapeFree: an app from 3.8.1) */
+        TV.turnsFree = function () { var A = global.APLAndroid; return !TV.WEB && !!A && typeof A.landscapeFree === "function"; };
+        /* (3.8.2, #223) a foldable or a tablet held upright (TV.ROOMY), known too while a video has turned the page sideways
+           and until the screen is back: Multiview opens as the screen is held (js/multiview.js) */
+        var upBefore = false, turnedOn = false, freedAt = 0;
+        TV.heldRoomy = function () { return TV.ROOMY || (upBefore && (turnedOn || Date.now() - freedAt < 2500)); };
+        // big: (3.8.5) the player itself, drawn bigger on a phone (fitPhone)
+        TV.videoTurn = function (on, free, big) {
             var A = global.APLAndroid;
+            bigVideo = !!(on && big);
+            if (on && !turnedOn) upBefore = TV.heldRoomy();
+            if (!on && turnedOn) freedAt = Date.now();
+            turnedOn = !!on;
             /* (2.3) a browser: the whole screen and sideways where the browser lets a page ask (Android's Chrome); on an
                iPhone, Safari keeps its bars and the phone is turned by hand. Held sideways, the video has the TV's layout */
             if (TV.WEB) {
@@ -245,7 +268,7 @@
                 fitPhone();
                 return;
             }
-            try { if (A && A.landscape) A.landscape(on); } catch (e) {}
+            try { if (free && TV.turnsFree()) A.landscapeFree(on); else if (A && A.landscape) A.landscape(on); } catch (e) {}
             if (!TV.IOS) fitPhone();
         };
         global.addEventListener("resize", fitPhone);
@@ -342,7 +365,16 @@
         hiYes = h > 1500;
         return hiYes;
     };
-    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (!TV.SMALL && BIGGER[w] && !TV.PHONE && TV.hires()) w = BIGGER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
+    /* Backdrop Quality (Settings > Movie and Series Information): a backdrop that fills the screen in 1920 x 1080 instead of 1280 x 720.
+       Jellyfin, Emby and Plex write the size in the picture's address, kept with the library: changed here, without loading
+       the library again. Not in Light Mode (memory), nor on a phone (its own sizes, above) */
+    TV.canFineBackdrops = function () { return !TV.SMALL && !TV.PHONE; };
+    function fullHd(u) {
+        return u.replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1w1920/")
+            .replace(/\/Images\/Backdrop\?maxWidth=1280&/, "/Images/Backdrop?maxWidth=1920&")
+            .replace("/photo/:/transcode?width=1280&height=720&", "/photo/:/transcode?width=1920&height=1080&");
+    }
+    TV.sized = function (u, w) { if (u && w === "w1280" && TV.canFineBackdrops() && TV.pref("backdropQuality") === "high") return fullHd(String(u)); if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; else if (!TV.SMALL && BIGGER[w] && !TV.PHONE && TV.hires()) w = BIGGER[w]; else if (TV.PHONE && !TV.SMALL && BIGGER[w] && (w !== "w342" || sharp())) w = BIGGER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */
     TV.spinner = function (size) { return "<span class='aspin' style='width:" + (size || 64) + "px;height:" + (size || 64) + "px'><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>"; };
@@ -508,7 +540,7 @@
     })();
     /* (2.0) Profiles: these are kept for each profile ("resume@p2"); the first profile ("main") keeps the names it
        always had, so nothing moves for a screen with one profile */
-    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, subOS: 1, reminders: 1, recentSearches: 1, lastWatch: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1, waiting: 1, feels: 1, podcasts: 1, showTrailers: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
+    var PER_KEY = { resume: 1, resumeForgot: 1, mylist: 1, likes: 1, recent: 1, favs: 1, subDelay: 1, subOS: 1, reminders: 1, recentSearches: 1, lastWatch: 1, tips: 1, trakt: 1, traktSeen: 1, traktMore: 1, learnWords: 1, tickets: 1, impSeen: 1, chanVol: 1, waiting: 1, feels: 1, podcasts: 1, showTrailers: 1, simkl: 1, simklLib: 1, ownLove: 1 };          // (2.6) js/learn.js: the words kept; js/showtime.js: the tickets; js/imports.js: ticks brought     // (2.3) traktMore: js/trakt.js titles
     var profileId = "main";
     try { profileId = JSON.parse(global.localStorage.getItem(PFX + "profileNow")) || "main"; } catch (e) {}
     function sk(key) { return PER_KEY[key] && profileId !== "main" ? key + "@" + profileId : key; }
@@ -552,7 +584,7 @@
     TV.fullKey = sk;
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
-    var DEFAULTS = { skipSec: 10, whoAtStart: true, kidLeaveCode: true, kidsCodeOnly: false, guideEvery: 0, guideBack: 0, guideAhead: 0, guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
+    var DEFAULTS = { skipSec: 10, osdFold: false, whoAtStart: true, kidLeaveCode: true, kidsCodeOnly: false, guideEvery: 0, guideBack: 0, guideAhead: 0, guideKeep: false, guideNames: true, guideCol: "normal", guideText: "auto", liveTabs: "both", tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", backdropQuality: "standard", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, leavePip: true, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     /* a store's package: the services' logos are for those who ask for them (Settings > Streaming Services). Shown first to someone
@@ -567,8 +599,13 @@
     DEFAULTS.themeMusic = true; DEFAULTS.hiddenWords = [];           // (2.6) js/thememusic.js, js/data.js wordHit
     DEFAULTS.subNeat = false; DEFAULTS.subBack = true; DEFAULTS.subSync = true;                   // (2.6) js/subtools.js, js/osd.js sayAgain
     DEFAULTS.qualityMarks = true;                    // (2.5) js/quality.js: what really plays, under the title in the player's bar
+    DEFAULTS.vodCatsPlace = "top";                  // (3.8.2, #223) the same for Movies and Series (js/vod.js)
     DEFAULTS.catsPlace = "top";                     // (3.6, #223) js/catcol.js: the categories of Live TV and the Guide, a row at the top or a column on the left
+    DEFAULTS.liveLook = "row";                      // (3.6.2, #239) js/live.js: its channels in one row under the program, or a wall of large pictures ("grid")
+    DEFAULTS.guideGlass = false;                    // (3.8.4, #245) js/guide.js: the channel in full view behind the guide, in clear glass
+    DEFAULTS.clockSize = ""; DEFAULTS.clockTone = "";          // (3.8.4, #223) js/osd.js: the clock over the video
     DEFAULTS.liveKeep = true;                       // (2.4.9, #177) the channel goes on behind the list of channels
+    DEFAULTS.tips = true;                           // (3.8.3) js/tips.js: a feature named when you come near it
     DEFAULTS.opinions = "on";                       // (3.0) js/opinions.js: on, "react" (only the reactions) or "off"
     DEFAULTS.watchLog = true;                       // (2.5) js/watchlog.js: the minutes watched, noted on the screen
     DEFAULTS.autoLike = true;                       // (2.4.7, #170) what you watched counts as liked (TV.likes.auto)
@@ -590,11 +627,12 @@
                      learnLang: 2, learnPause: 2, learnHide: 2,     // (2.6) js/learn.js
                      yearSeen: 2,                                   // (3.0) js/year.js: the year it has seen, on any of its screens
                      serverTab: 1,
+                     ownChans: 1, ownHide: 1,                       // (3.8.3, #249) js/ownchannels.js: Your Channels
                      podcastsTab: 1, podSpeed: 2,                   // (3.0) js/podcasts.js
-                     timeFormat: 1, bannerMine: 2,                  // (3.1, #119) 12 or 24 hours, #196 My List in Home's banner
+                     timeFormat: 1, bannerMine: 2, bannerOff: 2,                  // (3.1, #119) 12 or 24 hours, #196 My List in Home's banner
                      showTrailers: 1,                               // (3.1) js/beforemovie.js
                      cardShape: 1, cwCards: 1, cardEdge: 1, coverMarks: 1, openCards: 1, watchLog: 1,
-                     catsPlace: 1,                                  // (3.6) js/catcol.js
+                     catsPlace: 1, vodCatsPlace: 1, liveLook: 1,                     // (3.6) js/catcol.js, (3.6.2) js/live.js
                      sportsChannels: 1, sportsLang: 1, sportsCcs: 1 };            // (#119) its own sports channels                    // (2.4.9, #172) its cards: a child's choice stays on its profile
     var pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null, kidNow = false;
     function prefsReload() { prefs = TV.load("prefs", {}) || {}; pprefs = profileId !== "main" ? (TV.load("prefs@" + profileId, {}) || {}) : null; }
@@ -788,9 +826,10 @@
     TV.SLOW_BOX = TV.ANDROID && !TV.TOUCH && !!(TV.load("slowBox", null) || {}).slow;
     TV.AUTO_LIGHT = TV.LOW_RAM || TV.TV_2G || TV.SLOW_BOX;
     /* (3.2, #219) YouTube's player in a frame (trailers, sports videos): not in Light Mode, and on an Android box of 2.5 GB
-       or less only when its owner asks for it (Settings > Playback > Trailers in APL TV): it closed APL TV on a 2 GB box */
-    TV.YT_TIGHT = !!TV.ANDROID && (TV.TV_2G || TV.LOW_RAM);
-    TV.ytRoom = function () { return !TV.ANDROID || (!TV.SMALL && (!TV.YT_TIGHT || !!TV.pref("ytTight"))); };
+       or less only when its owner asks for it (Settings > Playback > Trailers in APL TV): it closed APL TV on a 2 GB box.
+       (3.8.3, crash reports #478 #442 #195) The same choice on any TV that YouTube's player closed (js/preview.js ytStopped) */
+    TV.YT_TIGHT = (!!TV.ANDROID && (TV.TV_2G || TV.LOW_RAM)) || !!TV.load("ytBad", 0);
+    TV.ytRoom = function () { return !(TV.ANDROID && TV.SMALL) && (!TV.YT_TIGHT || !!TV.pref("ytTight")); };
     TV.SMALL = TV.LIGHT_HERE && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.AUTO_LIGHT));
     /* (2.5.8) Interface Resolution (Settings > Display). Most Android TVs give every app 1920 x 1080, whatever their panel; on
        those that give 3840 x 2160 the page has four times the pixels to draw. Automatic: 4K, or 1080p in Light Mode. In
@@ -1290,8 +1329,9 @@
                 keep(prev || {}, then);
             },
             dirty: function () { changed = true; },
-            // (3.2, #219) a trailer plays here on a box with little memory: on the disk at once, for the next start (js/preview.js)
-            yt: function (on) { if (TV.YT_TIGHT && ytOn !== !!on) { ytOn = !!on; save(); } },
+            now: function () { save(); },                  // (3.8.3) before a step that may be the last (js/osd.js tsNote)
+            // (3.2, #219) YouTube's player is in the page: on the disk at once, for the next start (js/preview.js). (3.8.3) on every TV
+            yt: function (on) { if (TV.LIGHT_HERE && ytOn !== !!on) { ytOn = !!on; save(); } },
             // (3.6, crash report 453) a video just opened (its key, js/crash.js vidKey), on the disk at once; "" once it has played 2 minutes, or closed
             video: function (k) { k = k || ""; if (k === vid) return; vid = k; if (k) save(); else changed = true; },
             end: function (why, then) { end = why; TV.keeper.flush(true); save(then); },      // then: called once the note is on the disk
@@ -1653,6 +1693,12 @@
         }
         return pad(d.getHours()) + ":" + pad(d.getMinutes());
     };
+    // the arrow that turns around the seconds a press skips: the player's touch buttons (js/osd.js), a multiview tile's (js/multiview.js)
+    TV.skipIcon = function (fwd, sec, size) {
+        return "<svg viewBox='0 0 48 48' width='" + size + "' height='" + size + "' fill='none' stroke='currentColor' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'>" +
+            (fwd ? "<path d='M38 24a14 14 0 1 1-4.1-9.9'/><path d='M34 6v8.5h-8.5'/>" : "<path d='M10 24a14 14 0 1 0 4.1-9.9'/><path d='M14 6v8.5h8.5'/>") +
+            "<text x='24' y='29' text-anchor='middle' font-size='13' font-weight='700' fill='currentColor' stroke='none'>" + sec + "</text></svg>";
+    };
     TV.duration = function (sec) {
         sec = Math.max(0, Math.round(sec || 0));
         var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -1801,6 +1847,7 @@
         cc: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10.5 10.2a2.3 2.3 0 1 0 0 3.6M17.5 10.2a2.3 2.3 0 1 0 0 3.6"/>',
         eyeCheck: '<path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7S3 14.5 2 12z"/><path d="M9 12l2 2 4-4"/>',
         chevron: '<path d="M9 5l7 7-7 7"/>',
+        chevronDown: '<path d="M5 9l7 7 7-7"/>',
         right: '<path d="M9 5l7 7-7 7"/>',                                     // the remote's Right: the same in Arabic
         calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
         tv: '<rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M8 21h8"/>',

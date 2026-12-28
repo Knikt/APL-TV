@@ -490,7 +490,7 @@
         row: function (k) {
             kit = k;
             var n = count();
-            return { label: T("Friends"), acc: "chevron", icon: "friends", value: n ? T("{n} New", { n: n }) : st.friends.length ? String(st.friends.length) : "",
+            return { label: T("Friends"), acc: "chevron", icon: "friends", tip: "friends", value: n ? T("{n} New", { n: n }) : st.friends.length ? String(st.friends.length) : "",
                 desc: T("Add your friends, see who is on APL TV, and invite them to watch with you."), run: function () { k.push(page(k)); } };
         },
         page: page, whoLabel: function () { var n = count(); return n ? T("Friends") + " · " + n : T("Friends"); },

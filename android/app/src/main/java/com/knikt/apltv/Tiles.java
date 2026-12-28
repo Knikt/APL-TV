@@ -40,6 +40,7 @@ final class Tiles {
     private final Drm[] drm = new Drm[N];          // #KODIPROP of each tile's channel (Drm.java)
     private final double[][] rect = new double[N][];
     private final boolean[] loud = new boolean[N];
+    private final boolean[] held = new boolean[N];          // (3.8.2) a movie paused by its viewer
     // (3.6) the layout "a small one on top": this tile over the main video, not beside it
     private final boolean[] top = new boolean[N];
     // (2.3) a movie or an episode: where it starts (ms, -1 live), and where it is, read every second for the page
@@ -66,13 +67,13 @@ final class Tiles {
         // a small cushion each: four players share the memory the app may use
         DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(8000, 20000, 2000, 4000).setTargetBufferBytes(16 << 20).build();
         // (2.4.2) the main player's renderers: MP2 and Dolby sound with our own decoders where the device has none (or a silent one)
-        DefaultMediaSourceFactory sources = new DefaultMediaSourceFactory(http, ex);
         ExoPlayer p = new ExoPlayer.Builder(act, new Player.SyncedRenderers(act).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(new TsSounds(null).with(sources, http).setDrmSessionManagerProvider(new Drm.Provider(http)))       // (3.5, #152) not the description for the blind
+            .setMediaSourceFactory(new TsSounds(null).with(new DefaultMediaSourceFactory(http, ex), http).setDrmSessionManagerProvider(new Drm.Provider(http)).setLoadErrorHandlingPolicy(new Tls.Policy()))       // (3.5, #152) not the description for the blind
             .setLoadControl(load)
             .build();
         p.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
+                if (url[i] != null && exo[i] != null && Tls.letIn(act, e, Player.urlOf(e, url[i]))) { exo[i].prepare(); return; }       // (3.8.3, #221)
                 event(i, e.getErrorCodeName() + (e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : ""));
             }
         });
@@ -116,7 +117,7 @@ final class Tiles {
         Drm.apply(b, drm[i]);
         p.setVolume(loud[i] ? level : 0f);
         if (at[i] > 0) p.setMediaItem(b.build(), at[i]); else p.setMediaItem(b.build());
-        p.setPlayWhenReady(true);
+        p.setPlayWhenReady(!held[i]);
         p.prepare();
         if (loud[i]) told();
     }
@@ -153,11 +154,17 @@ final class Tiles {
     void play(int i, String u, double x, double y, double w, double h, double start, String drmJson) {
         if (i < 0 || i >= N) return;
         final Drm d = Drm.parse(drmJson);
-        ui.post(() -> { url[i] = u; drm[i] = d; rect[i] = new double[]{x, y, w, h}; loud[i] = false; at[i] = start < 0 ? -1 : Math.round(start * 1000); if (!away) start(i); if (at[i] >= 0) ticking(); });
+        ui.post(() -> { url[i] = u; drm[i] = d; rect[i] = new double[]{x, y, w, h}; loud[i] = false; held[i] = false; at[i] = start < 0 ? -1 : Math.round(start * 1000); if (!away) start(i); if (at[i] >= 0) ticking(); });
     }
     // (3.6) the page turned or changed size: the same tile, elsewhere
     void move(int i, double x, double y, double w, double h) { if (i >= 0 && i < N) ui.post(() -> { if (url[i] == null) return; rect[i] = new double[]{x, y, w, h}; place(i); }); }
     void top(int i, boolean on) { if (i >= 0 && i < N) ui.post(() -> top[i] = on); }
+    // (3.8.2) its own controls (js/multiview.js controls): paused or not, and elsewhere in it (s)
+    void hold(int i, boolean on) { if (i >= 0 && i < N) ui.post(() -> { held[i] = on; if (exo[i] != null) exo[i].setPlayWhenReady(!on); }); }
+    void seek(int i, double s) {
+        if (i < 0 || i >= N) return;
+        ui.post(() -> { long to = Math.max(0, Math.round(s * 1000)); if (at[i] >= 0) at[i] = to; if (exo[i] != null) exo[i].seekTo(to); long[] p = posMs.clone(); p[i] = to; posMs = p; });
+    }
     double pos(int i) { long[] p = posMs; return i < 0 || i >= N ? 0 : p[i] / 1000.0; }
     double dur(int i) { long[] d = durMs; return i < 0 || i >= N ? 0 : d[i] / 1000.0; }
     void volume(int i, boolean on) {

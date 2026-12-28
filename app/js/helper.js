@@ -597,6 +597,17 @@
         }, function (e) { if (e && e.gone) throw e; return null; });
     }
 
+    /* (3.8.3) a Samsung short of memory (crash reports #399, #477): the helper lets go of the guides it has on the TV's storage
+       too, and says how much it holds. One that is not running is not started for this; one from before says 404 */
+    if (TV.TIZEN && TV.onMemoryLow) TV.onMemoryLow(function () {
+        if (Date.now() < deadUntil || helperV === null) return "";
+        TV.http(hosts()[baseIndex] + "/ease", { timeout: 4000 }).then(function (r) {
+            var j = r.status === 200 ? json(r) : null;
+            if (j && j.ok) TV.log("memory: APL TV's helper holds " + j.rss + " MB (" + j.heap + " in use), " + (j.freed ? j.freed + " guides let go, " : "") + j.guides + " kept");
+        }).then(null, function () {});
+        return "";
+    });
+
     TV.helper = {
         PORT: PORT,
         // (2.0) the helper's address that answers (APL TV's own torrent engine: <base>/bt/…)
@@ -649,6 +660,15 @@
                 return json(r);
             });
         },
+        // (3.8.3, #246) an HLS stream whose pieces are refused: under which name, and whether they want its playlist's token
+        // (only a helper that has answered: a channel must not wait for one that starts, or that this screen does not have)
+        hlsReady: function () { if (!answered && !starting && Date.now() > deadUntil) alive().then(null, startService).then(null, function () {}); return answered; },
+        hlsWhy: function (url, names) {
+            return call("/hls/why", { method: "POST", timeout: 60000, body: JSON.stringify({ url: url, names: names }) }).then(function (r) {
+                if (r.status !== 200) throw new Error("helper too old");
+                return json(r);
+            });
+        },
         /* A Stalker portal's request with its own headers (Cookie with the MAC, MAG User-Agent, token).
            An installed helper from before 1.0.7 does not know it: "needs the new install". */
         sget: function (url, headers, timeout) {
@@ -683,14 +703,14 @@
             return call("/px/hd", { method: "POST", body: JSON.stringify({ id: id, headers: headers || {} }), timeout: 5000 }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) throw new Error("relay: HTTP " + r.status);
-                var name = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "x";     // index.m3u8: HLS to the player
+                var name = String(url).split(/[?#]/)[0].split("/").pop().split("&")[0].replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "x";     // index.m3u8: HLS to the player (3.8.5: not a login, "…/&username=…")
                 return hosts()[baseIndex] + "/px/f/" + name + "?h=" + encodeURIComponent(id) + "&u=" + encodeURIComponent(url);
             });
         },
         /* #54: the address of a master playlist with its best picture only, its sound kept (the helper's /hls/best);
            checked once it answers a playlist, a helper from before 1.4.17 does not (e.old) */
         best: function (url) {
-            var name = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "x.m3u8";
+            var name = String(url).split(/[?#]/)[0].split("/").pop().split("&")[0].replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "x.m3u8";
             if (!/\.m3u8$/i.test(name)) name += ".m3u8";         // (2.5, #134) a relinker's address that answered HLS: the player knows it by its name
             var path = "/hls/best/" + name + "?u=" + encodeURIComponent(url);
             return call(path, { timeout: 8000 }).then(function (r) {
@@ -704,7 +724,7 @@
         mpa: function (url) {
             var m = /^(\d+)\.(\d+)\.(\d+)/.exec(helperV || ""), n = m ? +m[1] * 10000 + +m[2] * 100 + +m[3] : 0;
             if (n < 20402 || helperOld) return "";
-            var name = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "live";
+            var name = String(url).split(/[?#]/)[0].split("/").pop().split("&")[0].replace(/[^A-Za-z0-9._-]/g, "").slice(-60) || "live";
             if (!/\.ts$/i.test(name)) name += ".ts";            // a TV's player knows MPEG-TS by its name
             return hosts()[baseIndex] + "/mpa/f/" + name + "?u=" + encodeURIComponent(url);
         },
@@ -844,6 +864,8 @@
             });
         },
         tsInfo: function (id) { return call("/ts/info?id=" + encodeURIComponent(id), { timeout: 6000 }).then(function (r) { if (r.status !== 200) throw new Error("none"); return json(r); }); },
+        // (3.8.2, #248) the moment paused at is not thrown away (0: it goes on); an older helper answers 404: as before
+        tsHold: function (id, t, max) { return call("/ts/hold?id=" + encodeURIComponent(id) + "&t=" + Math.floor(t) + (max ? "&max=" + max : ""), { method: "POST", timeout: 5000 }).catch(function () {}); },
         tsStop: function () { return call("/ts/stop", { timeout: 5000 }).catch(function () {}); },
         /* (2.0, #80) Recordings (js/recordings.js): the helper records and keeps them on the drive */
         recList: function () { return call("/rec/list", { timeout: 8000 }).then(function (r) { if (r.status === 404) return { list: [], old: true }; return json(r); }); },

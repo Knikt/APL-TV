@@ -1105,13 +1105,15 @@
             var html = "<div class='mc__ev'><i style='background-image:" + esc(crestBg(logos[sl.lkey] || "", 160)) + "'></i><b>" + esc(T("Konferenz")) + "</b>" +
                 (tick ? "<span class='spoil mc__tick'>" + esc(tick) + "</span>" : "<span>" + esc(TV.hhmm(sl.start)) + "</span>") + "</div>" +
                 (live ? "<span class='mc__badge is-live'>" + esc(T("Live")) + "</span>" : "");
-            var tv = w && w.guess ? w.net : l.length ? l[0].name : "";
+            var tv = w && w.guess ? w.net : "", chs = w && w.guess ? [] : l.slice(0, 1);
+            html = footHtml(chs) + html;
             var subHtml = leagueLogo(sl, 40) + "<span>" + esc(T(sl.league[1])) + "</span>" + (tv ? "<b class='mc__dot'>·</b><span class='mc__tv is-on'>" + TV.icon("tv", 20) + esc(tv) + "</span>" : "");
-            var sig = html + subHtml + live;
+            var sig = html + subHtml + live + logoSig(chs);
             if (sig === c._sig) return;
             c._sig = sig;
             art.style.background = "var(--mc-tex), linear-gradient(112deg, #2b2340 0%, #121620 100%)";
             art.innerHTML = html;
+            putLogos(art, chs);
             cap.textContent = T("{n} matches · {l} live", { n: sl.ms.length, l: live });
             sub.innerHTML = subHtml;
         };
@@ -1295,10 +1297,33 @@
         return [];
     }
     // on a match's card: the channel your guide names, rather than its network ("beIN SPORTS 3", not "beIN SPORTS")
-    function guideName(w) {
+    function guideChan(w) {
         var l = w && w.n && !w.guess ? w.langs[w.order[0]] || [] : [], i;
-        for (i = 0; i < l.length; i++) if (l[i].how === "guide" || l[i].how === "tv") return l[i].ch.cname || l[i].ch.name;
-        return "";
+        for (i = 0; i < l.length; i++) if (l[i].how === "guide" || l[i].how === "tv") return l[i].ch;
+        return null;
+    }
+    function guideName(w) { var ch = guideChan(w); return ch ? ch.cname || ch.name : ""; }
+    /* A card's channels as their logos at the foot of its tile, instead of their names in its line. names: the
+       broadcasters it would name, each found among the match's channels; one that is not yours: [], and the line keeps the names */
+    function footChans(w, names) {
+        var all = [], out;
+        if (!w || !w.n) return [];
+        w.order.forEach(function (l) { w.langs[l].forEach(function (x) { all.push(x.ch); }); });
+        out = names.map(function (n) { var k = bcKey(n); return all.filter(function (ch) { return bcKey(ch.cname || ch.name) === k; })[0]; });
+        return out.every(Boolean) ? out : [];
+    }
+    function footHtml(chs) { return chs.length ? "<div class='mc__chans'>" + logoHtml(chs) + "</div>" : ""; }
+    function logoHtml(chs) { return chs.map(function () { return "<i class='is-chan'></i>"; }).join(""); }
+    function logoSig(chs) { return chs.map(function (ch) { return ch.id + "|" + (ch.logo || ""); }).join("|"); }
+    function putLogos(box, chs) { var l = box.querySelectorAll(".is-chan"); chs.forEach(function (ch, i) { TV.logoBox(l[i], ch); fitLogo(l[i], ch); }); }
+    // its box as wide as the logo is at that height (a square one, a long one): no hole beside it
+    function fitLogo(box, ch) {
+        TV.chanLogo(ch, function (a) {
+            if (!a) return;
+            var im = new global.Image();
+            im.onload = function () { if (im.naturalHeight) box.style.width = Math.min(150, Math.round(box.clientHeight * im.naturalWidth / im.naturalHeight)) + "px"; };
+            im.src = a;
+        });
     }
     function pubAsk() {
         var k = TV.cloud && TV.cloud.known ? TV.cloud.known() : null, now = Date.now(), l;
@@ -1330,7 +1355,7 @@
     }
     // A channel's name for the comparison: no quality, no spaces ("LIGUE1+ 2 FHD" = "Ligue 1+ 2")
     var QUALITY = / (uhd|fhd|hd|sd|4k|8k|hevc|h265|h264|50fps|60fps|1080p|720p|raw|vip|backup|direct|live|tv)(?= |$)/g;
-    function tvKey(name) { return (" " + S.fold(name || "") + " ").replace(QUALITY, " ").replace(/ /g, ""); }
+    function tvKey(name) { return (" " + S.fold(S.bare(name)) + " ").replace(QUALITY, " ").replace(/ /g, ""); }
 
     /* Who has the rights where you live (2026-27), for the matches no guide reaches yet: the network and its
        channels in your lists. A name ending in * stands for all its channels (beIN SPORTS 1, 2, 3, MAX 4…). The
@@ -1423,22 +1448,23 @@
                     "Apple TV": "MLS*|APPLE TV*", "ESPN Deportes": "ESPN DEPORTES", TUDN: "TUDN*", UniMas: "UNIMAS", Univision: "UNIVISION*", "TNT": "TNT|TNT SPORTS*", truTV: "TRUTV" };
     // a channel's name as a network's: no country tag nor quality, "sports" as "sport", no spaces ("beinsport1")
     function bcKey(name) {
-        var f = (" " + S.fold(name || "") + " ").replace(QUALITY, " ").replace(/ (\d+)(?=[a-z])/g, " $1 ");
+        var f = (" " + S.fold(S.bare(name)) + " ").replace(QUALITY, " ").replace(/ (\d+)(?=[a-z])/g, " $1 ");
         f = f.replace(/(\S) ([a-z]{2}) +$/, "$1 ").replace(/ sports /g, " sport ");
         return f.replace(/ /g, "");
     }
     /* Your channels by that name, read once per playlist (kept with it: a second look costs nothing), each with its
        countries (its tag, its category's name; none: the screen's) */
     var bcIdx = null;
-    function bcIndex(chans, cat) {
-        if (bcIdx && bcIdx.cat === cat && bcIdx.n === chans.length) return bcIdx;
+    function bcIndex(chans, cat, own) {
+        if (!own && bcIdx && bcIdx.cat === cat && bcIdx.n === chans.length) return bcIdx;
         var keys = {};
         chans.forEach(function (ch) {
             var k = bcKey(ch.cname || ch.name);
             if (k.length >= 2) (keys[k] = keys[k] || []).push(ch);
         });
-        bcIdx = { cat: cat, n: chans.length, keys: keys, all: Object.keys(keys), pat: {}, cc: {} };
-        return bcIdx;
+        var x = { cat: cat, n: chans.length, keys: keys, all: Object.keys(keys), pat: {}, cc: {} };
+        if (!own) bcIdx = x;
+        return x;
     }
     function bcCcs(idx, ch) {
         var c = idx.cc[ch.id];
@@ -1505,12 +1531,32 @@
     var HOW = { guide: 3, tv: 3, name: 2, team: 1.5, rights: 1 };
 
     var where = {}, findTimer = null, findTok = 0, finding = false, findAt = 0;
-    function findSoon(ms) { clearTimeout(findTimer); findTimer = setTimeout(findAll, ms || 300); }
+    /* (3.8.2, crash reports 474 and 475: the same Fire TV Stick of 0.9 GB, closed twice on a match) With little memory and a
+       video full screen, the search through every channel waits for the end of the video: it ran behind it each time a guide
+       came in, 95 s each. Meanwhile the channel on screen is looked at alone (Match View's button, js/matchview.js). What the
+       scores over the video ask for (asked) is searched at once, as before */
+    var findAsked = false, restCh = "";
+    function behindVideo() { return TV.SMALL && !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen()); }
+    function findSoon(ms, asked) {
+        clearTimeout(findTimer);
+        findAsked = findAsked || !!asked;
+        findTimer = setTimeout(function () { var a = findAsked; findAsked = false; if (!a && behindVideo()) findRest(true); else findAll(null, a); }, ms || 300);
+    }
+    function findRest(first) {
+        clearTimeout(findTimer);
+        if (!behindVideo()) { restCh = ""; findDone = false; if (visible || sheet.open) { TV.log("sports: the video is over, the matches' channels now"); findSoon(1500); } return; }
+        var ch = TV.osd.vodNow && TV.osd.vodNow() ? null : TV.osd.current(), id = ch ? ch.id : "";
+        if (first) { findTok++; finding = false; if (!restCh) TV.log("sports: the matches' channels wait for the end of the video (little memory)"); }
+        if (id && (first || id !== restCh)) findAll(ch);
+        restCh = id || "-";
+        findTimer = setTimeout(function () { findRest(); }, 2000);
+    }
     function guideEnd() { return Date.now() + 25 * 3600000; }         // the guide is read up to 26 h ahead (epg.js)
     /* The channels for every match still to come or in play, in small steps (the remote keeps answering) */
     var namedMemo = null, findDone = false;
     var calPool = [];                                                  // (2.5) the matches js/sportscal.js shows: their channels too, their score in play
-    function findAll() {
+    // one: that channel alone (findRest); asked: not put off by a video
+    function findAll(one, asked) {
         var cat = D.catalog(), tok = ++findTok;
         var seenIds = {}, pool = matches.concat(mine, ovPool, calPool, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
@@ -1524,7 +1570,8 @@
         if (cat && sheet.open && sheet.m) aheadFor(sheet.m, cat);
         if (!cat || !ms.length) { ms.forEach(function (m) { where[m.id] = { langs: {}, order: [], n: 0 }; }); refreshShown(); return; }
         finding = true;
-        var idx = {}, found = {}, chans = cat.live.chans.filter(visibleChan), now = Date.now(), tFind = now;
+        var idx = {}, found = {}, chans = one ? [one] : cat.live.chans.filter(visibleChan), now = Date.now(), tFind = now;
+        function later(fn) { if (!one && !asked && behindVideo()) { if (tok === findTok) findRest(true); return; } setTimeout(fn, 0); }
         ms.forEach(function (m) { found[m.id] = []; });
         // (2.4) one team named (oneOf), the Konferenz slots (#141)
         var idx1 = {}, slots = confSlots(pool), cfound = {}, cnets = {};
@@ -1533,12 +1580,14 @@
         ms.forEach(function (m) { if (m.start < guideEnd()) { from = Math.min(from, m.start - 50 * 60000); to = Math.max(to, m.start + 3 * 3600000); } });
         // 0. the official broadcaster, by its name in your lists (weeks ahead, guide or not); in your language
         // the channels by their broadcaster's name: read once per playlist (21 000 names took a moment each time)
-        if (!namedMemo || namedMemo.cat !== cat || namedMemo.n !== chans.length) {
+        var memo = one ? null : namedMemo;
+        if (!memo || memo.cat !== cat || memo.n !== chans.length) {
             var nm = {};
             chans.forEach(function (ch) { var k = tvKey(ch.cname || ch.name); if (k) (nm[k] = nm[k] || []).push(ch); });
-            namedMemo = { cat: cat, n: chans.length, named: nm };
+            memo = { cat: cat, n: chans.length, named: nm };
+            if (!one) namedMemo = memo;
         }
-        var named = namedMemo.named, bidx = bcIndex(chans, cat), here = {};
+        var named = memo.named, bidx = bcIndex(chans, cat, !!one), here = {};
         var keys = Object.keys(named), nets = {}, want = rights().cc === "US" ? "en" : TV.lang;
         function sliced(list, fn, done) {
             var k = 0;
@@ -1546,7 +1595,7 @@
                 if (tok !== findTok) return;
                 var t0 = Date.now();
                 for (; k < list.length && Date.now() - t0 < 10; k++) fn(list[k]);
-                if (k < list.length) setTimeout(run, 0); else done();
+                if (k < list.length) later(run); else done();
             })();
         }
         function index(m) { aliasInto(idx, m); oneInto(idx1, m); }
@@ -1626,7 +1675,7 @@
                 if (!h) continue;
                 for (var id in h) if (h[id].side === 3 && Math.abs(h[id].m.start - now) < 18 * 3600000) found[id].push({ ch: ch, how: "name" });
             }
-            if (i < chans.length) { setTimeout(byName, 0); return; }
+            if (i < chans.length) { later(byName); return; }
             guide();
         }
         // 2. the TV guide: a programme naming both teams, on the air at the match's start
@@ -1670,7 +1719,7 @@
                         }
                     }
                 }
-                if (g < groups.length) { setTimeout(step, 0); return; }
+                if (g < groups.length) { later(step); return; }
                 finish();
             }
         }
@@ -1690,6 +1739,7 @@
             ms.forEach(function (m) {
                 found[m.id] = found[m.id].filter(function (x) { return (x.how !== "rights" && x.how !== "tv") || !elsewhere(x.ch, m); });
                 var l = found[m.id], sure = l.some(function (x) { return x.how === "guide" || x.how === "tv"; });
+                if (one && (!l.length || chansOf(m).some(function (c) { return c.id === one.id; }))) return;        // what was known of the others stays
                 // a step that found nothing yet for a match keeps what an earlier search had found for it
                 if (!last && !l.length && where[m.id] && where[m.id].n) return;
                 /* (2.4.2) the guide named the match: the likely channels after it, those of a network it did not name
@@ -1701,6 +1751,7 @@
                 where[m.id].here = !!here[m.id];
                 where[m.id].guess = !sure && l.some(function (x) { return x.how === "rights"; });
             });
+            if (one) return;
             // (2.4, #141) the Konferenz slots: the same way
             confNow = slots;
             slots.forEach(function (sl) {
@@ -1715,6 +1766,7 @@
             refreshShown();
         }
         function finish() {
+            if (one) { finding = false; publish(true); return; }
             finding = false; findDone = true; findAt = Date.now();
             if (visible && !behind.ch) behindCheck();
             publish(true);
@@ -2135,15 +2187,18 @@
             if (withLeague) bits.push(T(m.league[1])); else if (m.note) bits.push(m.note);
             // (2.4.2) a network's channels, the match not in the guide yet: "Likely on beIN SPORTS"
             var off = tvOf(m, true), tv = st.done ? "" : off.length ? off.slice(0, 2).join(", ") : w && w.net ? (w.guess && w.n ? T("Likely on {net}", { net: w.net }) : guideName(w) || w.net) : !w ? "" : w.n ? (w.n > 1 ? T("{n} channels", { n: w.n }) : T("1 channel")) : farAhead(m) ? "" : T("Not in your lists");
+            var gc = guideChan(w), chs = st.done ? [] : off.length ? footChans(w, off.slice(0, 2)) : w && w.net && gc ? [gc] : [];
+            if (chs.length) { tv = ""; html = footHtml(chs) + html; }
             var subHtml = (withLeague ? leagueLogo(m, 40) : "") + (bits.length ? "<span>" + esc(bits.join(" · ")) + "</span>" : "") + (bits.length && tv ? "<b class='mc__dot'>·</b>" : "") +
                 (tv ? "<span class='mc__tv" + (w && w.n ? " is-on" : "") + "'>" + (w && w.n ? TV.icon("tv", 20) : "") + esc(tv) + "</span>" : "");
             /* the channels found, a refresh of the scores: each tile was made again from nothing (a screen of 120
                tiles froze 300 to 700 ms on the M8, and pressing ▼ then waited); now only what changed */
-            var sig = paintBg + html + subHtml;
+            var sig = paintBg + html + subHtml + logoSig(chs);
             if (sig === c._sig) return;
             c._sig = sig;
             art.style.background = paintBg;
             art.innerHTML = html;
+            putLogos(art, chs);
             cap.textContent = names2(m);
             sub.innerHTML = subHtml;
         };
@@ -2320,9 +2375,10 @@
         var cd = isLive(m) || st.done ? { text: st.text } : countdown(m), when = cd.text;
         var meta = [cd.dated ? "" : longDay(m.start) + " · " + TV.hhmm(m.start), m.venue].filter(Boolean).join(" · ");
         var list = w ? (w.langs[w.order[0]] || []) : [], soon = isLive(m) || m.start - Date.now() < 45 * 60000;
-        // "TF1, France 2 · French · Also in English, Spanish"
+        // the channels sure to show it, as their logos (one for a channel's qualities), then "· French · Also in English, Spanish"
+        var keys = {}, uniq = w && w.n && !w.guess ? list.map(function (x) { return x.ch; }).filter(function (ch) { var k = bcKey(ch.cname || ch.name); return keys[k] ? false : (keys[k] = true); }) : [], chs = uniq.slice(0, 3);
         var tv = !w ? "" : w.n && w.guess ? (w.here ? T("On {net} where you live", { net: w.net }) : T("Likely on {net}", { net: w.net })) + " · " + list.slice(0, 2).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 2 ? " +" + (list.length - 2) : "")
-               : w.n ? list.slice(0, 3).map(function (x) { return x.ch.name; }).join(", ") + (list.length > 3 ? " +" + (list.length - 3) : "") + " · " + langName(w.order[0]) +
+               : w.n ? (uniq.length > 3 ? "+" + (uniq.length - 3) + " · " : "") + langName(w.order[0]) +
                                  (w.order.length > 1 ? " · " + T("Also in {langs}", { langs: w.order.slice(1, 4).map(langName).join(", ") }) : "")
                            : w.net ? T("On {net} where you live", { net: w.net }) : farAhead(m) ? T("The channel comes with your TV guide, the day before.") : T("Not in your lists");
         var score = m.state !== "pre" && !/CANCEL|POSTPONED/.test(m.status);
@@ -2350,17 +2406,18 @@
                         "<div class='sh__team sh__team--ev'><span>" + esc(evTitle(m)) + "</span>" + (evLine(m) ? "<b>" + esc(evLine(m)) + "</b>" : "") + "</div>"
                       : line(two[0]) + line(two[1])) +
             (meta ? "<div class='sh__meta'>" + esc(meta) + "</div>" : "") +
-            "<div class='sh__tv'>" + (w && w.n ? TV.icon("tv", 26) : "") + "<span>" + esc(tv) + "</span></div>" +
+            "<div class='sh__tv" + (chs.length ? " is-logos" : "") + "'>" + (chs.length ? logoHtml(chs) : w && w.n ? TV.icon("tv", 26) : "") + "<span>" + esc(tv) + "</span></div>" +
             "<div class='sh__btns'></div></div>" +
             (this.items.length > 1 ? "<div class='sh__dots'>" + this.items.map(function (x, i) { return "<i" + (i === self.index ? " class='is-on'" : "") + "></i>"; }).join("") + "</div>" : "");
         // the other matches' layers made ahead, one at a time while you stay at the top of the page
         this.ahead();
         /* The scores' refresh every 30 s drew the banner again even when nothing in it had changed: its text
            (1920x800) and its buttons were painted again each time (an LG G5's graphics chip: 13 ms, and the buttons) */
-        var sig = fg + "|" + m.id + "|" + (list.length && soon ? list.map(function (x) { return x.ch.id; }).join(",") : "");
+        var sig = fg + "|" + m.id + "|" + logoSig(chs) + "|" + (list.length && soon ? list.map(function (x) { return x.ch.id; }).join(",") : "");
         if (sig === this._sig && this.nav.tiles.length) return;
         this._sig = sig;
         this.fgEl.innerHTML = fg;
+        putLogos(this.fgEl, chs);
         var box = this.fgEl.querySelector(".sh__btns"), tiles = [];
         this.acts = [];
         function btn(html, run, cls) { var b = el("div", "btn " + cls, html); box.appendChild(b); tiles.push(b); self.acts.push(run); }
@@ -3122,6 +3179,7 @@
     function openVideo(v) {
         if (TV.osd && TV.osd.pip.on()) TV.osd.pip.end();  // the corner player's box would otherwise stay over this video
         if (!(TV.ytPage() && ytHere() && !ytFailed[v.id] && !embedRefused(v))) { openVideoApp(v); return; }
+        if (!v.noRefuse && TV.lastSeen) TV.lastSeen({ kind: "video", v: { id: v.id, title: v.title || "", channel: v.channel || "", hint: v.hint || "" } });          // (3.8.1; not a trailer)
         if ((yt.pre && yt.pre.id === v.id) || !TV.helper.ready) { ytPlay(v); return; }
         /* The helper's page must answer first (#64: a TV where the helper never starts showed the browser's
            "connection refused" page in the frame until the 9 s timer gave up): the YouTube app straight away otherwise */
@@ -3413,12 +3471,12 @@
 
         // the buttons
         var btns = el("div", "match__btns"), tiles = [], acts = [];
-        function btn(html, run, primary) { var b = el("div", "btn" + (primary ? " btn--primary" : ""), html); btns.appendChild(b); tiles.push(b); acts.push(run); }
+        function btn(html, run, primary, tip) { var b = el("div", "btn" + (primary ? " btn--primary" : ""), html); if (tip) b.setAttribute("data-tip", tip); btns.appendChild(b);          /* tip: js/tips.js */ tiles.push(b); acts.push(run); }
         if (list.length) {
             btn(TV.icon("play", 28) + "<span class='btn__t'>" + esc(T("Watch on {name}", { name: list[0].ch.name })) + "</span>", function () { play(0); }, true);
             btn(TV.icon("speaker", 28) + esc(T("Versions") + " · " + langName(sheet.lang)), versions);
             // (3.0) js/matchview.js: the channel with the match beside it
-            if (isLive(m) && !m.ev && TV.matchview && TV.matchview.on()) btn(TV.icon(TV.supporter() ? "matchview" : "lock", 28) + esc(T("Match View")), function () { TV.matchview.fromPage(m, function () { play(0); }); });
+            if (isLive(m) && !m.ev && TV.matchview && TV.matchview.on()) btn(TV.icon(TV.supporter() ? "matchview" : "lock", 28) + esc(T("Match View")), function () { TV.matchview.fromPage(m, function () { play(0); }); }, false, "matchview");
             if (sheet.qAll && sheet.qAll.length > 6) btn(TV.icon("quality", 28) + esc(T("Quality") + " · " + (sheet.qf ? qBandName(sheet.qf) : T("All"))), qualityFilter);
             if (isLive(m) && liveWithTv().some(function (x) { return x.id !== m.id; })) { var mi = mvItem(m); btn(TV.icon("grid", 28) + esc(mi.label), mi.run); }
         }
@@ -4446,7 +4504,7 @@
         // their channels looked for now (once): OK on a goal plays at once
         ovPool = live.slice(0, 8).concat(soon);
         var ids = ovPool.map(function (m) { return m.id; }).join(",");
-        if (ids !== pul.ids) { pul.ids = ids; if (ovPool.some(function (m) { return !where[m.id]; })) findSoon(2000); }
+        if (ids !== pul.ids) { pul.ids = ids; if (ovPool.some(function (m) { return !where[m.id]; })) findSoon(2000, true); }
         return { live: live.map(brief), soon: soon.map(brief) };
     }
     // what the corner shows of a match: its names, its score, its minute (Hide Scores: js/scores.js shows no score)
@@ -4497,7 +4555,7 @@
         if (!ovPool.some(function (x) { return x.id === m.id; })) ovPool.push(m);
         return new Promise(function (resolve) {
             var t0 = Date.now();
-            findSoon(30);
+            findSoon(30, true);
             (function wait() {
                 if ((Date.now() - t0 > 400 && !finding) || Date.now() - t0 > 20000) { resolve(chansOf(m)); return; }
                 setTimeout(wait, 300);

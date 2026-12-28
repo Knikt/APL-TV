@@ -180,7 +180,7 @@ const CATS = { fr: { id: "fr", tag: "FR", name: "FR | France" }, de: { id: "de",
 function appTV(store, answer, prefs) {
     const posts = [], logs = [];
     const TV = {
-        lang: "en", smart: { fold: (s) => String(s || "").toLowerCase() }, debounce: (f) => f, log: (m) => logs.push(m), onMemoryLow() {},
+        lang: "en", smart: { fold: (s) => String(s || "").toLowerCase(), bare: (s) => String(s || "") }, debounce: (f) => f, log: (m) => logs.push(m), onMemoryLow() {},
         pref: (k) => (prefs || {})[k], setPref() {},
         idb: { get: async (k) => (store[k] === undefined ? undefined : JSON.parse(JSON.stringify(store[k]))), set: async (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); return true; }, del: async (k) => { delete store[k]; } },
         cloud: { ok: () => true, down() {}, post: async (p, body) => { posts.push({ p, body: JSON.parse(JSON.stringify(body)) }); return answer(p, body); } },

@@ -47,21 +47,24 @@
        votes, 5.8 at least); never what you watched, are watching, or rated down. Worked out again when your
        ratings or your last title change: each title's recommendations are kept a week, so it is quick. */
     var picks = { sig: null };
-    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0], wt = D.watchedTitles(12); return (TV.pref("autoLike") === false ? "" : "a") + wt.map(function (x) { return x.id; }).join(",") + Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : "") + ":" + traktHist.sig.length; }
+    function picksSig() { var l = TV.likes.all(), w = D.recentlyWatched()[0], wt = D.watchedTitles(12); return (TV.pref("autoLike") === false ? "" : "a") + wt.map(function (x) { return x.id; }).join(",") + Object.keys(l).map(function (k) { return k + l[k].v; }).join(",").length + ":" + (TV.likes.last() || "") + ":" + (w ? w.id : "") + ":" + elsewhere.sig.length; }
     /* (2.3, #123) Trakt (js/trakt.js): what it says you watched lately, here or in another app, and its recommendations
-       for you, the titles your playlists have; Home drawn again when they come or change */
-    var traktHist = { sig: "", items: [] }, traktRec = { sig: "", items: [] };
+       for you, the titles your playlists have; Home drawn again when they come or change. (3.8.3) what you watched
+       lately: Simkl's too (js/simkl.js), the latest of both first, a title once */
+    var elsewhere = { sig: "", items: [] }, traktRec = { sig: "", items: [] };
     function traktOn() { return !!(TV.trakt && TV.trakt.titles && TV.trakt.linked()); }
-    function traktSeen() {
-        if (!traktOn()) return [];
-        TV.trakt.titles("hist").then(function (l) {
-            var items = l.map(function (x) { return { it: x.it, at: x.ref.at || 0 }; }).filter(function (x) { return !D.isHidden(x.it); });
+    function seenElsewhere() {
+        var from = [TV.trakt, TV.simkl].filter(function (x) { return x && x.titles && x.linked(); });
+        if (!from.length) return (elsewhere = { sig: "", items: [] }).items;
+        Promise.all(from.map(function (x) { return x.titles("hist"); })).then(function (ls) {
+            var had = {}, items = [].concat.apply([], ls).map(function (x) { return { it: x.it, at: x.ref.at || 0 }; }).filter(function (x) { return !D.isHidden(x.it); })
+                .sort(function (a, b) { return b.at - a.at; }).filter(function (x) { if (had[x.it.id]) return false; return (had[x.it.id] = true); });
             var sig = items.map(function (x) { return x.it.id; }).join(",");
-            if (sig === traktHist.sig) return;
-            traktHist = { sig: sig, items: items };
+            if (sig === elsewhere.sig) return;
+            elsewhere = { sig: sig, items: items };
             view.invalidate();
         });
-        return traktHist.items;
+        return elsewhere.items;
     }
     function traktRow() {
         if (!traktOn()) return null;
@@ -116,13 +119,13 @@
             var w = it.kind === "movie" ? (D.watched(it) ? 0.7 : 0.3) : 0.5;
             seeds.push({ it: it, w: w }); mine[it.id] = 1; pos++;
         });
-        // (2.3, #123) and what Trakt says you watched elsewhere: the same small yes, 8 of them at most
-        var fromTrakt = 0;
-        traktHist.items.slice(0, 30).forEach(function (x) {
+        // (2.3, #123) and what Trakt or Simkl says you watched elsewhere: the same small yes, 8 of them at most
+        var fromThem = 0;
+        elsewhere.items.slice(0, 30).forEach(function (x) {
             var it = x.it;
             watching[it.id] = 1;
-            if (mine[it.id] || fromTrakt >= 8) return;
-            seeds.push({ it: it, w: it.kind === "movie" ? 0.7 : 0.5 }); mine[it.id] = 1; pos++; fromTrakt++;
+            if (mine[it.id] || fromThem >= 8) return;
+            seeds.push({ it: it, w: it.kind === "movie" ? 0.7 : 0.5 }); mine[it.id] = 1; pos++; fromThem++;
         });
         /* (2.4.7, #170) what you watched to the end, ticked by hand too (it counted for nothing): liked, unless you rated it or
            turned that off (then the small yes above); never suggested again */
@@ -394,9 +397,10 @@
        LG, where the banner only has titles for all audiences, it lost its titles one after the other, then vanished. The ones
        behind it (reserve) now take the place, and the banner's titles are looked at ahead, one at a time, when nothing moves */
     var reserve = [], vetting = null, vetAsked = {};
-    function interleave(m, s, tag) {
+    // alone: the movies' row is hidden, so the series one after the other
+    function interleave(m, s, tag, alone) {
         var out = [];
-        for (var i = 0; i < Math.max(m.length, s.length); i++) { if (m[i]) out.push(m[i]); if (s[i] && out.length % 3 === 2) out.push(s[i]); }
+        for (var i = 0; i < Math.max(m.length, s.length); i++) { if (m[i]) out.push(m[i]); if (s[i] && (alone || out.length % 3 === 2)) out.push(s[i]); }
         out.forEach(function (x) { why[x.id] = tag; });
         return out;
     }
@@ -424,19 +428,30 @@
         add.forEach(function (x, n) { out.splice(Math.min(out.length, 2 + n * 2), 0, x); });
         return out;
     }
+    /* (3.6.2, #159) A row hidden from Home (Settings > Home) stays out of the banner too, as Top Picks for You did: with
+       New Movies hidden, the banner of a TV stick (new titles only, below) went on showing them, "New Movie" written over
+       each. Nor under another name: the last titles added leave out the new ones of a hidden row. */
+    var ROW_OF = { trendmovies: "trendmovies", trendseries: "trendseries", newmovies: "newmovies", newseries: "newshows" };
+    function forBanner(kind, g) {
+        if (ROW_OF[g + kind] && rowHidden(ROW_OF[g + kind])) return [];
+        var l = D.itemsIn(kind, g), since = new Date().getFullYear() - 1;
+        return g === "recent" && rowHidden(ROW_OF["new" + kind]) ? l.filter(function (x) { return !(x.year >= since); }) : l;
+    }
     function pickFeatured() {
         why = {};
+        if (TV.pref("bannerOff")) { reserve = []; return []; }          // (3.8.2, #223) Settings > Home: Home starts with your rows
         // little memory (core.js TV.SMALL): the new releases only (the trending titles need the whole catalog indexed)
-        var out = TV.SMALL ? [] : interleave(mixed(D.itemsIn("movies", "trend").slice(0, 24)).slice(0, 12), mixed(D.itemsIn("series", "trend").slice(0, 14)).slice(0, 8), "trend");
-        if (out.length < 6) out = out.concat(interleave(mixed(D.itemsIn("movies", "new").slice(0, 24)).slice(0, 12), mixed(D.itemsIn("series", "new").slice(0, 14)).slice(0, 8), "new").filter(function (x) { return out.indexOf(x) < 0; }));
+        var out = TV.SMALL ? [] : interleave(mixed(forBanner("movies", "trend").slice(0, 24)).slice(0, 12), mixed(forBanner("series", "trend").slice(0, 14)).slice(0, 8), "trend", rowHidden("trendmovies"));
+        if (out.length < 6) out = out.concat(interleave(mixed(forBanner("movies", "new").slice(0, 24)).slice(0, 12), mixed(forBanner("series", "new").slice(0, 14)).slice(0, 8), "new", rowHidden("newmovies")).filter(function (x) { return out.indexOf(x) < 0; }));
         // (iPhone 08/12) nothing new nor trending (an M3U without dates, a catalog of old films): the best rated titles, else
         // the last ones added, called Featured. The banner was hidden and Home began with a row
         if (!out.length && !TV.SMALL) out = interleave(mixed(D.itemsIn("movies", "top").slice(0, 24)).slice(0, 12), mixed(D.itemsIn("series", "top").slice(0, 14)).slice(0, 8), "pick");
-        if (!out.length) out = interleave(D.itemsIn("movies", "recent").slice(0, 12), D.itemsIn("series", "recent").slice(0, 8), "pick");
+        if (!out.length) out = interleave(forBanner("movies", "recent").slice(0, 12), forBanner("series", "recent").slice(0, 8), "pick");
+        if (!out.length) out = interleave(D.itemsIn("movies", "recent").slice(0, 12), D.itemsIn("series", "recent").slice(0, 8), "pick");      // nothing else: never an empty top
         var known = TV.meta.bannerKnown || function () {};
         [["trend", "trend"], ["new", "new"], ["top", "pick"], ["recent", "pick"]].forEach(function (g) {
             if (TV.SMALL && g[0] !== "new" && g[0] !== "recent") return;
-            var m = D.itemsIn("movies", g[0]).slice(0, 40), s = D.itemsIn("series", g[0]).slice(0, 24), i;
+            var m = forBanner("movies", g[0]).slice(0, 40), s = forBanner("series", g[0]).slice(0, 24), i;
             for (i = 0; i < Math.max(m.length, s.length); i++) [m[i], s[i]].forEach(function (x) { if (x && out.indexOf(x) < 0) { out.push(x); if (!why[x.id]) why[x.id] = g[1]; } });
         });
         // titles already known to have an adult rating stay out of the banner (see TV.meta.bannerSafe)
@@ -1161,8 +1176,8 @@
             if (f && art) { var old = art.querySelector(".card__seen"); if (old) art.removeChild(old); art.appendChild(el("div", "card__air" + (f.isNew ? " is-new" : ""), esc(airLabel(f)))); }
             return c;
         } });
-        var lastSeen = D.recentlyWatched()[0], th = traktSeen()[0];
-        // (2.3, #123) the last title Trakt says you watched, when it is newer than the last one watched here
+        var lastSeen = D.recentlyWatched()[0], th = seenElsewhere()[0];
+        // (2.3, #123) the last title Trakt or Simkl says you watched, when it is newer than the last one watched here
         if (th && (!lastSeen || th.at > seenAt(lastSeen))) lastSeen = th.it;
         var bw = becauseRow("watched", lastSeen);
         if (bw) addRow(T("Because You Watched {title}", { title: bw.title }), bw.items, "poster", { rid: "because" });
@@ -1299,6 +1314,8 @@
         /* The top bar hides only while you are in the rows: with the focus on the tabs it stays (#37, #36: a Home with no
            featured title yet, a big catalog still loading, kept the rows' zone and hid the bar over the tabs) */
         // and with no featured title, the first row stays under the bar (the start lands there)
+        // (3.8.2) no banner: a 3D theme's scenery is the rows' one from the first row (css/worlds.css), its stage was drawn around the rows
+        document.body.classList.toggle("no-banner", visible && !featured.length);
         document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view" && (featured.length > 0 || zone > 0));
         if (!inRows) { page.style.transform = "translateY(0)"; return; }
         var top = strips[zone].root.offsetTop;
@@ -1353,7 +1370,7 @@
             // (2.4) and in your Nuvio account (js/nuvio.js)
             if (TV.nuvio && TV.nuvio.fresh) TV.nuvio.fresh();
         },
-        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); if (TV.openCard) TV.openCard.leave("home"); if (TV.preview) TV.preview.leave("home"); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
+        hide: function () { visible = false; clearInterval(heroTimer); clearTimeout(trTimer); trStop(); if (TV.openCard) TV.openCard.leave("home"); if (TV.preview) TV.preview.leave("home"); TV.meta.clearQueue(); document.body.classList.remove("in-rows", "no-banner"); },
         enter: function () { paint(true); },
         pointAt: function (el) {
             // Setup buttons have no strip. Pick the touched tile even if Home lost focus on a tab change.

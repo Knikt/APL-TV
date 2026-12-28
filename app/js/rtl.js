@@ -148,7 +148,7 @@
         ".is-rtl body { text-align: right; }\n" +
         // a text in the other writing: read in its own way (the whole player, from left to right around it)
         ZONE.split(", ").map(function (z) { return ".is-rtl " + z + " *"; }).join(", ") + " { unicode-bidi: plaintext; }\n" +
-        ".is-rtl .person__bio, .is-rtl .detail__desc, .is-rtl .hero__desc { unicode-bidi: plaintext; }\n" +
+        ".is-rtl .person__bio, .is-rtl .detail__desc, .is-rtl .detail__tagline, .is-rtl .hero__desc { unicode-bidi: plaintext; }\n" +
         // the shades drawn as pictures (css/tv.css): dark where the text is
         ".is-rtl .bg__scrim { transform: scaleX(-1); }\n" +
         // Arabic letters stand taller and go lower: a big title is not cut

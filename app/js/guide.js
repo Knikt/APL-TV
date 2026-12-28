@@ -13,15 +13,22 @@
     var PX_MIN = 10, ROW_H = 92,          // (3.6, #223) 64 with Compact Rows (css .guide is-compact)
         ABOVE = 4, CH_W = 300, GRID_W = 1520, SPAN_MIN = Math.floor(GRID_W / PX_MIN), VIS = 580;
     /* (2.0) A phone held upright (TV.PORTRAIT): a narrower grid with a bit more time in it, as tall as the page */
+    // (3.8.1, #223) Settings > TV Guide > Text Size in the Guide (css .has-gx, --gx)
+    function sizeText() {
+        var k = { s: 0.84, m: 1, l: 1.15, xl: 1.3 }[TV.pref("guideText")];
+        root.classList.toggle("has-gx", !!k); root.classList.toggle("is-gxs", k < 1); root.classList.toggle("is-gxl", k > 1);
+        if (k) root.style.setProperty("--gx", String(k)); else root.style.removeProperty("--gx");
+    }
     function sizeGrid() {
         PX_MIN = TV.PORTRAIT ? 6 : 10;
         // (08/12) the page's 760 less its margins and the channels' column (css/tv2.css .is-portrait .grow__progs)
-        CH_W = TV.PORTRAIT ? 176 : 300;
-        GRID_W = TV.PORTRAIT ? TV.PW - 40 - CH_W - TV.safe.left - TV.safe.right : col ? 1150 : 1520;          // (3.6) css .guide has-col
+        var wide = !TV.PORTRAIT && TV.pref("guideNames") && TV.pref("guideCol") === "wide";          // (3.6.2, #223) long names read whole; css .is-widech
+        CH_W = TV.PORTRAIT ? 176 : wide ? 500 : 300;
+        GRID_W = TV.PORTRAIT ? TV.PW - 40 - CH_W - TV.safe.left - TV.safe.right - (col ? 330 : 0) : (col ? 1150 : 1520) - (CH_W - 300);          // (3.6) css .guide has-col
         SPAN_MIN = Math.floor(GRID_W / PX_MIN);
         ROW_H = TV.pref("guideRows") === "compact" ? 64 : 92;
         ABOVE = ROW_H === 64 ? Math.max(4, Math.floor(580 / ROW_H - 1.6)) : 4;
-        if (root) root.classList.toggle("is-compact", ROW_H === 64);
+        if (root) { root.classList.toggle("is-compact", ROW_H === 64); root.classList.toggle("is-widech", wide); sizeText(); }
         // (iPhone 08/12) down to the tabs at the bottom, from under the status bar (css/tv2.css .is-portrait .guide__grid)
         VIS = TV.PORTRAIT ? Math.max(260, (global.innerHeight || 1080) - (TV.WIDE ? 222 : 336) - TV.safe.top - TV.barRoom() - (TV.headRoom ? TV.headRoom() : 0)) : 580;
     }
@@ -47,16 +54,27 @@
            made, and the focus stays on a channel in sight (its preview once the list stops) */
         rowsEl._tscroll = { axis: "y", el: rowsEl,
             get: function () { return scrollY; },
-            max: function () { return Math.max(0, chans.length * ROW_H - VIS + ROW_H * 0.6); },
+            max: function () { return Math.max(0, chans.length * ROW_H - (TV.NATIVE ? gridBody.clientHeight || VIS : VIS) + ROW_H * 0.6); },
             set: function (s) {
                 if (!chans.length) return;
                 s = TV.clamp(s, 0, this.max());
-                var lo = Math.ceil(s / ROW_H), hi = Math.floor((s + VIS - ROW_H * 1.6) / ROW_H);
+                var tall = TV.NATIVE ? gridBody.clientHeight || VIS : VIS;           // (a phone: less of it under a picture)
+                var lo = Math.ceil(s / ROW_H), hi = Math.floor((s + tall - ROW_H * 1.6) / ROW_H);
                 // drawRows makes the rows 4 above to 6 below the focused one: the ones on screen are among them
-                var seeTop = Math.floor(s / ROW_H), seeEnd = Math.ceil((s + VIS) / ROW_H);
+                var seeTop = Math.floor(s / ROW_H), seeEnd = Math.ceil((s + tall) / ROW_H);
                 var r = TV.clamp(row, Math.max(lo, seeEnd - 6), Math.max(Math.max(lo, seeEnd - 6), Math.min(hi, seeTop + 4)));
                 r = TV.clamp(r, 0, chans.length - 1);
                 scrollY = s;
+                // (3.8, #223) a phone: the rows made are the ones in sight and a few around (inSight), not those around the focus:
+                // where more than ten fit, the first channels stayed hidden once the finger came back to the top. Made again
+                // only past them; between, the focus alone moves
+                if (TV.NATIVE) {
+                    r = TV.clamp(row, lo, Math.max(lo, hi)); r = TV.clamp(r, 0, chans.length - 1);
+                    var moved = r !== row; row = r;
+                    if (seeTop < madeFrom || Math.min(chans.length, seeEnd) > madeTo) drawRows(); else if (moved) markFocus();
+                    nowTall();
+                    return;
+                }
                 if (r !== row) { row = r; drawRows(); } else { if (!TV.NATIVE) rowsEl.style.transform = "translateY(" + (-s) + "px)"; nowTall(); }
             },
             maxGlide: ROW_H * 18,                     // a guide row is heavy to make: a glide of 18 channels at most
@@ -131,20 +149,29 @@
 
     // (2.0) from, to: the rows on a glide's way (js/touch.js), made before it starts; else ABOVE to 6 below the focus
     var natBusy = false;                  // (2.1) a phone: the rows drawn again because the finger scrolls them
+    var madeFrom = 0, madeTo = 0;         // the rows made now: from this one to before that one
+    // a phone: the rows in sight, and six more on each side; the focus's own when the list is about to go to it
+    function inSight() {
+        var y = row * ROW_H, h = gridBody.clientHeight || VIS, t = gridBody.scrollTop;
+        if (!natBusy && (y < t || y + ROW_H > t + h)) t = Math.max(0, y - ROW_H);
+        return [Math.floor(t / ROW_H) - 6, Math.ceil((t + h) / ROW_H) + 6];
+    }
     function drawRows(from, to) {
         rowsEl.innerHTML = "";
         cells = {};
+        if (TV.NATIVE && from === undefined) { var see = inSight(); from = see[0]; to = see[1]; }
         var first = Math.max(0, from !== undefined ? from : row - ABOVE), last = Math.min(chans.length, to !== undefined ? to : first + Math.max(11, Math.ceil(VIS / ROW_H) + 6));
+        madeFrom = first; madeTo = last;
         var spacer = el("div"); spacer.style.height = (first * ROW_H) + "px";
         rowsEl.appendChild(spacer);
-        var now = Date.now();
+        var now = Date.now(), names = TV.pref("guideNames");
         for (var i = first; i < last; i++) {
             var ch = chans[i], r = el("div", "grow");
-            var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : ""));
+            var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : "") + (names ? "" : " is-nameless"));
             var logo = el("div", "grow__logo");
             TV.logoBox(logo, ch);
             chEl.appendChild(logo);
-            chEl.appendChild(el("div", "grow__txt", (TV.chNum(ch) ? "<div class='grow__num'>" + esc(TV.chNum(ch)) + "</div>" : "") + "<div class='grow__name'>" + esc(ch.name) + "</div>"));
+            chEl.appendChild(el("div", "grow__txt", (TV.chNum(ch) ? "<div class='grow__num'>" + esc(TV.chNum(ch)) + "</div>" : "") + (names ? "<div class='grow__name'>" + esc(ch.name) + "</div>" : "")));
             r.appendChild(chEl);
             var pr = el("div", "grow__progs");
             cells[i] = [];
@@ -155,8 +182,9 @@
                 if (w < 8) return;
                 var c = el("div", "gcell" + (p[4] ? " is-empty" : "") + (p[0] <= now && p[1] > now ? " is-now" : "") + (p[1] <= now ? " is-past" : "") + (w < 60 ? " is-tiny" : w > 220 ? " is-two" : "") +
                                (since && !p[4] && !p[6] && p[1] <= now && p[0] > since ? " has-replay" : ""));
+                var fresh = !p[4] && TV.epg.isNew(p);             // the guide's <new/>: its tag beside the hours, alone in a cell too narrow for them
                 TV.start(c, x + "px"); c.style.width = w + "px";
-                c.innerHTML = "<div class='gcell__t'>" + (!p[4] && p[0] > now && reminded(ch, p) ? "<span class='gcell__bell'>" + TV.icon("bell", 20) + "</span>" : "") + esc(p[2] || (p[4] ? "" : "")) + "</div>" + (w > 150 && !p[4] ? "<div class='gcell__h'>" + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</div>" : "");
+                c.innerHTML = "<div class='gcell__t'>" + (!p[4] && p[0] > now && reminded(ch, p) ? "<span class='gcell__bell'>" + TV.icon("bell", 20) + "</span>" : "") + esc(p[2] || (p[4] ? "" : "")) + "</div>" + (!p[4] && (w > 150 || fresh) ? "<div class='gcell__h'>" + (fresh ? "<span class='gcell__new'>" + esc(T("NEW")) + "</span>" : "") + (w > (fresh ? 150 + roomNew() : 150) ? TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) : "") + "</div>" : "");
                 c._p = p;
                 pr.appendChild(c);
                 cells[i].push(c);
@@ -168,9 +196,10 @@
         if (TV.NATIVE) {
             // (2.1) a phone: the list as long as its channels, left where the finger put it
             rowsEl.style.height = (chans.length * ROW_H + (TV.barRoom ? TV.barRoom() + 20 : 0)) + "px";
-            if (y < gridBody.scrollTop || y + ROW_H > gridBody.scrollTop + gridBody.clientHeight) { if (from === undefined && !natBusy) gridBody.scrollTop = Math.max(0, y - ROW_H); }
+            if (y < gridBody.scrollTop || y + ROW_H > gridBody.scrollTop + gridBody.clientHeight) { if (!natBusy) gridBody.scrollTop = Math.max(0, y - ROW_H); }
         } else {
-            if (y - scrollY > VIS - ROW_H * 1.6) scrollY = y - VIS + ROW_H * 1.6;
+            // (3.8) stopped on a whole channel: the one cut at the top was not made (ABOVE), an empty band under the hours
+            if (y - scrollY > VIS - ROW_H * 1.6) scrollY = Math.ceil((y - VIS + ROW_H * 1.6) / ROW_H) * ROW_H;
             if (y - scrollY < 0) scrollY = y;
             rowsEl.style.transform = "translateY(" + (-scrollY) + "px)";
         }
@@ -196,6 +225,14 @@
         if (c && zone === "grid" && TV.shell.focusOn() === "view") c.classList.add("is-focused");
         describe(c ? c._p : null, chans[row]);
     }
+    // what NEW takes beside the hours, in the language's own word and the text's size: hours that would be cut are left out
+    var newRoom = {};
+    function roomNew() {
+        var word = T("NEW"), size = TV.pref("textSize") || "", k = size + "|" + word;
+        if (!newRoom[k]) newRoom[k] = Math.round((22 + word.length * 9) * (/^x/.test(size) ? 1.9 : size === "l" ? 1.45 : 1));
+        return newRoom[k];
+    }
+    function newBadge(p) { return TV.epg.isNew(p) ? "<span class='badge'>" + esc(T("NEW")) + "</span>" : ""; }
     function describe(p, ch) {
         descTok++;
         var cat = catId === "fav" ? { name: T("Favorites") } : catId === "all" ? { name: T("All Channels") } : catId === "own" ? { name: T("Your Channels") } : String(catId).indexOf("grp:") === 0 ? (D.chanGroupOf(catId) || {}) : D.catOf({ cat: catId });
@@ -224,7 +261,7 @@
         if (!TV.PHONE && !TV.PORTRAIT) { about(title, real ? p : null, ch); return; }
         top.appendChild(el("div", "guide__meta", (TV.chNum(ch) ? "<span class='badge'>" + esc(TV.chNum(ch)) + "</span>" : "") + "<span>" + esc(ch.name) + "</span>" +
             (real ? "<span class='dot'></span><span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
-            (real && p[0] <= Date.now() && p[1] > Date.now() ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "")));
+            (real && p[0] <= Date.now() && p[1] > Date.now() ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "") + (real ? newBadge(p) : "")));
         if (real && p[3]) top.appendChild(el("div", "guide__desc", esc(p[3])));
         // (2.0.3) a big guide's later programme: its plot asked now, shown if it is still the one chosen
         else if (real && TV.epg.plotOf) {
@@ -240,7 +277,7 @@
         var tok = descTok, now = Date.now(), on = p && p[0] <= now && p[1] > now, logo = el("div", "guide__logo"),
             meta = el("div", "guide__meta", (TV.chNum(ch) ? "<span class='badge'>" + esc(TV.chNum(ch)) + "</span>" : "") +
                 (p ? "<span>" + TV.dayName(new Date(p[0])) + " " + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</span>" : "") +
-                (on ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(p) * 100) + "%'></i></div><span>" +
+                (on ? "<span class='badge badge--live'>" + esc(T("LIVE")) + "</span>" : "") + (p ? newBadge(p) : "") + (on ? "<div class='bar'><i style='width:" + Math.round(TV.epg.progress(p) * 100) + "%'></i></div><span>" +
                     esc(T("{n} min left", { n: Math.max(1, Math.round((p[1] - now) / 60000)) })) + "</span>" : "")),
             facts = el("div", "guide__facts"), desc = el("div", "guide__desc"), more = null;
         TV.logoBox(logo, ch);
@@ -395,6 +432,7 @@
             layCol();
             sizeGrid();
             document.body.classList.add("in-guide");
+            document.body.classList.toggle("guide-glass", !!TV.pref("guideGlass"));          // (3.8.4, #245)
             // From Live TV: the channel playing there goes on behind the grid, without starting again
             var on = TV.live.current();
             playingId = on ? on.id : null;
@@ -557,14 +595,14 @@
                 if (hc) TV.categoryMenu(hc, function () { load(true); fillCol(); markFocus(); }, (col ? TV.live.pinItem(hc) : []).concat(TV.live.catFavItem(hc)));
                 return;
             }
-            var ch = chans[row], fav = D.isFav(ch.id);
+            var ch = chans[row], fav = D.isFav(D.favKey(ch));
             if (ch.own && TV.own) { TV.own.menu(ch, { after: function () { load(true); markFocus(); }, back: function () { TV.live.play(ch, chans); } }); return; }
             // the programme focused, kept by the provider: its replay first (issue #10)
             var c0 = focusedCell(), p0 = c0 && c0._p, replay = p0 && !p0[4] && !p0[6] && p0[0] <= Date.now() && TV.catchup && TV.catchup.can(ch, p0[0]);
             TV.menu(TV.chTitle(ch), (replay ? [{ label: p0[1] <= Date.now() ? T("Watch the Replay") : T("Start Over"), icon: "restart", run: function () { TV.catchup.play(ch, p0); } }] : []).concat([
                 { label: T("Watch"), icon: "play", run: function () { TV.live.play(ch, chans); } }
             ]).concat(remindItems(ch, p0)).concat(TV.rec ? TV.rec.items(ch, p0 && !p0[4] ? p0 : null) : []).concat([
-                { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFav(ch.id); } }
+                { label: fav ? T("Remove from Favorites") : T("Add to Favorites"), icon: fav ? "starLine" : "star", run: function () { D.toggleFavOf(ch); } }
             ]).concat(TV.multiview.items(ch)).concat([
                 { label: T("TV Guide for This Channel"), icon: "list", run: function () { TV.live.guideMenu(ch); } },
                 { label: T("Change Category"), icon: "list", run: function () { pickCategory(); } },
@@ -636,5 +674,5 @@
     TV.views = TV.views || {};
     TV.views.guide = view;
     // a phone turned while the Guide shows: the grid made again at its new size
-    if (TV.turned) TV.turned(function () { if (visible && root && !!col !== TV.catCol.on()) { layCol(); fillCol(); } sizeGrid(); if (visible && root) { drawRuler(); drawRows(); markFocus(); } });
+    if (TV.turned) TV.turned(function () { if (visible && root && !!col !== TV.catCol.on()) { layCol(); fillCol(); } else if (col && visible) col.fit(); sizeGrid(); if (visible && root) { drawRuler(); drawRows(); markFocus(); } });
 })(window);

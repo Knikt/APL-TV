@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "3.6.0";
+    TV.VERSION = "3.8.6";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -32,8 +32,14 @@
        tabs side by side were too small for a finger, and their names cut. */
     var BAR = { home: 1, live: 1, movies: 1, series: 1, podcasts: 1, search: 1 }, LIVE_GROUP = { live: 1, guide: 1, sports: 1 }, BASE_IDS = {};
     BASE.forEach(function (t) { BASE_IDS[t.id] = 1; });
-    function inBar(t) { return !TV.PORTRAIT || !!BAR[t.id] || !BASE_IDS[t.id]; }
-    function barTab(id) { return TV.PORTRAIT && LIVE_GROUP[id] ? "live" : id; }
+    /* (3.8.1) an iPhone: four places and Search, what iOS's bar has room for (its bubble is 72 points wide: with a fifth tab
+       it lay over its neighbour's name). Podcasts are one more choice of Live TV's switch there */
+    function inGroup(id) { return !!LIVE_GROUP[id] || (id === "podcasts" && !!TV.IOS && TV.PORTRAIT && !TV.ROOMY); }
+    // (3.8.1, #223) the switch's place in the bar: Live TV's, or the TV Guide's when its tab is the only one (Settings)
+    function groupTab() { return hasTab("live") ? "live" : "guide"; }
+    function hasTab(id) { return TABS.some(function (t) { return t.id === id; }); }
+    function inBar(t) { return !TV.PORTRAIT || (inGroup(t.id) ? t.id === groupTab() : !!BAR[t.id]) || !BASE_IDS[t.id]; }
+    function barTab(id) { return TV.PORTRAIT && inGroup(id) ? groupTab() : id; }
     var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null, prevTab = null;
 
     /* The tabs, with one per media server (Plex, Jellyfin, Emby: js/library.js) after Series */
@@ -46,6 +52,9 @@
         if (TV.SMALL && TV.pref("tvGuide") === false) base = base.filter(function (t) { return t.id !== "guide"; });
         // Settings > Display > Guide Tab off (#48)
         if (TV.pref("guideTab") === false) base = base.filter(function (t) { return t.id !== "guide"; });
+        // (3.8.1, #223) Settings > Display > Live TV and TV Guide: the TV Guide alone, by its whole name
+        else if (TV.pref("liveTabs") === "guide" && base.some(function (t) { return t.id === "guide"; })) base = base.filter(function (t) { return t.id !== "live"; }).map(function (t) {
+            return t.id === "guide" ? { id: "guide", sym: t.sym, label: T("TV Guide"), short: t.label } : t; });
         // (3.0) Settings > Display > Podcasts Tab off
         if (TV.pref("podcastsTab") === false) base = base.filter(function (t) { return t.id !== "podcasts"; });
         var after = base.map(function (t) { return t.id; }).indexOf("series") + 1;
@@ -64,10 +73,12 @@
             if (TV.PORTRAIT) {
                 var pt = el("div", "tab" + (inBar(t) ? "" : " tab--off") + (t.id === "search" ? " tab--search" : ""), "<i class='tab__ic'>" + TV.icon(t.icon || t.sym || "grid", 30) + "</i><span class='tab__name'>" + esc(t.short || t.label) + "</span>");
                 pt.setAttribute("data-id", t.id);
+                if (t.id === "podcasts") pt.setAttribute("data-tip", t.id);          // (3.8.3) js/tips.js
                 (t.id === "search" ? nav : group).appendChild(pt);
                 return pt;
             }
             var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : bar === "words" ? esc(t.label) : TV.icon(t.sym || "grid", 30) + "<span class='tab__name'>" + esc(t.label) + "</span>");
+            if (t.id === "podcasts") e.setAttribute("data-tip", t.id);
             nav.appendChild(e);
             return e;
         });
@@ -206,7 +217,7 @@
         var cur = tabEls[TABS.map(function (t) { return t.id; }).indexOf(barTab(current))];
         // (2.1.2) only for a tab the capsule shows: Settings' tab is hidden on a phone (tab--off), and scrolled there (a
         // playlist's form, typing in it) the capsule shrank to nothing, a 6-point sliver in the corner, the tabs gone
-        on = !!on && TV.PORTRAIT && !!cur && inGlass(cur) && !cur.classList.contains("tab--off") && !lensHeld;
+        on = !!on && !(TV.glassBar && TV.glassBar()) && TV.PORTRAIT && !!cur && inGlass(cur) && !cur.classList.contains("tab--off") && !lensHeld;
         if (on === nav.classList.contains("is-mini")) return;
         nav.classList.toggle("is-mini", on);
         clearTimeout(miniT);
@@ -248,13 +259,13 @@
         document.documentElement.classList.toggle("has-phead", on);
         if (!on) { if (head) head.classList.remove("is-on"); if (was) headMoved(); return; }
         if (!head) { head = el("div", "phead"); head.id = "phead"; document.body.appendChild(head); }
-        var group = LIVE_GROUP[current] ? TABS.filter(function (t) { return LIVE_GROUP[t.id]; }) : null;
+        var group = inGroup(current) ? TABS.filter(function (t) { return inGroup(t.id); }) : null;
         var key = current + "|" + (group ? group.map(function (t) { return t.id; }).join(",") : "") + "|" + TV.langKey;
         if (head._key !== key) {
             head._key = key;
             var t = TABS.filter(function (x) { return x.id === current; })[0];
             head.innerHTML = (group && group.length > 1
-                ? "<div class='seg'>" + group.map(function (g) {
+                ? "<div class='seg" + (group.length > 3 ? " seg--4" : "") + "'>" + group.map(function (g) {
                       return "<span class='seg__i" + (g.id === current ? " is-on" : "") + "' data-tab='" + g.id + "'>" + esc(g.id === "live" ? T("Channels") : g.label) + "</span>"; }).join("") + "</div>"
                 : "<span class='phead__title'>" + esc(t ? t.label : "") + "</span>") +
                 "<span class='phead__me' id='headMe'></span>";
@@ -269,6 +280,7 @@
 
     var searchFrom = null;          // the tab the quick search was opened from (the magnifier, the remote's key): Back goes there
     function go(id, enter) {
+        if (id === "live" && !hasTab("live")) id = "guide";          // (3.8.1, #223) its tab put away
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
         if (i < 0) return;
         if (id !== "search") searchFrom = null;
@@ -287,14 +299,15 @@
             viewOf(id).show();
             if (TV.motion) TV.motion.page(TV.$("v-" + id), side < 0 ? 0 : i > side ? 1 : -1, old);          // (2.6) from the side of its tab
             if (TV.DEV) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.log("page " + id + " shown in " + (Date.now() - t0) + " ms"); }); });
-            if (id !== "live" && id !== "guide") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
+            if ((id !== "live" && id !== "guide") || TV.pref("startPlay") === "resume") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
         }
         // (2.0) Settings shut (a kids profile, or locked by a code): its page is not drawn behind the tab either
         // (resting on the tab showed a kid the account's e-mail and the playlists)
         TV.$("v-settings").classList.toggle("is-shut", id === "settings" && settingsShut());
+        // (3.8.2) before the page has the focus: one that puts them away (Movies' plot, js/vod.js topAway) had them back over its words
+        TV.$("top").classList.remove("is-hidden");
         if (enter) toView(); else { focusOn = "tabs"; viewOf(id).blur(); }
         paintTabs();
-        TV.$("top").classList.remove("is-hidden");
     }
     /* (2.4.9, #172) a kids profile: Settings is a small page of its own (js/settings.js kidPage: its Home, its colors, its
        cards), unless a grown-up said no on the profile's page. No code for it: nothing of the grown-ups is on it */
@@ -352,7 +365,7 @@
                 if (code === K.DOWN) { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
                 // (2.1) a video in the corner: Back from the tabs, on any page, brings it back full screen
                 if (TV.isBack(code)) { if (pipOn()) TV.osd.pip.full(); else if (current !== "home") go("home"); else askQuit(); return; }
-                if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf("live").key(code); return; }
+                if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf(groupTab()).key(code); return; }
                 return;
             }
             var v = viewOf(current);
@@ -473,6 +486,7 @@
         "categories": function () {
             if (current === "guide" && TV.views.guide && TV.views.guide.categories) return TV.views.guide.categories();
             if (current !== "live") go("live", true);
+            if (current === "guide") return !!(TV.views.guide.categories && TV.views.guide.categories());
             return !!(TV.live && TV.live.categories && TV.live.categories());
         }
     };
@@ -514,6 +528,7 @@
     TV.shell = {
         screen: screen, go: go, toTabs: toTabs, toView: toView, step: step,
         focusOn: function () { return focusOn; },
+        pages: function () { return TABS.filter(function (t) { return t.id !== "search" && t.id !== "settings"; }).map(function (t) { return { id: t.id, label: t.label }; }); },
         // (2.3) Home from the phone's remote (js/remote.js): APL TV's Home as the remote's Home key, never out to the launcher
         home: function () { if (!atRest()) homeKey(); },
         // (2.3) the page can take the keys without a question first (Settings locked by a code, a kid's profile): js/touch.js
@@ -533,7 +548,7 @@
         // a tab by its name, and the one the bar shows (js/glass.js: an iPhone's bar drawn by iOS)
         tapId: function (id) { var i = TABS.map(function (t) { return t.id; }).indexOf(id); return i >= 0 && !!tabEls[i] && TV.shell.tapTab(tabEls[i]); },
         barSel: function () { return barTab(current); },
-        lensGrab: lensGrab, lensMove: lensMove, lensDrop: lensDrop, barMini: barMini,
+        lensGrab: lensGrab, lensMove: lensMove, lensDrop: lensDrop, barMini: barMini, supportNote: supportNote,
         // (2.1) a phone's top: the switch Channels | Guide | Sports, and your picture (Settings)
         openTab: function (id) {
             if (TV.topNav() !== screen || TABS.map(function (t) { return t.id; }).indexOf(id) < 0) return false;
@@ -847,33 +862,38 @@
     /* (2.2.1) Now and then (one start after about 7 days of use), a word on what keeps APL TV going and the Supporter
        page as a code to scan. Only Close: on purpose, nothing switches it off. Never for a Supporter or Lifetime account,
        never on a kid's profile, during the first setup, over a picture or over another question (it waits, then gives up). */
+    var usedAt = 0;
+    ["pointerdown", "pointermove", "touchmove", "wheel", "keydown"].forEach(function (k) { document.addEventListener(k, function () { usedAt = Date.now(); }, true); });
     function supportNote(tries) {
         tries = tries || 0;
         if (!TV.DONATE || !TV.qr || (TV.supporter && TV.supporter()) || (TV.profiles && TV.profiles.isKid && TV.profiles.isKid())) return;
-        if (TV.pref("setupDone") !== 1 || !D.sources().length) return;
+        if ((TV.pref("setupDone") !== 1 && listed()) || !D.sources().length) return;
         var st = TV.load("supportNote", null) || { day: "", days: 0 }, today = new Date().toDateString();
         if (st.day !== today) { st.day = today; st.days = (st.days || 0) + 1; TV.save("supportNote", st); }
         if (st.days < 7) return;
         if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { if (tries < 30) setTimeout(function () { supportNote(tries + 1); }, 60000); return; }
+        // (3.7.1) never under the finger or between two presses: it came up in the middle of a scroll
+        if (Date.now() - usedAt < 6000) { setTimeout(function () { supportNote(tries); }, 3000); return; }
         st.days = 0; TV.save("supportNote", st);
         TV.log("support note shown");
-        dropIfBusy(TV.alert({ title: T("Support APL TV"),
-            message: TV.TOUCH ? T("APL TV is free, with no ads, and made by one person. Its guides, sports, account sync and updates run on servers paid for every month. Becoming a Supporter keeps them running and new versions coming: the address below opens the Supporter page. Thank you!")
-                : T("APL TV is free, with no ads, and made by one person. Its guides, sports, account sync and updates run on servers paid for every month. Becoming a Supporter keeps them running and new versions coming: scan the code with your phone's camera. Thank you!"),
-            node: supportCode(), buttons: [{ label: T("Close") }] }));
+        dropIfBusy(TV.supportCard());
     }
-    /* (2.4) the Supporter page: its code to scan on a TV; on a phone or a computer (nothing there to scan it with) its
-       address instead, which opens it in the browser (the note above keeps Close as its only button) */
-    function supportCode() {
-        var box = el("div", "alert__qr"), addr = TV.DONATE.replace(/^https?:\/\//, ""), url = el("div", "alert__qrurl" + (TV.TOUCH ? " is-link" : ""), esc(addr));
-        if (!TV.TOUCH) box.appendChild(TV.qr.canvas(TV.DONATE, 360));
-        else {
-            url.setAttribute("data-own-touch", "");             // js/touch.js leaves the tap to it
-            url.onclick = function () { if (!(TV.openSite && TV.openSite(TV.DONATE))) TV.toast(addr); };
-        }
-        box.appendChild(url);
-        return box;
+    /* (3.8.3) How to show the playlist is asked once there is one. It came up over the welcome page of a new screen, before any
+       playlist, and hid its buttons: a Google Play tester asked for the free movies that were right behind it. A media server
+       or the free movies alone have nothing to tidy: not asked */
+    var setupArmed = false, setupTimer = null;
+    function listed() { var c = D.catalog(); return !!c && D.sources().some(function (s) { return /^(m3u|xtream|stalker)$/.test(s.type); }) && !!(c.live.chans.length || c.movies.items.length || c.series.items.length); }
+    function setupSoon(wait) {
+        clearTimeout(setupTimer);
+        if (!setupArmed || TV.pref("setupDone") === 1 || !TV.playlistSetup) return;
+        setupTimer = setTimeout(function () {
+            if (!listed() || TV.pref("setupDone") === 1 || (TV.simple && TV.simple.on())) return;
+            if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open")) { setupSoon(2000); return; }
+            setupArmed = false;
+            TV.playlistSetup();
+        }, wait);
     }
+    D.onChange(function (w) { if (w === "catalog") setupSoon(1800); });
     function dropIfBusy(close) {
         var root = TV.$("alert"), box = root.firstChild, slow = Date.now() + 30000;
         // for as long as it is open (a channel started 36 s later stayed under it on a Samsung M8), slower after 30 s
@@ -896,7 +916,7 @@
             var label = (it.title || it.name) + (r.epLabel && it.kind !== "movie" ? " · " + r.epLabel : "");     // a movie's label is only its year
             dropIfBusy(TV.alert({ title: T("Pick up where you left off?"), message: label + "\n" + T("Stopped at {t}", { t: TV.runtime(Math.max(1, Math.floor(r.pos / 60))) }) + (r.dur ? " · " + T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""),
                 buttons: [
-                    { label: T("Resume"), run: function () { if (it.kind === "movie") TV.detail.play(it, r.pos); else TV.detail.open(it, { resume: true }); } },
+                    { label: T("Resume"), run: function () { goOn(it, w, r.pos); } },
                     { label: T("Not Now") }
                 ] }));
         } else if (w.kind === "live") {
@@ -905,6 +925,27 @@
             dropIfBusy(TV.alert({ title: T("Back to {name}?", { name: c.name }), message: T("The channel you were watching."),
                 buttons: [{ label: T("Watch"), run: function () { TV.live.play(c); } }, { label: T("Not Now") }] }));
         }
+    }
+
+    // (3.8.1) an episode too starts at once (Resume opened the series' page, and Resume had to be pressed again there)
+    function goOn(it, w, pos) {
+        if (it.kind === "movie") TV.detail.play(it, pos);
+        else if (w.s !== undefined) TV.detail.playVersion(it, { season: w.s, episode: w.e }, pos);
+        else TV.detail.open(it, { resume: true });
+    }
+    /* (3.8.1, #223) Settings > Playback > When APL TV Opens: what was playing goes on by itself (a movie or an episode at its
+       minute, a channel, a YouTube video), or the page of a movie or a series you chose. false: neither, the page you left */
+    function takeUp(sp) {
+        var id = /^title:(.+)$/.exec(sp || ""), it = id && D.titleById(id[1]), w, r;
+        if (it) { TV.log("start on the page of " + (it.title || it.name)); TV.detail.open(it); return true; }
+        if (sp !== "resume" || !(w = TV.load("lastWatch", null))) return false;
+        TV.log("start where it was left: " + w.kind);
+        if (w.kind === "live") { it = D.channel(w.id); if (it) TV.live.play(it); return !!it; }
+        if (w.kind === "video") { if (!w.v || !TV.video) return false; TV.video.play(w.v); return true; }
+        it = D.titleById(w.item); r = it && D.resumeOf(w.key);
+        if (!it || (r && r.done)) return false;
+        goOn(it, w, r ? r.pos : 0);
+        return true;
     }
 
     /* ---------- (2.0) profiles ---------- */
@@ -1017,7 +1058,9 @@
         D.start(function (m) { bootMsg.textContent = m; global.TV_BOOT_OK = true; }).then(warmGuide).then(function () {
             D.loadKidTitles();
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
-            var tab = TV.pref("startTab") || "home";
+            var tab = TV.pref("startTab") || "home", always = /^tab:(.+)$/.exec(TV.pref("startPlay") || "");
+            if (always) tab = always[1];                  // (3.6.2, #223) Settings > Playback > When APL TV Opens: always this page
+            else if ((tab === "live" || tab === "guide") && TV.pref("startPlay") !== "resume") tab = "home";          // (3.8.1) kept for Where You Left Off only
             if (tab === "settings" || tab === "search" || !TV.views[tab] || !TABS.some(function (t) { return t.id === tab; })) tab = "home";
             go(hasData ? tab : "home", true);
             // (2.3) Simple TV: its channels full screen, nothing else offered (js/simpletv.js)
@@ -1026,7 +1069,8 @@
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
                 if (simple) return;
-                if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(function () { if (hasData) setTimeout(maybeResume, 800); }); }, 700);
+                if (TV.pref("setupDone") !== 1) setupArmed = !listed();
+                if (TV.pref("setupDone") !== 1 && TV.playlistSetup && listed()) setTimeout(function () { TV.playlistSetup(function () { if (hasData) setTimeout(maybeResume, 800); }); }, 700);
                 else if (hasData) setTimeout(maybeResume, 1200);
             }
             // a stop without warning last time (js/crash.js): its box comes first
@@ -1048,6 +1092,7 @@
             // (2.0) a channel when APL TV opens (Settings > Playback): the last one or one you chose
             var sp = TV.pref("startPlay"), startCh = !asked && hasData && sp ? D.channel(sp === "last" ? TV.pref("lastChannel") : sp) : null;
             if (startCh) { TV.startedOnChannel = true; setTimeout(function () { TV.log("start on " + startCh.name); TV.live.play(startCh); }, 300); }
+            else if (!asked && hasData && /^(resume$|title:)/.test(sp || "")) { TV.startedOnChannel = true; setTimeout(function () { if (!takeUp(sp)) { TV.startedOnChannel = false; } }, 300); }
             if (TV.voice && !simple) TV.voice.start();
             TV.heap("catalog loaded");
             setTimeout(function () { TV.epg.loadAll(); }, 1500);

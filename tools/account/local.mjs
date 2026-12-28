@@ -194,8 +194,8 @@ function leagues(cards) {
         old: async (t) => { [pt, ps, gs].forEach((m) => drop(m, (v) => v.start < t)); drop(sw, (v) => v.at < t); }
     };
 }
-const env = { __store: memory(), TRAKT_ID: process.env.TRAKT_ID || "", DATA_URL: process.env.DATA_URL || "" };
-// TRAKT_ID: a test of the Trakt link (a stand-in for Trakt); DATA_URL: (2.5) Couch Cup's scores source (tools/data/local.mjs)
+const env = { __store: memory(), TRAKT_ID: process.env.TRAKT_ID || "", SIMKL_ID: process.env.SIMKL_ID || "", DATA_URL: process.env.DATA_URL || "" };
+// TRAKT_ID, SIMKL_ID: a test of these links (a stand-in for Trakt, for Simkl); DATA_URL: (2.5) Couch Cup's scores source (tools/data/local.mjs)
 
 /* (2.3) the phone as a remote: Cloudflare's Durable Objects and WebSockets, as worker.js uses them (its class Remote).
    A socket's two ends: the Durable Object holds "server", "client" is the screen's (a real one on the network, below,
@@ -542,6 +542,13 @@ if (test) {
     t = await tinfo({ TRAKT_ID: "public-id" });
     expect(t.status === 200 && t.j.id === "public-id" && Object.keys(t.j).join() === "id", "Trakt: the app's public id, nothing else");
     if (!ok) console.log("SOME FAILED (Trakt)");
+    // (2.5) Simkl: the same
+    const sinfo = async (e) => { const x = await worker.fetch(new Request("https://accounts/v1/simkl/info"), e); return { status: x.status, j: await x.json() }; };
+    t = await sinfo({ TRAKT_ID: "public-id" });
+    expect(t.status === 503 && t.j.error === "no_simkl", "Simkl not set up yet: 503");
+    t = await sinfo({ SIMKL_ID: "simkl-id" });
+    expect(t.status === 200 && t.j.id === "simkl-id" && Object.keys(t.j).join() === "id", "Simkl: the app's public id, nothing else");
+    if (!ok) console.log("SOME FAILED (Simkl)");
     // (2.0) Watch Together
     const title = { t: "Metropolis", y: 1927, k: "m:metropolis:1927", kind: "movies" };
     let pa = await call("POST", "/v1/party", { title, pos: 120, playing: true, name: "Alex", member: "memberAAAA1" });

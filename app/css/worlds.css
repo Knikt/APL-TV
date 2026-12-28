@@ -8,8 +8,8 @@
    banner of Home; the rows, the grids and the other pages are in the lobby */
 .wld__lobby { opacity: 1; transition: opacity 260ms ease; }
 .wld__hall { visibility: hidden; transition: visibility 0s linear 260ms; }
-body:not(.in-rows):not(.in-live):not(.in-guide):not(.in-sports) .bg.has-img:not(.is-dark) .wld__lobby { opacity: 0; }
-body:not(.in-rows):not(.in-live):not(.in-guide):not(.in-sports) .bg.has-img:not(.is-dark) .wld__hall { visibility: visible; transition-delay: 0s; }
+body:not(.in-rows):not(.no-banner):not(.in-live):not(.in-guide):not(.in-sports) .bg.has-img:not(.is-dark) .wld__lobby { opacity: 0; }
+body:not(.in-rows):not(.no-banner):not(.in-live):not(.in-guide):not(.in-sports) .bg.has-img:not(.is-dark) .wld__hall { visibility: visible; transition-delay: 0s; }
 html.w-on .bg { background: var(--bg0); }
 html.w-on .bg__anim { display: none; }
 html.w-on:not(.is-portrait) .bg__img { left: 124px; right: 124px; top: 40px; bottom: 232px; background-position: center 22%; }
@@ -195,6 +195,7 @@ html.w-on .osd__logo { border-radius: 8px; box-shadow: var(--gilt); }
 html.w-on .osd__clock { font-family: "World sign", var(--w-text); font-weight: 400; font-size: calc(42px * var(--sk)); letter-spacing: calc(0.05em * var(--sl)); color: var(--bright); }
 html.w-on .osd__spin { border-color: rgba(var(--rim),0.30); border-top-color: var(--bright); }
 html.w-on .osd__seek .bar u { background: var(--ring); box-shadow: 0 0 0 2px var(--ink-f), 0 0 18px 4px rgba(var(--glow),0.7); }
+html.w-on .tip { background: var(--lacquer); box-shadow: var(--gilt), 0 20px 40px rgba(0,0,0,0.6); border-radius: 14px; color: var(--cream); } html.w-on .tip > em { display: none; }
 html.w-on .toast { background: var(--lacquer); box-shadow: var(--gilt), 0 20px 40px rgba(0,0,0,0.6); border-radius: 12px; color: var(--cream); }
 
 /* the player of the films: brass knobs, small tickets, the sign's letters */
@@ -250,7 +251,7 @@ html.w-on:not(.is-portrait) .vod__info { top: 56px; text-shadow: 0 2px 10px var(
 html.w-on:not(.is-portrait) .vod__info .imdb b { text-shadow: none; }
 html.w-on:not(.is-portrait) .vod__imeta { margin-top: 4px; }
 html.w-on:not(.is-portrait) .vod__iplot { margin-top: 6px; }
-html.w-on .vod__ititle, html.w-on .sfav__title { font-family: "World display", var(--w-text); font-weight: 400; letter-spacing: 0; color: var(--cream); }
+html.w-on .vod__ititle, html.w-on .vod__cat, html.w-on .sfav__title { font-family: "World display", var(--w-text); font-weight: 400; letter-spacing: 0; color: var(--cream); }
 html.w-on .search__field, html.w-on .tf { background: linear-gradient(180deg, var(--f1), var(--f2)); box-shadow: 0 0 0 1px var(--ink), 0 0 0 2px rgba(var(--rim),0.70); border-radius: 12px; }
 
 /* --- a phone upright: the valance over the banner, the lobby behind the pages, the bar in lacquer and brass --- */
@@ -316,7 +317,7 @@ html.w-station .wld__earth { left: -280px; top: 500px; width: 2480px; height: 70
 html.w-station .sheet, html.w-station .sfav, html.w-station .person, html.w-station .choose, html.w-station .scal, html.w-station .lcards, html.w-station body:not(.has-sbehind) #v-sports { background: linear-gradient(rgba(var(--low),0.42), rgba(var(--low),0.42)), var(--room); }
 html.w-station .wld__sill { left: 0; top: 500px; width: 1920px; height: 580px; background-image: var(--w-sill) !important; }
 /* nothing turns behind a film, nor on the banner */
-.is-fullscreen .wld__earth, html.w-station body:not(.in-rows):not(.in-live):not(.in-guide):not(.in-sports) .bg.has-img:not(.is-dark) .wld__earth { animation-play-state: paused; }
+.is-fullscreen .wld__earth, html.w-station body:not(.in-rows):not(.no-banner):not(.in-live):not(.in-guide):not(.in-sports) .bg.has-img:not(.is-dark) .wld__earth { animation-play-state: paused; }
 
 /* --- the airlock: two doors that meet, their wheel that turns once they are shut --- */
 html.w-station .wldf .wld__door { left: 0; top: 0; width: 1020px; height: 1080px; transform: translateX(-1100px); background-image: var(--w-door-l) !important; }
@@ -350,7 +351,7 @@ html.w-station .hero__title, html.w-station .detail__title, html.w-station .pers
 html.w-station .hero__title { font-size: 58px; } html.w-station .detail__title { font-size: 56px; } html.w-station .person__name { font-size: 52px; }
 html.w-station .empty__title, html.w-station .alert__title { font-size: 36px; } html.w-station .alert__box.is-sup .alert__title, html.w-station .alert__box.is-soon .alert__title { font-size: 38px; }
 html.w-station .sheet__title { font-size: 40px; } html.w-station .guide__title { font-size: 34px; } html.w-station .osd__title { font-size: 30px; } html.w-station .pv__title { font-size: 40px; } html.w-station .lv__title { font-size: 44px; }
-html.w-station .vod__ititle { font-size: 31px; } html.w-station .sfav__title { font-size: 42px; } html.w-station .boot__msg { font-size: 20px; }
+html.w-station .vod__ititle, html.w-station .vod__cat { font-size: 31px; } html.w-station .sfav__title { font-size: 42px; } html.w-station .boot__msg { font-size: 20px; }
 html.w-station .hero__kicker, html.w-station .srow__section, html.w-station .osd__listhead, html.w-station .osd__pophead, html.w-station .osd__popsec, html.w-station .status__clock, html.w-station .soon__t .soon__saga { color: #ff9450; }
 html.w-station.is-portrait .hero__title { font-size: 44px; } html.w-station.is-portrait .detail__title { font-size: 40px; } html.w-station.is-portrait .person__name { font-size: 38px; }
 html.w-station.is-portrait .phead__title { font-size: 42px; } html.w-station.is-portrait .home__title { font-size: 46px; } html.w-station.is-portrait .sheet__title, html.w-station.is-portrait .guide__title { font-size: 30px; }

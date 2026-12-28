@@ -140,6 +140,14 @@ public class MainActivity extends Activity {
         // (3.0) development builds: each wait for the disk on the main thread is said in Android's log, with its length
         if (BuildConfigDebug.on(this)) android.os.StrictMode.setThreadPolicy(new android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build());
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
+        // (3.8.4, #483) the process of before is not gone yet (an update just installed): a black screen until it is
+        if (PageLock.held(this)) {
+            View black = new View(this);
+            black.setBackgroundColor(Color.BLACK);
+            setContentView(black);
+            black.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) recreate(); }, PageLock.EVERY);
+            return;
+        }
         Stuck.watch(this);                // (3.0) a main thread that stops answering: what holds the device, for the report
         /* (2.5) js/downloads.js: a download's state and progress. (3.0) Off the main thread, as what the player reads on the
            disk the first time (its classes, what it learned about this device): the start and the first channel waited
@@ -234,6 +242,7 @@ public class MainActivity extends Activity {
     }
 
     private WebView makePage() {
+        PageLock.taken();
         /* The page takes a keyboard only while an older page types into it (editing, without typeText). Otherwise a
            keyboard stayed linked to the page (a WebView always says it takes text) and, with no field there, kept
            sending Left to put its cursor back, without end, a stream the page took for the remote (#40, seen with
@@ -592,6 +601,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String dlList() { return Downloads.get(MainActivity.this).list(); }
         @JavascriptInterface public String dlSpace() { return Downloads.get(MainActivity.this).space(); }
         @JavascriptInterface public String dlNet() { return Downloads.get(MainActivity.this).net(); }
+        /* (3.8.1, #223) the folder they go to: the app's own, or one chosen in Android's window (the phone, a microSD card, a USB drive) */
+        @JavascriptInterface public String dlPlace() { return folderWindow() == null ? "" : Downloads.get(MainActivity.this).place(); }
+        @JavascriptInterface public void dlForget(String id) { Downloads.get(MainActivity.this).forget(id); }
+        @JavascriptInterface public String dlInside() { return Downloads.get(MainActivity.this).inside(); }
+        @JavascriptInterface public void dlPick() {
+            Intent i = folderWindow();
+            if (i == null) { pageEvent("dlplace", "{\"error\":\"none\"}"); return; }
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            runOnUiThread(() -> { try { startActivityForResult(i, REQ_DOWNLOADS); } catch (Exception e) { pageEvent("dlplace", "{\"error\":\"none\"}"); } });
+        }
         @JavascriptInterface public void dlMobile(boolean on) { Downloads.get(MainActivity.this).mobile(on); }
         /* (2.0) a phone or a tablet: a touch screen and not a TV (js/touch.js) */
         @JavascriptInterface public boolean touchScreen() { return isTouchDevice(); }
@@ -860,6 +879,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void mvPlace(int i, double x, double y, double w, double h) { tiles.move(i, x, y, w, h); }
         // #KODIPROP DRM of a channel in a tile (Drm.java); start: -1 for a live channel
         @JavascriptInterface public void mvPlayDrm(int i, String url, double x, double y, double w, double h, double start, String drm) { tiles.play(i, url, x, y, w, h, start, drm); }
+        // (3.8.2) a movie's own controls on its tile
+        @JavascriptInterface public void mvPause(int i, boolean on) { tiles.hold(i, on); }
+        @JavascriptInterface public void mvSeek(int i, double s) { tiles.seek(i, s); }
         @JavascriptInterface public double mvPos(int i) { return tiles.pos(i); }
         @JavascriptInterface public double mvDur(int i) { return tiles.dur(i); }
         @JavascriptInterface public void mvVolume(int i, boolean on) { tiles.volume(i, on); }
@@ -881,6 +903,16 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 setRequestedOrientation(on ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                            : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+                immersive();
+            });
+        }
+        /* (3.8.1) A video sideways because the phone was turned (js/live.js): the same page, and the phone free to turn
+           upright again, which closes it */
+        @JavascriptInterface public void landscapeFree(boolean on) {
+            if (!touch) return;
+            videoLand = on;
+            runOnUiThread(() -> {
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
                 immersive();
             });
         }
@@ -955,7 +987,7 @@ public class MainActivity extends Activity {
     }
     /* (2.4, #96) back from another player (Bridge.openExternal): where it stopped, in ms. MX Player and Just Player say
        "position" and "end_by", VLC "extra_position" and "extra_duration" */
-    static final int REQ_EXTERNAL = 4096, REQ_VOICE = 4097, REQ_FOLDER = 4098;
+    static final int REQ_EXTERNAL = 4096, REQ_VOICE = 4097, REQ_FOLDER = 4098, REQ_DOWNLOADS = 4099;
     // (2.4.2, #150) what Search's microphone asks Android: free speech, in the app's language, one answer
     Intent voiceIntent(String lang, String prompt) {
         Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -985,6 +1017,12 @@ public class MainActivity extends Activity {
             final android.net.Uri u = res == RESULT_OK && data != null ? data.getData() : null;
             if (u == null) { pageEvent("folder", "null"); return; }
             new Thread(() -> { String j; try { j = helper.folders().add(u); } catch (Exception e) { j = "{\"error\":\"open\"}"; } pageEvent("folder", j); }, "apl-folder").start();
+            return;
+        }
+        if (req == REQ_DOWNLOADS) {
+            final android.net.Uri u = res == RESULT_OK && data != null ? data.getData() : null;
+            if (u == null) { pageEvent("dlplace", "null"); return; }
+            new Thread(() -> pageEvent("dlplace", Downloads.get(this).choose(u)), "apl-dl-folder").start();
             return;
         }
         if (req == REQ_VOICE) {

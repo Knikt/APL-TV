@@ -65,6 +65,7 @@
         var u = streamOf(ch), e = markOf(ch);
         if (e) return errText({ err: e });
         if (/^stalker:/i.test(u)) return T("The channels of a portal (MAG, Stalker) get a new address each time they play: they cannot be recorded.");
+        if (/^stremio:/i.test(u)) return T("The channels of an addon get their address each time they play: they cannot be recorded.");
         if (HLS.test(urlOf(ch)) && state.known && !state.hls) return T("Recording needs the new APL TV package, installed once.");
         return T("This channel's address cannot be recorded.");
     }

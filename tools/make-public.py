@@ -101,9 +101,14 @@ def main():
         sys.exit("the message has a long dash or a co-author line")
 
     # (3.4) js/updater.js offers the app itself to who has one older than APP_LAST: a version that does not exist would be offered for ever
-    last = re.search(r'APP_LAST = "([^"]+)"', git("show", "HEAD:app/js/updater.js")).group(1)
-    if tuple(map(int, last.split("."))) > tuple(map(int, o.version.split("."))):
-        sys.exit("js/updater.js says APP_LAST = %s, above %s: write %s there first" % (last, o.version, o.version))
+    # (3.8.1: it may be one version for phones and another for TVs)
+    line = re.search(r'APP_LAST = ([^;]+);', git("show", "HEAD:app/js/updater.js")).group(1)
+    lasts = re.findall(r'"(\d+\.\d+\.\d+)"', line)
+    if not lasts:
+        sys.exit("js/updater.js: APP_LAST not read (%s)" % line)
+    for last in lasts:
+        if tuple(map(int, last.split("."))) > tuple(map(int, o.version.split("."))):
+            sys.exit("js/updater.js says APP_LAST = %s, above %s: write %s there first" % (last, o.version, o.version))
 
     if not o.no_fetch:
         git("fetch", "--quiet", REMOTE, "main")
@@ -153,9 +158,11 @@ def main():
     print("  %s = %s + the version commit (%s)" % (rb, branch, release[:7]))
     print("  %s = %s/main %s + one commit (%s), the same files" % (pb, REMOTE, base[:7], public[:7]))
     print("to publish, once the release is decided:")
-    print("  git push %s %s:main" % (REMOTE, pb))
+    # (3.8.3) never the main branch here: its version.json is what every screen reads, and its light files are not there yet
+    # (crash report #478: 8 MB downloaded for nothing by each TV opened in the meantime). tools/push-update.sh does it.
     print("  git tag -a v%s %s -m \"APL TV %s\"" % (o.version, pb, o.version))
     print("  git push %s v%s" % (REMOTE, o.version))
+    print("  (the main branch: tools/push-update.sh, once the packages are made)")
     print("  git merge --ff-only %s   (on %s, to keep it in step)" % (rb, branch))
 
 

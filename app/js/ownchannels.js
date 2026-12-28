@@ -46,7 +46,8 @@
     function nameOf(x) { return (x && (x.title || x.name)) || ""; }
 
     /* ---------- what the definitions are ---------- */
-    /* ownChans: { u: [definitions of yours], a: { "<auto id>": { name, off, ref } } }, hide: the whole group hidden (ownHide) */
+    /* ownChans: { u: [definitions of yours], a: { "<auto id>": { name, off, ref } } }, hide: the whole group hidden (ownHide).
+       (3.8.3, #249) Each profile has its own (js/core.js PER_PREF): the first profile's until one of them changes */
     var GENRES = [
         ["comedy", "Comedy", /com[eé]d|humou?r|comic|kom[oö]d|commedia|komedi|كوميد|ضحك/i],
         ["action", "Action", /action|aventure|adventure|azione|aksiyon|acci[oó]n|أكشن|اكشن/i],
@@ -63,6 +64,8 @@
     function genreName(g) { for (var i = 0; i < GENRES.length; i++) if (GENRES[i][0] === g) return T(GENRES[i][1]); return ""; }
 
     function state() { var s = TV.pref("ownChans"); return s && typeof s === "object" && !Array.isArray(s) ? s : { u: [], a: {} }; }
+    // a change is made on a copy: what the other profiles still read stays as it was (js/core.js keepOthers)
+    function edit() { var s = JSON.parse(JSON.stringify(state())); if (!Array.isArray(s.u)) s.u = []; s.a = s.a || {}; return s; }
     function saveState(s) { TV.setPref("ownChans", s); bump(); }
     function mine() { var u = state().u; return Array.isArray(u) ? u.filter(function (d) { return d && d.id && d.name; }) : []; }
 
@@ -93,16 +96,17 @@
         autoMemo = { m: cat, k: kids(), d: today, look: look, list: out.filter(viable) };
         return autoMemo.list;
     }
+    // (3.8.3) the one this profile chose (ownLove, each profile its own), else what it watches; the first profile's (ref) when it watched none
     function lovedSeries(ref) {
-        var it = ref && D.fromRef ? D.fromRef(ref) : null;
-        if (it && !D.isHidden(it)) return it;
+        var main = !TV.profiles || TV.profiles.current().id === "main", old = known(ref), it = (main && old) || known(TV.load("ownLove", null));
+        function known(r) { var x = r && D.fromRef ? D.fromRef(r) : null; return x && !D.isHidden(x) ? x : null; }
+        if (it) return it;
         var l = D.recentlyWatched ? D.recentlyWatched("series") : [];
         for (var i = 0; i < (l || []).length; i++) if (l[i] && !D.isHidden(l[i])) {
-            var s = state(); s.a = s.a || {}; s.a.love = s.a.love || {}; s.a.love.ref = D.titleRef(l[i]);
-            try { TV.setPref("ownChans", s); } catch (e) {}
+            TV.save("ownLove", D.titleRef(l[i]));
             return l[i];
         }
-        return null;
+        return old;
     }
     function lastWatchedMovie() {
         var l = D.recentlyWatched ? D.recentlyWatched("movies") : [];
@@ -118,11 +122,13 @@
         return null;
     }
     /* never an empty channel: a rule that finds fewer than 6 titles of its own is not offered */
-    function viable(def) { var p = pools(def); return !!p && enough(def, p); }
+    /* (3.8.5, #249) nor one in another language, when your playlists have enough in yours: it is not offered on this profile */
+    function viable(def) { var p = pools(def); return !!p && !(def.auto && p.other && D.speaksHere()) && enough(def, p); }
 
     /* ---------- the pools: a way to find the n-th title, without ever making the list ---------- */
     var spaceMemo = { m: null, by: {} };
-    // near (3.1): your language's categories and the ones that say none, when they have enough; a channel of before keeps them all
+    // near (3.1): your language's categories, then the ones that say none, when they have enough; a channel of before keeps them all
+    // (3.8.5, #249) the ones made by themselves too (Comedy, Family, Saturday Night Movie…): an English profile had them in French
     function space(kind, g, kidMode, near) {
         var cat = D.catalog(), key = kind + "|" + g + "|" + (kidMode ? "k" + TV.profiles.kidAge() : "") + "|" + (TV.pref("showAdult") ? "a" : "") + (near ? "|n" : "");
         if (spaceMemo.m !== cat) spaceMemo = { m: cat, by: {} };
@@ -132,15 +138,15 @@
             var age = TV.profiles.kidAge();
             ["x:kids", "x:age"].forEach(function (gid) { var l = D.itemsIn(kind, "g:" + gid + age); if (l && l.length) arrays.push(l); });
         } else if (part) {
-            var ours = [], nOurs = 0;
+            var ours = [[], [], []], many = [0, 0, 0], least = near && D.speaksHere() ? 12 : 60;
             part.cats.forEach(function (c) {
                 if (c.off || (c.adult && !adult) || (re && !re.test((c.name || "") + " " + (c.raw || "")))) return;
                 var a = part.byCat[c.id];
                 if (!a || !a.length) return;
                 arrays.push(a);
-                if (near && (!c.lang || c.lang === "multi" || c.lang === TV.lang)) { ours.push(a); nOurs += a.length; }
+                if (near) { var t = D.catSpeaks(c); ours[t].push(a); many[t] += a.length; }
             });
-            if (nOurs >= 60) arrays = ours;
+            if (near && many[0]) arrays = many[2] >= least ? ours[2] : many[2] + many[1] >= least ? ours[2].concat(ours[1]) : arrays;
         }
         var cum = [], n = 0;
         arrays.forEach(function (a) { n += a.length; cum.push(n); });
@@ -175,6 +181,7 @@
             if (got.s.length) o.s = listPool(got.s);
             o.story = got.all || got.m.concat(got.s);
             if (got.lanes) o.lanes = got.lanes;
+            o.few = got.few; o.other = got.other;
         } else if (def.src === "uni") {
             var u = TV.universes && TV.universes.fresh() ? (TV.universes.available() || []).filter(function (x) { return x.u.id === def.uni; })[0] : null;
             // (3.1) the catalog was refreshed and its universes are being found again: the ones of before, never an empty channel
@@ -189,8 +196,8 @@
             var arr = cat.movies.byCat[def.cat] || [];
             if (arr.length) o.m = listPool(arr);
         } else {
-            if (def.k.indexOf("m") >= 0) { var a = space("movies", def.g || "", kid, def.v >= 2); if (a.n) o.m = a; }
-            if (def.k.indexOf("s") >= 0) { var b = space("series", def.g || "", kid, def.v >= 2); if (b.n) o.s = b; }
+            if (def.k.indexOf("m") >= 0) { var a = space("movies", def.g || "", kid, def.v >= 2 || def.auto); if (a.n) o.m = a; }
+            if (def.k.indexOf("s") >= 0) { var b = space("series", def.g || "", kid, def.v >= 2 || def.auto); if (b.n) o.s = b; }
         }
         return o.m || o.s ? o : null;
     }
@@ -211,7 +218,7 @@
     function enough(def, p) {
         // (3.1) a list is counted: yours has one title or more; a theme's 12 movies, or 4 series (they have episodes)
         if (def.v >= 2 && p.story && !p.single) {
-            var need = def.src === "theme" ? 12 : 1, sum = 0;
+            var need = def.src === "theme" ? (p.few ? 5 : 12) : 1, sum = 0;
             for (var j = 0; j < p.story.length && sum < need; j++) if (allowed(p.story[j], def, false)) sum += p.story[j].kind === "series" ? 3 : 1;
             return sum >= need;
         }
@@ -456,6 +463,8 @@
         return days[k] || (days[k] = def.v >= 2 ? makeDay2(def, t0) : makeDay(def, t0));
     }
     function listOf(ch) {
+        // (3.8.3) the channel that plays was made before the last change (edit works on a copy): its definition of now
+        if (ch.ownV !== version) { if (!ch.own.auto) ch.own = mine().filter(function (d) { return d.id === ch.own.id; })[0] || ch.own; ch.ownV = version; }
         var def = ch.own, now = Date.now(), t0 = dayStart(now), k = def.id + "|" + dayKey(t0) + "|" + version + "|" + (kids() ? "k" : "") + "|" + Math.floor(now / 3600000);
         if (memoAll[k]) return memoAll[k];
         var l = [], b0;
@@ -690,9 +699,9 @@
 
     /* ---------- the definitions changed (js/ownedit.js, the page and the menus) ---------- */
     function add(def) {
-        var s = state(), u = mine();
+        var s = edit(), u = mine();
         if (u.length >= MAX) { TV.toast(T("You can have up to {n} channels.", { n: MAX }), true); return false; }
-        s.u = u.concat([def]); s.a = s.a || {};
+        s.u = s.u.concat([def]);
         saveState(s);
         return true;
     }
@@ -704,19 +713,19 @@
     }
     /* v: what changes ({ name }, { off }, { p }…; undefined takes the field away), in one of yours or in one made by itself */
     function change(d, v) {
-        var s = state(), k;
+        var s = edit(), k;
         if (d.auto) {
             var id = d.id.replace(/^a:/, "");
-            s.a = s.a || {}; s.a[id] = s.a[id] || {};
+            s.a[id] = s.a[id] || {};
             for (k in v) if (v[k] === undefined) delete s.a[id][k]; else s.a[id][k] = v[k];
-        } else s.u = mine().map(function (x) { if (x.id === d.id) for (k in v) if (v[k] === undefined) delete x[k]; else x[k] = v[k]; return x; });
+        } else s.u.forEach(function (x) { if (x && x.id === d.id) for (k in v) if (v[k] === undefined) delete x[k]; else x[k] = v[k]; });
         autoMemo = null;
         saveState(s);
     }
     function remove(d) {
         if (d.auto) { change(d, { off: true }); return; }
-        var s = state();
-        s.u = mine().filter(function (x) { return x.id !== d.id; });
+        var s = edit();
+        s.u = s.u.filter(function (x) { return x && x.id !== d.id; });
         saveState(s);
     }
     function defOf(id) { return mine().concat(autos()).filter(function (d) { return d.id === id; })[0] || null; }

@@ -7,7 +7,7 @@
    that has it: only a short list (names, years, ids, seasons, episodes) goes to the TV, locked with a key that only
    the QR code carries (after the "#", which a browser never sends); the server relays the locked box for an hour.
    The ticks are kept as a small list by name and year ("impSeen", one per profile) and read by TV.data.watched next
-   to Trakt's: a title that is in progress, a tick taken off by hand and Trakt are never touched; the same
+   to Trakt's: a title that is in progress, a tick taken off by hand, Trakt and Simkl are never touched; the same
    file twice changes nothing; a tick is found again in any playlist that has the title.
    The parser (histParser) is also in tools/account/worker.js (the phone's page): tools/hist-sync.js keeps them equal.
    ============================================================ */

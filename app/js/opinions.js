@@ -678,7 +678,7 @@
         if (it.kind === "movie") ab = about(it, null);
         else for (var i = (eps || []).length - 1; i >= 0 && !ab; i--) if (TV.data.watched(it, eps[i])) ab = about(it, eps[i]);
         if (!ab) return;
-        if (seen(ab)) add("", TV.icon("quote", 28) + esc(md === "on" ? T("What People Say") : T("Reactions")), function () { open(ab, {}); });
+        if (seen(ab)) add("", TV.icon("quote", 28) + esc(md === "on" ? T("What People Say") : T("Reactions")), function () { open(ab, {}); }, "opinions");
         if (!keyNow(ab)) return;
         var line = main && main.querySelector(".detail__meta");
         function tell() {

@@ -305,8 +305,11 @@
     /* ---------- drawing ---------- */
     // (2.4.7) the icon of the button just used gives a small bounce (css/tv2.css .is-lively)
     function popped() { var ic = inner.querySelector(".detail__btns .btn.is-focused svg"); if (ic) ic.classList.add("is-pop"); }
+    var drawnAt = "";
+    function placeOf() { var r = D.resumeOf(item.id); return r ? [r.at, r.pos, r.ep, r.done].join() : ""; }
     function draw() {
         var it = item, m = withOwn(meta || {}, item);
+        drawnAt = placeOf();
         var keepZone = zone, keepBtn = btnNav ? btnNav.index : 0, keep = {};
         if (epStrip) keep.eps = epStrip.index;
         if (castStrip) keep.cast = castStrip.index;
@@ -361,7 +364,8 @@
                 esc(T("S{s} E{e}", { s: start.ep.season, e: start.ep.episode }) + " · " + T("{n} min left", { n: Math.max(1, Math.round((er.dur - er.pos) / 60)) })) + "</span>"));
         }
         var btnsEl = el("div", "detail__btns"), btns = [], acts = [];
-        function add(cls, html, act) { var b = el("div", "btn" + (cls ? " " + cls : ""), html); btnsEl.appendChild(b); btns.push(b); acts.push(act); }
+        // (3.8.3) tip: js/tips.js, the feature a small bubble names when you come near this button
+        function add(cls, html, act, tip) { var b = el("div", "btn" + (cls ? " " + cls : ""), html); if (tip) b.setAttribute("data-tip", tip); btnsEl.appendChild(b); btns.push(b); acts.push(act); }
         if (it.kind === "movie") {
             if (r && r.pos > D.BEGUN && !r.done) {
                 add("btn--primary", TV.icon("play", 28) + esc(T("Resume")), function () { play(it, r.pos); });
@@ -388,10 +392,12 @@
         /* (2.1.3, asked on Reddit) a series: Versions too, for the episode Play starts (your addons' streams for it, and the
            series' other copies in your playlists); it was only in each episode's menu, held down */
         var vEp = it.kind === "series" ? (start ? start.ep : firstEp()) : null, vUrl = vEp && TV.stremio && TV.stremio.account() ? epStremioUrl(vEp) : "";
+        // (3.8.5, #250) a series that no address leads to in your addons: their own copy of it is one of its versions
+        if (it.kind === "series" && !vUrl) plVers = everyVersion(it);
         if (it.kind === "series" && (plVers.length > 1 || vUrl)) {
             add("", TV.icon("quality", 28) + esc(plVers.length > 1 && !vUrl ? T("Versions ({n})", { n: plVers.length }) : T("Versions")), function () { seriesVersions(it, plVers, vEp, vUrl); });
-        } else if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl && (it._hidden || []).length)) {
-            add("", TV.icon("quality", 28) + esc(T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () { versionsMenu(it, plVers, stVers, stOthers); });
+        } else if (plVers.length + stVers.length + stOthers.length > 1 || (plVers.length && it.kind === "movie" && isAddon(it)) || (it.kind === "movie" && it._sUrl && (it._hidden || []).length)) {
+            add("", TV.icon("quality", 28) + esc(plVers.length + stVers.length + stOthers.length > 1 ? T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length }) : T("Versions")), function () { versionsMenu(it, plVers, stVers, stOthers); });
         }
         // the most wished for of all on Reddit (r/television): a long series you know by heart, any of its episodes
         if (it.kind === "series" && allEps().length >= MANY_EPS) add("", TV.icon("shuffle", 28) + esc(T("Random Episode")), function () {
@@ -431,7 +437,7 @@
         if (it.kind === "series" && m.tmdbId && m.seasons) add("", TV.icon(TV.supporter() ? "grid" : "lock", 28) + esc(T("Ratings")), function () {
             if (!TV.supporter()) { TV.becomeSupporter(T("The map of episode ratings")); return; }
             ratingsMap(it, m);
-        });
+        }, "ratings");
         if (TV.opinions) TV.opinions.offer(add, it, it.kind === "series" ? allEps() : null, mainEl);          // (3.0) js/opinions.js: what people say, once it is watched
         var inl = D.inMyList(it.id);
         add("", TV.icon(inl ? "check" : "plus", 28) + esc(T("My List")), function () {
@@ -836,20 +842,7 @@
         if (TV.downloads) TV.downloads.epItems(item, ep, drawSoon).forEach(function (x) { items.push(x); });          // (2.5) js/downloads.js
         // its versions: the playlist's, then the streams of your Stremio addons (the next episodes then take the same)
         var sUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
-        // (2.0) shown as soon as one addon found something (3 s at most), then completed as the others answer: a slow
-        // addon (WebStreamrMBG on the M8) kept the list closed 15 s
-        if (sUrl) items.unshift({ label: T("Versions"), icon: "quality", run: function askVersions() {
-            var shown = false, latest = null, timer;
-            function open(r, pending) {
-                if (!r || (pending && !r.playable.length && !(r.others || []).length)) return;
-                epVersions(ep, sUrl, r.playable, r.others || [], shown, pending, askVersions, playlistVersions(item));
-                shown = true;
-            }
-            TV.toast(T("Asking your addons…"));
-            timer = setTimeout(function () { if (!shown) open(latest, true); }, 3000);
-            TV.stremio.versions(sUrl, function (part) { latest = part; if (shown || part.playable.length) { clearTimeout(timer); open(part, true); } })
-                .then(function (r) { clearTimeout(timer); open(r, false); }, function (e) { clearTimeout(timer); TV.toast(e.message); });
-        } });
+        if (sUrl) items.unshift({ label: T("Versions"), icon: "quality", run: function () { seriesVersions(item, playlistVersions(item), ep, sUrl); } });
         // (2.3) a phone: this episode on the TV (js/remote.js)
         var toTv = TV.remote && TV.remote.item({ item: item, ep: ep, pos: 0 });
         if (toTv) items.unshift(toTv);
@@ -857,35 +850,40 @@
     }
     var verMenu = null;          // the episode's Versions on screen: { url, close, keys } (filled as the addons answer)
     /* (2.1.3) a series' Versions button: the episode Play starts, its streams from your addons as they answer; without an
-       addon, the series' copies in your playlists (VF, VOSTFR, another provider…) */
+       addon, the series' copies in your playlists (VF, VOSTFR, another provider…)
+       (3.8.5, #250) The list opens at once, with your playlists' copies; the addons' streams join it as each one answers,
+       however late. It waited for them: after 3 s without one it said that they had found nothing, and what came next was
+       never shown. */
     function seriesVersions(it, pl, ep, sUrl) {
         if (!sUrl || !ep) { versionsMenu(it, pl, [], []); return; }
-        var shown = false, latest = null, timer;
-        function show(r, pending) {
-            if (!r || (pending && !r.playable.length && !(r.others || []).length)) return;
-            epVersions(ep, sUrl, r.playable, r.others || [], shown, pending, again, pl);
-            shown = true;
-        }
+        function show(r, pending, refresh) { epVersions(ep, sUrl, r.playable, r.others || [], refresh, pending, again, pl); }
         function again() { seriesVersions(it, pl, ep, sUrl); }
-        TV.toast(T("Asking your addons…"));
-        timer = setTimeout(function () { if (!shown) show(latest || { playable: [], others: [] }, false); }, 3000);
-        TV.stremio.versions(sUrl, function (part) { latest = part; if (shown || part.playable.length) { clearTimeout(timer); show(part, true); } })
-            .then(function (r) { clearTimeout(timer); show(r, false); }, function (e) { clearTimeout(timer); if (pl.length > 1) versionsMenu(it, pl, [], []); else TV.toast(e.message); });
+        show({ playable: [] }, true, false);
+        TV.stremio.versions(sUrl, function (part) { if (part.playable.length || (part.others || []).length) show(part, true, true); })
+            .then(function (r) { show(r, false, true); }, function (e) { TV.log("stremio versions: " + e.message); show({ playable: [] }, false, true); });
+    }
+    // the list of versions drawn again as the addons answer: only while it is still open (else false), on the line you are on
+    function menuAt(url) {
+        var root = TV.$("menu");
+        if (!verMenu || verMenu.url !== url || !root.classList.contains("is-open") || root.querySelector(".menu__list") !== verMenu.list) return false;
+        var all = [].slice.call(root.querySelectorAll(".menu__item")), fi = all.indexOf(root.querySelector(".menu__item.is-focused"));
+        verMenu.close();
+        return fi >= 0 ? verMenu.keys[fi] : null;
+    }
+    function showMenu(items, url, keep, movie) {
+        var keys = [];
+        items.forEach(function (x) { if (x.header) return; var k = x._key || x.label; keys.push(k); });
+        if (keep && keys.indexOf(keep) >= 0) items.forEach(function (x) { if (!x.header) x.focus = (x._key || x.label) === keep; });
+        verMenu = { url: url, movie: movie, close: TV.menu(T("Versions"), items), keys: keys, list: TV.$("menu").querySelector(".menu__list") };
     }
     function epVersions(ep, sUrl, st, others, refresh, pending, again, pl) {
         others = others || [];
         var keep = null;
-        if (refresh) {
-            // drawn again only while it is still open, on the line you are on
-            var root = TV.$("menu");
-            if (!verMenu || verMenu.url !== sUrl || !root.classList.contains("is-open") || root.querySelector(".menu__list") !== verMenu.list) return;
-            var all = [].slice.call(root.querySelectorAll(".menu__item")), fi = all.indexOf(root.querySelector(".menu__item.is-focused"));
-            keep = fi >= 0 ? verMenu.keys[fi] : null;
-            verMenu.close();
-        }
+        if (refresh && (keep = menuAt(sUrl)) === false) return;
         var it = item, fromPl = !ep.fromStremio && !isStremio(ep), pref = !fromPl || seriesPrefers(it), items = [];
-        if (fromPl && pl && pl.length > 1) {
+        if (pl && pl.length > (fromPl ? 1 : 0)) {
             // (2.1.3) the series' copies in your playlists: the one open, the others open the page on theirs
+            // (3.8.5, #250) from the addon's copy too, and for an episode only your addons have: nothing led back to them
             var groups = {}, order = [];
             pl.forEach(function (v) { var n = srcName(v); if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(v); });
             order.forEach(function (n) {
@@ -894,10 +892,10 @@
                     var c = D.catOf(v), vc = TV.codecOf(v.name + " " + (c.name || "")), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO)\b/gi) || []).concat(vc ? [vc] : []).join(" ");
                     var lbl = [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name;
                     items.push({ label: lbl, _key: "pl:" + v.id, check: v === it && !pref, focus: v === it && !pref, run: function () {
-                        setSeriesPrefers(it, false); TV.stremio.forget(sUrl);
+                        setSeriesPrefers(it, false); setSeriesPrefers(v, false); TV.stremio.forget(sUrl);
                         if (v === it) { TV.toast(T("Version changed: {name}", { name: lbl })); draw(); return; }
                         var vs = it.versions; v.versions = vs;
-                        D.preferVersion(v);
+                        D.preferVersion(v, isAddon(it) ? it : null);
                         token++;
                         open(v, { back: true, onClose: onCloseCb });
                         TV.toast(T("Version changed: {name}", { name: lbl }));
@@ -911,7 +909,8 @@
                 TV.toast(T("Version changed: {name}", { name: srcName(it) })); draw();
             } });
         }
-        if (!st.length && !others.length && !fromPl) { if (!pending) TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
+        var none = !st.length && !others.length, NOTHING = T("Your Stremio addons found nothing that plays on a TV for this title.");
+        if (none && !pending && !items.length) { TV.toast(NOTHING); return; }
         var cur = st.length ? TV.stremio.chosen(sUrl) : null;
         addonItems(items, st, others, function (x, i) {
             var on = pref && (cur ? x.link === cur : i === 0);
@@ -922,12 +921,11 @@
                 draw();
             } };
         });
-        if (pending) items.push({ header: T("Other addons are still searching…") });
+        if (pending && none) items.push({ label: T("Asking your addons…"), icon: "search", off: true });
+        else if (pending) items.push({ header: T("Other addons are still searching…") });
         // (2.1.1, #84) the addons asked again: their links age
-        else if (again) items.push({ label: T("Search Your Addons Again"), icon: "refresh", run: function () { TV.stremio.uncache(sUrl); setTimeout(again, 0); } });
-        var keys = [];
-        items.forEach(function (x) { if (x.header) return; var k = x._key || x.label; keys.push(k); if (keep) x.focus = k === keep; });
-        verMenu = { url: sUrl, close: TV.menu(T("Versions"), items), keys: keys, list: TV.$("menu").querySelector(".menu__list") };
+        else if (again) items.push({ label: T("Search Your Addons Again"), icon: "refresh", sub: none ? NOTHING : "", run: function () { TV.stremio.uncache(sUrl); setTimeout(again, 0); } });
+        showMenu(items, sUrl, keep, false);
     }
     function hide(it) {
         TV.alert({ title: T("Hide “{name}”?", { name: it.title || it.name }), message: T("It will no longer appear anywhere in APL TV. You can bring it back in Settings, Hidden Titles."), buttons: [
@@ -939,15 +937,22 @@
 
     /* ---------- Stremio in every title's Versions ---------- */
     function isStremio(v) { return /^stremio:/.test(String((v && v.url) || "")); }
-    /* The playlist's versions of a title (not the Stremio catalog's copy of it, whose streams come below) */
+    function isAddon(v) { return isStremio(v) || isStremioSrc(v); }
+    /* The playlist's versions of a title (not the Stremio catalog's copy of it, whose streams come below).
+       (3.8.5, #250) Opened on that copy, a title had none: its page led to the addons' streams only, and a movie's had no
+       Versions button at all */
     function playlistVersions(it) {
+        var l = everyVersion(it).filter(function (v) { return !isAddon(v); });
+        if (isAddon(it) && D.playlistCopies) D.playlistCopies(it, [meta && meta.title, meta && meta.original]).forEach(function (v) { if (l.indexOf(v) < 0) l.push(v); });
+        return l;
+    }
+    function everyVersion(it) {
         // (2.0) shown by a row that kept only this one: the others found in the playlists (D.versionsOf)
         if (!(it.versions && it.versions.length > 1) && !isStremio(it) && D.versionsOf) {
             var all = D.versionsOf(it);
             if (all.length > 1) { if (all.indexOf(it) < 0) all = [it].concat(all); it.versions = all; }
         }
-        var vs = it.versions && it.versions.length ? it.versions : [it];
-        return vs.filter(function (v) { return !isStremio(v); });
+        return it.versions && it.versions.length ? it.versions : [it];
     }
     /* A title's Stremio address: its own (a title of your addons' catalogs), its Stremio copy among its versions, or its
        IMDb id from TMDB. A series: kept for its episodes (the IMDb id of the show). */
@@ -955,7 +960,9 @@
         if (!TV.stremio || !TV.stremio.account() || it !== item) return;
         if (m && m.imdbId && m.lang && TV.stremio.origLang) TV.stremio.origLang(m.imdbId, m.lang);       // (2.0) "Original Version" knows it
         if (it.kind === "series") {
-            var sid = it.seriesId && /^tt\d+$/.test(it.seriesId) && isStremioSrc(it) ? it.seriesId : (m && m.imdbId) || "";
+            // (3.8.5) its own number, TMDB's, or the one of its copy in your addons' catalogs
+            var tt = [it].concat(it.versions || []).filter(function (v) { return /^tt\d+$/.test(v.seriesId || "") && isStremioSrc(v); })[0];
+            var sid = (tt === it && it.seriesId) || (m && m.imdbId) || (tt && tt.seriesId) || "";
             if (sid && it._imdb !== sid) { it._imdb = sid; if (Object.keys(seasons).length) addStremioEps(it, my); }
             return;
         }
@@ -972,17 +979,19 @@
         var n = -1, end = false;
         function got(r) {
             if (my !== token) return;
-            it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || [];
+            it._streams = r.playable; it._others = r.others || []; it._hidden = r.hidden || []; it._asking = !end;
             var c = it._streams.length + "/" + it._others.length + "/" + it._hidden.length, first = n === -1;
             if (c === n && !end) return;
             n = c;
+            if (verMenu && verMenu.movie && verMenu.url === url) versionsMenu(it, playlistVersions(it), it._streams, it._others, true);
             if (first || end) { clearTimeout(lateDraw); lateDraw = 0; drawSoon(); }
             else if (!lateDraw) lateDraw = setTimeout(function () { lateDraw = 0; if (my === token) drawSoon(); }, 1500);
         }
         stopSearch();
+        it._asking = true;
         leaveSearch = function () { TV.stremio.leave(url, got); };
         TV.stremio.versions(url, got).then(function (r) { end = true; got(r); },
-            function (e) { TV.log("stremio versions: " + e.message); if (my !== token) return; it._streams = []; it._others = []; drawSoon(); });
+            function (e) { TV.log("stremio versions: " + e.message); if (my !== token) return; end = true; got({ playable: [] }); });
     }
     function stopSearch() { var f = leaveSearch; leaveSearch = null; clearTimeout(lateDraw); lateDraw = 0; if (f) f(); }
     /* TMDB gave nothing (no answer from this TV, no key, or no sure match): the title's IMDb id from Stremio's own
@@ -1026,8 +1035,10 @@
         });
         rest.forEach(function (r) { group(r.name, cant(r)); });
     }
-    function versionsMenu(it, pl, st, others) {
+    function versionsMenu(it, pl, st, others, refresh) {
         others = others || [];
+        var keep = null;
+        if (refresh && (keep = menuAt(it._sUrl)) === false) return;
         var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url), cur = url && st.length ? TV.stremio.chosen(url) : "";
         var groups = {}, order = [];
         pl.forEach(function (v) { var n = srcName(v); if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(v); });
@@ -1037,13 +1048,13 @@
                 var c = D.catOf(v), vc = TV.codecOf(v.name + " " + (c.name || "")), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO)\b/gi) || []).concat(TV.formatsOf(v.name + " " + (c.name || "")), vc ? [vc] : []).join(" ");
                 // (2.5, #148) a version whose file this TV can't play, known since it was tried (js/mkv.js): said under it
                 var no = TV.mkv && TV.mkv.cantOf ? TV.mkv.cantOf(D.vodUrl(v)) : null;
-                items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref,
+                items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, _key: "pl:" + v.id, check: v === item && !pref, focus: v === item && !pref,
                              sub: no ? (no.what === "start" ? T("It doesn't start on this TV") : no.what === "sound" ? T("Its sound ({format}) doesn't play on this TV", { format: no.codec }) : T("Dolby Vision only: the colors may look wrong on this TV")) : "", run: function () {
                     if (url) TV.stremio.forget(url);
                     if (v === item) { if (pref) { TV.toast(T("Version changed: {name}", { name: n })); draw(); } return; }
                     // the page opens again on this version: its own links, remembered for next time
                     var vs = it.versions; v.versions = vs;
-                    D.preferVersion(v);
+                    D.preferVersion(v, isAddon(it) ? it : null);
                     token++;
                     open(v, { back: true, onClose: onCloseCb });
                     TV.toast(T("Version changed: {name}", { name: [c.tag, q].filter(Boolean).join(" · ") || c.name || v.name }));
@@ -1067,14 +1078,16 @@
                               : othersItems([x])[0];
             }));
         } });
+        // (3.8.5, #250) the list open before the last addon answered fills as they do
+        if (url && it._asking) items.push(st.length || others.length ? { header: T("Other addons are still searching…") } : { label: T("Asking your addons…"), icon: "search", off: true });
         // (2.1.1, #84) the addons asked again: their links age (a source gone since the last time)
-        if (url) items.push({ label: T("Search Your Addons Again"), icon: "refresh", run: function () {
+        else if (url) items.push({ label: T("Search Your Addons Again"), icon: "refresh", run: function () {
             var my = token;
             TV.stremio.uncache(url); it._streams = null; it._others = null; it._hidden = null;
             TV.toast(T("Asking your addons…")); drawSoon();
             askVersionsOf(it, url, my);
         } });
-        TV.menu(T("Versions"), items);
+        showMenu(items, url || "", keep, true);
     }
     /* Play: the playlist's version, unless a Stremio one was chosen for this title, or the playlist has none */
     function playUrl(it) {
@@ -1231,6 +1244,8 @@
 
     // your Stremio addons were found to play more titles: the rows under the title are made again
     D.onChange(function (w) { if (w === "virtual" && isOpen && meta) { extraLists = {}; loadExtras(token); } });
+    // (3.8, Reddit) a page left open while the title went on on another screen: Resume kept the place it was drawn with
+    D.onChange(function (w) { if (w === "resume" && isOpen && item && drawnAt !== placeOf()) drawSoon(); });
 
     TV.detail = { open: open, close: close, urlOf: playUrl, isOpen: function () { return isOpen; },
         play: function (it, start, more) { if (it.kind === "movie") { it = D.ownCopy(it); item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start, more); } else open(it); },

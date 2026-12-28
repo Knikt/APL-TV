@@ -190,7 +190,7 @@
         if (!large() || !w.box) return 1;
         var b = w.box, r = art.getBoundingClientRect(), s = scaleOf(), px = pixel(w.card), s0 = r.height / (h * px), grid = b.cols !== undefined;
         var top = r.top - (s - s0) * w.card.offsetHeight / 2 * px;          // (where it is once the card has its size)
-        var end = global.innerHeight, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
+        var end = global.innerHeight, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? b.side || 96 : b.left;
         if (grid) end = Math.min(end, b.clip.getBoundingClientRect().bottom);
         var k = Math.min(BIG, ((end - top) / px - 84) / (h * s), (page - 2 * side) / (h * 16 / 9 * s));
         return k < 1.15 ? 1 : k;
@@ -207,7 +207,7 @@
        margin. Counted from the row's own numbers (js/ui.js), nothing is measured */
     function aside(w, w0, W) {
         var b = w.box, list = b.cards, i = b.index, grid = b.cols !== undefined, s = scaleOf();
-        var step = grid ? b.cw : b.step(), at = grid ? i % b.cols : i, from = grid ? i - at : 0, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? 96 : b.left;
+        var step = grid ? b.cw : b.step(), at = grid ? i % b.cols : i, from = grid ? i - at : 0, page = grid ? b.clip.offsetWidth || 1920 : b.width, side = grid ? b.side || 96 : b.left;
         // end: where the last card of a row ends
         var x = side + at * step - (grid ? 0 : b.scroll), more = Math.round((W - w0) * s), end = grid ? side + (b.cols - 1) * step + w0 : page - side;
         var over = Math.max(0, Math.round(x + w0 + more - end)), out = [];

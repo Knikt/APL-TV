@@ -60,12 +60,16 @@
     function reopen(s, just) {
         const v = s.v, at = v.currentTime, rate = v.playbackRate, paused = v.paused && s.meta && at > 0, src = through(s, just);
         if (!src) return false;
-        put(v, src, at, rate, paused);
+        put(v, src, at, rate, paused, s);
         return true;
     }
-    function put(v, src, at, rate, paused) {
+    function put(v, src, at, rate, paused, s) {
+        const P = TV().player, was = v.muted, k = s ? (s.puts = (s.puts || 0) + 1) : 0;
+        v._hold = 0;
         v.src = src;
-        if (at > 0) v.currentTime = at;
+        // (3.8.6, #122) an .mkv told to jump before it has played is read whole up to there (js/player.js startsAt)
+        if (at > 0.5 && !paused && s && P.startsAt) P.startsAt(v, at, s.url, "file", () => S === s && s.puts === k, () => was);
+        else if (at > 0) v.currentTime = at;
         v.defaultPlaybackRate = rate; v.playbackRate = rate;
         if (!paused) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
     }

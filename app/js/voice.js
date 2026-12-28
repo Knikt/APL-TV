@@ -134,7 +134,7 @@
        (smart.js: "TF1 FHD", "TF1 HD" -> "tf1"); among them: a favorite, then a recent one, then one in the
        screen's language, then the best quality, then the lowest number. */
     function exactChannel(q) {
-        var want = String(q || "").toLowerCase().replace(/[^a-z0-9À-ɏ+]+/g, "").replace(/\+/g, "plus");
+        var want = TV.smart.letters(String(q || ""));
         if (!want) return null;
         var r = D.channelsNamed(want).slice();
         if (!r.length) return null;

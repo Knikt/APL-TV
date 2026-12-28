@@ -235,6 +235,7 @@
         if (p.paused) out.push(p.playing === "live" ? "live TV paused" : "the video paused");              // (3.4.1; 3.6 live TV too, report 452) js/core.js paused()
         if (vids) out.push("just after a video was opened" + (vids > 1 ? ", " + vids + " times with this one" : ""));
         if (p.back) out.push("back on screen " + span(p.at - p.back) + " before");
+        if (p.yt) out.push("a YouTube video in the page");                                                    // (3.8.3) js/core.js blackbox yt
         var day = (TV.load("stops", null) || []).filter(function (t) { return Date.now() - t < 86400000 && t !== p.at; });
         day.push(p.at);
         TV.save("stops", day.slice(-20));
@@ -394,6 +395,7 @@
         // Android closed it for memory, on a TV with little of it, Light Mode turned off (a crash report: 3 times in a row)
         if (r.kind === "memory" && TV.ANDROID && (TV.LOW_RAM || TV.AUTO_LIGHT) && !TV.SMALL) setTimeout(function () { TV.toast(T("Android closed APL TV to free memory. Light Mode (Settings > Display) keeps it open on this TV."), true); }, 8000);
         after4k();
+        try { if (TV.ytStopped && seen) TV.ytStopped(seen.p, /rtk::media::egl|eglCreateImage/i.test(r.reason)); } catch (e) { TV.log("youtube check: " + e.message); }      // (3.8.3)
         var pref = TV.pref("crashReports") || "ask";
         if (pref === "never") { done(); then(); return; }
         if (pref === "always" && relay()) { sendNow(r, true); done(); then(); return; }

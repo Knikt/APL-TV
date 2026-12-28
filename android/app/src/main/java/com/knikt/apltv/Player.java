@@ -262,12 +262,20 @@ final class Player {
         SyncedRenderers renderers = new SyncedRenderers(act);
         guard = renderers.guard; loud = renderers.loud;
         sounds = new TsSounds(() -> ui.post(this::readTracks));
+        Tls.again(act);
         androidx.media3.datasource.DataSource.Factory files = new androidx.media3.datasource.DefaultDataSource.Factory(act, http);
-        DefaultMediaSourceFactory sources = new DefaultMediaSourceFactory(files, ex);     // (2.5) also a file: a download (js/downloads.js)
+        // (3.8.3, #246) the pieces that want the token of their playlist's address (tokenRescue)
+        androidx.media3.datasource.DataSource.Factory data = new androidx.media3.datasource.ResolvingDataSource.Factory(files, spec -> {
+            String q = spec.uri.getEncodedQuery(), p = String.valueOf(spec.uri.getPath()).toLowerCase(java.util.Locale.US);
+            if (q != null) { if (p.endsWith(".m3u8")) listQuery = q; return spec; }
+            return listQuery == null || !withToken.contains(String.valueOf(spec.uri.getHost())) ? spec : spec.withUri(spec.uri.buildUpon().encodedQuery(listQuery).build());
+        });
         exo = new ExoPlayer.Builder(act, renderers.setEnableDecoderFallback(true))
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
-            .setMediaSourceFactory(sounds.with(sources, files).setDrmSessionManagerProvider(new Drm.Provider(files)))
+            .setMediaSourceFactory(sounds.with(new DefaultMediaSourceFactory(data, ex), data).setDrmSessionManagerProvider(new Drm.Provider(files)).setLoadErrorHandlingPolicy(new Tls.Policy() {
+                @Override public long getRetryDelayMsFor(LoadErrorInfo i) { return tokenMissing(i.exception) ? C.TIME_UNSET : super.getRetryDelayMsFor(i); }
+            }))     // (2.5) also a file: a download (js/downloads.js)
             .setLoadControl(load)
             .build();
         view.setPlayer(exo);
@@ -286,6 +294,7 @@ final class Player {
                 if (picture.shown()) log("video: Android's own decoder shows it: used from the start for films of this kind on this device");
                 if (firstFrameAt != 0 || exo == null) return;
                 firstFrameAt = android.os.SystemClock.elapsedRealtime();
+                if (listQuery != null) try { String th = Uri.parse(url).getHost(); if (withToken.contains(th)) tokenGood.add(th); } catch (Exception e) { /* no address any more */ }
                 log("first picture " + (firstFrameAt - openAt) + " ms after the start, " + (exo.getTotalBufferedDuration() / 100) / 10.0 + " s ahead" + (rescued ? " (" + rescuedAs + ")" : ""));
             }
             // (2.4.2, #152) which decoder gives the sound: the MP2 guard listens to a device's own MP2 decoder
@@ -326,6 +335,9 @@ final class Player {
                 // paused until the window passed it: from the oldest that is left
                 if (rolling && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { exo.seekTo(0); exo.prepare(); return; }
                 if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && always) { exo.seekToDefaultPosition(); exo.prepare(); return; }
+                // (3.8.3, #221) a server whose certificate is not valid, as in the helper
+                if (url != null && Tls.letIn(act, e, urlOf(e, url))) { log("this server's certificate is not valid: let in, as for its list"); exo.prepare(); return; }
+                if (tokenRescue(e)) return;
                 if (mp2Rescue(e) || videoRescue(e) || rescue(e)) return;
                 // (2.4) the server's answer too (403, 458, 509...): the page tells a refusal from a missing film
                 String code = "";
@@ -448,7 +460,7 @@ final class Player {
         tracksJson = "[]"; currentJson = "[]";
         ui.post(() -> {
             ensure();
-            url = u; drm = d; prepared = false; wantPlay = false; waiting = false; gone = false; fromStart = false; airFrom = 0; airTo = 0; durationMs = 0; positionMs = 0; lastSummary = "";
+            url = u; drm = d; prepared = false; wantPlay = false; waiting = false; gone = false; listQuery = null; fromStart = false; airFrom = 0; airTo = 0; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
             // (2.4.2) the tracks of the video before are not this one's: the page asked them at once and logged them as this one's
@@ -627,6 +639,33 @@ final class Player {
     /* Where the picture goes, in the page's coordinates (1920 wide; 1080 on a phone held upright, js/core.js) */
     static volatile float pageW = 1920f;
     /* screen pixels for one of the page's: its width as shown (scaled: MainActivity.java fitPage) */
+    /* (3.8.3, #246) an HLS stream whose playlist has a token in its address and whose pieces are written without it, though
+       their server wants it there too (HTTP 500 for each): read again with it, and at once for that server's next ones */
+    private volatile String listQuery = null;
+    private final java.util.Set<String> tokenGood = new java.util.HashSet<>();
+    private final java.util.Set<String> withToken = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private boolean tokenMissing(Throwable t) {
+        if (listQuery == null || firstFrameAt != 0 || !(t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)) return false;
+        Uri u = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) t).dataSpec.uri;
+        return u.getEncodedQuery() == null && !withToken.contains(String.valueOf(u.getHost()));
+    }
+    private boolean tokenRescue(PlaybackException e) {
+        if (listQuery == null || firstFrameAt != 0 || !(e.getCause() instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)) return false;
+        Uri u = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) e.getCause()).dataSpec.uri;
+        String h = String.valueOf(u.getHost());
+        // tried already, with nothing more to show: as before for that server
+        if (withToken.contains(h)) { if (u.getEncodedQuery() != null && !tokenGood.contains(h)) withToken.remove(h); return false; }
+        if (u.getEncodedQuery() != null) return false;
+        withToken.add(h);
+        log("this server's pieces want the token of their playlist's address: asked with it");
+        exo.prepare();
+        return true;
+    }
+    // the address a failure is about: the video's, or the piece of it that was asked
+    static String urlOf(Throwable e, String url) {
+        for (Throwable t = e; t != null; t = t.getCause()) if (t instanceof androidx.media3.datasource.HttpDataSource.HttpDataSourceException && ((androidx.media3.datasource.HttpDataSource.HttpDataSourceException) t).dataSpec != null) return ((androidx.media3.datasource.HttpDataSource.HttpDataSourceException) t).dataSpec.uri.toString();
+        return url;
+    }
     static float pageK(WebView web, android.app.Activity act) {
         return (web != null && web.getWidth() > 0 ? web.getWidth() * web.getScaleX() : act.getResources().getDisplayMetrics().widthPixels) / pageW;
     }

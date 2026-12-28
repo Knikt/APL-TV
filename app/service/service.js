@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "3.6.0") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "3.8.6") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -121,7 +121,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "3.6.0";
+var PORT = 8765, VERSION = "3.8.6";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -254,15 +254,17 @@ function redact(s) {
 var TLS_RETRY = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|DEPTH_ZERO/i;
 /* (2.0) A server that showed a valid certificate once never gets the second try without the check: someone on the
    network could break its certificate on purpose to read a provider's login. Only a server whose own certificate was
-   never valid (many IPTV providers) gets it. Kept in SVC_DIR/tls-ok.json (the servers' names, nothing else). */
-var TLS_OK_FILE = SVC_DIR + "/tls-ok.json", tlsOk = null;
-function tlsOkMap() { if (!tlsOk) { try { tlsOk = JSON.parse(require("fs").readFileSync(TLS_OK_FILE, "utf8")) || {}; } catch (e) { tlsOk = {}; } } return tlsOk; }
+   never valid (many IPTV providers) gets it. Kept in tls-ok.json (tlsOkFile) (the servers' names, nothing else). */
+var tlsOk = null;
+// (3.8.3) a computer, an LG and an iPhone have no SVC_DIR (Samsung's): with the guides, or it was forgotten at each start
+function tlsOkFile() { var d = global.APLTV_PLATFORM ? guideDir() : SVC_DIR; return d ? d + "/tls-ok.json" : ""; }
+function tlsOkMap() { if (!tlsOk) { try { tlsOk = JSON.parse(require("fs").readFileSync(tlsOkFile(), "utf8")) || {}; } catch (e) { tlsOk = {}; } } return tlsOk; }
 function tlsHost(u) { try { return new URL(u).host.toLowerCase(); } catch (e) { return ""; } }
 function tlsVerified(u) {
     var h = tlsHost(u), m = tlsOkMap();
     if (!h || m[h] || !/^https:/i.test(u)) return;
     m[h] = 1;
-    try { require("fs").writeFile(TLS_OK_FILE, JSON.stringify(m), function () {}); } catch (e) {}
+    try { var f = tlsOkFile(); if (f) require("fs").writeFile(f, JSON.stringify(m), function () {}); } catch (e) {}
 }
 function tlsMayRelax(u) {
     if (!tlsOkMap()[tlsHost(u)]) return true;
@@ -1734,6 +1736,59 @@ function who(target, names, cb) {
     })();
 }
 
+/* ---------- (3.8.3, #246) an HLS stream whose playlist comes and whose pieces are refused ----------
+   The player says "HTTP 500" or only that the connection failed, and the playlist itself answers every name (who, above).
+   Its last piece is asked as the playlist writes it, then with the token of the playlist's address (withQuery), under each
+   player's name: { ua, add, tried }. add: the relay above has to put the token (/px, q=1); ua null: nothing works. */
+function hlsText(target, ua, cb) {
+    pxGet(target, { "User-Agent": ua || UA }, function (err, res, url) {
+        if (err) { cb(0, "", target); return; }
+        if (res.statusCode >= 400) { res.resume(); cb(res.statusCode, "", url); return; }
+        var list = [], n = 0, over = false;
+        function end() { if (over) return; over = true; cb(res.statusCode, Buffer.concat(list).toString("utf8"), url); }
+        // (3.8.5) not a playlist (a channel's own stream): let go at its first bytes
+        res.on("data", function (c) { var no = !n && !/^[\s\uFEFF]*#EXTM3U/.test(c.toString("utf8", 0, 64)); n += c.length; list.push(c); if (no || n > 2000000) { end(); try { res.destroy(); } catch (e) {} } });
+        res.on("end", end); res.on("error", end); res.on("close", end);
+    });
+}
+// cb(status, the last piece's address, the query of its playlist, whether the token was needed on the way)
+function hlsLast(target, ua, depth, add, cb) {
+    hlsText(target, ua, function (status, text, url) {
+        var p = status && status < 400 ? hlsParse(text, url) : null, q = queryOf(url) || queryOf(target);
+        if (!p) { cb(status, "", q, add); return; }
+        if (!p.master) { cb(status, p.segs.length ? p.segs[p.segs.length - 1].uri : "", q, add); return; }
+        var v = p.vars[0];
+        if (!v || depth > 2) { cb(status, "", q, add); return; }
+        hlsLast(add ? withQuery(v.uri, q) : v.uri, ua, depth + 1, add, function (s, piece, q2, a2) {
+            if (s && s < 400 || add || withQuery(v.uri, q) === v.uri) { cb(s, piece, q2 || q, a2); return; }
+            hlsLast(withQuery(v.uri, q), ua, depth + 1, true, cb);
+        });
+    });
+}
+function hlsWhy(target, names, cb) {
+    var i = 0, tried = [], said = "";
+    // (3.8.5) for the log, never the addresses: who has parameters
+    function note(piece, q) { if (!said) said = "playlist " + (q ? "with" : "without") + " parameters, pieces " + (queryOf(piece) ? "with" : "without"); }
+    (function next() {
+        if (i >= names.length) { cb({ ua: null, add: false, tried: tried, said: said }); return; }
+        var ua = names[i++];
+        hlsLast(target, ua, 0, false, function (status, piece, q, add) {
+            // the playlist itself does not come (a channel off the air, a name refused): not for here
+            if (!piece) { tried.push([ua, "playlist " + (status || "no answer")]); cb({ ua: null, add: false, tried: tried }); return; }
+            note(piece, q);
+            whoAsk(add ? withQuery(piece, q) : piece, ua, 0, false, function (s, why) {
+                tried.push([ua, s || why]);
+                if (s >= 200 && s < 300) { cb({ ua: ua, add: add, tried: tried, said: said }); return; }
+                if (add || withQuery(piece, q) === piece) { setTimeout(next, 300); return; }
+                whoAsk(withQuery(piece, q), ua, 0, false, function (s2, why2) {
+                    tried.push([ua, (s2 || why2) + " with its playlist's token"]);
+                    if (s2 >= 200 && s2 < 300) cb({ ua: ua, add: true, tried: tried, said: said }); else setTimeout(next, 300);
+                });
+            });
+        });
+    })();
+}
+
 /* ---------- (2.4) a Nuvio provider's request (js/nuvio.js) ----------
    A provider is someone else's code: it runs in the app's sandbox, and only its requests come here, as it wrote them
    (its method, its headers, its body, its redirects followed or not, which a page cannot do). The answer goes back
@@ -1890,15 +1945,19 @@ function nvSend(o, u, host, port, list, at, cb, hops) {
    or a file is passed on as it comes, its range included (seeking). Local requests only. */
 var pxHeaders = {};
 /* The address keeps the file's own name (index.m3u8, 0001.ts): a TV's player knows HLS by it */
-function pxName(u) { var n = String(u).split(/[?#]/)[0].split("/").pop().replace(/[^A-Za-z0-9._-]/g, "").slice(-60); return n || "x"; }
-function pxPath(u, h) { return "/px/f/" + pxName(u) + "?h=" + encodeURIComponent(h) + "&u=" + encodeURIComponent(u); }
-function pxRewrite(text, base, h) {
+function pxName(u) { var n = String(u).split(/[?#]/)[0].split("/").pop().split("&")[0].replace(/[^A-Za-z0-9._-]/g, "").slice(-60); return n || "x"; }
+function pxPath(u, h, q) { return "/px/f/" + pxName(u) + "?h=" + encodeURIComponent(h) + (q ? "&q=1" : "") + "&u=" + encodeURIComponent(u); }
+/* (3.8.3, #246) a provider whose playlist has a token in its address and whose pieces are written without it, though its
+   server wants it there too: an address of the playlist without any query takes the playlist's own */
+function queryOf(u) { var m = /^[^?#]*\?([^#]+)/.exec(String(u || "")); return m ? m[1] : ""; }
+function withQuery(u, q) { return q && !/[?#]/.test(u) ? u + "?" + q : u; }
+function pxRewrite(text, base, h, q) {
     return String(text).split(/\r?\n/).map(function (line) {
         var t = line.trim();
         if (!t) return line;
         try {
-            if (t.charAt(0) === "#") return line.replace(/URI="([^"]+)"/g, function (m, u) { return 'URI="' + pxPath(new URL(u, base).toString(), h) + '"'; });
-            return pxPath(new URL(t, base).toString(), h);
+            if (t.charAt(0) === "#") return line.replace(/URI="([^"]+)"/g, function (m, u) { return 'URI="' + pxPath(withQuery(new URL(u, base).toString(), q), h, q) + '"'; });
+            return pxPath(withQuery(new URL(t, base).toString(), q), h, q);
         } catch (e) { return line; }
     }).join("\n");
 }
@@ -1948,7 +2007,7 @@ function pxServe(req, res, q) {
             up.on("end", function () {
                 var text = Buffer.concat(chunks).toString("utf8");
                 // rewritten, so whole: 200 even when the player asked a range of it (206 with another length broke ffmpeg)
-                var body = Buffer.from(/^\s*#EXTM3U/.test(text) ? pxRewrite(text, url, q.h) : text, "utf8");
+                var body = Buffer.from(/^\s*#EXTM3U/.test(text) ? pxRewrite(text, url, q.h, q.q ? queryOf(url) || queryOf(q.u) : "") : text, "utf8");
                 res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Content-Length": body.length, "Cache-Control": "no-store" });
                 res.end(body);
             });
@@ -2596,6 +2655,243 @@ function mpaServe(req, res, q) {
     });
 }
 
+/* ---------- (3.6.2, #225) Movies and series of a USB drive, on a TV (js/folders.js) ----------
+   What desktop/folders.js is to a computer. There is no system window to choose a folder with here: the page asks which
+   drives are plugged in (/usb/drives) and what is at the top of one (/usb/dirs), and says which one it wants (/usb/use),
+   again after each start of this service, which keeps nothing. Then the same addresses as on a computer:
+     /folder/<secret>/<folder>/list, /check/<file>, /v/<file>.<ext>
+   - Only the places where a TV puts its drives, never the TV's own storage. A file is served only when it is one of our own
+     listing, still itself at that place (no link on the way), and a video or a subtitle.
+   - For this screen alone (isLocal, originOk), with the secret drawn at each start. Read only. No name of a file or a folder
+     in the log.
+   - A drive is known by the size of its part: plugged into another port, it is found again under its new name.
+   Old Node (0.12 on webOS 3 and 4, 4 on Samsung): callbacks, nothing that blocks this service for long. */
+var usb = null;
+function usbMake() {
+    var fs = require("fs"), key = crypto.randomBytes(16).toString("hex"), folders = {};           // id -> { id, at, rel, mb, book, reading, root, seen }
+    var VIDEO = { mkv: "video/x-matroska", webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", ts: "video/mp2t", m2ts: "video/mp2t", mts: "video/mp2t", avi: "video/x-msvideo",
+        wmv: "video/x-ms-wmv", mpg: "video/mpeg", mpeg: "video/mpeg", flv: "video/x-flv", ogv: "video/ogg", "3gp": "video/3gpp" };
+    var SUBS = { srt: 1, vtt: 1, ass: 1, ssa: 1 }, MAX_FILES = 20000, MAX_DEEP = 9, SLOW = 12000;
+    // never a film: what the systems put on a disk; at its top only, a system itself, and our own recordings (they have their page)
+    var SKIP = /^(?:\.(?!\.).*|\$(?:recycle|win|sys|get|extend).*|system volume information|lost\+found|lost\.dir|found\.\d+|@eadir|#recycle|node_modules)$/i, SKIP_TOP = /^(?:windows|program files(?: \(x86\))?|programdata|appdata|apl tv recordings)$/i;
+    // files that are no folder and no video, by their name alone: not asked about one by one
+    var OTHER = /\.(?:jpe?g|png|gif|webp|bmp|tiff?|heic|raw|cr2|nef|arw|dng|nfo|txt|pdf|docx?|xlsx?|pptx?|zip|rar|7z|iso|exe|msi|dll|apk|ipa|mp3|flac|wav|aac|m4a|ogg|wma|opus|url|lnk|ini|db|xml|json|html?|css|js|sub|idx|sup|par2|sfv|md5|torrent|part|crdownload|srf|mta|inf|log|ps[dt]|dat|bin)$/i;
+    var ROUTE = /^\/folder\/([0-9a-f]{32})\/([0-9a-f]{12})\/(?:(list)|(check)\/([0-9a-f]{20})|v\/([0-9a-f]{20})\.([0-9a-z]{2,4}))$/;
+    function hash(t, n) { return crypto.createHash("sha256").update(t, "utf8").digest("hex").slice(0, n); }
+    function extOf(p) { var m = /\.([0-9a-z]{2,4})$/i.exec(p); return m ? m[1].toLowerCase() : ""; }
+    function idOf(rel) { return hash("apl folder\n" + rel, 20); }
+    function once(fn) { var done = false; return function () { if (done) return; done = true; fn.apply(null, arguments); }; }
+    function within(ms, late, start, fn) {
+        var end = once(function (v) { clearTimeout(t); fn(v); }), t = setTimeout(function () { end(late); }, ms);
+        start(end);
+    }
+    // fn(one, then) on each, eight at a time, then done. (then may come at once: a loop, not a call within a call for each)
+    function each(l, fn, done) {
+        var i = 0, on = 0, inside = false, over = false;
+        function then() { on--; if (!inside) more(); }
+        function more() {
+            inside = true;
+            while (on < 8 && i < l.length) { on++; fn(l[i++], once(then)); }
+            inside = false;
+            if (!on && i >= l.length && !over) { over = true; done(); }
+        }
+        more();
+    }
+
+    /* ---------- the drives ---------- */
+    // (tools/usb-check.js: "folder=its size in MB|...")
+    var TEST = process.env.APLTV_USB_DIRS ? process.env.APLTV_USB_DIRS.split("|").map(function (x) { return { at: x.split("=")[0], mb: +x.split("=")[1] || 0, on: "yes" }; }) : null;
+    // the drives plugged in now: [{ at, mb }]. Not a folder of the TV's own storage that only has a drive's name, nor the small
+    // hidden part some drives begin with
+    function drives() {
+        var l = recCandidates().map(function (d) { return d.slice(0, d.lastIndexOf("/")); });
+        l = TEST ? TEST.filter(function (d) { return fs.existsSync(d.at); })
+            : l.map(function (p) { var w = recOnDrive(p + "/x"); return { at: p, mb: w.mb, on: w.on }; }).filter(function (d) { return d.on !== "no"; });
+        var big = l.some(function (d) { return d.mb >= REC_SMALL; });
+        return l.filter(function (d) { return !big || !d.mb || d.mb >= REC_SMALL; }).map(function (d) { return { at: d.at, mb: d.mb }; });
+    }
+    function okAt(at) { return TEST ? TEST.some(function (d) { return d.at === at; }) : /^\/(?:opt\/media|tmp\/usb|media|mnt\/media_rw|run\/media)\/[^\/]+(?:\/sd[a-z]\d+)?$/.test(at) && !/\/\.\.?(?:\/|$)/.test(at); }
+    function okRel(rel) { return !rel || (rel.length < 1000 && !/^\/|\/$|\/\/|\\|\0/.test(rel) && !/(?:^|\/)\.\.?(?:\/|$)/.test(rel)); }
+    function sameSize(a, b) { return !a || !b || Math.abs(a - b) <= Math.max(2, a / 2000); }
+    function isDir(p) { try { return fs.lstatSync(p).isDirectory() || (fs.statSync(p).isDirectory() && okAt(p)); } catch (e) { return false; } }
+    // where a folder is now, "" when its drive is away. Asked again after 3 s (a video is read in many pieces)
+    function locate(f) {
+        if (f.root && Date.now() - f.seen < 3000) return f.root;
+        var l = drives(), first = l.filter(function (d) { return d.at === f.at && sameSize(f.mb, d.mb); }), others = f.mb ? l.filter(function (d) { return d.at !== f.at && d.mb && sameSize(f.mb, d.mb); }) : [];
+        f.root = "";
+        first.concat(others).forEach(function (d) {
+            var p = d.at + (f.rel ? "/" + f.rel : "");
+            if (f.root || !isDir(p)) return;
+            try { f.root = fs.realpathSync(p).replace(/\\/g, "/"); f.at = d.at; f.seen = Date.now(); } catch (e) {}
+        });
+        return f.root;
+    }
+    function use(at, rel, mb) {
+        if (!okAt(at) || !okRel(rel)) return null;
+        if (!mb) drives().forEach(function (d) { if (d.at === at) mb = d.mb; });
+        var id = hash("apl usb\n" + (mb ? mb + " MB" : at) + "\n" + rel, 12), f = folders[id];
+        if (!f) f = folders[id] = { id: id, at: at, rel: rel, mb: mb || 0, book: null, reading: null, root: "", seen: 0 };
+        return f;
+    }
+
+    /* ---------- what a folder holds: { sig, files: [[path inside, size, added, number]], at: number -> its place }; null: the drive is away ---------- */
+    function scan(f, cb) {
+        var root = locate(f), was = f.book, old = {}, found = [], broken = [], dirs = [["", 0]];
+        if (!root) { cb(null); return; }
+        if (was) was.files.forEach(function (x) { old["/" + x[0]] = x; });
+        function next() {
+            if (!dirs.length || found.length >= MAX_FILES) { end(); return; }
+            var d = dirs.shift(), rel = d[0], deep = d[1];
+            fs.readdir(root + (rel ? "/" + rel : ""), function (e, names) {
+                if (e) {
+                    if (!rel) { f.root = ""; cb(null); return; }
+                    if (e.code !== "EACCES" && e.code !== "EPERM" && e.code !== "ENOENT") broken.push(rel + "/");
+                    next(); return;
+                }
+                each(names, function (name, then) {
+                    var r = rel ? rel + "/" + name : name, x = extOf(name), known = old["/" + r];
+                    if (found.length >= MAX_FILES || SKIP.test(name) || (!deep && !f.rel && SKIP_TOP.test(name)) || OTHER.test(name)) { then(); return; }
+                    if (known) { found.push(known); then(); return; }
+                    fs.lstat(root + "/" + r, function (e2, st) {
+                        if (e2 || st.isSymbolicLink()) { then(); return; }                  // a link is never followed
+                        if (st.isDirectory()) { if (deep < MAX_DEEP) dirs.push([r, deep + 1]); then(); return; }
+                        // (.ts and .mts are a programmer's files too: a video weighs more; an empty file is one still being copied)
+                        if (st.isFile() && (VIDEO[x] || SUBS[x]) && st.size > 0 && !(/^m?ts$/.test(x) && st.size < 1e6) && found.length < MAX_FILES)
+                            found.push([r, st.size, Math.round(Math.max(+st.mtime || 0, +st.birthtime || 0) / 1000), idOf(r)]);
+                        then();
+                    });
+                }, next);
+            });
+        }
+        function end() {
+            if (broken.length && was) was.files.forEach(function (x) { if (broken.some(function (b) { return x[0].slice(0, b.length) === b; })) found.push(x); });
+            // pulled out while it was read: what was there before stays
+            if (!found.length || broken.length) { f.seen = 0; if (!locate(f)) { cb(null); return; } }
+            found.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+            var h = crypto.createHash("sha256"), b = { sig: "", files: found, at: {} };
+            found.forEach(function (x, i) { h.update(x[0] + "\n" + x[1] + "\n", "utf8"); b.at[x[3]] = i; });
+            b.sig = h.digest("hex").slice(0, 16);
+            log("usb: " + found.length + " videos and subtitles");
+            f.book = b;
+            cb(b);
+        }
+        next();
+    }
+    // one reading at a time for a folder
+    function read(f, cb) {
+        if (f.reading) { f.reading.push(cb); return; }
+        f.reading = [cb];
+        scan(f, function (b) { var l = f.reading; f.reading = null; l.forEach(function (fn) { fn(b); }); });
+    }
+
+    /* ---------- one file: cb({ fd, size, ext }), or a word: "away" (the drive), "gone" (the file), "no" (not ours to give) ---------- */
+    function open(f, fid, cb) {
+        if (!f.book) { read(f, function (b) { if (b) open(f, fid, cb); else cb("away"); }); return; }
+        var i = f.book.at[fid], x = f.book.files[i], root = locate(f), p, no = function () { f.seen = 0; cb(locate(f) ? "gone" : "away"); };
+        if (!root) { cb("away"); return; }
+        if (!x) { cb("gone"); return; }
+        if (!okRel(x[0]) || !(VIDEO[extOf(x[0])] || SUBS[extOf(x[0])])) { cb("no"); return; }
+        p = root + "/" + x[0];
+        fs.realpath(p, function (e, r) {
+            if (e) { no(); return; }
+            if (r.replace(/\\/g, "/") !== p) { cb("no"); return; }                          // a link on the way
+            fs.lstat(p, function (e2, l) {
+                if (e2) { no(); return; }
+                if (!l.isFile()) { cb("no"); return; }
+                fs.open(p, "r", function (e3, fd) {
+                    if (e3) { no(); return; }
+                    fs.fstat(fd, function (e4, st) {
+                        if (e4 || !st.isFile() || st.ino !== l.ino) { fs.close(fd, function () {}); cb("no"); return; }
+                        cb({ fd: fd, size: st.size, ext: extOf(p) });
+                    });
+                });
+            });
+        });
+    }
+    // the same, given up after a while: a drive that sleeps, or never answers
+    function openIn(ms, f, fid, cb) {
+        var late = false, t = setTimeout(function () { late = true; cb("away"); }, ms);
+        open(f, fid, function (r) { if (late) { if (r.fd !== undefined) fs.close(r.fd, function () {}); return; } clearTimeout(t); cb(r); });
+    }
+    // the subtitles beside a video: those that begin with its name, and those of a "Subs" folder next to it
+    function beside(f, fid) {
+        var b = f.book, x = b && b.files[b.at[fid]], out = [];
+        if (!x) return out;
+        var cut = x[0].lastIndexOf("/") + 1, dir = x[0].slice(0, cut), name = x[0].slice(cut).replace(/\.\w+$/, "").toLowerCase();
+        b.files.forEach(function (y) {
+            if (out.length >= 80 || !SUBS[extOf(y[0])] || y[0].slice(0, cut) !== dir || y[1] > 6e6) return;
+            var rest = y[0].slice(cut);
+            if (rest.indexOf("/") < 0 ? rest.toLowerCase().slice(0, name.length) === name : /^(?:subs?|subtitles?|vtt|srt)\//i.test(rest)) out.push([y[3] + "." + extOf(y[0]), rest]);
+        });
+        return out;
+    }
+
+    function video(req, res, r, ext) {
+        function close() { fs.close(r.fd, function () {}); }
+        if (r.ext !== ext) { close(); send(res, 404, { error: "none" }); return; }
+        var n = /^bytes=(\d{0,15})-(\d{0,15})$/.exec(String(req.headers.range || "")), part = !!n && (n[1] !== "" || n[2] !== ""), a = 0, z = r.size - 1;
+        if (part) { if (n[1] === "") a = Math.max(0, r.size - +n[2]); else { a = +n[1]; if (n[2] !== "") z = Math.min(z, +n[2]); } }
+        var head = { "Content-Type": VIDEO[r.ext] || "application/octet-stream", "Accept-Ranges": "bytes", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+        if (a > z || (part && n[1] === "" && !+n[2])) { close(); head["Content-Range"] = "bytes */" + r.size; head["Content-Length"] = 0; res.writeHead(416, head); res.end(); return; }
+        head["Content-Length"] = z - a + 1;
+        if (part) head["Content-Range"] = "bytes " + a + "-" + z + "/" + r.size;
+        res.writeHead(part ? 206 : 200, head);
+        if (req.method === "HEAD") { close(); res.end(); return; }
+        var s = fs.createReadStream("", { fd: r.fd, start: a, end: z, highWaterMark: 262144, autoClose: true });
+        s.on("error", function (e) { log("usb: a video stopped (" + (e.code || "error") + ")"); try { res.destroy(); } catch (x) {} });        // the drive pulled out: the page asks why (check)
+        res.on("close", function () { s.destroy(); });
+        s.pipe(res);
+    }
+
+    return function (req, res, path, q) {
+        if (req.method !== "GET" && req.method !== "HEAD") { send(res, 405, { error: "method" }); return; }
+        // under this screen's own address (some Samsungs reach their service by the one of the home network only): a website whose
+        // name points here is refused
+        var host = String(req.headers.host || "").replace(/:\d{1,5}$/, "").toLowerCase();
+        if (host !== "127.0.0.1" && host !== "localhost" && lanAddresses().indexOf(host) < 0) { send(res, 403, { error: "local only" }); return; }
+        if (path === "/usb/drives") {
+            var l = drives();
+            log("usb: " + l.length + " drive" + (l.length === 1 ? "" : "s") + (l.length ? " (" + l.map(function (d) { return d.mb ? d.mb + " MB" : "size unknown"; }).join(", ") + ")" : ""));
+            send(res, 200, { ok: 1, drives: l }); return;
+        }
+        if (path === "/usb/dirs") {
+            var at = String(q.at || ""), names;
+            if (!okAt(at) || !drives().some(function (d) { return d.at === at; })) { send(res, 200, { ok: 0, why: "away" }); return; }
+            try { names = fs.readdirSync(at); } catch (e) { send(res, 200, { ok: 0, why: "away" }); return; }
+            names = names.filter(function (n) { return !SKIP.test(n) && !SKIP_TOP.test(n) && !OTHER.test(n) && !VIDEO[extOf(n)] && !SUBS[extOf(n)] || /^\.\.\./.test(n); }).slice(0, 400).filter(function (n) { try { return fs.lstatSync(at + "/" + n).isDirectory(); } catch (e) { return false; } });
+            send(res, 200, { ok: 1, dirs: names.sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }).slice(0, 100) }); return;
+        }
+        if (path === "/usb/use") {
+            var u = use(String(q.at || ""), String(q.rel || ""), Math.max(0, parseInt(q.mb, 10) || 0));
+            if (!u) { send(res, 200, { ok: 0, why: "unknown" }); return; }
+            send(res, 200, { ok: 1, id: u.id, mb: u.mb, key: key }); return;
+        }
+        var m = ROUTE.exec(path), f;
+        if (!m || m[1] !== key) { send(res, 404, { error: "none" }); return; }
+        f = Object.prototype.hasOwnProperty.call(folders, m[2]) ? folders[m[2]] : null;
+        if (!f) { if (m[6]) send(res, 404, { error: "none" }); else send(res, 200, { ok: 0, why: "unknown" }); return; }
+        if (m[3]) {
+            within(150000, null, function (cb) { read(f, cb); }, function (b) {
+                send(res, 200, !b ? { ok: 0, why: "away" } : b.sig === q.sig ? { ok: 1, same: 1, sig: b.sig }
+                    : { ok: 1, sig: b.sig, full: b.files.length >= MAX_FILES ? 1 : 0, files: b.files.map(function (x) { return [x[3], x[0], x[1], x[2]]; }) });
+            });
+            return;
+        }
+        if (m[4]) {
+            openIn(SLOW, f, m[5], function (r) {
+                if (typeof r === "string") { send(res, 200, { ok: 0, why: r === "no" ? "gone" : r }); return; }
+                fs.close(r.fd, function () {});
+                send(res, 200, { ok: 1, size: r.size, subs: beside(f, m[5]) });
+            });
+            return;
+        }
+        openIn(SLOW * 2, f, m[6], function (r) {
+            if (typeof r === "string") { send(res, r === "away" ? 503 : 404, { error: r }); return; }
+            video(req, res, r, m[7]);
+        });
+    };
+}
+
 /* ---------- (2.0, #80) Recordings: a channel written to a USB drive (a computer: its Videos folder) ----------
    The app asks (local only): POST /rec/add { url, ch, title, start, end } records from start to end (now if start has
    passed); the list and the files stay on the drive, in "APL TV Recordings" (rec.json + one .ts file each), so another
@@ -2632,53 +2928,96 @@ function recCandidates() {
    drive, or an empty one of the TV's own storage that only has its name? A drive has a device number of its own, or its line
    in /proc/mounts. "": it can't be told */
 function recOnDrive(dir) {
-    var fs = require("fs"), top = dir.slice(0, dir.lastIndexOf("/")), m = "", lines, i, own = null, line = "";
+    var fs = require("fs"), top = dir.slice(0, dir.lastIndexOf("/")), m = "", lines, i, own = null, line = "", dev = "";
     try { own = fs.statSync(top).dev !== fs.statSync(top.slice(0, top.lastIndexOf("/")) || "/").dev; } catch (e) {}
     try { m = String(fs.readFileSync("/proc/mounts", "utf8")); } catch (e) {}
     lines = m.split("\n");
-    for (i = 0; i < lines.length; i++) if ((lines[i].split(" ")[1] || "").replace(/\\040/g, " ") === top) line = lines[i].split(" ")[2] || "?";
-    return { on: own || line ? "yes" : own === false && m ? "no" : "", type: line };
+    for (i = 0; i < lines.length; i++) if ((lines[i].split(" ")[1] || "").replace(/\\040/g, " ") === top) { line = lines[i].split(" ")[2] || "?"; dev = lines[i].split(" ")[0]; }
+    return { on: own || line ? "yes" : own === false && m ? "no" : "", type: line, mb: own || line ? recSize(top, dev) : 0 };
 }
-// the first place where a file can be written (a drive plugged in, not read-only); (3.6) those that are on a drive for sure first
+/* (3.6.1, #225: his 4 TB drive has two parts, the TV shows both, and APL TV recorded on the first one) A drive prepared by a
+   Mac, by Windows or by its maker often starts with a small part of 100 to 500 MB that computers hide: a recording there
+   plays on the TV, fills it at once, and is nowhere on the PC. The size of a part in MB, 0 when it can't be told */
+var REC_SMALL = 1024;
+function recSize(top, dev) {
+    var fs = require("fs"), name = String(dev || "").split("/").pop(), l, i, w, x;
+    try {
+        l = String(fs.readFileSync("/proc/partitions", "utf8")).split("\n");
+        for (i = 0; name && i < l.length; i++) { w = l[i].trim().split(/\s+/); if (w[3] === name && +w[2] > 0) return Math.max(1, Math.round(+w[2] / 1024)); }
+    } catch (e) {}
+    try { if (fs.statfsSync) { x = fs.statfsSync(top); return Math.round(x.blocks * x.bsize / 1048576); } } catch (e2) {}
+    return 0;
+}
+/* the first place where a file can be written (a drive plugged in, not read-only); (3.6) those that are on a drive for sure
+   first, (3.6.1) the small hidden parts after the others. rec.small: those parts with recordings of before */
 var recSaid = "";
 function recFindDir() {
     var fs = require("fs"), c = recCandidates();
     if (c.length && !/^Desktop/.test(String(global.APLTV_PLATFORM || ""))) {
         var where = c.map(function (d) { return { d: d, w: recOnDrive(d) }; });
-        c = where.filter(function (x) { return x.w.on !== "no"; }).concat(where.filter(function (x) { return x.w.on === "no"; })).map(function (x) { return x.d; });
-        var say = where.map(function (x) { return x.d.replace(/\/[^\/]*$/, "") + " (" + (x.w.on === "yes" ? "a drive" : x.w.on === "no" ? "NOT a drive: the screen's own storage" : "a drive or not: unknown") + (x.w.type ? ", " + x.w.type : "") + ")"; }).join(", ");
+        var rank = function (x) { return x.w.on === "no" ? 2 : x.w.mb && x.w.mb < REC_SMALL ? 1 : 0; };
+        c = [0, 1, 2].reduce(function (a, n) { return a.concat(where.filter(function (x) { return rank(x) === n; })); }, []).map(function (x) { return x.d; });
+        rec.small = where.filter(function (x) { return rank(x) === 1 && fs.existsSync(x.d + "/rec.json"); }).map(function (x) { return x.d; });
+        var say = where.map(function (x) { return x.d.replace(/\/[^\/]*$/, "") + " (" + (x.w.on === "yes" ? "a drive" : x.w.on === "no" ? "NOT a drive: the screen's own storage" : "a drive or not: unknown") + (x.w.type ? ", " + x.w.type : "") + (x.w.mb ? ", " + x.w.mb + " MB" : "") + ")"; }).join(", ");
         if (say !== recSaid) { recSaid = say; log("recordings, places: " + say); }
     }
     for (var i = 0; i < c.length; i++) {
+        var no = null;
         try {
-            try { fs.mkdirSync(c[i], { recursive: true }); } catch (e) { try { fs.mkdirSync(c[i]); } catch (x) {} }
+            try { fs.mkdirSync(c[i], { recursive: true }); } catch (e) { try { fs.mkdirSync(c[i]); } catch (x) { if (x.code !== "EEXIST") no = x; } }
             var t = c[i] + "/.write-test";
             fs.writeFileSync(t, "1"); fs.unlinkSync(t);
             return c[i];
-        } catch (e) {}
+        } catch (e) { no = no || e; if (recNo[c[i]] !== no.code) { recNo[c[i]] = no.code; log("recordings: nothing can be written in " + c[i] + " (" + (no.code || no.message) + ")"); } }
     }
     return null;
 }
+var recNo = {};
+/* (3.6.1, #225) The recordings an older APL TV left on the small hidden part stay in the list: played and deleted where they
+   are (r.at). Those still to come go to the place used now */
+function recOld() {
+    var fs = require("fs"), left = [];
+    (rec.small || []).forEach(function (d) {
+        if (d === rec.dir) return;
+        var l = [];
+        try { l = JSON.parse(fs.readFileSync(d + "/rec.json", "utf8")).list || []; } catch (e) { return; }
+        l.forEach(function (r) {
+            if (!r || !r.id || rec.list.some(function (x) { return x.id === r.id; })) return;
+            if (r.state !== "scheduled") r.at = d; else if (left.indexOf(d) < 0) left.push(d);
+            rec.list.push(r);
+        });
+    });
+    return left;                                       // the places they left: their lists are written after the new one
+}
 function recLoad() {
-    var fs = require("fs"), dir = recFindDir();
-    if (dir === rec.dir && rec.loaded) return dir;
+    // (3.6.1) while it records, the place stays the same (a drive's second part may come a moment after the first)
+    if (rec.loaded && rec.dir && Object.keys(rec.live).length && require("fs").existsSync(rec.dir)) return rec.dir;
+    var fs = require("fs"), dir = recFindDir(), small = (rec.small || []).join();
+    if (dir === rec.dir && rec.loaded && small === rec.smallWas) return dir;
+    rec.smallWas = small;
     Object.keys(rec.timers).forEach(function (k) { clearTimeout(rec.timers[k]); });
     rec.timers = {};
     rec.dir = dir; rec.loaded = true; rec.list = [];
     if (!dir) return null;
     try { rec.list = JSON.parse(fs.readFileSync(dir + "/rec.json", "utf8")).list || []; } catch (e) {}
-    var now = Date.now();
+    var left = recOld(), now = Date.now();
     rec.list.forEach(function (r) {
         // the service stopped meanwhile: what the file holds is the recording
         if (r.state === "recording" && !rec.live[r.id]) { try { r.bytes = fs.statSync(recFile(r)).size; } catch (e) {} r.state = r.bytes ? "done" : "failed"; }
         if (r.state === "scheduled") recSchedule(r, now);
     });
     recSave();
+    left.forEach(recSaveAt);
     return dir;
 }
 function recSave() {
     if (!rec.dir) return;
-    try { require("fs").writeFileSync(rec.dir + "/rec.json", JSON.stringify({ v: 1, list: rec.list })); } catch (e) { log("recordings: " + e.message); }
+    recSaveAt(rec.dir);
+}
+// at: the place whose list is written, with its own recordings only
+function recSaveAt(at) {
+    var l = rec.list.filter(function (r) { return (r.at || rec.dir) === at; });
+    try { require("fs").writeFileSync(at + "/rec.json", JSON.stringify({ v: 1, list: l }, function (k, v) { return k === "at" ? undefined : v; })); } catch (e) { log("recordings: " + e.message); }
 }
 /* (3.6, #225) What was written goes to the drive at once, not when the TV finds the time: a drive unplugged in the minutes
    after a recording had neither the file nor its folder */
@@ -2691,7 +3030,7 @@ function recFlush(fd) {
     if (fd === null || fd === undefined) { rest(); return; }
     fs.fsync(fd, function (e) { if (e) log("recordings, fsync: " + e.message); fs.close(fd, function () { rest(); }); });
 }
-function recFile(r) { return rec.dir + "/" + r.id + "." + (r.ext || "ts"); }       // (2.4) .mp4: an HLS channel in fMP4
+function recFile(r) { return (r.at || rec.dir) + "/" + r.id + "." + (r.ext || "ts"); }       // (2.4) .mp4: an HLS channel in fMP4
 function recSchedule(r, now) {
     if (r.end <= now) { r.state = "failed"; r.err = "missed"; return; }
     clearTimeout(rec.timers[r.id]);
@@ -2839,8 +3178,9 @@ var HLS_EDGE = 3, HLS_MAX_LIST = 4 * 1024 * 1024, HLS_MAX_H = 1080, HLS_IDX = 65
 function hlsIs(u) { return /\.m3u8(\?|#|$)/i.test(String(u || "").split("#")[0]) || /[?&](format|output|type)=m3u8/i.test(String(u || "")); }
 function hlsErr(msg, end) { var e = new Error(msg); if (end) e.end = end; return e; }
 // one request of the recorder: its User-Agent, redirects followed, the answer as it comes (30 s without a byte: cut)
-function recGet(job, target, range, cb, hops, insecure) {
+function recGet(job, target, range, cb, hops, insecure, tok) {
     hops = hops || 0;
+    if (job._add && !hops) target = withQuery(target, job._q);                     // (3.8.3, #246) withQuery, above
     var lib = /^https:/i.test(target) ? https : http, done = false, rq = null;
     function finish(err, res) { if (done) return; done = true; clearTimeout(timer); cb(err, res, target); }
     var timer = setTimeout(function () { try { rq.abort(); } catch (e) {} finish(new Error("timeout")); }, 20000);
@@ -2856,6 +3196,15 @@ function recGet(job, target, range, cb, hops, insecure) {
                 try { next = new URL(res.headers.location, target).toString(); } catch (e) {}
                 if (!next) { cb(new Error("bad redirect")); return; }
                 recGet(job, next, range, cb, hops + 1, insecure);
+                return;
+            }
+            // (3.8.3, #246) a piece refused, written without the token its playlist's address has: once more with it
+            if (res.statusCode >= 400 && !hops && !tok && !job._addNo && withQuery(target, job._q) !== target) {
+                res.resume(); done = true; clearTimeout(timer);
+                recGet(job, withQuery(target, job._q), range, function (e2, r2, f2) {
+                    if (!e2 && r2.statusCode < 300) { if (!job._add) log("hls: its pieces want the token of the playlist's address"); job._add = 1; } else job._addNo = 1;
+                    cb(e2, r2, f2);
+                }, 0, insecure, true);
                 return;
             }
             res.setTimeout(30000, function () { try { rq.abort(); } catch (e) {} res.emit("aborted"); });
@@ -2892,7 +3241,10 @@ function recSmall(job, url, range, max, cb) {
         if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); var e = new Error("HTTP " + res.statusCode); e.status = res.statusCode; cb(e); return; }
         var chunks = [], size = 0;
         recBody(job, res, function (c) { size += c.length; if (size > max) throw new Error("too big"); chunks.push(c); }, function (err2) {
-            if (err2) cb(err2); else cb(null, Buffer.concat(chunks), final);
+            if (err2) { cb(err2); return; }
+            var all = Buffer.concat(chunks);
+            if (all.slice(0, 10).toString("utf8").indexOf("#EXTM3U") >= 0) job._q = queryOf(final) || queryOf(url);
+            cb(null, all, final);
         });
     });
 }
@@ -3460,11 +3812,43 @@ function hlsIndex(job, force) {
 var TS_DIR = (global.APLTV_TMP || "/tmp") + "/apltv-ts", TS_SEG_MS = 4000, TS_MAX_MS = 60 * 60 * 1000, TS_MAX_BYTES = global.APLTV_TS_MAX || 400 * 1024 * 1024;
 var tsRec = null;             // { id, url, segs: [{ n, t, bytes, file, done }], total, rq, res, err, waiters, retries, started }
 function tsFile(n) { return TS_DIR + "/s" + n + ".ts"; }
+/* (3.8.5, #248, a report of Upper2810) A Samsung stopped this service while a 4K channel was paused, its memory just filled.
+   The pieces are files: they were still there when it started again 6 seconds later, and the app, told "none", went back to
+   live. What is kept is written beside them (their numbers and times, no address), and read back by the service started
+   again when the app asks for that same copy (tsBack): it is read to its end, as one that is full. */
+function tsList() { return TS_DIR + "/kept.json"; }
+function tsNoted(r) {
+    if (r.raw || r.stopped) return;
+    try { require("fs").writeFileSync(tsList(), JSON.stringify({ id: r.id, hold: r.hold, full: r.full, segs: r.segs.map(function (s) { return [s.n, s.t]; }) })); } catch (e) {}
+}
+function tsBack(id) {
+    var fs = require("fs"), j = null, segs = [], total = 0, end = 0, r;
+    if (tsRec || !id) return false;
+    try { j = JSON.parse(fs.readFileSync(tsList(), "utf8")); } catch (e) {}
+    if (!j || j.id !== id || !Array.isArray(j.segs)) return false;
+    j.segs.forEach(function (s) {
+        var st = null;
+        try { st = fs.statSync(tsFile(s[0])); } catch (e) {}
+        if (!st || !st.size) return;
+        segs.push({ n: s[0], t: s[1], bytes: st.size, done: true, file: tsFile(s[0]) });
+        total += st.size; end = Math.max(s[1] + 1000, st.mtime.getTime());
+    });
+    if (!segs.length) return false;
+    r = tsRec = { id: id, url: "", segs: segs, next: segs[segs.length - 1].n + 1, total: total, max: total, waiters: [], retries: 0, started: Date.now(), err: "", live: false,
+                  raw: null, job: null, stopped: false, hold: j.hold || 0, full: j.full || end, back: 1 };
+    log("timeshift: this service was stopped, the " + Math.round(total / 1048576) + " MB kept before are read back");
+    return true;
+}
+// the one the app speaks of, read back when this service has just started again
+function tsMine(id) { if (!tsRec) tsBack(id); return !!tsRec && (!id || id === tsRec.id); }
+function tsSweep() { var fs = require("fs"); try { fs.readdirSync(TS_DIR).forEach(function (f) { try { fs.unlinkSync(TS_DIR + "/" + f); } catch (e) {} }); } catch (e) {} }
 function tsStop() {
     var r = tsRec;
     tsRec = null;
-    if (!r) return;
+    // (3.8.5) what a stopped service had kept stayed in the screen's memory until the next pause
+    if (!r) { tsSweep(); return; }
     r.stopped = true;
+    try { require("fs").unlinkSync(tsList()); } catch (e) {}
     try { if (r.rq) r.rq.destroy(); } catch (e) {}
     tsJobStop(r);
     rawStop(r, true);
@@ -3500,7 +3884,7 @@ function tsPiece(job) {
 }
 // it can't be kept (any more): what is kept is read to its end
 function tsEnd(r, why) {
-    if (r.stopped) return;
+    if (r.stopped || r.full) return;
     if (r.onFirst && r.rawOk && !r.raw && /^(format|audio)$/.test(why) && r.job && r.job.hls) { rawGo(r, r.job.hls); return; }
     rawStop(r, false);
     tsJobStop(r);
@@ -3508,6 +3892,25 @@ function tsEnd(r, why) {
     if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(new Error(why)); return; }
     r.err = why;
     log("timeshift: gave up (" + why + ")");
+    tsWake(r);
+}
+/* (3.8.2, #248, reported by Upper2810) "I paused five minutes, the pause hadn't been saved": a 4K channel fills a TV's memory
+   in two minutes, and the oldest pieces went first, which is the very moment of the pause. r.hold: the moment (ms) the app
+   stopped at (POST /ts/hold). Its piece and the ones after it stay: with no room left the channel is let go, and what is
+   kept is read to its end. r.full: the moment it ends at */
+function tsHeld(r) { return !!r.hold && r.segs.length > 1 && r.segs[1].t > r.hold; }
+function tsFull(r) {
+    if (r.full || r.stopped) return;
+    var v = r.raw && r.raw.tracks[0].all, e = v && v[v.length - 1];
+    r.full = e ? Math.round(e.t + e.dur * 1000) : Date.now();
+    r.live = false;
+    clearTimeout(r.again);
+    tsJobStop(r);
+    rawStop(r, false);
+    if (r.segs.length) r.segs[r.segs.length - 1].done = true;
+    try { if (r.rq) r.rq.destroy(); } catch (x) {}
+    tsNoted(r);
+    log("timeshift: " + Math.round(r.total / 1048576) + " MB, no more room: what was kept since the pause stays, the channel is let go");
     tsWake(r);
 }
 function tsWake(r) { var w = r.waiters; r.waiters = []; w.forEach(function (f) { try { f(); } catch (e) {} }); }
@@ -3568,7 +3971,7 @@ function tsOpen(r, target, hops, insecure) {
     } catch (e) { tsFail(r, e.message); }
 }
 function tsFail(r, why) {
-    if (r.stopped) return;
+    if (r.stopped || r.full) return;
     tsJobStop(r);
     r.live = false;
     /* (2.5.6) refused, and no name known for that server: as VLC, which providers let in (the player may play it with the
@@ -3594,19 +3997,21 @@ function tsFail(r, why) {
     r.again = setTimeout(function () { if (tsRec === r) tsGo(r); }, 2000);
 }
 function tsWrite(r, buf) {
+    if (r.full) return;
     var fs = require("fs"), now = Date.now(), cur = r.segs[r.segs.length - 1];
     if (!cur || cur.done || now - cur.t >= TS_SEG_MS) {
         if (cur) cur.done = true;
         cur = { n: r.next++, t: now, bytes: 0, done: false };
         cur.file = tsFile(cur.n);
         r.segs.push(cur);
+        tsNoted(r);
     }
     try { fs.appendFileSync(cur.file, buf); } catch (e) {
         // the screen's memory is full: the buffer gets smaller (the oldest half goes), and goes on
         if (r.segs.length < 6) { tsFail(r, "disk: " + e.message); return; }
         r.max = Math.max(20 * 1024 * 1024, Math.floor(r.total / 2));
         log("timeshift: memory full at " + Math.round(r.total / 1048576) + " MB, buffer now " + Math.round(r.max / 1048576) + " MB");
-        while (r.segs.length > 2 && r.total > r.max) { var o = r.segs.shift(); r.total -= o.bytes; try { fs.unlinkSync(o.file); } catch (x) {} }
+        while (r.segs.length > 2 && r.total > r.max) { if (tsHeld(r)) { tsFull(r); return; } var o = r.segs.shift(); r.total -= o.bytes; try { fs.unlinkSync(o.file); } catch (x) {} }
         try { fs.appendFileSync(cur.file, buf); } catch (e2) { tsFail(r, "disk: " + e2.message); return; }
     }
     cur.bytes += buf.length; r.total += buf.length;
@@ -3615,6 +4020,7 @@ function tsWrite(r, buf) {
     if (r.retries && now - r.started > 60000) r.retries = 0;
     // the oldest pieces go: 60 min, or 400 MB
     while (r.segs.length > 2 && (r.total > r.max || now - r.segs[0].t > TS_MAX_MS)) {
+        if (tsHeld(r)) { tsFull(r); return; }
         var old = r.segs.shift();
         r.total -= old.bytes;
         try { fs.unlinkSync(old.file); } catch (e) {}
@@ -3628,9 +4034,9 @@ function tsStart(url, most, ua, alt, lang, rawOk, cb) {
     tsStop();
     var fs = require("fs");
     try { fs.mkdirSync(TS_DIR, { recursive: true }); } catch (e) { try { fs.mkdirSync(TS_DIR); } catch (x) {} }   // Node 8: no recursive
-    try { fs.readdirSync(TS_DIR).forEach(function (f) { try { fs.unlinkSync(TS_DIR + "/" + f); } catch (e) {} }); } catch (e) {}
+    tsSweep();
     var r = tsRec = { id: newToken(), url: url, segs: [], next: 0, total: 0, max: most > 0 ? Math.min(TS_MAX_BYTES, Math.max(20 * 1024 * 1024, most)) : TS_MAX_BYTES, waiters: [], retries: 0, started: Date.now(), err: "", live: false,
-                      ua: ua, alt: alt, lang: lang, raw: null, rawOk: rawOk, useAlt: false, job: null, stopped: false };
+                      ua: ua, alt: alt, lang: lang, raw: null, rawOk: rawOk, useAlt: false, job: null, stopped: false, hold: 0, full: 0 };
     var done = false;
     r.onFirst = function (err) { if (done) return; done = true; clearTimeout(t); if (err) { if (tsRec === r) tsStop(); cb(err); } else cb(null, r); };
     var t = setTimeout(function () { if (r.onFirst && !(r.raw && rawReady(r, true))) r.onFirst(new Error("timeout")); }, 20000);
@@ -3639,7 +4045,7 @@ function tsStart(url, most, ua, alt, lang, rawOk, cb) {
 }
 function tsInfo(r) {
     if (r.raw) return rawInfo(r);
-    return { id: r.id, hls: 1, live: r.live, err: r.err, max: r.max, from: r.segs.length ? r.segs[0].t : 0, to: Date.now(), bytes: r.total, segs: r.segs.map(function (sg) { return sg.t; }) };
+    return { id: r.id, hls: 1, live: r.live, err: r.err, full: r.full, back: r.back, max: r.max, from: r.segs.length ? r.segs[0].t : 0, to: Date.now(), bytes: r.total, segs: r.segs.map(function (sg) { return sg.t; }) };
 }
 /* ---------- (2.5.7) a kept channel whose pieces can't be one MPEG-TS stream ----------
    fMP4 pieces, or a sound with a playlist of its own (many American channels): "Pause is not available for this channel".
@@ -3862,6 +4268,7 @@ function rawTrim(r) {
     var fs = require("fs"), v = r.raw.tracks[0], a = r.raw.tracks[1], now = Date.now();
     function drop(t) { var x = t.all[t.from++]; r.total -= x.bytes; try { fs.unlinkSync(x.file); } catch (e) {} }
     while (v.all.length - v.from > 4 && (r.total > r.max || now - v.all[v.from].t > TS_MAX_MS)) {
+        if (r.hold && v.all[v.from + 1].t > r.hold) { tsFull(r); return; }          // (3.8.2, #248)
         drop(v);
         while (a && a.all.length - a.from > 4 && a.all[a.from].t + a.all[a.from].dur * 1000 < v.all[v.from].t - 1000) drop(a);
     }
@@ -3869,7 +4276,7 @@ function rawTrim(r) {
 // where it can start: any piece kept but the last two (players want a few ahead of them)
 function rawInfo(r) {
     var v = r.raw.tracks[0], l = v.all.slice(v.from, Math.max(v.from + 1, v.all.length - RAW_EDGE + 1));
-    return { id: r.id, hls: 1, m3u8: 1, live: r.live, err: r.err, max: r.max, from: l.length ? l[0].t : 0, to: Date.now(), bytes: r.total, segs: l.map(function (x) { return x.t; }) };
+    return { id: r.id, hls: 1, m3u8: 1, live: r.live, err: r.err, full: r.full, max: r.max, from: l.length ? l[0].t : 0, to: Date.now(), bytes: r.total, segs: l.map(function (x) { return x.t; }) };
 }
 function rawList(r, t, play, k) {
     var from = play[t.name], l = t.all, first = l[from], to = l.length, td = t.td, out, i;
@@ -3879,7 +4286,7 @@ function rawList(r, t, play, k) {
     if (!play["r" + t.name]) { play["r" + t.name] = 1; to = Math.min(to, from + RAW_EDGE); }
     out = "#EXTM3U\n#EXT-X-VERSION:" + (first.map >= 0 ? 7 : 3) + "\n#EXT-X-TARGETDURATION:" + td + "\n#EXT-X-MEDIA-SEQUENCE:" + from + "\n#EXT-X-DISCONTINUITY-SEQUENCE:" + first.d + "\n#EXT-X-START:TIME-OFFSET=0\n" + rawMapLine(first) + rawTime(first) + first.line.slice(first.bare);
     for (i = from + 1; i < to; i++) out += l[i].line;
-    return out.replace(/((?:^|\n|")p\/[vam]\d+\.\w+)/g, "$1?id=" + r.id) + (r.err && !r.live ? "#EXT-X-ENDLIST\n" : "");
+    return out.replace(/((?:^|\n|")p\/[vam]\d+\.\w+)/g, "$1?id=" + r.id) + ((r.err || r.full) && !r.live ? "#EXT-X-ENDLIST\n" : "");
 }
 function rawServe(req, res, r, path, q) {
     var raw = r.raw, v = raw.tracks[0], a = raw.tracks[1], fs = require("fs"), M3 = "application/vnd.apple.mpegurl", i, j, k, play, at, inf;
@@ -3934,7 +4341,7 @@ function tsStream(req, res, t) {
         var cur = segOf(n);
         if (!cur) {                                            // gone (too old), or not there yet
             if (r.segs.length && r.segs[0].n > n) { n = r.segs[0].n; pos = 0; if (fd !== null) { try { fs.closeSync(fd); } catch (e) {} fd = null; } return pump(); }
-            if (r.err) { try { res.end(); } catch (e) {} return; }
+            if (r.err || r.full) { try { res.end(); } catch (e) {} return; }
             r.waiters.push(pump); return;
         }
         if (fd === null) { try { fd = fs.openSync(cur.file, "r"); } catch (e) { r.waiters.push(pump); return; } }
@@ -3946,7 +4353,7 @@ function tsStream(req, res, t) {
             return;
         }
         if (cur.done && pos >= cur.bytes) { try { fs.closeSync(fd); } catch (e) {} fd = null; n++; pos = 0; return setImmediate(pump); }
-        if (r.err) { try { res.end(); } catch (e) {} return; }
+        if (r.err || r.full) { try { res.end(); } catch (e) {} return; }
         r.waiters.push(pump);                                  // the newest piece: wait for more
     }
     pump();
@@ -4084,8 +4491,11 @@ function progPic(inner) {
     var cat = inner.match(/<category[^>]*>\s*([^<\s][^<]{0,59})<\/category>/), age = inner.match(/<rating[^>]*>\s*<value>\s*([^<\s][^<]{0,11})<\/value>/);
     if (cat) url += "\ncat:" + decodeXml(cat[1]).trim();
     if (age) url += "\nage:" + decodeXml(age[1]).trim();
+    if (isNew(inner)) url += "\nnew";
     return url;
 }
+// <new/>: never shown before. Always the last of progPic's lines, and sent alone for the hours without pictures (guideProgs)
+function isNew(inner) { return /<new\s*\/?>/.test(inner); }
 function decodeXml(s) {
     return String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&(amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi, function (m, n, d, h) {
         if (d) return String.fromCharCode(parseInt(d, 10));
@@ -4109,6 +4519,20 @@ var EPG_KEEP_MS = 30 * 60 * 1000;
 setInterval(function () {
     Object.keys(epgCache).forEach(function (k) { var c = epgCache[k]; if (c && !c.waiting && Date.now() - (c.used || c.at) > EPG_KEEP_MS) { guideClose(c); delete epgCache[k]; } });
 }, 60 * 1000);
+/* (3.8.3) The screen is short of memory (js/core.js memoryLow, the page asks): Samsung TVs of 1.1 to 1.6 GB closed APL TV
+   with 20 to 60 MB free (crash reports #399, #477…), and the guide of thousands of channels stayed here half an hour while a
+   channel played. A guide not used for a minute whose copy is on the screen's storage leaves memory (loadXmltv reads it
+   back; one read back stays 10 minutes after its last use: reading it takes memory too). Says what this helper holds: the next report tells whether it is what weighs. */
+function ease() {
+    var n = 0, left = 0, m = {};
+    Object.keys(epgCache).forEach(function (k) {
+        var c = epgCache[k];
+        if (!c || c.waiting || guideBusy[k] || c.ram || !c.saved || Date.now() - (c.used || c.at) < (c.back ? 600000 : 60000)) { left++; return; }
+        guideClose(c); delete epgCache[k]; n++;
+    });
+    try { m = process.memoryUsage(); } catch (e) {}
+    return { ok: 1, rss: Math.round((m.rss || 0) / 1048576), heap: Math.round((m.heapUsed || 0) / 1048576), freed: n, guides: left };
+}
 /* A guide whose server only lets some players in: the name the app learned for it (core.js), or VLC after a
    refusal (403) under APL TV's own name */
 var epgUa = {}, VLC_UA = "VLC/3.0.21 LibVLC/3.0.21";
@@ -4555,6 +4979,7 @@ function guideProgs(entry, id, from, to, descUntil) {
         if (sp <= from || st >= to) continue;
         var dp = st < descUntil ? guideDesc(entry, c, i) : null, p = [st, sp, c.t[i], dp && dp[0] || ""];
         if (dp && dp[1]) p.push(dp[1]);
+        else if (c.w[i]) p.push("\nnew");
         out.push(p);
     }
     return out;
@@ -4578,11 +5003,12 @@ function guidePack(tmp, ram) {
         var a = tmp[id], n = a.s.length, order = new Array(n), i;
         for (i = 0; i < n; i++) order[i] = i;
         order.sort(function (x, y) { return a.s[x] - a.s[y]; });
-        var c = { n: n, s: new Int32Array(n), e: new Int32Array(n), t: new Array(n), o: new Int32Array(n), l: new Int32Array(n), d: ram ? new Array(n) : null };
+        var c = { n: n, s: new Int32Array(n), e: new Int32Array(n), t: new Array(n), o: new Int32Array(n), l: new Int32Array(n), d: ram ? new Array(n) : null, w: {} };        // w: the new ones
         for (i = 0; i < n; i++) {
             var k = order[i];
             c.s[i] = a.s[k]; c.e[i] = a.e[k]; c.t[i] = a.t[k]; c.o[i] = a.o[k]; c.l[i] = a.l[k];
             if (ram) c.d[i] = a.d[k];
+            if (a.w[k]) c.w[i] = 1;
         }
         guideEnds(c.s, c.e, n, 3600);
         idx[id] = c;
@@ -4598,9 +5024,10 @@ function guideSave(entry, name) {
             var chans = {};
             Object.keys(entry.idx).forEach(function (id) {
                 var c = entry.idx[id];
-                chans[id] = [Array.prototype.slice.call(c.s), Array.prototype.slice.call(c.e), c.t, Array.prototype.slice.call(c.o), Array.prototype.slice.call(c.l)];
+                chans[id] = [Array.prototype.slice.call(c.s), Array.prototype.slice.call(c.e), c.t, Array.prototype.slice.call(c.o), Array.prototype.slice.call(c.l), c.w];
             });
             require("fs").writeFileSync(dir + "/" + name + ".idx", JSON.stringify({ v: 1, at: entry.at, from: entry.from, to: entry.to, count: entry.count, names: entry.names, icons: entry.icons, chans: chans }));
+            entry.saved = true;
         } catch (e) { log("epg: index not saved: " + e.message); }
     }, 2000);
 }
@@ -4613,11 +5040,11 @@ function guideRead(name, stale) {
         if (Date.now() - st.mtime.getTime() > max) return null;
         var j = JSON.parse(fs.readFileSync(dir + "/" + name + ".idx", "utf8"));
         if (!j || j.v !== 1 || !j.chans || Date.now() - j.at > max) return null;
-        var entry = { at: j.at, from: j.from, to: j.to, count: j.count || 0, names: j.names || {}, icons: j.icons || {}, idx: {}, fd: fs.openSync(dir + "/" + name + ".dat", "r"), waiting: null };
+        var entry = { at: j.at, from: j.from, to: j.to, count: j.count || 0, names: j.names || {}, icons: j.icons || {}, idx: {}, fd: fs.openSync(dir + "/" + name + ".dat", "r"), waiting: null, saved: true };
         Object.keys(j.chans).forEach(function (id) {
             var a = j.chans[id];
             entry.idx[id] = { n: a[0].length, s: Int32Array.from ? Int32Array.from(a[0]) : new Int32Array(a[0]), e: Int32Array.from ? Int32Array.from(a[1]) : new Int32Array(a[1]),
-                              t: a[2], o: Int32Array.from ? Int32Array.from(a[3]) : new Int32Array(a[3]), l: Int32Array.from ? Int32Array.from(a[4]) : new Int32Array(a[4]), d: null };
+                              t: a[2], o: Int32Array.from ? Int32Array.from(a[3]) : new Int32Array(a[3]), l: Int32Array.from ? Int32Array.from(a[4]) : new Int32Array(a[4]), d: null, w: a[5] || {} };
         });
         return entry;
     } catch (e) { return null; }
@@ -4640,7 +5067,7 @@ function loadXmltv(target, cb, fresh, stale, win) {
     if (c && c.waiting) { c.waiting.push(cb); return; }
     var name = guideFile(target), back = c || fresh ? null : guideRead(name, stale);
     if (back) {
-        back.used = Date.now();
+        back.used = Date.now(); back.back = true;
         epgCache[target] = back;
         c = back;
         log("epg: " + back.count + " programmes, " + Object.keys(back.idx).length + " channels, read back from the screen's storage" + (Date.now() - back.at > GUIDE_FRESH_MS ? " (" + Math.round((Date.now() - back.at) / 60000) + " min old)" : ""));
@@ -4721,7 +5148,8 @@ function guideFetch(target, name, old, cb, win) {
                 var title = ownStr(decodeXml((inner.match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1]));
                 var desc = withEp(inner, title, decodeXml((inner.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1]));
                 var pic = progPic(inner);                // (2.0) the programme's picture, for the channel cards (2.2: its backdrop first, and its TMDB id)
-                var a = tmp[ch] || (tmp[ch = ownStr(ch)] = { s: [], e: [], t: [], o: [], l: [], d: entry.ram ? [] : null });
+                var a = tmp[ch] || (tmp[ch = ownStr(ch)] = { s: [], e: [], t: [], o: [], l: [], d: entry.ram ? [] : null, w: {} });
+                if (isNew(inner)) a.w[a.s.length] = 1;
                 a.s.push(Math.round(st / 1000) - GUIDE_BASE); a.e.push(Math.round(sp / 1000) - GUIDE_BASE); a.t.push(title);
                 if (!desc && !pic) { a.o.push(-1); a.l.push(0); if (a.d) a.d.push(null); }
                 else if (a.d) { a.o.push(-1); a.l.push(0); a.d.push([ownStr(desc), ownStr(pic)]); }
@@ -5464,7 +5892,7 @@ function editOk(k) {
 }
 function editWrong() { if (edit && ++edit.wrong >= 20) { log("too many wrong editor codes: closed"); edit = null; } }
 var EDIT_TEXT = {
-    en: { "cardHow": "Your card is here. Press and hold the picture to save it or to share it.", "cardSave": "Save the Picture", "adSub": "The addons of your TV. Copy their list to put the same ones on another screen of the family, or paste a list below to add its addons to this TV.", "adNone": "No addons on the TV yet.", "adMine": "With your settings \ud83d\udd12", "adMineHint": "The addons marked \ud83d\udd12 carry your settings in their link, your debrid key too: share them only with your family.", "adCopy": "Copy the list", "adCopied": "Copied! Paste it on the other screen: Add an Addon \u203a Type or Paste the Link, or in this page on its phone.", "adCopyHand": "Select the list above and copy it.", "adShare": "Share", "adAdd": "Add addons", "adAddHint": "Paste the links of the addons to add: a list copied from another screen, or links from Stremio, Nuvio or a website.", "adSend": "Add them on the TV", "adNoLink": "No addon link here: they end with /manifest.json or start with stremio://.", "adSent": "Look at your TV: APL TV is adding the addons.", sub: "Hide or move your categories, make your groups of channels, order your favorites, rename or hide channels. Then send it all to the TV.", cats: "Categories", groups: "Groups", favs: "Favorites",
+    en: { "btns": "Buttons", "btnsHint": "The buttons of the TV's player. Hold \u2261 and drag to move one; the switch hides it. A button shows when what plays has a use for it.", "cardHow": "Your card is here. Press and hold the picture to save it or to share it.", "cardSave": "Save the Picture", "adSub": "The addons of your TV. Copy their list to put the same ones on another screen of the family, or paste a list below to add its addons to this TV.", "adNone": "No addons on the TV yet.", "adMine": "With your settings \ud83d\udd12", "adMineHint": "The addons marked \ud83d\udd12 carry your settings in their link, your debrid key too: share them only with your family.", "adCopy": "Copy the list", "adCopied": "Copied! Paste it on the other screen: Add an Addon \u203a Type or Paste the Link, or in this page on its phone.", "adCopyHand": "Select the list above and copy it.", "adShare": "Share", "adAdd": "Add addons", "adAddHint": "Paste the links of the addons to add: a list copied from another screen, or links from Stremio, Nuvio or a website.", "adSend": "Add them on the TV", "adNoLink": "No addon link here: they end with /manifest.json or start with stremio://.", "adSent": "Look at your TV: APL TV is adding the addons.", sub: "Hide or move your categories, make your groups of channels, order your favorites, rename or hide channels. Then send it all to the TV.", cats: "Categories", groups: "Groups", favs: "Favorites",
           live: "TV", movies: "Movies", series: "Series", catsHint: "The switch hides or shows a category everywhere on the TV; Hide all / Show all do the whole list, or just what your search finds (\u201Car\u201D, \u201Cadult\u201D\u2026). Hold \u2261 and drag to move one, or tap categories to select them, then move, hide or show them all at once.", none: "Nothing here.",
           groupsHint: "Your own lists of channels, shown in Live TV and the Guide after Favorites. Hold \u2261 and drag to move a channel.", rename: "Rename", del: "Delete", addChans: "Add channels", newGroup: "New group",
           favsHint: "Your favorite channels, in the order the TV shows them. Hold \u2261 and drag to move one.", noChans: "No channels yet.", search: "Search a channel", done: "Done", noMatch: "No channel with this name.",
@@ -5482,7 +5910,7 @@ var EDIT_TEXT = {
           hideCh: "Hide", showCh: "Show", hiddenCh: "Hidden",
           renamed: "Renamed", findChan: "Search a channel to rename or hide", newName: "Name of the channel", was: "was {name}", reset: "Provider's name", typeMore: "Type a few letters of the channel.",
           noKey: "Scan the code on the TV", noKeyHow: "Open this page with your phone's camera, pointed at the code on the TV: the code carries the key that locks your playlist on the Wi-Fi." },
-    fr: { "cardHow": "Ta carte est l\u00e0. Garde le doigt sur l'image pour l'enregistrer ou la partager.", "cardSave": "Enregistrer l'image", "adSub": "Les addons de ta TV. Copie leur liste pour mettre les m\u00eames sur un autre \u00e9cran de la famille, ou colle une liste plus bas pour ajouter ses addons \u00e0 cette TV.", "adNone": "Aucun addon sur la TV pour l'instant.", "adMine": "Avec tes r\u00e9glages \ud83d\udd12", "adMineHint": "Les addons marqu\u00e9s \ud83d\udd12 portent tes r\u00e9glages dans leur lien, ta cl\u00e9 debrid aussi : partage-les seulement avec ta famille.", "adCopy": "Copier la liste", "adCopied": "Copi\u00e9 ! Colle-la sur l'autre \u00e9cran : Ajouter un addon \u203a Taper ou coller le lien, ou dans cette page sur son t\u00e9l\u00e9phone.", "adCopyHand": "S\u00e9lectionne la liste ci-dessus et copie-la.", "adShare": "Partager", "adAdd": "Ajouter des addons", "adAddHint": "Colle les liens des addons \u00e0 ajouter : une liste copi\u00e9e depuis un autre \u00e9cran, ou des liens de Stremio, Nuvio ou d'un site.", "adSend": "Les ajouter sur la TV", "adNoLink": "Aucun lien d'addon ici : ils finissent par /manifest.json ou commencent par stremio://.", "adSent": "Regarde ta TV : APL TV ajoute les addons.", sub: "Masque ou d\u00E9place tes cat\u00E9gories, fais tes groupes de cha\u00EEnes, range tes favoris, renomme ou masque tes cha\u00EEnes. Puis envoie tout \u00E0 la TV.", cats: "Cat\u00E9gories", groups: "Groupes", favs: "Favoris",
+    fr: { "btns": "Boutons", "btnsHint": "Les boutons du lecteur de la TV. Maintiens \u2261 et fais glisser pour en d\u00e9placer un ; l'interrupteur le masque. Un bouton s'affiche quand ce qui joue en a l'usage.", "cardHow": "Ta carte est l\u00e0. Garde le doigt sur l'image pour l'enregistrer ou la partager.", "cardSave": "Enregistrer l'image", "adSub": "Les addons de ta TV. Copie leur liste pour mettre les m\u00eames sur un autre \u00e9cran de la famille, ou colle une liste plus bas pour ajouter ses addons \u00e0 cette TV.", "adNone": "Aucun addon sur la TV pour l'instant.", "adMine": "Avec tes r\u00e9glages \ud83d\udd12", "adMineHint": "Les addons marqu\u00e9s \ud83d\udd12 portent tes r\u00e9glages dans leur lien, ta cl\u00e9 debrid aussi : partage-les seulement avec ta famille.", "adCopy": "Copier la liste", "adCopied": "Copi\u00e9 ! Colle-la sur l'autre \u00e9cran : Ajouter un addon \u203a Taper ou coller le lien, ou dans cette page sur son t\u00e9l\u00e9phone.", "adCopyHand": "S\u00e9lectionne la liste ci-dessus et copie-la.", "adShare": "Partager", "adAdd": "Ajouter des addons", "adAddHint": "Colle les liens des addons \u00e0 ajouter : une liste copi\u00e9e depuis un autre \u00e9cran, ou des liens de Stremio, Nuvio ou d'un site.", "adSend": "Les ajouter sur la TV", "adNoLink": "Aucun lien d'addon ici : ils finissent par /manifest.json ou commencent par stremio://.", "adSent": "Regarde ta TV : APL TV ajoute les addons.", sub: "Masque ou d\u00E9place tes cat\u00E9gories, fais tes groupes de cha\u00EEnes, range tes favoris, renomme ou masque tes cha\u00EEnes. Puis envoie tout \u00E0 la TV.", cats: "Cat\u00E9gories", groups: "Groupes", favs: "Favoris",
           live: "TV", movies: "Films", series: "S\u00E9ries", catsHint: "L'interrupteur masque ou affiche une cat\u00E9gorie partout sur la TV ; Tout masquer / Tout afficher font toute la liste, ou seulement ce que trouve ta recherche (\u00AB ar \u00BB, \u00AB adult \u00BB\u2026). Maintiens \u2261 et fais glisser pour en d\u00E9placer une, ou touche des cat\u00E9gories pour les s\u00E9lectionner, puis les d\u00E9placer, masquer ou afficher d'un coup.", none: "Rien ici.",
           groupsHint: "Tes propres listes de cha\u00EEnes, dans la TV en direct et le Guide apr\u00E8s les Favoris. Maintiens \u2261 et fais glisser pour d\u00E9placer une cha\u00EEne.", rename: "Renommer", del: "Supprimer", addChans: "Ajouter des cha\u00EEnes", newGroup: "Nouveau groupe",
           favsHint: "Tes cha\u00EEnes favorites, dans l'ordre o\u00F9 la TV les montre. Maintiens \u2261 et fais glisser pour en d\u00E9placer une.", noChans: "Pas encore de cha\u00EEne.", search: "Chercher une cha\u00EEne", done: "OK", noMatch: "Aucune cha\u00EEne avec ce nom.",
@@ -5500,7 +5928,7 @@ var EDIT_TEXT = {
           hideCh: "Masquer", showCh: "Afficher", hiddenCh: "Masqu\u00E9es",
           renamed: "Renomm\u00E9es", findChan: "Chercher une cha\u00EEne \u00E0 renommer ou masquer", newName: "Nom de la cha\u00EEne", was: "avant : {name}", reset: "Nom du fournisseur", typeMore: "Tape quelques lettres de la cha\u00EEne.",
           noKey: "Scanne le code affich\u00E9 sur la TV", noKeyHow: "Ouvre cette page avec l'appareil photo du t\u00E9l\u00E9phone, point\u00E9 sur le code affich\u00E9 sur la TV : le code contient la cl\u00E9 qui verrouille ta playlist sur le Wi-Fi." },
-    pl: { "cardHow": "Oto twoja karta. Przytrzymaj obraz, aby go zapisa\u0107 lub udost\u0119pni\u0107.", "cardSave": "Zapisz obraz", "adSub": "Dodatki twojego telewizora. Skopiuj ich list\u0119, aby mie\u0107 te same na innym ekranie w rodzinie, albo wklej poni\u017cej list\u0119, aby doda\u0107 jej dodatki do tego telewizora.", "adNone": "Na telewizorze nie ma jeszcze dodatk\u00f3w.", "adMine": "Z twoimi ustawieniami \ud83d\udd12", "adMineHint": "Dodatki oznaczone \ud83d\udd12 maj\u0105 twoje ustawienia w linku, tak\u017ce klucz debrid: udost\u0119pniaj je tylko rodzinie.", "adCopy": "Kopiuj list\u0119", "adCopied": "Skopiowano! Wklej j\u0105 na drugim ekranie: Dodaj dodatek \u203a Wpisz lub wklej link, albo na tej stronie na jego telefonie.", "adCopyHand": "Zaznacz list\u0119 powy\u017cej i skopiuj j\u0105.", "adShare": "Udost\u0119pnij", "adAdd": "Dodaj dodatki", "adAddHint": "Wklej linki dodatk\u00f3w do dodania: list\u0119 skopiowan\u0105 z innego ekranu albo linki ze Stremio, Nuvio lub ze strony internetowej.", "adSend": "Dodaj je na telewizorze", "adNoLink": "Brak tu linku do dodatku: ko\u0144cz\u0105 si\u0119 na /manifest.json albo zaczynaj\u0105 od stremio://.", "adSent": "Sp\u00f3jrz na telewizor: APL TV dodaje dodatki.", sub: "Ukrywaj lub przeno\u015B kategorie, tw\u00F3rz grupy kana\u0142\u00F3w, uk\u0142adaj ulubione, zmieniaj nazwy kana\u0142\u00F3w lub je ukrywaj. Potem wy\u015Blij wszystko do telewizora.", cats: "Kategorie", groups: "Grupy", favs: "Ulubione",
+    pl: { "btns": "Przyciski", "btnsHint": "Przyciski odtwarzacza telewizora. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015b\u0107 przycisk; prze\u0142\u0105cznik go ukrywa. Przycisk pojawia si\u0119, gdy jest przydatny.", "cardHow": "Oto twoja karta. Przytrzymaj obraz, aby go zapisa\u0107 lub udost\u0119pni\u0107.", "cardSave": "Zapisz obraz", "adSub": "Dodatki twojego telewizora. Skopiuj ich list\u0119, aby mie\u0107 te same na innym ekranie w rodzinie, albo wklej poni\u017cej list\u0119, aby doda\u0107 jej dodatki do tego telewizora.", "adNone": "Na telewizorze nie ma jeszcze dodatk\u00f3w.", "adMine": "Z twoimi ustawieniami \ud83d\udd12", "adMineHint": "Dodatki oznaczone \ud83d\udd12 maj\u0105 twoje ustawienia w linku, tak\u017ce klucz debrid: udost\u0119pniaj je tylko rodzinie.", "adCopy": "Kopiuj list\u0119", "adCopied": "Skopiowano! Wklej j\u0105 na drugim ekranie: Dodaj dodatek \u203a Wpisz lub wklej link, albo na tej stronie na jego telefonie.", "adCopyHand": "Zaznacz list\u0119 powy\u017cej i skopiuj j\u0105.", "adShare": "Udost\u0119pnij", "adAdd": "Dodaj dodatki", "adAddHint": "Wklej linki dodatk\u00f3w do dodania: list\u0119 skopiowan\u0105 z innego ekranu albo linki ze Stremio, Nuvio lub ze strony internetowej.", "adSend": "Dodaj je na telewizorze", "adNoLink": "Brak tu linku do dodatku: ko\u0144cz\u0105 si\u0119 na /manifest.json albo zaczynaj\u0105 od stremio://.", "adSent": "Sp\u00f3jrz na telewizor: APL TV dodaje dodatki.", sub: "Ukrywaj lub przeno\u015B kategorie, tw\u00F3rz grupy kana\u0142\u00F3w, uk\u0142adaj ulubione, zmieniaj nazwy kana\u0142\u00F3w lub je ukrywaj. Potem wy\u015Blij wszystko do telewizora.", cats: "Kategorie", groups: "Grupy", favs: "Ulubione",
           live: "TV", movies: "Filmy", series: "Seriale", catsHint: "Prze\u0142\u0105cznik ukrywa lub pokazuje kategori\u0119 wsz\u0119dzie na telewizorze. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kategori\u0119, albo stuknij kategorie, aby je zaznaczy\u0107 i przenie\u015B\u0107 wszystkie naraz.", none: "Nic tu nie ma.",
           groupsHint: "Twoje w\u0142asne listy kana\u0142\u00F3w, widoczne w TV na \u017Cywo i w Przewodniku po Ulubionych. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kana\u0142.", rename: "Zmie\u0144 nazw\u0119", del: "Usu\u0144", addChans: "Dodaj kana\u0142y", newGroup: "Nowa grupa",
           favsHint: "Twoje ulubione kana\u0142y w kolejno\u015Bci, w jakiej pokazuje je telewizor. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kana\u0142.", noChans: "Brak kana\u0142\u00F3w.", search: "Szukaj kana\u0142u", done: "Gotowe", noMatch: "Brak kana\u0142u o tej nazwie.",
@@ -5514,14 +5942,14 @@ var EDIT_TEXT = {
           hideCh: "Ukryj", showCh: "Poka\u017C", hiddenCh: "Ukryte",
           renamed: "Ze zmienion\u0105 nazw\u0105", findChan: "Wyszukaj kana\u0142, aby zmieni\u0107 nazw\u0119 lub go ukry\u0107", newName: "Nazwa kana\u0142u", was: "wcze\u015Bniej: {name}", reset: "Nazwa od dostawcy", typeMore: "Wpisz kilka liter nazwy kana\u0142u.",
           noKey: "Zeskanuj kod z telewizora", noKeyHow: "Otw\u00F3rz t\u0119 stron\u0119 aparatem telefonu skierowanym na kod na telewizorze: kod zawiera klucz, kt\u00F3ry zabezpiecza Twoj\u0105 playlist\u0119 w sieci Wi-Fi.", "autoWait": "Zmiany czekają na wysłanie do telewizora…", "autoSaved": "Na telewizorze o {time}", "autoRetry": "Telewizor nie odpowiada: twoje zmiany zostają na tym telefonie, próba zostanie powtórzona.", "autoExpired": "Ten kod wygasł. Twoje zmiany zostają na tym telefonie: na telewizorze otwórz ponownie Edytuj na telefonie i zeskanuj kod, aby je wysłać.", "draftHas": "Zmiany zrobione na tym telefonie o {time} nie dotarły do telewizora.", "draftSend": "Wyślij je", "draftDrop": "Odrzuć je", "allOf": "Cała kategoria „{name}” · {n}" },
-    it: {"cardHow": "Ecco la tua cartolina. Tieni premuta l'immagine per salvarla o condividerla.", "cardSave": "Salva l'immagine", "adSub": "Gli addon della tua TV. Copia la loro lista per avere gli stessi su un altro schermo di famiglia, oppure incolla una lista qui sotto per aggiungere i suoi addon a questa TV.", "adNone": "Ancora nessun addon sulla TV.", "adMine": "Con le tue impostazioni \ud83d\udd12", "adMineHint": "Gli addon segnati con \ud83d\udd12 portano le tue impostazioni nel link, anche la tua chiave debrid: condividili solo con la tua famiglia.", "adCopy": "Copia la lista", "adCopied": "Copiata! Incollala sull'altro schermo: Aggiungi un addon \u203a Scrivi o incolla il link, oppure in questa pagina sul suo telefono.", "adCopyHand": "Seleziona la lista qui sopra e copiala.", "adShare": "Condividi", "adAdd": "Aggiungi addon", "adAddHint": "Incolla i link degli addon da aggiungere: una lista copiata da un altro schermo, o link da Stremio, Nuvio o da un sito.", "adSend": "Aggiungili sulla TV", "adNoLink": "Nessun link di addon qui: finiscono con /manifest.json o iniziano con stremio://.", "adSent": "Guarda la TV: APL TV sta aggiungendo gli addon.", "sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti", "autoWait": "Modifiche in attesa di arrivare alla TV…", "autoSaved": "Sulla TV alle {time}", "autoRetry": "La TV non risponde: le tue modifiche restano su questo telefono, si riprova.", "autoExpired": "Questo codice è scaduto. Le tue modifiche restano su questo telefono: sulla TV, riapri Modifica dal telefono e inquadra il codice per inviarle.", "draftHas": "Le modifiche fatte su questo telefono alle {time} non sono arrivate alla TV.", "draftSend": "Inviale", "draftDrop": "Scartale", "allOf": "Tutta la categoria “{name}” · {n}", "noKey": "Inquadra il codice sulla TV", "noKeyHow": "Apri questa pagina con la fotocamera del telefono puntata sul codice della TV: il codice porta la chiave che protegge la tua playlist sul Wi-Fi."},
-    "pt-pt": {"cardHow": "O seu cart\u00e3o est\u00e1 aqui. Mantenha o dedo na imagem para guardar ou partilhar.", "cardSave": "Guardar a imagem", "adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos noutro ecr\u00e3 da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com as suas defini\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam as suas defini\u00e7\u00f5es no link, a sua chave debrid tamb\u00e9m: partilhe s\u00f3 com a sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole no outro ecr\u00e3: Adicionar um complemento \u203a Escrever ou colar o link, ou nesta p\u00e1gina no telem\u00f3vel dessa pessoa.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Partilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outro ecr\u00e3, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe para a TV: o APL TV est\u00e1 a adicionar os complementos.", "sub": "Oculte ou mova as suas categorias, crie os seus grupos de canais, organize os seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "S\u00e9ries", "catsHint": "O bot\u00e3o oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou s\u00f3 para o que a sua pesquisa encontra (\u201car\u201d, \u201cadult\u201d\u2026). Mantenha \u2261 premido e arraste para mover uma, ou toque nas categorias para as selecionar e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "As suas pr\u00f3prias listas de canais, na TV em direto e no Guia depois dos Favoritos. Mantenha \u2261 premido e arraste para mover um canal.", "rename": "Renomear", "del": "Eliminar", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Os seus canais favoritos, pela ordem em que a TV os mostra. Mantenha \u2261 premido e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Pesquisar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Eliminar o grupo \u201c{name}\u201d?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: as suas altera\u00e7\u00f5es est\u00e3o l\u00e1.", "again": "Continuar a editar", "expired": "Este c\u00f3digo expirou", "expiredHow": "Na TV, abra APL TV \u203a Defini\u00e7\u00f5es \u203a Editar no telem\u00f3vel e leia o novo c\u00f3digo.", "noAnswer": "A TV n\u00e3o respondeu. O telem\u00f3vel est\u00e1 no mesmo Wi-Fi?", "error": "Algo correu mal. Leia o c\u00f3digo de novo.", "loading": "A carregar a sua playlist\u2026", "findCat": "Pesquisar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de\u2026", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "D\u00ea ao canal o nome que quiser: a TV mostra-o em todo o lado (TV em direto, guia, pesquisa, Continuar) e mant\u00e9m-no quando a sua playlist \u00e9 atualizada. Deixe vazio para voltar ao nome do fornecedor. Ocultar tira um canal da TV em direto, do guia e da pesquisa; os seus favoritos e grupos mant\u00eam-no.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Pesquisar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do fornecedor", "typeMore": "Escreva algumas letras do canal.", "noKey": "Leia o c\u00f3digo na TV", "noKeyHow": "Abra esta p\u00e1gina com a c\u00e2mara do telem\u00f3vel apontada para o c\u00f3digo na TV: o c\u00f3digo traz a chave que protege a sua playlist no Wi-Fi.", "autoWait": "Altera\u00e7\u00f5es a esperar para ir para a TV\u2026", "autoSaved": "Na TV \u00e0s {time}", "autoRetry": "A TV n\u00e3o responde: as suas altera\u00e7\u00f5es ficam neste telem\u00f3vel, que volta a tentar.", "autoExpired": "Este c\u00f3digo expirou. As suas altera\u00e7\u00f5es ficam neste telem\u00f3vel: na TV, abra de novo Editar no telem\u00f3vel e leia o c\u00f3digo para as enviar.", "draftHas": "Altera\u00e7\u00f5es feitas neste telem\u00f3vel \u00e0s {time} n\u00e3o chegaram \u00e0 TV.", "draftSend": "Enviar", "draftDrop": "Descartar", "allOf": "Toda a categoria \u201c{name}\u201d \u00b7 {n}"},
-    pt: {"cardHow": "Seu cart\u00e3o est\u00e1 aqui. Mantenha o dedo na imagem para salvar ou compartilhar.", "cardSave": "Salvar a imagem", "adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos em outra tela da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com suas configura\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam suas configura\u00e7\u00f5es no link, sua chave debrid tamb\u00e9m: compartilhe s\u00f3 com sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole na outra tela: Adicionar um complemento \u203a Digitar ou colar o link, ou nesta p\u00e1gina no celular dela.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Compartilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outra tela, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe a TV: o APL TV est\u00e1 adicionando os complementos.", "sub": "Oculte ou mova suas categorias, crie seus grupos de canais, organize seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "Séries", "catsHint": "O botão oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou só para o que sua busca encontra (“ar”, “adult”…). Segure ≡ e arraste para mover uma, ou toque nas categorias para selecioná-las e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "Suas próprias listas de canais, na TV ao vivo e no Guia depois dos Favoritos. Segure ≡ e arraste para mover um canal.", "rename": "Renomear", "del": "Excluir", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Seus canais favoritos, na ordem em que a TV os mostra. Segure ≡ e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Buscar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Excluir o grupo “{name}”?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: suas mudanças estão lá.", "again": "Continuar editando", "expired": "Este código expirou", "expiredHow": "Na TV, abra APL TV › Configurações › Editar no celular e escaneie o novo código.", "noAnswer": "A TV não respondeu. O celular está no mesmo Wi-Fi?", "error": "Algo deu errado. Escaneie o código de novo.", "loading": "Carregando sua playlist…", "findCat": "Buscar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de…", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "Dê ao canal o nome que quiser: a TV o mostra em todo lugar (TV ao vivo, guia, busca, Continuar) e o mantém quando sua playlist é atualizada. Deixe vazio para voltar ao nome do provedor. Ocultar tira um canal da TV ao vivo, do guia e da busca; seus favoritos e grupos o mantêm.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Buscar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do provedor", "typeMore": "Digite algumas letras do canal.", "noKey": "Escaneie o código na TV", "noKeyHow": "Abra esta página com a câmera do celular apontada para o código na TV: o código traz a chave que protege sua playlist no Wi-Fi.", "autoWait": "Mudanças esperando para ir para a TV…", "autoSaved": "Na TV às {time}", "autoRetry": "A TV não responde: suas mudanças ficam neste celular, ele tenta de novo.", "autoExpired": "Este código expirou. Suas mudanças ficam neste celular: na TV, abra de novo Editar no celular e escaneie o código para enviá-las.", "draftHas": "Mudanças feitas neste celular às {time} não chegaram à TV.", "draftSend": "Enviar", "draftDrop": "Descartar", "allOf": "Toda a categoria “{name}” · {n}"},
-    de: {"cardHow": "Hier ist deine Karte. Halte das Bild gedr\u00fcckt, um es zu speichern oder zu teilen.", "cardSave": "Bild sichern", "adSub": "Die Addons deines Fernsehers. Kopier ihre Liste, um dieselben auf einem anderen Bildschirm der Familie zu haben, oder f\u00fcg unten eine Liste ein, um ihre Addons zu diesem Fernseher hinzuzuf\u00fcgen.", "adNone": "Noch keine Addons auf dem Fernseher.", "adMine": "Mit deinen Einstellungen \ud83d\udd12", "adMineHint": "Die mit \ud83d\udd12 markierten Addons tragen deine Einstellungen im Link, auch deinen Debrid-Schl\u00fcssel: teil sie nur mit deiner Familie.", "adCopy": "Liste kopieren", "adCopied": "Kopiert! F\u00fcg sie auf dem anderen Bildschirm ein: Addon hinzuf\u00fcgen \u203a Link eingeben oder einf\u00fcgen, oder auf dieser Seite auf seinem Handy.", "adCopyHand": "Markier die Liste oben und kopier sie.", "adShare": "Teilen", "adAdd": "Addons hinzuf\u00fcgen", "adAddHint": "F\u00fcg die Links der Addons ein: eine von einem anderen Bildschirm kopierte Liste oder Links von Stremio, Nuvio oder einer Website.", "adSend": "Auf dem Fernseher hinzuf\u00fcgen", "adNoLink": "Hier ist kein Addon-Link: Sie enden mit /manifest.json oder beginnen mit stremio://.", "adSent": "Schau auf deinen Fernseher: APL TV f\u00fcgt die Addons hinzu.", "sub":"Blende deine Kategorien aus oder verschieb sie, erstell Sendergruppen, sortier deine Favoriten, benenn Sender um oder blende sie aus. Schick dann alles an den Fernseher.","cats":"Kategorien","groups":"Gruppen","favs":"Favoriten","live":"TV","movies":"Filme","series":"Serien","catsHint":"Mit dem Schalter blendest du eine Kategorie überall auf dem Fernseher aus oder ein. „Alle ausblenden“ und „Alle einblenden“ gelten für die ganze Liste oder nur für die Suchtreffer („de“, „adult“ …). Halte ≡ gedrückt und zieh, um eine Kategorie zu verschieben. Oder tipp mehrere Kategorien an und verschieb, blende aus oder ein, alle auf einmal.","none":"Hier ist nichts.","groupsHint":"Deine eigenen Senderlisten, im Live-TV und im Programm nach den Favoriten angezeigt. Halte ≡ gedrückt und zieh, um einen Sender zu verschieben.","rename":"Umbenennen","del":"Löschen","addChans":"Sender hinzufügen","newGroup":"Neue Gruppe","favsHint":"Deine Lieblingssender, in der Reihenfolge, in der der Fernseher sie zeigt. Halte ≡ gedrückt und zieh, um einen zu verschieben.","noChans":"Noch keine Sender.","search":"Sender suchen","done":"Fertig","noMatch":"Kein Sender mit diesem Namen.","groupName":"Name der Gruppe","delGroup":"Die Gruppe „{name}“ löschen?","send":"An den Fernseher senden","sent":"Gesendet!","sentHow":"Schau auf deinen Fernseher: Deine Änderungen sind da.","again":"Weiter bearbeiten","expired":"Dieser Code ist abgelaufen","expiredHow":"Öffne am Fernseher APL TV › Einstellungen › Am Handy bearbeiten und scann dann den neuen Code.","noAnswer":"Der Fernseher hat nicht geantwortet. Ist das Handy im selben WLAN?","error":"Etwas ist schiefgelaufen. Scann den Code noch einmal.","loading":"Deine Playlist wird geladen …","findCat":"Kategorie suchen","noCat":"Keine Kategorie mit diesem Namen.","sel1":"1 ausgewählt","seln":"{n} ausgewählt","toTop":"Ganz nach oben","toBottom":"Ganz nach unten","moveAfter":"Danach einfügen …","placeHint":"Tipp jetzt auf die Kategorie, hinter der sie stehen sollen.","cancel":"Abbrechen","hideAll":"Alle ausblenden","showAll":"Alle einblenden","hideN":"Diese {n} ausblenden","showN":"Diese {n} einblenden","hideSel":"Ausblenden","showSel":"Einblenden","shownOf":"{n} von {t} auf dem Fernseher sichtbar","names":"Sender","namesHint":"Gib einem Sender den Namen, den du willst. Der Fernseher zeigt ihn überall an (Live-TV, Programm, Suche, Weiterschauen) und behält ihn auch, wenn deine Playlist aktualisiert wird. Lass das Feld leer, um den Namen des Anbieters zurückzubekommen. „Ausblenden“ nimmt einen Sender aus Live-TV, Programm und Suche, in Favoriten und Gruppen bleibt er erhalten.","hideCh":"Ausblenden","showCh":"Einblenden","hiddenCh":"Ausgeblendet","renamed":"Umbenannt","findChan":"Sender zum Umbenennen oder Ausblenden suchen","newName":"Name des Senders","was":"vorher: {name}","reset":"Name des Anbieters","typeMore":"Gib ein paar Buchstaben des Senders ein.", "autoWait": "Änderungen warten darauf, an den Fernseher zu gehen …", "autoSaved": "Um {time} auf dem Fernseher", "autoRetry": "Der Fernseher antwortet nicht: Deine Änderungen bleiben auf diesem Handy, es wird erneut versucht.", "autoExpired": "Dieser Code ist abgelaufen. Deine Änderungen bleiben auf diesem Handy: Öffne am Fernseher noch einmal „Am Handy bearbeiten“ und scann den Code, um sie zu senden.", "draftHas": "Änderungen, die um {time} auf diesem Handy gemacht wurden, sind nicht beim Fernseher angekommen.", "draftSend": "Jetzt senden", "draftDrop": "Verwerfen", "allOf": "Die ganze Kategorie „{name}“ · {n}", "noKey": "Scann den Code auf dem Fernseher", "noKeyHow": "Öffne diese Seite mit der Handykamera, auf den Code am Fernseher gerichtet: Der Code enthält den Schlüssel, der deine Playlist im WLAN schützt."},
-    tr: {"cardHow": "Kart\u0131n\u0131z burada. Kaydetmek veya payla\u015fmak i\u00e7in resme bas\u0131l\u0131 tutun.", "cardSave": "Resmi kaydet", "adSub": "TV'nizin eklentileri. Ailedeki ba\u015fka bir ekrana ayn\u0131lar\u0131n\u0131 koymak i\u00e7in listelerini kopyalay\u0131n ya da eklentilerini bu TV'ye eklemek i\u00e7in a\u015fa\u011f\u0131ya bir liste yap\u0131\u015ft\u0131r\u0131n.", "adNone": "TV'de hen\u00fcz eklenti yok.", "adMine": "Ayarlar\u0131n\u0131zla \ud83d\udd12", "adMineHint": "\ud83d\udd12 i\u015faretli eklentiler ba\u011flant\u0131lar\u0131nda ayarlar\u0131n\u0131z\u0131, debrid anahtar\u0131n\u0131z\u0131 da ta\u015f\u0131r: yaln\u0131zca ailenizle payla\u015f\u0131n.", "adCopy": "Listeyi kopyala", "adCopied": "Kopyaland\u0131! Di\u011fer ekrana yap\u0131\u015ft\u0131r\u0131n: Eklenti Ekle \u203a Ba\u011flant\u0131y\u0131 Yaz\u0131n veya Yap\u0131\u015ft\u0131r\u0131n ya da o ekran\u0131n telefonunda bu sayfaya.", "adCopyHand": "Yukar\u0131daki listeyi se\u00e7ip kopyalay\u0131n.", "adShare": "Payla\u015f", "adAdd": "Eklenti ekle", "adAddHint": "Eklenecek eklentilerin ba\u011flant\u0131lar\u0131n\u0131 yap\u0131\u015ft\u0131r\u0131n: ba\u015fka bir ekrandan kopyalanm\u0131\u015f bir liste ya da Stremio, Nuvio veya bir web sitesinden ba\u011flant\u0131lar.", "adSend": "TV'ye ekle", "adNoLink": "Burada eklenti ba\u011flant\u0131s\u0131 yok: ba\u011flant\u0131lar /manifest.json ile biter veya stremio:// ile ba\u015flar.", "adSent": "TV'nize bak\u0131n: APL TV eklentileri ekliyor.", "sub": "Kategorilerinizi gizleyin veya ta\u015f\u0131y\u0131n, kanal gruplar\u0131n\u0131z\u0131 olu\u015fturun, favorilerinizi s\u0131ralay\u0131n, kanallar\u0131 yeniden adland\u0131r\u0131n veya gizleyin. Sonra hepsini TV'ye g\u00f6nderin.", "cats": "Kategoriler", "groups": "Gruplar", "favs": "Favoriler", "live": "TV", "movies": "Filmler", "series": "Diziler", "catsHint": "Anahtar bir kategoriyi TV'nin her yerinde gizler veya g\u00f6sterir; T\u00fcm\u00fcn\u00fc gizle / T\u00fcm\u00fcn\u00fc g\u00f6ster t\u00fcm listeye ya da yaln\u0131zca araman\u0131z\u0131n bulduklar\u0131na uygulan\u0131r (\u201car\u201d, \u201cadult\u201d\u2026). Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin ya da kategorilere dokunarak se\u00e7in, sonra hepsini birden ta\u015f\u0131y\u0131n, gizleyin veya g\u00f6sterin.", "none": "Burada bir \u015fey yok.", "groupsHint": "Kendi kanal listeleriniz; Canl\u0131 TV'de ve Rehber'de Favoriler'den sonra g\u00f6sterilir. Bir kanal\u0131 ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "rename": "Yeniden adland\u0131r", "del": "Sil", "addChans": "Kanal ekle", "newGroup": "Yeni grup", "favsHint": "Favori kanallar\u0131n\u0131z, TV'nin g\u00f6sterdi\u011fi s\u0131rayla. Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "noChans": "Hen\u00fcz kanal yok.", "search": "Kanal ara", "done": "Bitti", "noMatch": "Bu adla kanal yok.", "groupName": "Grup ad\u0131", "delGroup": "\u201c{name}\u201d grubu silinsin mi?", "send": "TV'ye g\u00f6nder", "sent": "G\u00f6nderildi!", "sentHow": "TV'nize bak\u0131n: de\u011fi\u015fiklikleriniz orada.", "again": "D\u00fczenlemeye devam et", "expired": "Bu kodun s\u00fcresi doldu", "expiredHow": "TV'de APL TV \u203a Ayarlar \u203a Telefonunuzda D\u00fczenleyin'i a\u00e7\u0131n, sonra yeni kodu taray\u0131n.", "noAnswer": "TV yan\u0131t vermedi. Telefon ayn\u0131 Wi-Fi a\u011f\u0131nda m\u0131?", "error": "Bir sorun olu\u015ftu. Kodu yeniden taray\u0131n.", "loading": "Oynatma listeniz y\u00fckleniyor\u2026", "findCat": "Kategori ara", "noCat": "Bu adla kategori yok.", "sel1": "1 se\u00e7ildi", "seln": "{n} se\u00e7ildi", "toTop": "En \u00fcste", "toBottom": "En alta", "moveAfter": "\u015eunun sonras\u0131na koy\u2026", "placeHint": "\u015eimdi bunlar\u0131n sonras\u0131na gelece\u011fi kategoriye dokunun.", "cancel": "Vazge\u00e7", "hideAll": "T\u00fcm\u00fcn\u00fc gizle", "showAll": "T\u00fcm\u00fcn\u00fc g\u00f6ster", "hideN": "Bu {n} \u00f6\u011feyi gizle", "showN": "Bu {n} \u00f6\u011feyi g\u00f6ster", "hideSel": "Gizle", "showSel": "G\u00f6ster", "shownOf": "{t} i\u00e7inden {n} tanesi TV'de g\u00f6r\u00fcn\u00fcyor", "names": "Kanallar", "namesHint": "Bir kanala istedi\u011finiz ad\u0131 verin: TV bu ad\u0131 her yerde g\u00f6sterir (Canl\u0131 TV, rehber, arama, Devam) ve oynatma listeniz g\u00fcncellendi\u011finde korur. Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ada d\u00f6nmek i\u00e7in bo\u015f b\u0131rak\u0131n. Gizle, kanal\u0131 Canl\u0131 TV'den, rehberden ve aramadan kald\u0131r\u0131r; favorileriniz ve gruplar\u0131n\u0131z onu korur.", "hideCh": "Gizle", "showCh": "G\u00f6ster", "hiddenCh": "Gizli", "renamed": "Yeniden adland\u0131r\u0131lanlar", "findChan": "Yeniden adland\u0131rmak veya gizlemek i\u00e7in kanal aray\u0131n", "newName": "Kanal ad\u0131", "was": "\u00f6nceki: {name}", "reset": "Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ad", "typeMore": "Kanal\u0131n birka\u00e7 harfini yaz\u0131n.", "noKey": "TV'deki kodu taray\u0131n", "noKeyHow": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 TV'deki koda tutarak a\u00e7\u0131n: kod, Wi-Fi'da oynatma listenizi kilitleyen anahtar\u0131 ta\u015f\u0131r.", "autoWait": "Değişiklikler TV'ye gönderilmeyi bekliyor…", "autoSaved": "TV'de: {time}", "autoRetry": "TV yanıt vermiyor: değişiklikleriniz bu telefonda saklanıyor, yeniden deneniyor.", "autoExpired": "Bu kodun süresi doldu. Değişiklikleriniz bu telefonda saklanıyor: TV'de Telefonunuzda Düzenleyin'i yeniden açın ve göndermek için kodu tarayın.", "draftHas": "Bu telefonda {time} saatinde yapılan değişiklikler TV'ye ulaşmadı.", "draftSend": "Gönder", "draftDrop": "Yoksay", "allOf": "“{name}” kategorisinin tümü · {n}"},
-    es: {"cardHow": "Aqu\u00ed est\u00e1 tu tarjeta. Mant\u00e9n pulsada la imagen para guardarla o compartirla.", "cardSave": "Guardar la imagen", "adSub": "Los complementos de tu TV. Copia su lista para poner los mismos en otra pantalla de la familia, o pega abajo una lista para a\u00f1adir sus complementos a esta TV.", "adNone": "Todav\u00eda no hay complementos en la TV.", "adMine": "Con tus ajustes \ud83d\udd12", "adMineHint": "Los complementos marcados con \ud83d\udd12 llevan tus ajustes en su enlace, tambi\u00e9n tu clave debrid: comp\u00e1rtelos solo con tu familia.", "adCopy": "Copiar la lista", "adCopied": "\u00a1Copiado! P\u00e9galo en la otra pantalla: A\u00f1adir un complemento \u203a Escribir o pegar el enlace, o en esta p\u00e1gina en su m\u00f3vil.", "adCopyHand": "Selecciona la lista de arriba y c\u00f3piala.", "adShare": "Compartir", "adAdd": "A\u00f1adir complementos", "adAddHint": "Pega los enlaces de los complementos: una lista copiada de otra pantalla, o enlaces de Stremio, Nuvio o una web.", "adSend": "A\u00f1adirlos en la TV", "adNoLink": "Aqu\u00ed no hay enlaces de complementos: terminan en /manifest.json o empiezan por stremio://.", "adSent": "Mira tu TV: APL TV est\u00e1 a\u00f1adiendo los complementos.", "sub": "Oculta o mueve tus categor\u00edas, crea grupos de canales, ordena tus favoritos, cambia el nombre de los canales u oc\u00faltalos. Despu\u00e9s env\u00edalo todo a la TV.", "cats": "Categor\u00edas", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Pel\u00edculas", "series": "Series", "catsHint": "El interruptor oculta o muestra una categor\u00eda en toda la TV; Ocultar todo / Mostrar todo afecta a toda la lista, o solo a lo que encuentra tu b\u00fasqueda (\u00abar\u00bb, \u00abadultos\u00bb\u2026). Mant\u00e9n pulsado \u2261 y arrastra para mover una, o toca varias categor\u00edas para seleccionarlas y moverlas, ocultarlas o mostrarlas a la vez.", "none": "Nada por aqu\u00ed.", "groupsHint": "Tus propias listas de canales, en TV en directo y en la Gu\u00eda despu\u00e9s de Favoritos. Mant\u00e9n pulsado \u2261 y arrastra para mover un canal.", "rename": "Cambiar nombre", "del": "Eliminar", "addChans": "A\u00f1adir canales", "newGroup": "Grupo nuevo", "favsHint": "Tus canales favoritos, en el orden en que los muestra la TV. Mant\u00e9n pulsado \u2261 y arrastra para mover uno.", "noChans": "Todav\u00eda no hay canales.", "search": "Buscar un canal", "done": "Listo", "noMatch": "Ning\u00fan canal con ese nombre.", "groupName": "Nombre del grupo", "delGroup": "\u00bfEliminar el grupo \u00ab{name}\u00bb?", "send": "Enviar a la TV", "sent": "\u00a1Enviado!", "sentHow": "Mira tu TV: tus cambios ya est\u00e1n ah\u00ed.", "again": "Seguir editando", "expired": "Este c\u00f3digo ha caducado", "expiredHow": "En la TV, abre APL TV \u203a Ajustes \u203a Editar en el m\u00f3vil y escanea el c\u00f3digo nuevo.", "noAnswer": "La TV no ha respondido. \u00bfEst\u00e1 el m\u00f3vil en la misma wifi?", "error": "Algo ha fallado. Vuelve a escanear el c\u00f3digo.", "loading": "Cargando tu lista\u2026", "autoWait": "Cambios a la espera de llegar a la TV\u2026", "autoSaved": "En la TV a las {time}", "autoRetry": "La TV no responde: tus cambios se guardan en este m\u00f3vil y se vuelve a intentar.", "autoExpired": "Este c\u00f3digo ha caducado. Tus cambios siguen en este m\u00f3vil: en la TV, abre otra vez Editar en el m\u00f3vil y escanea el c\u00f3digo para enviarlos.", "draftHas": "Los cambios hechos en este m\u00f3vil a las {time} no llegaron a la TV.", "draftSend": "Enviarlos", "draftDrop": "Descartarlos", "allOf": "Todo \u00ab{name}\u00bb \u00b7 {n}", "findCat": "Buscar una categor\u00eda", "noCat": "Ninguna categor\u00eda con ese nombre.", "sel1": "1 seleccionada", "seln": "{n} seleccionadas", "toTop": "Al principio", "toBottom": "Al final", "moveAfter": "Poner despu\u00e9s de\u2026", "placeHint": "Ahora toca la categor\u00eda detr\u00e1s de la que deben ir.", "cancel": "Cancelar", "hideAll": "Ocultar todo", "showAll": "Mostrar todo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} visibles en la TV", "names": "Canales", "namesHint": "Dale a un canal el nombre que quieras: la TV lo muestra en todas partes (TV en directo, la gu\u00eda, la b\u00fasqueda, Seguir viendo) y lo conserva cuando se actualiza tu lista. D\u00e9jalo vac\u00edo para recuperar el nombre del proveedor. Ocultar quita un canal de TV en directo, de la gu\u00eda y de la b\u00fasqueda; tus favoritos y grupos lo conservan.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Oculto", "renamed": "Con otro nombre", "findChan": "Busca un canal para cambiarle el nombre u ocultarlo", "newName": "Nombre del canal", "was": "antes {name}", "reset": "Nombre del proveedor", "typeMore": "Escribe unas letras del canal.", "noKey": "Escanea el c\u00f3digo de la TV", "noKeyHow": "Abre esta p\u00e1gina con la c\u00e1mara del m\u00f3vil, apuntando al c\u00f3digo de la TV: el c\u00f3digo lleva la clave que protege tu lista en la wifi."},
-    ar: {"cardHow": "\u0628\u0637\u0627\u0642\u062a\u0643 \u0647\u0646\u0627. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0644\u064b\u0627 \u0639\u0644\u0649 \u0627\u0644\u0635\u0648\u0631\u0629 \u0644\u062d\u0641\u0638\u0647\u0627 \u0623\u0648 \u0645\u0634\u0627\u0631\u0643\u062a\u0647\u0627.", "cardSave": "\u062d\u0641\u0638 \u0627\u0644\u0635\u0648\u0631\u0629", "adSub": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643. \u0627\u0646\u0633\u062e \u0642\u0627\u0626\u0645\u062a\u0647\u0627 \u0644\u0648\u0636\u0639 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0646\u0641\u0633\u0647\u0627 \u0639\u0644\u0649 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649 \u0641\u064a \u0627\u0644\u0639\u0627\u0626\u0644\u0629\u060c \u0623\u0648 \u0627\u0644\u0635\u0642 \u0642\u0627\u0626\u0645\u0629 \u0623\u062f\u0646\u0627\u0647 \u0644\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a\u0647\u0627 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "adNone": "\u0644\u0627 \u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0628\u0639\u062f.", "adMine": "\u0645\u0639 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \ud83d\udd12", "adMineHint": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0627\u0644\u0645\u0639\u0644\u0651\u0645\u0629 \u0628\u0640 \ud83d\udd12 \u062a\u062d\u0645\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \u0641\u064a \u0631\u0627\u0628\u0637\u0647\u0627\u060c \u0648\u0645\u0646\u0647\u0627 \u0645\u0641\u062a\u0627\u062d debrid: \u0634\u0627\u0631\u0643\u0647\u0627 \u0645\u0639 \u0639\u0627\u0626\u0644\u062a\u0643 \u0641\u0642\u0637.", "adCopy": "\u0646\u0633\u062e \u0627\u0644\u0642\u0627\u0626\u0645\u0629", "adCopied": "\u062a\u0645 \u0627\u0644\u0646\u0633\u062e! \u0627\u0644\u0635\u0642\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0623\u062e\u0631\u0649: \u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0629 \u203a \u0643\u062a\u0627\u0628\u0629 \u0627\u0644\u0631\u0627\u0628\u0637 \u0623\u0648 \u0644\u0635\u0642\u0647\u060c \u0623\u0648 \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0639\u0644\u0649 \u0647\u0627\u062a\u0641\u0647\u0627.", "adCopyHand": "\u062d\u062f\u0651\u062f \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0623\u0639\u0644\u0627\u0647 \u0648\u0627\u0646\u0633\u062e\u0647\u0627.", "adShare": "\u0645\u0634\u0627\u0631\u0643\u0629", "adAdd": "\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a", "adAddHint": "\u0627\u0644\u0635\u0642 \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a: \u0642\u0627\u0626\u0645\u0629 \u0645\u0646\u0633\u0648\u062e\u0629 \u0645\u0646 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649\u060c \u0623\u0648 \u0631\u0648\u0627\u0628\u0637 \u0645\u0646 Stremio \u0623\u0648 Nuvio \u0623\u0648 \u0623\u062d\u062f \u0627\u0644\u0645\u0648\u0627\u0642\u0639.", "adSend": "\u062a\u062b\u0628\u064a\u062a\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "adNoLink": "\u0644\u0627 \u064a\u0648\u062c\u062f \u0631\u0627\u0628\u0637 \u0625\u0636\u0627\u0641\u0629 \u0647\u0646\u0627: \u062a\u0646\u062a\u0647\u064a \u0627\u0644\u0631\u0648\u0627\u0628\u0637 \u0628\u0640 /manifest.json \u0623\u0648 \u062a\u0628\u062f\u0623 \u0628\u0640 stremio://.", "adSent": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: APL TV \u064a\u062b\u0628\u0651\u062a \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a.", "sub": "\u0623\u062e\u0641\u0650 \u0641\u0626\u0627\u062a\u0643 \u0623\u0648 \u0627\u0646\u0642\u0644\u0647\u0627\u060c \u0648\u0623\u0646\u0634\u0626 \u0645\u062c\u0645\u0648\u0639\u0627\u062a \u0642\u0646\u0648\u0627\u062a\u0643\u060c \u0648\u0631\u062a\u0651\u0628 \u0645\u0641\u0636\u0644\u062a\u0643\u060c \u0648\u0623\u0639\u062f \u062a\u0633\u0645\u064a\u0629 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627. \u062b\u0645 \u0623\u0631\u0633\u0644 \u0643\u0644 \u0634\u064a\u0621 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "cats": "\u0627\u0644\u0641\u0626\u0627\u062a", "groups": "\u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0627\u062a", "favs": "\u0627\u0644\u0645\u0641\u0636\u0644\u0629", "live": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632", "movies": "\u0627\u0644\u0623\u0641\u0644\u0627\u0645", "series": "\u0627\u0644\u0645\u0633\u0644\u0633\u0644\u0627\u062a", "catsHint": "\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u064a\u062e\u0641\u064a \u0627\u0644\u0641\u0626\u0629 \u0623\u0648 \u064a\u0638\u0647\u0631\u0647\u0627 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u061b \u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644 \u0648\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644 \u064a\u0634\u0645\u0644\u0627\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0643\u0644\u0647\u0627\u060c \u0623\u0648 \u0645\u0627 \u064a\u062c\u062f\u0647 \u0628\u062d\u062b\u0643 \u0641\u0642\u0637 (\u00abar\u00bb\u060c \u00abadult\u00bb\u2026). \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0641\u0626\u0629\u060c \u0623\u0648 \u0627\u0644\u0645\u0633 \u0627\u0644\u0641\u0626\u0627\u062a \u0644\u062a\u062d\u062f\u064a\u062f\u0647\u0627 \u062b\u0645 \u0627\u0646\u0642\u0644\u0647\u0627 \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627 \u0623\u0648 \u0623\u0638\u0647\u0631\u0647\u0627 \u062f\u0641\u0639\u0629 \u0648\u0627\u062d\u062f\u0629.", "none": "\u0644\u0627 \u0634\u064a\u0621 \u0647\u0646\u0627.", "groupsHint": "\u0642\u0648\u0627\u0626\u0645 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0643\u060c \u062a\u0638\u0647\u0631 \u0641\u064a \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0628\u0639\u062f \u0627\u0644\u0645\u0641\u0636\u0644\u0629. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "rename": "\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u0629", "del": "\u062d\u0630\u0641", "addChans": "\u0625\u0636\u0627\u0641\u0629 \u0642\u0646\u0648\u0627\u062a", "newGroup": "\u0645\u062c\u0645\u0648\u0639\u0629 \u062c\u062f\u064a\u062f\u0629", "favsHint": "\u0642\u0646\u0648\u0627\u062a\u0643 \u0627\u0644\u0645\u0641\u0636\u0644\u0629 \u0628\u0627\u0644\u062a\u0631\u062a\u064a\u0628 \u0627\u0644\u0630\u064a \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "noChans": "\u0644\u0627 \u0642\u0646\u0648\u0627\u062a \u0628\u0639\u062f.", "search": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629", "done": "\u062a\u0645", "noMatch": "\u0644\u0627 \u0642\u0646\u0627\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "groupName": "\u0627\u0633\u0645 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629", "delGroup": "\u062d\u0630\u0641 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629 \u00ab{name}\u00bb\u061f", "send": "\u0625\u0631\u0633\u0627\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "sent": "\u062a\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644!", "sentHow": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0647\u0646\u0627\u0643.", "again": "\u0645\u062a\u0627\u0628\u0639\u0629 \u0627\u0644\u062a\u0639\u062f\u064a\u0644", "expired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632", "expiredHow": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d APL TV \u203a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u203a \u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u060c \u062b\u0645 \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u062c\u062f\u064a\u062f.", "noAnswer": "\u0644\u0645 \u064a\u0633\u062a\u062c\u0628 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0647\u0644 \u0627\u0644\u0647\u0627\u062a\u0641 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi \u0646\u0641\u0633\u0647\u0627\u061f", "error": "\u062d\u062f\u062b \u062e\u0637\u0623 \u0645\u0627. \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0645\u062c\u062f\u062f\u064b\u0627.", "loading": "\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644\u2026", "autoWait": "\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u2026", "autoSaved": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a {time}", "autoRetry": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0644\u0627 \u064a\u0633\u062a\u062c\u064a\u0628: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641\u060c \u0648\u062a\u064f\u0639\u0627\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.", "autoExpired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632. \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641: \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d \u00ab\u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u00bb \u0645\u062c\u062f\u062f\u064b\u0627 \u0648\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0644\u0625\u0631\u0633\u0627\u0644\u0647\u0627.", "draftHas": "\u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0627\u0644\u062a\u064a \u0623\u064f\u062c\u0631\u064a\u062a \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641 \u0641\u064a {time} \u0644\u0645 \u062a\u0635\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "draftSend": "\u0625\u0631\u0633\u0627\u0644\u0647\u0627", "draftDrop": "\u062a\u062c\u0627\u0647\u0644\u0647\u0627", "allOf": "\u0643\u0644 \u00ab{name}\u00bb \u00b7 {n}", "findCat": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0641\u0626\u0629", "noCat": "\u0644\u0627 \u0641\u0626\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "sel1": "\u0627\u0644\u0645\u062d\u062f\u062f: 1", "seln": "\u0627\u0644\u0645\u062d\u062f\u062f: {n}", "toTop": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0639\u0644\u0649", "toBottom": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u0641\u0644", "moveAfter": "\u0648\u0636\u0639 \u0628\u0639\u062f\u2026", "placeHint": "\u0627\u0644\u0645\u0633 \u0627\u0644\u0622\u0646 \u0627\u0644\u0641\u0626\u0629 \u0627\u0644\u062a\u064a \u064a\u062c\u0628 \u0623\u0646 \u062a\u0623\u062a\u064a \u0628\u0639\u062f\u0647\u0627.", "cancel": "\u0625\u0644\u063a\u0627\u0621", "hideAll": "\u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644", "showAll": "\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644", "hideN": "\u0625\u062e\u0641\u0627\u0621 \u0647\u0630\u0647 ({n})", "showN": "\u0625\u0638\u0647\u0627\u0631 \u0647\u0630\u0647 ({n})", "hideSel": "\u0625\u062e\u0641\u0627\u0621", "showSel": "\u0625\u0638\u0647\u0627\u0631", "shownOf": "\u064a\u0638\u0647\u0631 {n} \u0645\u0646 {t} \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "names": "\u0627\u0644\u0642\u0646\u0648\u0627\u062a", "namesHint": "\u0623\u0639\u0637\u0650 \u0627\u0644\u0642\u0646\u0627\u0629 \u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0630\u064a \u062a\u0631\u064a\u062f\u0647: \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 (\u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u060c \u0627\u0644\u062f\u0644\u064a\u0644\u060c \u0627\u0644\u0628\u062d\u062b\u060c \u0627\u0644\u0645\u062a\u0627\u0628\u0639\u0629) \u0648\u064a\u062d\u062a\u0641\u0638 \u0628\u0647 \u0639\u0646\u062f \u062a\u062d\u062f\u064a\u062b \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644. \u0627\u062a\u0631\u0643\u0647 \u0641\u0627\u0631\u063a\u064b\u0627 \u0644\u0627\u0633\u062a\u0639\u0627\u062f\u0629 \u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f. \u0627\u0644\u0625\u062e\u0641\u0627\u0621 \u064a\u0632\u064a\u0644 \u0627\u0644\u0642\u0646\u0627\u0629 \u0645\u0646 \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0648\u0627\u0644\u0628\u062d\u062b\u061b \u0648\u062a\u0628\u0642\u0649 \u0641\u064a \u0645\u0641\u0636\u0644\u062a\u0643 \u0648\u0645\u062c\u0645\u0648\u0639\u0627\u062a\u0643.", "hideCh": "\u0625\u062e\u0641\u0627\u0621", "showCh": "\u0625\u0638\u0647\u0627\u0631", "hiddenCh": "\u0645\u062e\u0641\u064a\u0629", "renamed": "\u0623\u064f\u0639\u064a\u062f\u062a \u062a\u0633\u0645\u064a\u062a\u0647\u0627", "findChan": "\u0627\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629 \u0644\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u062a\u0647\u0627 \u0623\u0648 \u0625\u062e\u0641\u0627\u0626\u0647\u0627", "newName": "\u0627\u0633\u0645 \u0627\u0644\u0642\u0646\u0627\u0629", "was": "\u0643\u0627\u0646 {name}", "reset": "\u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f", "typeMore": "\u0627\u0643\u062a\u0628 \u0628\u0639\u0636 \u0623\u062d\u0631\u0641 \u0627\u0644\u0642\u0646\u0627\u0629.", "noKey": "\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "noKeyHow": "\u0627\u0641\u062a\u062d \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0628\u0643\u0627\u0645\u064a\u0631\u0627 \u0647\u0627\u062a\u0641\u0643 \u0645\u0648\u062c\u0651\u0647\u0629\u064b \u0625\u0644\u0649 \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632: \u064a\u062d\u0645\u0644 \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0627\u0644\u0630\u064a \u064a\u062d\u0645\u064a \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi."},
-    zh: {"cardHow": "你的卡片在这里。长按图片即可保存或分享。", "cardSave": "保存图片", "adSub": "你电视上的插件。复制它们的列表，即可在家中另一块屏幕上使用相同的插件；也可在下方粘贴列表，把其中的插件添加到这台电视。", "adNone": "电视上还没有插件。", "adMine": "含你的设置 🔒", "adMineHint": "带 🔒 的插件链接中含有你的设置，包括你的 debrid 密钥：请只与家人分享。", "adCopy": "复制列表", "adCopied": "已复制！请在另一块屏幕上粘贴：添加插件 › 输入或粘贴链接，或在该屏幕的手机页面中粘贴。", "adCopyHand": "请选中上方的列表并复制。", "adShare": "分享", "adAdd": "添加插件", "adAddHint": "粘贴要添加的插件链接：从另一块屏幕复制的列表，或来自 Stremio、Nuvio 或网站的链接。", "adSend": "添加到电视", "adNoLink": "这里没有插件链接：它们以 /manifest.json 结尾，或以 stremio:// 开头。", "adSent": "请看电视：APL TV 正在添加插件。", "sub": "隐藏或移动分类，创建频道分组，排列收藏，重命名或隐藏频道。然后全部发送到电视。", "cats": "分类", "groups": "分组", "favs": "收藏", "live": "直播", "movies": "电影", "series": "剧集", "catsHint": "开关可在电视上的所有位置隐藏或显示一个分类；“全部隐藏”和“全部显示”作用于整个列表，或仅作用于搜索结果（“ar”、“adult”…）。按住 ≡ 并拖动可移动一个分类，也可以点按多个分类选中它们，然后一次移动、隐藏或显示。", "none": "这里什么都没有。", "groupsHint": "你自己的频道列表，在“直播”和“节目单”中显示在收藏之后。按住 ≡ 并拖动可移动频道。", "rename": "重命名", "del": "删除", "addChans": "添加频道", "newGroup": "新建分组", "favsHint": "你收藏的频道，顺序与电视上显示的一致。按住 ≡ 并拖动可移动。", "noChans": "还没有频道。", "search": "搜索频道", "done": "完成", "noMatch": "没有此名称的频道。", "groupName": "分组名称", "delGroup": "删除分组“{name}”？", "send": "发送到电视", "sent": "已发送！", "sentHow": "请看电视：你的更改已生效。", "again": "继续编辑", "expired": "此二维码已过期", "expiredHow": "请在电视上打开 APL TV › 设置 › 在手机上编辑，然后扫描新的二维码。", "noAnswer": "电视没有响应。手机是否在同一 Wi-Fi 下？", "error": "出了点问题。请重新扫描二维码。", "loading": "正在加载你的播放列表…", "autoWait": "更改正等待发送到电视…", "autoSaved": "已于 {time} 发送到电视", "autoRetry": "电视没有响应：你的更改保存在此手机上，正在重试。", "autoExpired": "此二维码已过期。你的更改保存在此手机上：请在电视上重新打开“在手机上编辑”，并扫描二维码以发送。", "draftHas": "{time} 在此手机上所做的更改未送达电视。", "draftSend": "发送", "draftDrop": "放弃", "allOf": "“{name}”的全部频道 · {n}", "findCat": "搜索分类", "noCat": "没有此名称的分类。", "sel1": "已选 1 项", "seln": "已选 {n} 项", "toTop": "移到最前", "toBottom": "移到最后", "moveAfter": "放到…之后", "placeHint": "现在请点按它们要排在其后的分类。", "cancel": "取消", "hideAll": "全部隐藏", "showAll": "全部显示", "hideN": "隐藏这 {n} 项", "showN": "显示这 {n} 项", "hideSel": "隐藏", "showSel": "显示", "shownOf": "电视上显示 {n} / {t} 项", "names": "频道", "namesHint": "给频道取你想要的名称：电视会在所有位置显示它（直播、节目单、搜索、继续观看），播放列表更新后也会保留。留空则恢复服务商的名称。“隐藏”会把频道从直播、节目单和搜索中移除；收藏和分组中仍会保留。", "hideCh": "隐藏", "showCh": "显示", "hiddenCh": "已隐藏", "renamed": "已重命名", "findChan": "搜索要重命名或隐藏的频道", "newName": "频道名称", "was": "原名：{name}", "reset": "服务商的名称", "typeMore": "输入频道名称的几个字。", "noKey": "扫描电视上的二维码", "noKeyHow": "请用手机相机对准电视上的二维码打开此页面：二维码中含有在 Wi-Fi 上加密播放列表的密钥。"}
+    it: {"btns": "Pulsanti", "btnsHint": "I pulsanti del lettore della TV. Tieni premuto \u2261 e trascina per spostarne uno; l'interruttore lo nasconde. Un pulsante appare quando serve a ci\u00f2 che guardi.", "cardHow": "Ecco la tua cartolina. Tieni premuta l'immagine per salvarla o condividerla.", "cardSave": "Salva l'immagine", "adSub": "Gli addon della tua TV. Copia la loro lista per avere gli stessi su un altro schermo di famiglia, oppure incolla una lista qui sotto per aggiungere i suoi addon a questa TV.", "adNone": "Ancora nessun addon sulla TV.", "adMine": "Con le tue impostazioni \ud83d\udd12", "adMineHint": "Gli addon segnati con \ud83d\udd12 portano le tue impostazioni nel link, anche la tua chiave debrid: condividili solo con la tua famiglia.", "adCopy": "Copia la lista", "adCopied": "Copiata! Incollala sull'altro schermo: Aggiungi un addon \u203a Scrivi o incolla il link, oppure in questa pagina sul suo telefono.", "adCopyHand": "Seleziona la lista qui sopra e copiala.", "adShare": "Condividi", "adAdd": "Aggiungi addon", "adAddHint": "Incolla i link degli addon da aggiungere: una lista copiata da un altro schermo, o link da Stremio, Nuvio o da un sito.", "adSend": "Aggiungili sulla TV", "adNoLink": "Nessun link di addon qui: finiscono con /manifest.json o iniziano con stremio://.", "adSent": "Guarda la TV: APL TV sta aggiungendo gli addon.", "sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti", "autoWait": "Modifiche in attesa di arrivare alla TV…", "autoSaved": "Sulla TV alle {time}", "autoRetry": "La TV non risponde: le tue modifiche restano su questo telefono, si riprova.", "autoExpired": "Questo codice è scaduto. Le tue modifiche restano su questo telefono: sulla TV, riapri Modifica dal telefono e inquadra il codice per inviarle.", "draftHas": "Le modifiche fatte su questo telefono alle {time} non sono arrivate alla TV.", "draftSend": "Inviale", "draftDrop": "Scartale", "allOf": "Tutta la categoria “{name}” · {n}", "noKey": "Inquadra il codice sulla TV", "noKeyHow": "Apri questa pagina con la fotocamera del telefono puntata sul codice della TV: il codice porta la chiave che protegge la tua playlist sul Wi-Fi."},
+    "pt-pt": {"btns": "Bot\u00f5es", "btnsHint": "Os bot\u00f5es do leitor da TV. Mantenha \u2261 premido e arraste para mover um; o interruptor oculta-o. Um bot\u00e3o aparece quando \u00e9 \u00fatil ao que est\u00e1 a dar.", "cardHow": "O seu cart\u00e3o est\u00e1 aqui. Mantenha o dedo na imagem para guardar ou partilhar.", "cardSave": "Guardar a imagem", "adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos noutro ecr\u00e3 da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com as suas defini\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam as suas defini\u00e7\u00f5es no link, a sua chave debrid tamb\u00e9m: partilhe s\u00f3 com a sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole no outro ecr\u00e3: Adicionar um complemento \u203a Escrever ou colar o link, ou nesta p\u00e1gina no telem\u00f3vel dessa pessoa.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Partilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outro ecr\u00e3, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe para a TV: o APL TV est\u00e1 a adicionar os complementos.", "sub": "Oculte ou mova as suas categorias, crie os seus grupos de canais, organize os seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "S\u00e9ries", "catsHint": "O bot\u00e3o oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou s\u00f3 para o que a sua pesquisa encontra (\u201car\u201d, \u201cadult\u201d\u2026). Mantenha \u2261 premido e arraste para mover uma, ou toque nas categorias para as selecionar e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "As suas pr\u00f3prias listas de canais, na TV em direto e no Guia depois dos Favoritos. Mantenha \u2261 premido e arraste para mover um canal.", "rename": "Renomear", "del": "Eliminar", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Os seus canais favoritos, pela ordem em que a TV os mostra. Mantenha \u2261 premido e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Pesquisar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Eliminar o grupo \u201c{name}\u201d?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: as suas altera\u00e7\u00f5es est\u00e3o l\u00e1.", "again": "Continuar a editar", "expired": "Este c\u00f3digo expirou", "expiredHow": "Na TV, abra APL TV \u203a Defini\u00e7\u00f5es \u203a Editar no telem\u00f3vel e leia o novo c\u00f3digo.", "noAnswer": "A TV n\u00e3o respondeu. O telem\u00f3vel est\u00e1 no mesmo Wi-Fi?", "error": "Algo correu mal. Leia o c\u00f3digo de novo.", "loading": "A carregar a sua playlist\u2026", "findCat": "Pesquisar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de\u2026", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "D\u00ea ao canal o nome que quiser: a TV mostra-o em todo o lado (TV em direto, guia, pesquisa, Continuar) e mant\u00e9m-no quando a sua playlist \u00e9 atualizada. Deixe vazio para voltar ao nome do fornecedor. Ocultar tira um canal da TV em direto, do guia e da pesquisa; os seus favoritos e grupos mant\u00eam-no.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Pesquisar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do fornecedor", "typeMore": "Escreva algumas letras do canal.", "noKey": "Leia o c\u00f3digo na TV", "noKeyHow": "Abra esta p\u00e1gina com a c\u00e2mara do telem\u00f3vel apontada para o c\u00f3digo na TV: o c\u00f3digo traz a chave que protege a sua playlist no Wi-Fi.", "autoWait": "Altera\u00e7\u00f5es a esperar para ir para a TV\u2026", "autoSaved": "Na TV \u00e0s {time}", "autoRetry": "A TV n\u00e3o responde: as suas altera\u00e7\u00f5es ficam neste telem\u00f3vel, que volta a tentar.", "autoExpired": "Este c\u00f3digo expirou. As suas altera\u00e7\u00f5es ficam neste telem\u00f3vel: na TV, abra de novo Editar no telem\u00f3vel e leia o c\u00f3digo para as enviar.", "draftHas": "Altera\u00e7\u00f5es feitas neste telem\u00f3vel \u00e0s {time} n\u00e3o chegaram \u00e0 TV.", "draftSend": "Enviar", "draftDrop": "Descartar", "allOf": "Toda a categoria \u201c{name}\u201d \u00b7 {n}"},
+    pt: {"btns": "Bot\u00f5es", "btnsHint": "Os bot\u00f5es do player da TV. Segure \u2261 e arraste para mover um; a chave o oculta. Um bot\u00e3o aparece quando serve para o que est\u00e1 passando.", "cardHow": "Seu cart\u00e3o est\u00e1 aqui. Mantenha o dedo na imagem para salvar ou compartilhar.", "cardSave": "Salvar a imagem", "adSub": "Os complementos da sua TV. Copie a lista deles para ter os mesmos em outra tela da fam\u00edlia, ou cole uma lista abaixo para adicionar os complementos dela a esta TV.", "adNone": "Nenhum complemento na TV ainda.", "adMine": "Com suas configura\u00e7\u00f5es \ud83d\udd12", "adMineHint": "Os complementos marcados com \ud83d\udd12 levam suas configura\u00e7\u00f5es no link, sua chave debrid tamb\u00e9m: compartilhe s\u00f3 com sua fam\u00edlia.", "adCopy": "Copiar a lista", "adCopied": "Copiada! Cole na outra tela: Adicionar um complemento \u203a Digitar ou colar o link, ou nesta p\u00e1gina no celular dela.", "adCopyHand": "Selecione a lista acima e copie.", "adShare": "Compartilhar", "adAdd": "Adicionar complementos", "adAddHint": "Cole os links dos complementos a adicionar: uma lista copiada de outra tela, ou links do Stremio, do Nuvio ou de um site.", "adSend": "Adicionar na TV", "adNoLink": "Nenhum link de complemento aqui: eles terminam com /manifest.json ou come\u00e7am com stremio://.", "adSent": "Olhe a TV: o APL TV est\u00e1 adicionando os complementos.", "sub": "Oculte ou mova suas categorias, crie seus grupos de canais, organize seus favoritos, renomeie ou oculte canais. Depois envie tudo para a TV.", "cats": "Categorias", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Filmes", "series": "Séries", "catsHint": "O botão oculta ou mostra uma categoria em toda a TV; Ocultar tudo / Mostrar tudo valem para a lista inteira, ou só para o que sua busca encontra (“ar”, “adult”…). Segure ≡ e arraste para mover uma, ou toque nas categorias para selecioná-las e depois mova, oculte ou mostre todas de uma vez.", "none": "Nada aqui.", "groupsHint": "Suas próprias listas de canais, na TV ao vivo e no Guia depois dos Favoritos. Segure ≡ e arraste para mover um canal.", "rename": "Renomear", "del": "Excluir", "addChans": "Adicionar canais", "newGroup": "Novo grupo", "favsHint": "Seus canais favoritos, na ordem em que a TV os mostra. Segure ≡ e arraste para mover um.", "noChans": "Nenhum canal ainda.", "search": "Buscar um canal", "done": "OK", "noMatch": "Nenhum canal com este nome.", "groupName": "Nome do grupo", "delGroup": "Excluir o grupo “{name}”?", "send": "Enviar para a TV", "sent": "Enviado!", "sentHow": "Olhe para a TV: suas mudanças estão lá.", "again": "Continuar editando", "expired": "Este código expirou", "expiredHow": "Na TV, abra APL TV › Configurações › Editar no celular e escaneie o novo código.", "noAnswer": "A TV não respondeu. O celular está no mesmo Wi-Fi?", "error": "Algo deu errado. Escaneie o código de novo.", "loading": "Carregando sua playlist…", "findCat": "Buscar uma categoria", "noCat": "Nenhuma categoria com este nome.", "sel1": "1 selecionada", "seln": "{n} selecionadas", "toTop": "Para o topo", "toBottom": "Para o fim", "moveAfter": "Colocar depois de…", "placeHint": "Agora toque na categoria depois da qual elas devem ficar.", "cancel": "Cancelar", "hideAll": "Ocultar tudo", "showAll": "Mostrar tudo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} mostradas na TV", "names": "Canais", "namesHint": "Dê ao canal o nome que quiser: a TV o mostra em todo lugar (TV ao vivo, guia, busca, Continuar) e o mantém quando sua playlist é atualizada. Deixe vazio para voltar ao nome do provedor. Ocultar tira um canal da TV ao vivo, do guia e da busca; seus favoritos e grupos o mantêm.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Ocultos", "renamed": "Renomeados", "findChan": "Buscar um canal para renomear ou ocultar", "newName": "Nome do canal", "was": "antes: {name}", "reset": "Nome do provedor", "typeMore": "Digite algumas letras do canal.", "noKey": "Escaneie o código na TV", "noKeyHow": "Abra esta página com a câmera do celular apontada para o código na TV: o código traz a chave que protege sua playlist no Wi-Fi.", "autoWait": "Mudanças esperando para ir para a TV…", "autoSaved": "Na TV às {time}", "autoRetry": "A TV não responde: suas mudanças ficam neste celular, ele tenta de novo.", "autoExpired": "Este código expirou. Suas mudanças ficam neste celular: na TV, abra de novo Editar no celular e escaneie o código para enviá-las.", "draftHas": "Mudanças feitas neste celular às {time} não chegaram à TV.", "draftSend": "Enviar", "draftDrop": "Descartar", "allOf": "Toda a categoria “{name}” · {n}"},
+    de: {"btns": "Tasten", "btnsHint": "Die Tasten des Players auf dem Fernseher. Halte \u2261 und zieh, um eine zu verschieben; der Schalter blendet sie aus. Eine Taste erscheint, wenn sie gerade gebraucht wird.", "cardHow": "Hier ist deine Karte. Halte das Bild gedr\u00fcckt, um es zu speichern oder zu teilen.", "cardSave": "Bild sichern", "adSub": "Die Addons deines Fernsehers. Kopier ihre Liste, um dieselben auf einem anderen Bildschirm der Familie zu haben, oder f\u00fcg unten eine Liste ein, um ihre Addons zu diesem Fernseher hinzuzuf\u00fcgen.", "adNone": "Noch keine Addons auf dem Fernseher.", "adMine": "Mit deinen Einstellungen \ud83d\udd12", "adMineHint": "Die mit \ud83d\udd12 markierten Addons tragen deine Einstellungen im Link, auch deinen Debrid-Schl\u00fcssel: teil sie nur mit deiner Familie.", "adCopy": "Liste kopieren", "adCopied": "Kopiert! F\u00fcg sie auf dem anderen Bildschirm ein: Addon hinzuf\u00fcgen \u203a Link eingeben oder einf\u00fcgen, oder auf dieser Seite auf seinem Handy.", "adCopyHand": "Markier die Liste oben und kopier sie.", "adShare": "Teilen", "adAdd": "Addons hinzuf\u00fcgen", "adAddHint": "F\u00fcg die Links der Addons ein: eine von einem anderen Bildschirm kopierte Liste oder Links von Stremio, Nuvio oder einer Website.", "adSend": "Auf dem Fernseher hinzuf\u00fcgen", "adNoLink": "Hier ist kein Addon-Link: Sie enden mit /manifest.json oder beginnen mit stremio://.", "adSent": "Schau auf deinen Fernseher: APL TV f\u00fcgt die Addons hinzu.", "sub":"Blende deine Kategorien aus oder verschieb sie, erstell Sendergruppen, sortier deine Favoriten, benenn Sender um oder blende sie aus. Schick dann alles an den Fernseher.","cats":"Kategorien","groups":"Gruppen","favs":"Favoriten","live":"TV","movies":"Filme","series":"Serien","catsHint":"Mit dem Schalter blendest du eine Kategorie überall auf dem Fernseher aus oder ein. „Alle ausblenden“ und „Alle einblenden“ gelten für die ganze Liste oder nur für die Suchtreffer („de“, „adult“ …). Halte ≡ gedrückt und zieh, um eine Kategorie zu verschieben. Oder tipp mehrere Kategorien an und verschieb, blende aus oder ein, alle auf einmal.","none":"Hier ist nichts.","groupsHint":"Deine eigenen Senderlisten, im Live-TV und im Programm nach den Favoriten angezeigt. Halte ≡ gedrückt und zieh, um einen Sender zu verschieben.","rename":"Umbenennen","del":"Löschen","addChans":"Sender hinzufügen","newGroup":"Neue Gruppe","favsHint":"Deine Lieblingssender, in der Reihenfolge, in der der Fernseher sie zeigt. Halte ≡ gedrückt und zieh, um einen zu verschieben.","noChans":"Noch keine Sender.","search":"Sender suchen","done":"Fertig","noMatch":"Kein Sender mit diesem Namen.","groupName":"Name der Gruppe","delGroup":"Die Gruppe „{name}“ löschen?","send":"An den Fernseher senden","sent":"Gesendet!","sentHow":"Schau auf deinen Fernseher: Deine Änderungen sind da.","again":"Weiter bearbeiten","expired":"Dieser Code ist abgelaufen","expiredHow":"Öffne am Fernseher APL TV › Einstellungen › Am Handy bearbeiten und scann dann den neuen Code.","noAnswer":"Der Fernseher hat nicht geantwortet. Ist das Handy im selben WLAN?","error":"Etwas ist schiefgelaufen. Scann den Code noch einmal.","loading":"Deine Playlist wird geladen …","findCat":"Kategorie suchen","noCat":"Keine Kategorie mit diesem Namen.","sel1":"1 ausgewählt","seln":"{n} ausgewählt","toTop":"Ganz nach oben","toBottom":"Ganz nach unten","moveAfter":"Danach einfügen …","placeHint":"Tipp jetzt auf die Kategorie, hinter der sie stehen sollen.","cancel":"Abbrechen","hideAll":"Alle ausblenden","showAll":"Alle einblenden","hideN":"Diese {n} ausblenden","showN":"Diese {n} einblenden","hideSel":"Ausblenden","showSel":"Einblenden","shownOf":"{n} von {t} auf dem Fernseher sichtbar","names":"Sender","namesHint":"Gib einem Sender den Namen, den du willst. Der Fernseher zeigt ihn überall an (Live-TV, Programm, Suche, Weiterschauen) und behält ihn auch, wenn deine Playlist aktualisiert wird. Lass das Feld leer, um den Namen des Anbieters zurückzubekommen. „Ausblenden“ nimmt einen Sender aus Live-TV, Programm und Suche, in Favoriten und Gruppen bleibt er erhalten.","hideCh":"Ausblenden","showCh":"Einblenden","hiddenCh":"Ausgeblendet","renamed":"Umbenannt","findChan":"Sender zum Umbenennen oder Ausblenden suchen","newName":"Name des Senders","was":"vorher: {name}","reset":"Name des Anbieters","typeMore":"Gib ein paar Buchstaben des Senders ein.", "autoWait": "Änderungen warten darauf, an den Fernseher zu gehen …", "autoSaved": "Um {time} auf dem Fernseher", "autoRetry": "Der Fernseher antwortet nicht: Deine Änderungen bleiben auf diesem Handy, es wird erneut versucht.", "autoExpired": "Dieser Code ist abgelaufen. Deine Änderungen bleiben auf diesem Handy: Öffne am Fernseher noch einmal „Am Handy bearbeiten“ und scann den Code, um sie zu senden.", "draftHas": "Änderungen, die um {time} auf diesem Handy gemacht wurden, sind nicht beim Fernseher angekommen.", "draftSend": "Jetzt senden", "draftDrop": "Verwerfen", "allOf": "Die ganze Kategorie „{name}“ · {n}", "noKey": "Scann den Code auf dem Fernseher", "noKeyHow": "Öffne diese Seite mit der Handykamera, auf den Code am Fernseher gerichtet: Der Code enthält den Schlüssel, der deine Playlist im WLAN schützt."},
+    tr: {"btns": "D\u00fc\u011fmeler", "btnsHint": "TV oynat\u0131c\u0131s\u0131n\u0131n d\u00fc\u011fmeleri. Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin; anahtar onu gizler. D\u00fc\u011fme, i\u015fe yarad\u0131\u011f\u0131nda g\u00f6r\u00fcn\u00fcr.", "cardHow": "Kart\u0131n\u0131z burada. Kaydetmek veya payla\u015fmak i\u00e7in resme bas\u0131l\u0131 tutun.", "cardSave": "Resmi kaydet", "adSub": "TV'nizin eklentileri. Ailedeki ba\u015fka bir ekrana ayn\u0131lar\u0131n\u0131 koymak i\u00e7in listelerini kopyalay\u0131n ya da eklentilerini bu TV'ye eklemek i\u00e7in a\u015fa\u011f\u0131ya bir liste yap\u0131\u015ft\u0131r\u0131n.", "adNone": "TV'de hen\u00fcz eklenti yok.", "adMine": "Ayarlar\u0131n\u0131zla \ud83d\udd12", "adMineHint": "\ud83d\udd12 i\u015faretli eklentiler ba\u011flant\u0131lar\u0131nda ayarlar\u0131n\u0131z\u0131, debrid anahtar\u0131n\u0131z\u0131 da ta\u015f\u0131r: yaln\u0131zca ailenizle payla\u015f\u0131n.", "adCopy": "Listeyi kopyala", "adCopied": "Kopyaland\u0131! Di\u011fer ekrana yap\u0131\u015ft\u0131r\u0131n: Eklenti Ekle \u203a Ba\u011flant\u0131y\u0131 Yaz\u0131n veya Yap\u0131\u015ft\u0131r\u0131n ya da o ekran\u0131n telefonunda bu sayfaya.", "adCopyHand": "Yukar\u0131daki listeyi se\u00e7ip kopyalay\u0131n.", "adShare": "Payla\u015f", "adAdd": "Eklenti ekle", "adAddHint": "Eklenecek eklentilerin ba\u011flant\u0131lar\u0131n\u0131 yap\u0131\u015ft\u0131r\u0131n: ba\u015fka bir ekrandan kopyalanm\u0131\u015f bir liste ya da Stremio, Nuvio veya bir web sitesinden ba\u011flant\u0131lar.", "adSend": "TV'ye ekle", "adNoLink": "Burada eklenti ba\u011flant\u0131s\u0131 yok: ba\u011flant\u0131lar /manifest.json ile biter veya stremio:// ile ba\u015flar.", "adSent": "TV'nize bak\u0131n: APL TV eklentileri ekliyor.", "sub": "Kategorilerinizi gizleyin veya ta\u015f\u0131y\u0131n, kanal gruplar\u0131n\u0131z\u0131 olu\u015fturun, favorilerinizi s\u0131ralay\u0131n, kanallar\u0131 yeniden adland\u0131r\u0131n veya gizleyin. Sonra hepsini TV'ye g\u00f6nderin.", "cats": "Kategoriler", "groups": "Gruplar", "favs": "Favoriler", "live": "TV", "movies": "Filmler", "series": "Diziler", "catsHint": "Anahtar bir kategoriyi TV'nin her yerinde gizler veya g\u00f6sterir; T\u00fcm\u00fcn\u00fc gizle / T\u00fcm\u00fcn\u00fc g\u00f6ster t\u00fcm listeye ya da yaln\u0131zca araman\u0131z\u0131n bulduklar\u0131na uygulan\u0131r (\u201car\u201d, \u201cadult\u201d\u2026). Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin ya da kategorilere dokunarak se\u00e7in, sonra hepsini birden ta\u015f\u0131y\u0131n, gizleyin veya g\u00f6sterin.", "none": "Burada bir \u015fey yok.", "groupsHint": "Kendi kanal listeleriniz; Canl\u0131 TV'de ve Rehber'de Favoriler'den sonra g\u00f6sterilir. Bir kanal\u0131 ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "rename": "Yeniden adland\u0131r", "del": "Sil", "addChans": "Kanal ekle", "newGroup": "Yeni grup", "favsHint": "Favori kanallar\u0131n\u0131z, TV'nin g\u00f6sterdi\u011fi s\u0131rayla. Birini ta\u015f\u0131mak i\u00e7in \u2261 simgesini bas\u0131l\u0131 tutup s\u00fcr\u00fckleyin.", "noChans": "Hen\u00fcz kanal yok.", "search": "Kanal ara", "done": "Bitti", "noMatch": "Bu adla kanal yok.", "groupName": "Grup ad\u0131", "delGroup": "\u201c{name}\u201d grubu silinsin mi?", "send": "TV'ye g\u00f6nder", "sent": "G\u00f6nderildi!", "sentHow": "TV'nize bak\u0131n: de\u011fi\u015fiklikleriniz orada.", "again": "D\u00fczenlemeye devam et", "expired": "Bu kodun s\u00fcresi doldu", "expiredHow": "TV'de APL TV \u203a Ayarlar \u203a Telefonunuzda D\u00fczenleyin'i a\u00e7\u0131n, sonra yeni kodu taray\u0131n.", "noAnswer": "TV yan\u0131t vermedi. Telefon ayn\u0131 Wi-Fi a\u011f\u0131nda m\u0131?", "error": "Bir sorun olu\u015ftu. Kodu yeniden taray\u0131n.", "loading": "Oynatma listeniz y\u00fckleniyor\u2026", "findCat": "Kategori ara", "noCat": "Bu adla kategori yok.", "sel1": "1 se\u00e7ildi", "seln": "{n} se\u00e7ildi", "toTop": "En \u00fcste", "toBottom": "En alta", "moveAfter": "\u015eunun sonras\u0131na koy\u2026", "placeHint": "\u015eimdi bunlar\u0131n sonras\u0131na gelece\u011fi kategoriye dokunun.", "cancel": "Vazge\u00e7", "hideAll": "T\u00fcm\u00fcn\u00fc gizle", "showAll": "T\u00fcm\u00fcn\u00fc g\u00f6ster", "hideN": "Bu {n} \u00f6\u011feyi gizle", "showN": "Bu {n} \u00f6\u011feyi g\u00f6ster", "hideSel": "Gizle", "showSel": "G\u00f6ster", "shownOf": "{t} i\u00e7inden {n} tanesi TV'de g\u00f6r\u00fcn\u00fcyor", "names": "Kanallar", "namesHint": "Bir kanala istedi\u011finiz ad\u0131 verin: TV bu ad\u0131 her yerde g\u00f6sterir (Canl\u0131 TV, rehber, arama, Devam) ve oynatma listeniz g\u00fcncellendi\u011finde korur. Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ada d\u00f6nmek i\u00e7in bo\u015f b\u0131rak\u0131n. Gizle, kanal\u0131 Canl\u0131 TV'den, rehberden ve aramadan kald\u0131r\u0131r; favorileriniz ve gruplar\u0131n\u0131z onu korur.", "hideCh": "Gizle", "showCh": "G\u00f6ster", "hiddenCh": "Gizli", "renamed": "Yeniden adland\u0131r\u0131lanlar", "findChan": "Yeniden adland\u0131rmak veya gizlemek i\u00e7in kanal aray\u0131n", "newName": "Kanal ad\u0131", "was": "\u00f6nceki: {name}", "reset": "Sa\u011flay\u0131c\u0131n\u0131n verdi\u011fi ad", "typeMore": "Kanal\u0131n birka\u00e7 harfini yaz\u0131n.", "noKey": "TV'deki kodu taray\u0131n", "noKeyHow": "Bu sayfay\u0131 telefonunuzun kameras\u0131n\u0131 TV'deki koda tutarak a\u00e7\u0131n: kod, Wi-Fi'da oynatma listenizi kilitleyen anahtar\u0131 ta\u015f\u0131r.", "autoWait": "Değişiklikler TV'ye gönderilmeyi bekliyor…", "autoSaved": "TV'de: {time}", "autoRetry": "TV yanıt vermiyor: değişiklikleriniz bu telefonda saklanıyor, yeniden deneniyor.", "autoExpired": "Bu kodun süresi doldu. Değişiklikleriniz bu telefonda saklanıyor: TV'de Telefonunuzda Düzenleyin'i yeniden açın ve göndermek için kodu tarayın.", "draftHas": "Bu telefonda {time} saatinde yapılan değişiklikler TV'ye ulaşmadı.", "draftSend": "Gönder", "draftDrop": "Yoksay", "allOf": "“{name}” kategorisinin tümü · {n}"},
+    es: {"btns": "Botones", "btnsHint": "Los botones del reproductor de la TV. Mant\u00e9n \u2261 y arrastra para mover uno; el interruptor lo oculta. Un bot\u00f3n aparece cuando sirve para lo que ves.", "cardHow": "Aqu\u00ed est\u00e1 tu tarjeta. Mant\u00e9n pulsada la imagen para guardarla o compartirla.", "cardSave": "Guardar la imagen", "adSub": "Los complementos de tu TV. Copia su lista para poner los mismos en otra pantalla de la familia, o pega abajo una lista para a\u00f1adir sus complementos a esta TV.", "adNone": "Todav\u00eda no hay complementos en la TV.", "adMine": "Con tus ajustes \ud83d\udd12", "adMineHint": "Los complementos marcados con \ud83d\udd12 llevan tus ajustes en su enlace, tambi\u00e9n tu clave debrid: comp\u00e1rtelos solo con tu familia.", "adCopy": "Copiar la lista", "adCopied": "\u00a1Copiado! P\u00e9galo en la otra pantalla: A\u00f1adir un complemento \u203a Escribir o pegar el enlace, o en esta p\u00e1gina en su m\u00f3vil.", "adCopyHand": "Selecciona la lista de arriba y c\u00f3piala.", "adShare": "Compartir", "adAdd": "A\u00f1adir complementos", "adAddHint": "Pega los enlaces de los complementos: una lista copiada de otra pantalla, o enlaces de Stremio, Nuvio o una web.", "adSend": "A\u00f1adirlos en la TV", "adNoLink": "Aqu\u00ed no hay enlaces de complementos: terminan en /manifest.json o empiezan por stremio://.", "adSent": "Mira tu TV: APL TV est\u00e1 a\u00f1adiendo los complementos.", "sub": "Oculta o mueve tus categor\u00edas, crea grupos de canales, ordena tus favoritos, cambia el nombre de los canales u oc\u00faltalos. Despu\u00e9s env\u00edalo todo a la TV.", "cats": "Categor\u00edas", "groups": "Grupos", "favs": "Favoritos", "live": "TV", "movies": "Pel\u00edculas", "series": "Series", "catsHint": "El interruptor oculta o muestra una categor\u00eda en toda la TV; Ocultar todo / Mostrar todo afecta a toda la lista, o solo a lo que encuentra tu b\u00fasqueda (\u00abar\u00bb, \u00abadultos\u00bb\u2026). Mant\u00e9n pulsado \u2261 y arrastra para mover una, o toca varias categor\u00edas para seleccionarlas y moverlas, ocultarlas o mostrarlas a la vez.", "none": "Nada por aqu\u00ed.", "groupsHint": "Tus propias listas de canales, en TV en directo y en la Gu\u00eda despu\u00e9s de Favoritos. Mant\u00e9n pulsado \u2261 y arrastra para mover un canal.", "rename": "Cambiar nombre", "del": "Eliminar", "addChans": "A\u00f1adir canales", "newGroup": "Grupo nuevo", "favsHint": "Tus canales favoritos, en el orden en que los muestra la TV. Mant\u00e9n pulsado \u2261 y arrastra para mover uno.", "noChans": "Todav\u00eda no hay canales.", "search": "Buscar un canal", "done": "Listo", "noMatch": "Ning\u00fan canal con ese nombre.", "groupName": "Nombre del grupo", "delGroup": "\u00bfEliminar el grupo \u00ab{name}\u00bb?", "send": "Enviar a la TV", "sent": "\u00a1Enviado!", "sentHow": "Mira tu TV: tus cambios ya est\u00e1n ah\u00ed.", "again": "Seguir editando", "expired": "Este c\u00f3digo ha caducado", "expiredHow": "En la TV, abre APL TV \u203a Ajustes \u203a Editar en el m\u00f3vil y escanea el c\u00f3digo nuevo.", "noAnswer": "La TV no ha respondido. \u00bfEst\u00e1 el m\u00f3vil en la misma wifi?", "error": "Algo ha fallado. Vuelve a escanear el c\u00f3digo.", "loading": "Cargando tu lista\u2026", "autoWait": "Cambios a la espera de llegar a la TV\u2026", "autoSaved": "En la TV a las {time}", "autoRetry": "La TV no responde: tus cambios se guardan en este m\u00f3vil y se vuelve a intentar.", "autoExpired": "Este c\u00f3digo ha caducado. Tus cambios siguen en este m\u00f3vil: en la TV, abre otra vez Editar en el m\u00f3vil y escanea el c\u00f3digo para enviarlos.", "draftHas": "Los cambios hechos en este m\u00f3vil a las {time} no llegaron a la TV.", "draftSend": "Enviarlos", "draftDrop": "Descartarlos", "allOf": "Todo \u00ab{name}\u00bb \u00b7 {n}", "findCat": "Buscar una categor\u00eda", "noCat": "Ninguna categor\u00eda con ese nombre.", "sel1": "1 seleccionada", "seln": "{n} seleccionadas", "toTop": "Al principio", "toBottom": "Al final", "moveAfter": "Poner despu\u00e9s de\u2026", "placeHint": "Ahora toca la categor\u00eda detr\u00e1s de la que deben ir.", "cancel": "Cancelar", "hideAll": "Ocultar todo", "showAll": "Mostrar todo", "hideN": "Ocultar estas {n}", "showN": "Mostrar estas {n}", "hideSel": "Ocultar", "showSel": "Mostrar", "shownOf": "{n} de {t} visibles en la TV", "names": "Canales", "namesHint": "Dale a un canal el nombre que quieras: la TV lo muestra en todas partes (TV en directo, la gu\u00eda, la b\u00fasqueda, Seguir viendo) y lo conserva cuando se actualiza tu lista. D\u00e9jalo vac\u00edo para recuperar el nombre del proveedor. Ocultar quita un canal de TV en directo, de la gu\u00eda y de la b\u00fasqueda; tus favoritos y grupos lo conservan.", "hideCh": "Ocultar", "showCh": "Mostrar", "hiddenCh": "Oculto", "renamed": "Con otro nombre", "findChan": "Busca un canal para cambiarle el nombre u ocultarlo", "newName": "Nombre del canal", "was": "antes {name}", "reset": "Nombre del proveedor", "typeMore": "Escribe unas letras del canal.", "noKey": "Escanea el c\u00f3digo de la TV", "noKeyHow": "Abre esta p\u00e1gina con la c\u00e1mara del m\u00f3vil, apuntando al c\u00f3digo de la TV: el c\u00f3digo lleva la clave que protege tu lista en la wifi."},
+    ar: {"btns": "\u0627\u0644\u0623\u0632\u0631\u0627\u0631", "btnsHint": "\u0623\u0632\u0631\u0627\u0631 \u0645\u0634\u063a\u0651\u0644 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0632\u0631\u061b \u0648\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u064a\u062e\u0641\u064a\u0647. \u064a\u0638\u0647\u0631 \u0627\u0644\u0632\u0631 \u0639\u0646\u062f\u0645\u0627 \u064a\u0643\u0648\u0646 \u0644\u0647 \u0641\u0627\u0626\u062f\u0629.", "cardHow": "\u0628\u0637\u0627\u0642\u062a\u0643 \u0647\u0646\u0627. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0644\u064b\u0627 \u0639\u0644\u0649 \u0627\u0644\u0635\u0648\u0631\u0629 \u0644\u062d\u0641\u0638\u0647\u0627 \u0623\u0648 \u0645\u0634\u0627\u0631\u0643\u062a\u0647\u0627.", "cardSave": "\u062d\u0641\u0638 \u0627\u0644\u0635\u0648\u0631\u0629", "adSub": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643. \u0627\u0646\u0633\u062e \u0642\u0627\u0626\u0645\u062a\u0647\u0627 \u0644\u0648\u0636\u0639 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0646\u0641\u0633\u0647\u0627 \u0639\u0644\u0649 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649 \u0641\u064a \u0627\u0644\u0639\u0627\u0626\u0644\u0629\u060c \u0623\u0648 \u0627\u0644\u0635\u0642 \u0642\u0627\u0626\u0645\u0629 \u0623\u062f\u0646\u0627\u0647 \u0644\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a\u0647\u0627 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "adNone": "\u0644\u0627 \u0625\u0636\u0627\u0641\u0627\u062a \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0628\u0639\u062f.", "adMine": "\u0645\u0639 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \ud83d\udd12", "adMineHint": "\u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a \u0627\u0644\u0645\u0639\u0644\u0651\u0645\u0629 \u0628\u0640 \ud83d\udd12 \u062a\u062d\u0645\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a\u0643 \u0641\u064a \u0631\u0627\u0628\u0637\u0647\u0627\u060c \u0648\u0645\u0646\u0647\u0627 \u0645\u0641\u062a\u0627\u062d debrid: \u0634\u0627\u0631\u0643\u0647\u0627 \u0645\u0639 \u0639\u0627\u0626\u0644\u062a\u0643 \u0641\u0642\u0637.", "adCopy": "\u0646\u0633\u062e \u0627\u0644\u0642\u0627\u0626\u0645\u0629", "adCopied": "\u062a\u0645 \u0627\u0644\u0646\u0633\u062e! \u0627\u0644\u0635\u0642\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0623\u062e\u0631\u0649: \u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0629 \u203a \u0643\u062a\u0627\u0628\u0629 \u0627\u0644\u0631\u0627\u0628\u0637 \u0623\u0648 \u0644\u0635\u0642\u0647\u060c \u0623\u0648 \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0639\u0644\u0649 \u0647\u0627\u062a\u0641\u0647\u0627.", "adCopyHand": "\u062d\u062f\u0651\u062f \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0623\u0639\u0644\u0627\u0647 \u0648\u0627\u0646\u0633\u062e\u0647\u0627.", "adShare": "\u0645\u0634\u0627\u0631\u0643\u0629", "adAdd": "\u062a\u062b\u0628\u064a\u062a \u0625\u0636\u0627\u0641\u0627\u062a", "adAddHint": "\u0627\u0644\u0635\u0642 \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a: \u0642\u0627\u0626\u0645\u0629 \u0645\u0646\u0633\u0648\u062e\u0629 \u0645\u0646 \u0634\u0627\u0634\u0629 \u0623\u062e\u0631\u0649\u060c \u0623\u0648 \u0631\u0648\u0627\u0628\u0637 \u0645\u0646 Stremio \u0623\u0648 Nuvio \u0623\u0648 \u0623\u062d\u062f \u0627\u0644\u0645\u0648\u0627\u0642\u0639.", "adSend": "\u062a\u062b\u0628\u064a\u062a\u0647\u0627 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "adNoLink": "\u0644\u0627 \u064a\u0648\u062c\u062f \u0631\u0627\u0628\u0637 \u0625\u0636\u0627\u0641\u0629 \u0647\u0646\u0627: \u062a\u0646\u062a\u0647\u064a \u0627\u0644\u0631\u0648\u0627\u0628\u0637 \u0628\u0640 /manifest.json \u0623\u0648 \u062a\u0628\u062f\u0623 \u0628\u0640 stremio://.", "adSent": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: APL TV \u064a\u062b\u0628\u0651\u062a \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062a.", "sub": "\u0623\u062e\u0641\u0650 \u0641\u0626\u0627\u062a\u0643 \u0623\u0648 \u0627\u0646\u0642\u0644\u0647\u0627\u060c \u0648\u0623\u0646\u0634\u0626 \u0645\u062c\u0645\u0648\u0639\u0627\u062a \u0642\u0646\u0648\u0627\u062a\u0643\u060c \u0648\u0631\u062a\u0651\u0628 \u0645\u0641\u0636\u0644\u062a\u0643\u060c \u0648\u0623\u0639\u062f \u062a\u0633\u0645\u064a\u0629 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627. \u062b\u0645 \u0623\u0631\u0633\u0644 \u0643\u0644 \u0634\u064a\u0621 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "cats": "\u0627\u0644\u0641\u0626\u0627\u062a", "groups": "\u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0627\u062a", "favs": "\u0627\u0644\u0645\u0641\u0636\u0644\u0629", "live": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632", "movies": "\u0627\u0644\u0623\u0641\u0644\u0627\u0645", "series": "\u0627\u0644\u0645\u0633\u0644\u0633\u0644\u0627\u062a", "catsHint": "\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u064a\u062e\u0641\u064a \u0627\u0644\u0641\u0626\u0629 \u0623\u0648 \u064a\u0638\u0647\u0631\u0647\u0627 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u061b \u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644 \u0648\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644 \u064a\u0634\u0645\u0644\u0627\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0643\u0644\u0647\u0627\u060c \u0623\u0648 \u0645\u0627 \u064a\u062c\u062f\u0647 \u0628\u062d\u062b\u0643 \u0641\u0642\u0637 (\u00abar\u00bb\u060c \u00abadult\u00bb\u2026). \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0641\u0626\u0629\u060c \u0623\u0648 \u0627\u0644\u0645\u0633 \u0627\u0644\u0641\u0626\u0627\u062a \u0644\u062a\u062d\u062f\u064a\u062f\u0647\u0627 \u062b\u0645 \u0627\u0646\u0642\u0644\u0647\u0627 \u0623\u0648 \u0623\u062e\u0641\u0650\u0647\u0627 \u0623\u0648 \u0623\u0638\u0647\u0631\u0647\u0627 \u062f\u0641\u0639\u0629 \u0648\u0627\u062d\u062f\u0629.", "none": "\u0644\u0627 \u0634\u064a\u0621 \u0647\u0646\u0627.", "groupsHint": "\u0642\u0648\u0627\u0626\u0645 \u0627\u0644\u0642\u0646\u0648\u0627\u062a \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0643\u060c \u062a\u0638\u0647\u0631 \u0641\u064a \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0628\u0639\u062f \u0627\u0644\u0645\u0641\u0636\u0644\u0629. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "rename": "\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u0629", "del": "\u062d\u0630\u0641", "addChans": "\u0625\u0636\u0627\u0641\u0629 \u0642\u0646\u0648\u0627\u062a", "newGroup": "\u0645\u062c\u0645\u0648\u0639\u0629 \u062c\u062f\u064a\u062f\u0629", "favsHint": "\u0642\u0646\u0648\u0627\u062a\u0643 \u0627\u0644\u0645\u0641\u0636\u0644\u0629 \u0628\u0627\u0644\u062a\u0631\u062a\u064a\u0628 \u0627\u0644\u0630\u064a \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0627\u0636\u063a\u0637 \u0645\u0637\u0648\u0651\u0644\u064b\u0627 \u0639\u0644\u0649 \u2261 \u0648\u0627\u0633\u062d\u0628 \u0644\u0646\u0642\u0644 \u0642\u0646\u0627\u0629.", "noChans": "\u0644\u0627 \u0642\u0646\u0648\u0627\u062a \u0628\u0639\u062f.", "search": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629", "done": "\u062a\u0645", "noMatch": "\u0644\u0627 \u0642\u0646\u0627\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "groupName": "\u0627\u0633\u0645 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629", "delGroup": "\u062d\u0630\u0641 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629 \u00ab{name}\u00bb\u061f", "send": "\u0625\u0631\u0633\u0627\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "sent": "\u062a\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644!", "sentHow": "\u0627\u0646\u0638\u0631 \u0625\u0644\u0649 \u062a\u0644\u0641\u0627\u0632\u0643: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0647\u0646\u0627\u0643.", "again": "\u0645\u062a\u0627\u0628\u0639\u0629 \u0627\u0644\u062a\u0639\u062f\u064a\u0644", "expired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632", "expiredHow": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d APL TV \u203a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u203a \u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u060c \u062b\u0645 \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u062c\u062f\u064a\u062f.", "noAnswer": "\u0644\u0645 \u064a\u0633\u062a\u062c\u0628 \u0627\u0644\u062a\u0644\u0641\u0627\u0632. \u0647\u0644 \u0627\u0644\u0647\u0627\u062a\u0641 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi \u0646\u0641\u0633\u0647\u0627\u061f", "error": "\u062d\u062f\u062b \u062e\u0637\u0623 \u0645\u0627. \u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0645\u062c\u062f\u062f\u064b\u0627.", "loading": "\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644\u2026", "autoWait": "\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u2026", "autoSaved": "\u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a {time}", "autoRetry": "\u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0644\u0627 \u064a\u0633\u062a\u062c\u064a\u0628: \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641\u060c \u0648\u062a\u064f\u0639\u0627\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.", "autoExpired": "\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0647\u0630\u0627 \u0627\u0644\u0631\u0645\u0632. \u062a\u063a\u064a\u064a\u0631\u0627\u062a\u0643 \u0645\u062d\u0641\u0648\u0638\u0629 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641: \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632\u060c \u0627\u0641\u062a\u062d \u00ab\u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u0646 \u0647\u0627\u062a\u0641\u0643\u00bb \u0645\u062c\u062f\u062f\u064b\u0627 \u0648\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0644\u0625\u0631\u0633\u0627\u0644\u0647\u0627.", "draftHas": "\u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0627\u0644\u062a\u064a \u0623\u064f\u062c\u0631\u064a\u062a \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062a\u0641 \u0641\u064a {time} \u0644\u0645 \u062a\u0635\u0644 \u0625\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632.", "draftSend": "\u0625\u0631\u0633\u0627\u0644\u0647\u0627", "draftDrop": "\u062a\u062c\u0627\u0647\u0644\u0647\u0627", "allOf": "\u0643\u0644 \u00ab{name}\u00bb \u00b7 {n}", "findCat": "\u0627\u0644\u0628\u062d\u062b \u0639\u0646 \u0641\u0626\u0629", "noCat": "\u0644\u0627 \u0641\u0626\u0629 \u0628\u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u0645.", "sel1": "\u0627\u0644\u0645\u062d\u062f\u062f: 1", "seln": "\u0627\u0644\u0645\u062d\u062f\u062f: {n}", "toTop": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0639\u0644\u0649", "toBottom": "\u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u0641\u0644", "moveAfter": "\u0648\u0636\u0639 \u0628\u0639\u062f\u2026", "placeHint": "\u0627\u0644\u0645\u0633 \u0627\u0644\u0622\u0646 \u0627\u0644\u0641\u0626\u0629 \u0627\u0644\u062a\u064a \u064a\u062c\u0628 \u0623\u0646 \u062a\u0623\u062a\u064a \u0628\u0639\u062f\u0647\u0627.", "cancel": "\u0625\u0644\u063a\u0627\u0621", "hideAll": "\u0625\u062e\u0641\u0627\u0621 \u0627\u0644\u0643\u0644", "showAll": "\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0643\u0644", "hideN": "\u0625\u062e\u0641\u0627\u0621 \u0647\u0630\u0647 ({n})", "showN": "\u0625\u0638\u0647\u0627\u0631 \u0647\u0630\u0647 ({n})", "hideSel": "\u0625\u062e\u0641\u0627\u0621", "showSel": "\u0625\u0638\u0647\u0627\u0631", "shownOf": "\u064a\u0638\u0647\u0631 {n} \u0645\u0646 {t} \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "names": "\u0627\u0644\u0642\u0646\u0648\u0627\u062a", "namesHint": "\u0623\u0639\u0637\u0650 \u0627\u0644\u0642\u0646\u0627\u0629 \u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0630\u064a \u062a\u0631\u064a\u062f\u0647: \u064a\u0639\u0631\u0636\u0647 \u0627\u0644\u062a\u0644\u0641\u0627\u0632 \u0641\u064a \u0643\u0644 \u0645\u0643\u0627\u0646 (\u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u060c \u0627\u0644\u062f\u0644\u064a\u0644\u060c \u0627\u0644\u0628\u062d\u062b\u060c \u0627\u0644\u0645\u062a\u0627\u0628\u0639\u0629) \u0648\u064a\u062d\u062a\u0641\u0638 \u0628\u0647 \u0639\u0646\u062f \u062a\u062d\u062f\u064a\u062b \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644. \u0627\u062a\u0631\u0643\u0647 \u0641\u0627\u0631\u063a\u064b\u0627 \u0644\u0627\u0633\u062a\u0639\u0627\u062f\u0629 \u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f. \u0627\u0644\u0625\u062e\u0641\u0627\u0621 \u064a\u0632\u064a\u0644 \u0627\u0644\u0642\u0646\u0627\u0629 \u0645\u0646 \u0627\u0644\u0628\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0648\u0627\u0644\u062f\u0644\u064a\u0644 \u0648\u0627\u0644\u0628\u062d\u062b\u061b \u0648\u062a\u0628\u0642\u0649 \u0641\u064a \u0645\u0641\u0636\u0644\u062a\u0643 \u0648\u0645\u062c\u0645\u0648\u0639\u0627\u062a\u0643.", "hideCh": "\u0625\u062e\u0641\u0627\u0621", "showCh": "\u0625\u0638\u0647\u0627\u0631", "hiddenCh": "\u0645\u062e\u0641\u064a\u0629", "renamed": "\u0623\u064f\u0639\u064a\u062f\u062a \u062a\u0633\u0645\u064a\u062a\u0647\u0627", "findChan": "\u0627\u0628\u062d\u062b \u0639\u0646 \u0642\u0646\u0627\u0629 \u0644\u0625\u0639\u0627\u062f\u0629 \u062a\u0633\u0645\u064a\u062a\u0647\u0627 \u0623\u0648 \u0625\u062e\u0641\u0627\u0626\u0647\u0627", "newName": "\u0627\u0633\u0645 \u0627\u0644\u0642\u0646\u0627\u0629", "was": "\u0643\u0627\u0646 {name}", "reset": "\u0627\u0633\u0645 \u0627\u0644\u0645\u0632\u0648\u0651\u062f", "typeMore": "\u0627\u0643\u062a\u0628 \u0628\u0639\u0636 \u0623\u062d\u0631\u0641 \u0627\u0644\u0642\u0646\u0627\u0629.", "noKey": "\u0627\u0645\u0633\u062d \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632", "noKeyHow": "\u0627\u0641\u062a\u062d \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629 \u0628\u0643\u0627\u0645\u064a\u0631\u0627 \u0647\u0627\u062a\u0641\u0643 \u0645\u0648\u062c\u0651\u0647\u0629\u064b \u0625\u0644\u0649 \u0627\u0644\u0631\u0645\u0632 \u0639\u0644\u0649 \u0627\u0644\u062a\u0644\u0641\u0627\u0632: \u064a\u062d\u0645\u0644 \u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0627\u0644\u0630\u064a \u064a\u062d\u0645\u064a \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0639\u0644\u0649 \u0634\u0628\u0643\u0629 Wi-Fi."},
+    zh: {"btns": "\u6309\u94ae", "btnsHint": "\u7535\u89c6\u64ad\u653e\u5668\u7684\u6309\u94ae\u3002\u6309\u4f4f \u2261 \u62d6\u52a8\u5373\u53ef\u79fb\u52a8\uff1b\u5f00\u5173\u53ef\u9690\u85cf\u5b83\u3002\u6309\u94ae\u5728\u6d3e\u5f97\u4e0a\u7528\u573a\u65f6\u624d\u4f1a\u663e\u793a\u3002", "cardHow": "你的卡片在这里。长按图片即可保存或分享。", "cardSave": "保存图片", "adSub": "你电视上的插件。复制它们的列表，即可在家中另一块屏幕上使用相同的插件；也可在下方粘贴列表，把其中的插件添加到这台电视。", "adNone": "电视上还没有插件。", "adMine": "含你的设置 🔒", "adMineHint": "带 🔒 的插件链接中含有你的设置，包括你的 debrid 密钥：请只与家人分享。", "adCopy": "复制列表", "adCopied": "已复制！请在另一块屏幕上粘贴：添加插件 › 输入或粘贴链接，或在该屏幕的手机页面中粘贴。", "adCopyHand": "请选中上方的列表并复制。", "adShare": "分享", "adAdd": "添加插件", "adAddHint": "粘贴要添加的插件链接：从另一块屏幕复制的列表，或来自 Stremio、Nuvio 或网站的链接。", "adSend": "添加到电视", "adNoLink": "这里没有插件链接：它们以 /manifest.json 结尾，或以 stremio:// 开头。", "adSent": "请看电视：APL TV 正在添加插件。", "sub": "隐藏或移动分类，创建频道分组，排列收藏，重命名或隐藏频道。然后全部发送到电视。", "cats": "分类", "groups": "分组", "favs": "收藏", "live": "直播", "movies": "电影", "series": "剧集", "catsHint": "开关可在电视上的所有位置隐藏或显示一个分类；“全部隐藏”和“全部显示”作用于整个列表，或仅作用于搜索结果（“ar”、“adult”…）。按住 ≡ 并拖动可移动一个分类，也可以点按多个分类选中它们，然后一次移动、隐藏或显示。", "none": "这里什么都没有。", "groupsHint": "你自己的频道列表，在“直播”和“节目单”中显示在收藏之后。按住 ≡ 并拖动可移动频道。", "rename": "重命名", "del": "删除", "addChans": "添加频道", "newGroup": "新建分组", "favsHint": "你收藏的频道，顺序与电视上显示的一致。按住 ≡ 并拖动可移动。", "noChans": "还没有频道。", "search": "搜索频道", "done": "完成", "noMatch": "没有此名称的频道。", "groupName": "分组名称", "delGroup": "删除分组“{name}”？", "send": "发送到电视", "sent": "已发送！", "sentHow": "请看电视：你的更改已生效。", "again": "继续编辑", "expired": "此二维码已过期", "expiredHow": "请在电视上打开 APL TV › 设置 › 在手机上编辑，然后扫描新的二维码。", "noAnswer": "电视没有响应。手机是否在同一 Wi-Fi 下？", "error": "出了点问题。请重新扫描二维码。", "loading": "正在加载你的播放列表…", "autoWait": "更改正等待发送到电视…", "autoSaved": "已于 {time} 发送到电视", "autoRetry": "电视没有响应：你的更改保存在此手机上，正在重试。", "autoExpired": "此二维码已过期。你的更改保存在此手机上：请在电视上重新打开“在手机上编辑”，并扫描二维码以发送。", "draftHas": "{time} 在此手机上所做的更改未送达电视。", "draftSend": "发送", "draftDrop": "放弃", "allOf": "“{name}”的全部频道 · {n}", "findCat": "搜索分类", "noCat": "没有此名称的分类。", "sel1": "已选 1 项", "seln": "已选 {n} 项", "toTop": "移到最前", "toBottom": "移到最后", "moveAfter": "放到…之后", "placeHint": "现在请点按它们要排在其后的分类。", "cancel": "取消", "hideAll": "全部隐藏", "showAll": "全部显示", "hideN": "隐藏这 {n} 项", "showN": "显示这 {n} 项", "hideSel": "隐藏", "showSel": "显示", "shownOf": "电视上显示 {n} / {t} 项", "names": "频道", "namesHint": "给频道取你想要的名称：电视会在所有位置显示它（直播、节目单、搜索、继续观看），播放列表更新后也会保留。留空则恢复服务商的名称。“隐藏”会把频道从直播、节目单和搜索中移除；收藏和分组中仍会保留。", "hideCh": "隐藏", "showCh": "显示", "hiddenCh": "已隐藏", "renamed": "已重命名", "findChan": "搜索要重命名或隐藏的频道", "newName": "频道名称", "was": "原名：{name}", "reset": "服务商的名称", "typeMore": "输入频道名称的几个字。", "noKey": "扫描电视上的二维码", "noKeyHow": "请用手机相机对准电视上的二维码打开此页面：二维码中含有在 Wi-Fi 上加密播放列表的密钥。"}
 };
 var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}" +
     ".r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}" +
@@ -5550,6 +5978,8 @@ var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;bor
     ".placing .r{box-shadow:inset 3px 0 0 #0a84ff}.placing .r.sel{opacity:.45;box-shadow:none}.placing .sw,.placing .hd{pointer-events:none;opacity:.35}" +
     "textarea.ta{display:block;width:100%;background:rgba(255,255,255,.1);color:#fff;border:0;border-radius:12px;padding:12px 14px;margin:0 0 10px;font:14px/1.45 ui-monospace,Menlo,Consolas,monospace;resize:vertical;-webkit-appearance:none;outline:0}" +
     "label.adh{padding:22px 4px 6px}" +
+    ".pbar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;margin:0 0 10px;border-radius:16px;background:rgba(255,255,255,.08);direction:ltr}.pbar i{width:42px;height:42px;border-radius:21px;background:rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center}" +
+    ".pbar svg{width:22px;height:22px}.pic{flex:none;width:26px;display:flex}.pic svg{width:24px;height:24px}.r.off .pic{opacity:.45}" +
     ".r .n2{overflow:hidden;text-overflow:ellipsis}.r .n2 small{display:block;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis}";
 function editScript() {
     var D = null, sealed = false, tab = "cats", kind = "live", picker = null, byId = {}, filter = "", placing = false, drag = null, nameQ = "", withMine = false;
@@ -5558,7 +5988,15 @@ function editScript() {
     function h(v) { return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]; }); }
     function fold(v) { v = String(v || "").toLowerCase(); return v.normalize ? v.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : v; }
     function seg(id, items, cur) { return "<div class=seg id=" + id + ">" + items.map(function (it) { return "<button type=button data-v='" + it[0] + "' class='" + (it[0] === cur ? "on" : "") + "'>" + h(it[1]) + "</button>"; }).join("") + "</div>"; }
-    function listOf(l) { return l === "f" ? D.favs : D.groups[+l.slice(1)].ids; }
+    function listOf(l) { return l === "f" ? D.favs : l === "bl" ? D.buttons.live : l === "bv" ? D.buttons.vod : D.groups[+l.slice(1)].ids; }
+    /* (3.8.4, #223) the buttons of the TV's player: its bar as it shows them, then each one with its switch and its handle */
+    function btnRows(l) {
+        var list = listOf(l);
+        return "<div class=pbar>" + list.map(function (b) { return b.on ? "<i>" + b.i + "</i>" : ""; }).join("") + "</div><div class=card data-list=" + l + ">" + list.map(function (b, i) {
+            return "<div class='r" + (b.on ? "" : " off") + (b.flash ? " flash" : "") + "' data-row=" + i + "><i class=pic>" + b.i + "</i><span class=n>" + h(b.n) + "</span>" +
+                (b.lock ? "" : "<button class='sw" + (b.on ? " on" : "") + "' data-a=bsw data-l=" + l + " data-i=" + i + "><i></i></button>") + "<span class=hd>\u2261</span></div>";
+        }).join("") + "</div>";
+    }
     function cats() { return D.kinds[kind] || []; }
     function selCount() { var n = 0; cats().forEach(function (c) { if (c.sel) n++; }); return n; }
     function chanRows(ids, l) {
@@ -5571,7 +6009,7 @@ function editScript() {
     }
     function draw() {
         if (D.addons) { drawAddons(); return; }
-        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + (offer ? "<div class=draft><p>" + h(L.draftHas.replace("{time}", hhmm(offer.at))) + "</p><button class=sm data-a=dsend>" + h(L.draftSend) + "</button><button class=sm data-a=ddrop>" + h(L.draftDrop) + "</button></div>" : "") + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
+        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + (offer ? "<div class=draft><p>" + h(L.draftHas.replace("{time}", hhmm(offer.at))) + "</p><button class=sm data-a=dsend>" + h(L.draftSend) + "</button><button class=sm data-a=ddrop>" + h(L.draftDrop) + "</button></div>" : "") + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]].concat(D.buttons ? [["btns", L.btns]] : []), tab);
         if (tab === "cats") {
             html += seg("kinds", [["live", L.live], ["movies", L.movies], ["series", L.series]], kind) + "<p class=hint>" + h(L.catsHint) + "</p>";
             if (cats().length > 8) html += "<input class=find id=find type=search placeholder='" + h(L.findCat) + "' value='" + h(filter) + "' autocomplete=off autocorrect=off autocapitalize=off>";
@@ -5598,6 +6036,8 @@ function editScript() {
                     "<button class=sm data-a=nshow data-id='" + h(id) + "'>" + h(L.showCh) + "</button></div>";
             }).join("") + "</div>";
             html += "<input class=find id=nfind type=search placeholder='" + h(L.findChan) + "' value='" + h(nameQ) + "' autocomplete=off autocorrect=off autocapitalize=off><div id=nres></div>";
+        } else if (tab === "btns") {
+            html += "<p class=hint>" + h(L.btnsHint) + "</p><p class=cnt>" + h(L.live) + "</p>" + btnRows("bl") + "<p class=cnt>" + h(L.movies) + ", " + h(L.series) + "</p>" + btnRows("bv");
         } else {
             html += "<p class=hint>" + h(L.favsHint) + "</p><div class=card data-list=f>" + chanRows(D.favs, "f") + "<button class=add data-a=fadd>+ " + h(L.addChans) + "</button></div>";
         }
@@ -5666,6 +6106,7 @@ function editScript() {
             if (r.top < 70 || r.bottom > window.innerHeight - 170) { try { el.scrollIntoView({ block: "center" }); } catch (x) { el.scrollIntoView(); } }
         }
         if (D.kinds[kind]) D.kinds[kind].forEach(function (c) { c.flash = false; });
+        if (D.buttons) D.buttons.live.concat(D.buttons.vod).forEach(function (b) { b.flash = false; });
     }
 
     /* ---- dragging a row by its handle (categories, a group's channels, favorites). The page scrolls by itself near
@@ -5813,6 +6254,7 @@ function editScript() {
     function stateNow() {
         var d = { kinds: {}, groups: D.groups, favs: D.favs, names: D.names, hidden: Object.keys(D.hid) };
         Object.keys(D.kinds).forEach(function (k) { d.kinds[k] = D.kinds[k].map(function (c) { return { key: c.key, off: !!c.off }; }); });
+        if (D.buttons) { d.buttons = {}; ["live", "vod"].forEach(function (m) { d.buttons[m] = D.buttons[m].map(function (b) { return { id: b.id, on: !!b.on }; }); }); }
         return d;
     }
     // locked with the QR code's key, as the playlist came; done(status): 0 when the TV did not answer
@@ -5870,6 +6312,13 @@ function editScript() {
             D.kinds[k].forEach(function (c) { if (by[c.key]) out.push(c); });
             D.kinds[k] = out;
         });
+        if (D.buttons && d.buttons) ["live", "vod"].forEach(function (m) {
+            var by = {}, out = [];
+            D.buttons[m].forEach(function (b) { by[b.id] = b; });
+            (Array.isArray(d.buttons[m]) ? d.buttons[m] : []).forEach(function (x) { var b = by[x.id]; if (b) { b.on = !!b.lock || !!x.on; out.push(b); delete by[x.id]; } });
+            D.buttons[m].forEach(function (b) { if (by[b.id]) out.push(b); });
+            D.buttons[m] = out;
+        });
     }
     document.addEventListener("click", function (e) {
         var t = e.target;
@@ -5914,6 +6363,7 @@ function editScript() {
         if (v) { if (t.parentNode.id === "tabs") tab = v; else { kind = v; filter = ""; } draw(); return; }
         var cs = cats();
         if (a === "sel") { if (cs[i]) cs[i].sel = !cs[i].sel; drawCats(); drawBar(); return; }
+        if (a === "bsw") { var pb = listOf(l)[i]; if (pb && !pb.lock) pb.on = !pb.on; draw(); return; }
         if (a === "sw") { if (cs[i]) cs[i].off = !cs[i].off; drawCats(); return; }
         if (a === "hideall" || a === "showall") {
             var fq = fold(filter).trim();
@@ -5966,6 +6416,7 @@ function editScript() {
             return;
         }
         if (!D || (!D.kinds && !Array.isArray(D.addons))) { app.textContent = L.error; return; }
+        if (D.buttons && !(Array.isArray(D.buttons.live) && Array.isArray(D.buttons.vod))) D.buttons = null;
         D.groups = D.groups || []; D.favs = D.favs || []; D.names = D.names && typeof D.names === "object" ? D.names : {};
         D.hid = {}; (Array.isArray(D.hidden) ? D.hidden : []).forEach(function (id) { D.hid[id] = 1; });
         (D.chans || []).forEach(function (c) { byId[c[0]] = c; });
@@ -6366,7 +6817,7 @@ function radioScript(o) {
 }
 
 function handler(req, res) {
-    stopLater();
+    if (String(req.url).split("?")[0] !== "/ease") stopLater();      // (3.8.3) asked while memory is short: a helper nobody uses still stops
     var u = req.url || "/", path = u.split("?")[0], q = query(u), local = isLocal(req);
     if (!originOk(req)) { log("refused a request from a website: " + String(req.headers.origin).slice(0, 80)); res.writeHead(403); res.end(); return; }
     if (devLog && req.headers.origin && !seenOrigins[req.headers.origin] && Object.keys(seenOrigins).length < 6) { seenOrigins[req.headers.origin] = 1; log("origin seen: " + req.headers.origin); }
@@ -6375,6 +6826,7 @@ function handler(req, res) {
 
     // (2.4.2) mem: the TV's memory in MB (LG: Light Mode's Automatic, js/core.js TV.LOW_RAM)
     if (path === "/ping") { send(res, 200, { ok: 1, v: VERSION, session: !!session, bt: 1, upd: 1, card: 1, copy: __dirname === SVC_DIR ? 1 : 0, mem: totalMB() }); return; }
+    if (path === "/ease") { if (!local) { send(res, 403, { error: "local only" }); return; } send(res, 200, ease()); return; }
     // (2.0) LG: the new package named by update.json, its signature checked with APL TV's key; the page then has the
     // Homebrew Channel download it, check its SHA-256 and install it (js/updater.js ipkUpdate)
     if (path === "/svc/ipk") {
@@ -6399,6 +6851,12 @@ function handler(req, res) {
         var base = ub ? decodeURIComponent(ub.slice(5)) : UPDATE_BASE;
         if (!/^https?:\/\//i.test(base)) base = UPDATE_BASE;
         svcUpdate(base.replace(/\/?$/, "/"), function (r) { send(res, 200, r); });
+        return;
+    }
+    // (3.6.2, #225) a TV: the videos of its USB drives (usbMake above, which checks who asks and what)
+    if ((path.indexOf("/folder/") === 0 || path.indexOf("/usb/") === 0) && !global.APLTV_FOLDERS && !/^Desktop/.test(String(global.APLTV_PLATFORM || ""))) {
+        if (!local) { send(res, 403, { error: "local only" }); return; }
+        (usb || (usb = usbMake()))(req, res, path, q);
         return;
     }
     // (3.1, #210) a computer: the videos of the folders the person chose (desktop/folders.js, which checks who asks and what)
@@ -6550,9 +7008,18 @@ function handler(req, res) {
         });
         return;
     }
-    if (path === "/ts/info") { if (!tsRec || (q.id && q.id !== tsRec.id)) { send(res, 404, { error: "none" }); return; } send(res, 200, tsInfo(tsRec)); return; }
+    if (path === "/ts/info") { if (!tsMine(q.id)) { send(res, 404, { error: "none" }); return; } send(res, 200, tsInfo(tsRec)); return; }
+    // (3.8.2, #248) t: the moment paused at, 0 once it goes on; max: the room a pause may take (automatic timeshift takes less)
+    if (path === "/ts/hold" && req.method === "POST") {
+        if (!tsMine(q.id)) { send(res, 404, { error: "none" }); return; }
+        tsRec.hold = +q.t || 0;
+        if (+q.max > tsRec.max) tsRec.max = Math.min(TS_MAX_BYTES, +q.max);
+        tsNoted(tsRec);
+        send(res, 200, tsInfo(tsRec));
+        return;
+    }
     if (path === "/ts/stream.ts") {
-        if (!tsRec || (q.id && q.id !== tsRec.id)) { send(res, 404, { error: "none" }); return; }
+        if (!tsMine(q.id)) { send(res, 404, { error: "none" }); return; }
         tsStream(req, res, +q.t || Date.now());
         return;
     }
@@ -6601,7 +7068,7 @@ function handler(req, res) {
             if (path === "/rec/delete") {
                 try { require("fs").unlinkSync(recFile(r)); } catch (e) {}
                 rec.list = rec.list.filter(function (x) { return x !== r; });
-                recSave();
+                if (r.at) recSaveAt(r.at); else recSave();
             }
             send(res, 200, { ok: 1 });
         });
@@ -6696,6 +7163,16 @@ function handler(req, res) {
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(b.url || "") || !Array.isArray(b.names)) { send(res, 400, { error: "bad request" }); return; }
             who(String(b.url), b.names.slice(0, 6).map(function (n) { return String(n || "").replace(/[\r\n]/g, " ").slice(0, 200); }), function (r) { send(res, 200, r); });
+        });
+        return;
+    }
+    // (3.8.3, #246) js/player.js piecesWhy: the pieces of an HLS stream, refused
+    if (path === "/hls/why" && req.method === "POST") {
+        readBody(req, 20000, function (body) {
+            var b = null;
+            try { b = JSON.parse(body); } catch (e) {}
+            if (!b || !/^https?:\/\//i.test(b.url || "") || !Array.isArray(b.names)) { send(res, 400, { error: "bad request" }); return; }
+            hlsWhy(String(b.url), b.names.slice(0, 8).map(function (n) { return String(n || "").replace(/[\r\n]/g, " ").slice(0, 200); }), function (r) { send(res, 200, r); });
         });
         return;
     }

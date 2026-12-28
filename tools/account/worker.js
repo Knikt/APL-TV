@@ -75,6 +75,8 @@
                                     the screens that link a Trakt account. They then talk to Trakt themselves (its
                                     device flow needs no secret since 2026): no Trakt token ever comes here. 503: not
                                     set up yet.
+     GET  /v1/simkl/info            -> {id}  (3.8.3) the same for Simkl (the variable SIMKL_ID). 503: not set up yet, and
+                                    the apps show nothing of Simkl.
      GET  /v1/remote                (token) -> {ok}   (2.3) the phone as a remote and Watch on TV are there (404
                                     no_remote without the Durable Object REMOTE: the apps then hide them)
      GET  /v1/remote/ws             a WebSocket, the token as its second protocol ("apl-tv-remote", <token>): the
@@ -296,9 +298,15 @@ function d1(DB) {
     const all = async (q, ...a) => (await DB.prepare(q).bind(...a).all()).results || [];
     return {
         ready: async () => {
+            // (3.8.4) made already, as they are written here: one read, instead of forty writes at each new copy of the server
+            let h = 0; for (const c of SCHEMA.join(";")) h = (h * 31 + c.charCodeAt(0)) | 0;
+            const mark = SCHEMA.length + "." + h;
+            const made = () => one("SELECT v FROM config WHERE k = 'schema'");
+            try { const r = await made().catch((e) => { if (/no such table/.test(String(e && e.message))) throw e; return new Promise((ok) => setTimeout(ok, 200)).then(made); }); if (r && r.v === mark) return; } catch (e) { /* not there yet */ }
             await DB.batch(SCHEMA.map((q) => DB.prepare(q)));
             // the server's own secret (the fake salts of unknown addresses), made once here: none to type anywhere
             await run("INSERT OR IGNORE INTO config (k, v) VALUES ('pepper', ?)", rand(32));
+            await run("INSERT OR REPLACE INTO config (k, v) VALUES ('schema', ?)", mark);
         },
         pepper: async () => { const r = await one("SELECT v FROM config WHERE k = 'pepper'"); return r ? r.v : ""; },
         userByEmail: (e) => one("SELECT * FROM users WHERE email = ?", e),
@@ -1817,7 +1825,10 @@ function roomPage(p, url) {
         "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' " + ws + "; img-src data: https://image.tmdb.org; frame-ancestors 'none'", "Referrer-Policy": "no-referrer" } });
 }
 
-let ready = null;
+/* Are the tables there? Only a yes or no is kept from one request to the next, never the promise of another request: when that
+   one's screen goes away during the start, Cloudflare stops it, its promise never ends, and every request waiting for it fails
+   until this copy of the server is replaced (28/12, seen on the payment server) */
+let prepared = false;
 export default {
     async fetch(req, env) {
         // HTTPS only: in clear, nothing is read (an e-mail, a token, a key would have crossed the network as text)
@@ -1831,9 +1842,14 @@ export default {
             if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
             return env.TRAKT_ID ? json({ id: String(env.TRAKT_ID) }) : err("no_trakt", 503);
         }
+        // (3.8.3) Simkl: the same
+        if (u0.pathname === "/v1/simkl/info") {
+            if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+            return env.SIMKL_ID ? json({ id: String(env.SIMKL_ID) }) : err("no_simkl", 503);
+        }
         const db = env.__store || d1(env.DB);
         try {
-            if (!env.__store) { ready = ready || db.ready().catch((e) => { ready = null; throw e; }); await ready; }
+            if (!env.__store && !prepared && req.method !== "OPTIONS" && u0.pathname !== "/") { await db.ready(); prepared = true; }
             return await route(req, env, db);
         } catch (e) {
             // (3.1, a crash report: "sync failed: server" for minutes, and nothing said why) in the server's own log: the path without its parameters

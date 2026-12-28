@@ -727,7 +727,7 @@
                     { label: T("With an Intermission"), sub: T("{n} minutes, at a quiet moment near the middle", { n: BREAK_MIN }), icon: "pause", focus: !!was, run: function () { TV.save("showBreak", 1); run(true); } }
                 ].concat(tr ? [{ label: tr.label, icon: tr.icon, keep: true, run: tr.next }] : [], mine ? [{ label: T("My Tickets") + "  ·  " + mine, icon: "ticket", run: album }] : []);
             });
-        });
+        }, "showtime");          // (3.8.3) js/tips.js
         if (fan() && !plain() && TV.showhall) TV.showhall.warm();
     }
     // Settings (js/settings.js): the album, once there is one or for a Supporter

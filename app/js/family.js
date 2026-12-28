@@ -423,7 +423,7 @@
     function summary(f) { return f ? [f.s ? TV.runtime(f.s) : "", f.bs ? hour(f.bs % ALL_DAY) : ""].filter(Boolean).join(" · ") || T("On") : T("Off"); }
     function row(p, k) {
         var f = rulesOf(p), locked = !supporter() && !f;
-        return { label: T("Family Mode"), value: summary(f), icon: locked ? "lock" : "moon", acc: "chevron",
+        return { label: T("Family Mode"), value: summary(f), icon: locked ? "lock" : "moon", tip: "family", acc: "chevron",
             desc: T("Minutes a day, a bedtime, and “one more episode?” answered from your phone. It limits APL TV, not the whole TV."),
             run: function () { if (locked) TV.becomeSupporter(T("Family Mode"), function () { k.redraw(p.name || T("Me")); }); else k.push(rulesPage(p.id, k)); } };
     }

@@ -91,7 +91,7 @@
         listClip = el("div", "osd__listclip");
         list.appendChild(listClip);
         vlist = new TV.VList({ clip: listClip, rowH: 100, viewH: 880, render: function (x) { return prog ? progRow(x) : renderRow(x); }, onFocus: function () { if (prog) progHead(); } });
-        TV.epg.onUpdate(function () { if (prog) progLoad(); });
+        TV.epg.onUpdate(function () { if (prog) progLoad(); else if (open && mode === "vod" && vod && vod.near && vb && !scrub) replayTabs(); });
         applySubStyle();
     }
     function renderRow(c) {
@@ -134,9 +134,9 @@
         if (busy()) { hideTimer = setTimeout(hideWhenFree, 2000); return; }
         var main = mode === "live" ? "live" : "track";
         if (zone !== main && zone !== "skip" && zone !== "next") { zone = main; if (mode === "live") drawLive(); else drawVod(); }
-        root.classList.remove("is-shown");
+        root.classList.remove("is-shown"); unfolded = false;
     }
-    function hideBar() { clearTimeout(hideTimer); root.classList.remove("is-shown"); }
+    function hideBar() { unfolded = false; clearTimeout(hideTimer); root.classList.remove("is-shown"); }
     /* (2.4.3, Reddit d3lf05: "after Next Episode the menus stay on the screen", a Samsung) Whatever kept it (a player that
        says "paused" while its picture moves, a timer lost between two episodes): the picture moving and nothing pressed
        for 9 s, the bar goes. Asked once a second while it shows (openOsd's clock) */
@@ -229,17 +229,22 @@
         }
         if (!stay) return;
         if (stay.parentNode !== root) root.appendChild(stay);
+        // (3.8.4, #223) Settings > Playback > Clock Size, Clock Color
+        t = "osd__stay osd__stay--" + where + (TV.pref("clockSize") ? " is-" + TV.pref("clockSize") : "") + (TV.pref("clockTone") ? " is-" + TV.pref("clockTone") : "");
+        if (stay.className !== t) stay.className = t;
         now = new Date(); t = TV.hhmm(now); step = Math.floor(now.getTime() / 120000) % 4;
         if (stay.textContent !== t) stay.textContent = t;
         t = "translate(" + [0, 6, 6, 0][step] + "px," + [0, 0, 5, 5][step] + "px)";
         if (stay.style.transform !== t) stay.style.transform = t;
     }
 
+    var turning = false, byTurn = false;          // (3.8.1) opened by turning the phone (js/live.js): turned upright, it closes
     function openOsd(m) {
         if (!root) build();
-        if (TV.PHONE && TV.videoTurn) TV.videoTurn(true);   // (2.0) a video plays sideways on a phone (js/core.js)
+        byTurn = !!turning; turning = false;
+        if (TV.PHONE && TV.videoTurn) TV.videoTurn(true, byTurn, true);   // (2.0) a video plays sideways on a phone (js/core.js)
         mode = m; open = true; openedAt = Date.now(); lastPos = -1; moves = 0;
-        zone = m === "live" ? "live" : "track"; iconIndex = 0; tabIndex = 0;
+        zone = m === "live" ? "live" : "track"; iconIndex = 0; tabIndex = 0; unfolded = false;
         streamQ = null; qFor = null; qAsked = false;
         closePop(true);
         root.className = "osd is-on" + (m === "vod" ? " osd--vod" : "");
@@ -1059,15 +1064,16 @@
     function extraOf(k) { for (var i = 0; i < extras.length; i++) if (extras[i].id === k) return extras[i]; return null; }
     // bar (2.6): the bar's own buttons, without those in the menu only for now (x.inMenu)
     function extraIds(m, bar) { return extras.filter(function (x) { try { return !!x.show(m) && !(bar && x.inMenu && x.inMenu()); } catch (e) { return false; } }).map(function (x) { return x.id; }); }
-    function extraRun(k) { var x = extraOf(k); if (!x) return false; try { x.run(); } catch (e) { TV.log("player button " + k + ": " + e.message); } return true; }
+    function extraRun(k) { var x = extraOf(k) || shortOf(k); if (!x) return false; try { x.run(); } catch (e) { TV.log("player button " + k + ": " + e.message); } return true; }
     function extraItems(m) { return extraIds(m).map(function (k) { var x = extraOf(k); return { label: x.label(), icon: iconOf(k), run: function () { extraRun(k); } }; }); }
     // (2.5.7) what a button of the bar is called, for the TV's Voice Guide (js/voiceguide.js) and Android's TalkBack
     function nameOfIcon(k) {
-        var x = extraOf(k);
+        var x = extraOf(k), s = !x && shortOf(k);
+        if (s) return s.label;
         if (x) { try { return String(x.label() || ""); } catch (e) { return ""; } }
         return { subs: T("Subtitles"), audio: T("Audio"), quality: T("Quality"), picture: T("Picture Size"), pip: T("Picture in Picture"), info: T("Stream Info"), more: T("More"), startover: T("Start Over"), progs: progLabel(), ts: tsh && tsh.paused ? T("Play") : T("Pause") }[k] || "";
     }
-    function iconOf(k) { var x = extraOf(k); return x ? (typeof x.icon === "function" ? x.icon() : x.icon) : BTN_ICON[k]; }
+    function iconOf(k) { var x = extraOf(k) || shortOf(k); return x ? (typeof x.icon === "function" ? x.icon() : x.icon) : BTN_ICON[k]; }
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
        set from that (a quarter of a second taken off for the time the thumb takes). ◀ ▶ another line. */
     function lineFrom(t) {
@@ -1201,7 +1207,8 @@
     function startOver() {
         var p = startOverOf(), c = ch, ctx0 = ctx;
         if (!p) return;
-        finish(); TV.catchup.play(c, p, function () { TV.live.play(c, ctx0); });
+        tsLive(true);
+        finish(); TV.catchup.play(c, p, function () { TV.live.play(c, ctx0); }, 0, true);
     }
     function liveIcons() {
         if (simple()) return [];                              // (2.3) Simple TV: the picture alone, no buttons
@@ -1219,16 +1226,81 @@
         out = out.concat(extraIds("live"));
         out.push("info");
         if (TOUCHY) out.push("more");
+        if (barSet("live")) return arrangeBar("live", out);
         // a phone upright has room for ten: Start Over is in More too
         ["startover", "progs"].forEach(function (k) { if (TV.PHONE && out.length > 10 && out.indexOf(k) >= 0) out.splice(out.indexOf(k), 1); });
         return out;
     }
     /* (2.0) "more": the player's menu (the remote's OK held: Playback Speed, Watch Together, Sleep Timer, the episode
        before, Favorites, Record…). A mouse and a finger had no way to it: a right click is Back, a finger held is 2×. */
-    function vodIcons() { return ["subs", "audio"].concat(hasQuality() ? ["quality"] : [], ["picture"], pipCan() || sysCan() ? ["pip"] : [], extraIds("vod", true), ["info"], TOUCHY ? ["more"] : []); }
+    /* (3.8.1, #223) Settings > Playback > Player Buttons: which ones, in the order you want, with shortcuts of the player's menu.
+       osdButtons: { live | vod: { order: [ids], off: { id: 1 }, on: { shortcut: 1 } } }; nothing there: the usual ones. Back to
+       Live, and More for a finger or a mouse (their only way to the menu), always stay */
+    /* (3.8.2, asked for by Remy) Settings > Playback > Player Buttons > Fold the Buttons Away: the bar shows the title and the
+       timeline only, with a small arrow. Its buttons come with ▼ in a movie (on a line under the timeline), ▶ in Live TV, or
+       a tap on the arrow. unfolded: opened by a tap; with a remote, the buttons are there while it is on them */
+    var unfolded = false;
+    function folds() { return TV.pref("osdFold") === true && !simple(); }
+    function foldTap() { var on = mode === "live" ? !bar.querySelector(".is-shut") : vb.root.classList.contains("is-open"); unfolded = !on; if (on) zone = mode === "live" ? "live" : "track"; drawBar(); show(); }
+    function barSet(m) { var c = TV.pref("osdButtons"); return (c && c[m]) || null; }
+    function shorts(m) {
+        var live = m === "live", l = [];
+        function add(id, icon, label, can, run) { l.push({ id: id, icon: icon, label: label, can: can, run: run }); }
+        if (live) {
+            add("s:fav", function () { return ch && D.isFav(ch.id) ? "star" : "starLine"; }, T("Favorites"), null, function () { var on = D.toggleFav(ch.id); TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name })); drawLive(); });
+            add("s:rec", "rec", T("Record"), function () { return !!recItems().length; }, function () { TV.menu(T("Record"), recItems()); });
+        } else {
+            add("s:chap", "list", T("Chapters"), function () { return !!chaptersNow().length; }, chapterMenu);
+            add("s:speed", "speed", T("Playback Speed"), function () { return TV.player.canSpeed(); }, speedMenu);
+        }
+        add("s:mv", "grid", T("Multiview"), function () { return !!mvItems().length; }, function () { var x = mvItems(); if (x.length > 1) TV.menu(T("Multiview"), x); else x[0].run(); });
+        add("s:sleep", "moon", T("Sleep Timer"), null, function () { var x = []; sleepItem(x); x[0].run(); });
+        return l;
+    }
+    function shortOf(k) { return /^s:/.test(k || "") ? shorts(mode).filter(function (x) { return x.id === k; })[0] || null : null; }
+    function recItems() { var n = ch && TV.epg.now(ch), c = n && n.cur; return ch && TV.rec && !ch.own ? TV.rec.items(ch, c && c[1] > Date.now() ? c : null) || [] : []; }
+    function mvItems() {
+        if (mode === "live") return ch && !ch.own ? TV.multiview.items(ch, function () { finish(); }) : [];
+        var x = vod && vod.item && !vod.noResume && TV.multiview.titleItem ? TV.multiview.titleItem(vod.item, { ep: vod.ep || null, url: vod.urlNow || vod.url, start: TV.player.position() }, function () { finish(); }) : null;
+        return x ? [x] : [];
+    }
+    function arrangeBar(m, out) {
+        var c = barSet(m), off = c.off || {}, on = c.on || {}, order = c.order || [], all = out.slice();
+        shorts(m).forEach(function (s) { var ok = on[s.id]; try { ok = ok && (!s.can || s.can()); } catch (e) { ok = false; } if (ok) all.push(s.id); });
+        all = all.filter(function (k) { return k === "golive" || k === "more" || !off[k]; });
+        function at(k) { if (k === "golive") return -1; var i = order.indexOf(k); return i < 0 ? order.length + out.indexOf(k) : i; }
+        return all.sort(function (a, b) { return at(a) - at(b); });
+    }
+    function pipDevice() { return (!TV.PHONE && !TV.PORTRAIT) || sysCan(); }
+    // more than one row of them (Settings > Player Buttons): the button above or below, -1 when that row is the last one
+    function rowTo(d) {
+        var l = [].slice.call(bar.querySelectorAll(".is-rows .pv__btn")), me = l[iconIndex], best = -1, far = 1e9;
+        if (!me) return -1;
+        l.forEach(function (b, i) { var y = (b.offsetTop - me.offsetTop) * d, x = Math.abs(b.offsetLeft + b.offsetWidth / 2 - me.offsetLeft - me.offsetWidth / 2) + y * 10; if (y > 20 && x < far) { far = x; best = i; } });
+        return best;
+    }
+    // every button of a bar, for Settings: [{ id, label, icon, on, lock }], in its order
+    function barList(m) {
+        var names = m === "live" ? ["recall", "ts", "subs", "audio", "quality", "picture", "pip", "startover", "progs"] : ["subs", "audio", "quality", "picture", "pip"], c = barSet(m) || {}, l = [];
+        if (!TV.helper || !TV.helper.tsStart || TV.pref("timeshift") === false) names = names.filter(function (k) { return k !== "ts"; });
+        names = names.filter(function (k) { return k !== "pip" || pipDevice(); });
+        extras.forEach(function (x) { if (x.modes && x.modes.indexOf(m) < 0) return; names.push(x.id); });
+        names.push("info"); if (TOUCHY) names.push("more");
+        names.forEach(function (k) { var lab = k === "recall" ? T("Previous Channel") : k === "ts" ? T("Pause") : k === "progs" ? T("TV Guide") : nameOfIcon(k); if (lab) l.push({ id: k, label: lab, icon: k === "recall" ? "recall" : k === "ts" ? "pause" : iconOf(k), lock: k === "more", on: k === "more" || !(c.off || {})[k] }); });
+        var was = mode; mode = m;
+        shorts(m).forEach(function (s) { l.push({ id: s.id, label: s.label, icon: typeof s.icon === "function" ? "star" : s.icon, short: true, on: !!(c.on || {})[s.id] }); });
+        mode = was;
+        var o = c.order || [], ids = l.map(function (x) { return x.id; });
+        return l.sort(function (a, b) { function at(x) { var i = o.indexOf(x.id); return i < 0 ? o.length + ids.indexOf(x.id) : i; } return at(a) - at(b); });
+    }
+    function vodIcons() { var l = vodUsual(); return barSet("vod") ? arrangeBar("vod", l) : l; }
+    function vodUsual() { return ["subs", "audio"].concat(hasQuality() ? ["quality"] : [], ["picture"], pipCan() || sysCan() ? ["pip"] : [], extraIds("vod", true), ["info"], TOUCHY ? ["more"] : []); }
     function drawLive() {
         if (!ch) return;
         var n = TV.epg.now(ch), cur = n && n.cur, next = n && n.next, logo = el("div", "osd__logo");
+        // (3.8, #244) behind live: the program of the moment you watch, and one line of time (tsLine), not two
+        var tsl = tsLine(), was = tsl && cur && tsAt() < cur[0] ? tsProg(tsAt()) : null;
+        if (was) { next = cur; cur = was; }
         TV.logoBox(logo, ch);
         bar.innerHTML = "";
         bar.appendChild(logo);
@@ -1236,26 +1308,31 @@
         txt.innerHTML = "<div class='osd__ch'>" + (TV.chNum(ch) ? "<span class='badge'>" + esc(TV.chNum(ch)) + "</span>" : "") + "<b>" + esc(ch.name) + "</b>" + (ch.q ? "<span class='badge'>" + esc(ch.q) + "</span>" : "") +
             (D.isFav(ch.id) ? "<span style='color:#ffd60a;display:flex'>" + TV.icon("star", 24) + "</span>" : "") + "</div>" +
             "<div class='osd__title'>" + esc(cur ? cur[2] : T("No program information")) + "</div>" + (TV.quality.on() ? "<div class='q-row'></div>" : "") +
-            (cur ? "<div class='osd__time'><span>" + TV.hhmm(cur[0]) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div><span>" + TV.hhmm(cur[1]) + "</span><span>" +
+            (cur && !tsl ? "<div class='osd__time'><span>" + TV.hhmm(cur[0]) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div><span>" + TV.hhmm(cur[1]) + "</span><span>" +
                 esc(T("{n} min left", { n: Math.max(1, Math.round((cur[1] - Date.now()) / 60000)) })) + "</span></div>" : "") +
-            (next ? "<div class='osd__next'>" + esc(T("Next")) + " · <b>" + TV.hhmm(next[0]) + "</b>  " + esc(next[2]) + "</div>" : "") + tsLine();
+            (next ? "<div class='osd__next'>" + esc(T("Next")) + " · <b>" + TV.hhmm(next[0]) + "</b>  " + esc(next[2]) + "</div>" : "") + tsl;
         bar.appendChild(txt);
         TV.quality.mount(txt.querySelector(".q-row"), qctx);
         var icons = liveIcons();
         // (2.3) a button that came or went (Cast, Watch on TV): the focus stays on the one it was on
         if (zone === "icons" && liveKinds && liveKinds[iconIndex] && icons.indexOf(liveKinds[iconIndex]) >= 0) iconIndex = icons.indexOf(liveKinds[iconIndex]);
         liveKinds = icons;
+        var fold = folds(), shut = fold && !unfolded && zone !== "icons";          // (3.8.2) folded away: Back to Live stays
+        root.classList.toggle("has-rows", !shut && !!barSet("live") && icons.length > (TV.PORTRAIT ? 10 : 8));
         if (icons.length) {
-            var box = el("div", "pv__icons osd__liveicons" + (icons.length > 7 ? " is-many" : ""));
+            var box = el("div", "pv__icons osd__liveicons" + (icons.length > 7 && !shut ? " is-many" : "") + (root.classList.contains("has-rows") ? " is-rows" : "") + (shut ? " is-shut" : ""));
             if (iconIndex >= icons.length) iconIndex = icons.length - 1;
             icons.forEach(function (k, i) {
+                if (shut && k !== "golive") return;
                 var on = zone === "icons" && i === iconIndex ? " is-focused" : "";
                 if (k === "golive") { box.appendChild(el("div", "pv__btn pv__btn--text" + on, TV.icon("fwd10", 24) + "<span>" + esc(T("Back to Live")) + "</span>")); return; }
                 if (k === "recall") { box.appendChild(el("div", "pv__btn pv__btn--text osd__recall" + on, TV.icon("recall", 24) + "<span>" + esc(prevCh.name) + "</span>")); return; }
                 var ib = el("div", "pv__btn" + on, TV.icon(k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : iconOf(k), 30));
                 ib.setAttribute("aria-label", nameOfIcon(k));
+                if (k === "matchview") ib.setAttribute("data-tip", k);          // (3.8.3) js/tips.js
                 box.appendChild(ib);
             });
+            if (fold) box.appendChild(el("div", "osd__fold", TV.icon("chevronDown", 34)));
             bar.appendChild(box);
         }
     }
@@ -1266,6 +1343,7 @@
         // (2.4) the first channel full screen since APL TV opened: the one played before it (Live TV's window, last time)
         if (!lastLive && !prevCh) { var rc = D.recentChannels(); for (var i = 0; i < rc.length; i++) if (!sameChannel(rc[i], c) && !(rc[i].key && rc[i].key === c.key && rc[i].cat === c.cat)) { prevCh = rc[i]; break; } }
         ch = c; lastLive = c; ctx = context && context.length ? context : [c]; onClose = closeCb; onZap = zapCb;
+        lastSeen({ kind: "live", id: c.id });
         vod = null;
         // the spinner as the channel is now (it may have started while the preview was loading), not the last time
         var there = !document.body.classList.contains("is-tuning"), tuning = !!(TV.player.isBuffering() && TV.player.state() !== "PLAYING");          // (is-tuning: js/live.js fullScreen)
@@ -1406,7 +1484,7 @@
         if (!p || p.day) return;
         function back() { TV.live.play(c, ctx0); }
         if (p[1] <= now) {
-            if (progReplay(p)) { finish(); TV.catchup.play(c, p, back); }
+            if (progReplay(p)) { finish(); TV.catchup.play(c, p, back, 0, true); }          // (3.8.3, #244) it goes on as the channel did
             else TV.toast(p[6] ? T("Your provider didn't keep this program.") : T("This program is over"));
             return;
         }
@@ -1478,7 +1556,7 @@
        but the protected ones (js/helper.js tsStart raw), a provider that takes its time to let go is asked again three times
        (TS_WAITS), and a channel that can't be kept pauses all the same, for a minute (tsHold). Never a bare refusal.
        tsNever: a channel's reason, once and for all; tsRefused: a playlist's provider that refused every time, until when */
-    var TS_WAITS = [700, 2500, 5500], TS_HOLD = 60000, tsNever = {}, tsRefused = {};
+    var TS_WAITS = [700, 2500, 5500], TS_HOLD = 60000, TS_LEAST = 3000, tsNever = {}, tsRefused = {};
     // the language heard now, else the one of Settings, every way to write it: a channel may send each one apart
     function tsLang() {
         var l = "", cur, p = TV.pref("audioLang");
@@ -1489,14 +1567,19 @@
     }
     function tsAutoOn() { return TV.pref("timeshift") !== false && !!TV.pref("autoTimeshift") && !!TV.helper && !!TV.helper.tsStart && !TV.WEB && !TV.IOS && !simple(); }
     // a TV keeps it in its memory: a few minutes, not the 400 MB of a pause
-    function tsAutoMax() { return TV.ANDROID || TV.DESKTOP ? 0 : (TV.SMALL ? 60 : 200) * 1024 * 1024; }
+    // (3.8.3, crash report 479) and never more than a pause may take of what is free now: it took its 200 MB whatever was left
+    function tsAutoMax() { return TV.ANDROID || TV.DESKTOP ? 0 : Math.min((TV.SMALL ? 60 : 200) * 1048576, tsFree() ? tsPauseMax() : Infinity); }
+    // what the TV says is free (bytes; 0: not said)
+    function tsFree() { try { if (TV.TIZEN && global.tizen.systeminfo.getAvailableMemory) return +global.tizen.systeminfo.getAvailableMemory() || 0; } catch (e) {} return 0; }
+    /* (3.8.3, #248, crash report 479) a channel paused for minutes, then APL TV closed: nothing said whether it was still paused, or
+       opening again. Each step is written with the memory left, on the disk at once (js/core.js blackbox) */
+    function tsNote(what) { var f = tsFree(); TV.log("timeshift: " + what + (f ? ", " + Math.round(f / 1048576) + " MB free" : "")); if (TV.blackbox && TV.blackbox.now) TV.blackbox.now(); }
     /* (2.5.5, crash report #367) Pause Live TV kept up to 400 MB in the memory of a Samsung or LG TV, whatever was left of it:
        21 MB on a 2021 Samsung, which closed APL TV. At most 40 % of what the TV says is free; Android and computers write
        on their drive */
     function tsPauseMax() {
         if (TV.ANDROID || TV.DESKTOP) return 0;
-        var free = 0;
-        try { if (TV.TIZEN && global.tizen.systeminfo.getAvailableMemory) free = +global.tizen.systeminfo.getAvailableMemory() || 0; } catch (e) {}
+        var free = tsFree();
         if (free > 0) return Math.max(20 * 1048576, Math.min(400 * 1048576, Math.round(free * 0.4)));
         return TV.SMALL ? 100 * 1048576 : 0;
     }
@@ -1558,9 +1641,10 @@
     /* Behind live: paused, going back, or later than the few seconds the player always has (lag, measured when it starts at the edge) */
     function tsBehind() {
         if (!tsh) return false;
-        if (!tsh.auto || tsh.paused || tsTarget !== null) return true;
-        return tsh.start !== null && tsh.pos0 !== null && !tsh.edge && Date.now() - tsNow() > tsh.lag + 8000;
+        // (3.6.2, #244) back: you went back yourself, by a few seconds only: its bar and ▶ are there all the same
+        return !tsh.auto || tsh.paused || tsTarget !== null || !!tsh.back || tsFar();
     }
+    function tsFar() { return tsh.start !== null && tsh.pos0 !== null && !tsh.edge && Date.now() - tsNow() > tsh.lag + 8000; }
     // back to live without losing what is kept (automatic timeshift); a pause's copy ends
     /* (2.6, asked on Reddit) A stream that froze and went on stays late, by as much each time: the channel opened again */
     function jumpLive() {
@@ -1570,10 +1654,11 @@
         if (open) { drawLive(); show(); }
     }
     function tsCatchUp() {
+        if (tsh && tsh.full) { tsFresh(); return; }
         if (!tsh || !tsh.auto || !tsh.id) { tsLive(); return; }
         if (tsh.busy) return;
         tsTarget = null; clearTimeout(tsJumpTimer);
-        tsh.edge = true;
+        tsh.edge = true; tsh.back = false;
         tsPlayFrom(Date.now(), false);
     }
     /* { url, alt }: the address the helper is to keep, or null. fresh: the channel's own, else the one playing */
@@ -1595,7 +1680,7 @@
         var my = tsh;
         TV.helper.tsInfo(my.id).then(function (info) {
             if (tsh !== my) return;
-            my.from = info.from || my.from; my.segs = info.segs || [];
+            my.from = info.from || my.from; my.segs = info.segs || []; my.full = info.full || 0;
             var start = my.segs.length ? my.segs[0] : t;
             my.segs.forEach(function (s) { if (s <= t) start = s; });
             my.start = start; my.pos0 = null; my.at = start; my.paused = false; my.wantPause = !!thenPause; my.busy = false;
@@ -1606,10 +1691,33 @@
                     if (my.pos0 === null) { my.pos0 = ms; if (my.edge) { my.lag = Math.max(0, Date.now() - my.start); my.edge = false; } }
                     if (my.wantPause) { my.wantPause = false; my.at = tsNow(); my.paused = true; my.pausedAt = Date.now(); TV.player.pause(); stateBox.classList.remove("is-on"); drawLive(); show(0); }
                 },
-                onError: function () { if (tsh !== my) return false; tsLost(); return true; }
+                over: function () { if (tsh !== my || !tsDone(15000)) return false; setTimeout(function () { if (tsh === my) tsKeptEnd(); }, 0); return true; },
+                onError: function () { if (tsh !== my) return false; tsGone(my); return true; }
             });
             drawLive(); show(0);
-        }, function () { if (tsh === my) tsLost(); });
+        }, function () { tsGone(my); });
+    }
+    /* (3.8.5, #248, asked by Upper2810: "it exited pause and went back to live on its own") The helper says nothing: the TV
+       stopped it, short of memory. It starts again in a few seconds and what it kept is still there (service.js tsBack): it is
+       asked 4 times before that is given up; paused, the channel stays paused all along */
+    function tsGone(my) {
+        if (tsh !== my || my.asking) return;
+        var n = 0, at = my.paused ? my.at : tsNow(), known = my.goneAt && Date.now() - my.goneAt < 60000;
+        if ((my.auto && !tsBehind()) || (known && !my.paused)) { tsLost(); return; }
+        my.asking = true; my.goneAt = Date.now();
+        (function ask() {
+            TV.helper.tsInfo(my.id).then(function (i) {
+                if (tsh !== my) return;
+                my.asking = false; my.cut = true;
+                my.from = i.from || my.from; my.segs = i.segs || my.segs; my.full = i.full || 0;
+                tsNote("the helper is back, and what it kept (" + Math.round((i.bytes || 0) / 1048576) + " MB)");
+                // (what the player still had went on meanwhile: from where it is)
+                if (my.paused) drawLive(); else tsPlayFrom(TV.player.state() === "PLAYING" ? Math.max(at, tsNow()) : at, false);
+            }, function () {
+                if (tsh !== my) return;
+                if (++n < 4) setTimeout(function () { if (tsh === my) ask(); }, 2500); else { my.asking = false; tsLost(); }
+            });
+        })();
     }
     /* (2.5.7) This channel can't be kept (DRM, a provider that refuses a second reading): the player itself pauses, as long
        as its own buffer and the provider let it: a minute, then Play goes back to live. The provider's replay, when it has
@@ -1637,7 +1745,9 @@
             if (tsh.busy) return true;
             if (tsh.paused) { tsResume(); return true; }
             tsh.at = tsNow(); tsh.paused = true; tsh.pausedAt = Date.now(); tsh.edge = false;
+            TV.helper.tsHold(tsh.id, tsh.at, tsPauseMax());
             TV.player.pause(); drawLive(); show(0);
+            tsNote("paused, " + Math.round((Date.now() - tsh.at) / 1000) + " s behind");
             return true;
         }
         var from = tsSource(ch), c = ch, t0 = Date.now(), my, tries = 0, lang = tsLang(), src = D.sourceOf(c) || {};
@@ -1647,11 +1757,12 @@
         if (!from && !(src.type === "stalker" && TV.stalker)) { tsHold(c, "no address"); return true; }
         my = tsh = { id: null, ch: c, at: t0, from: t0, segs: [], start: null, pos0: null, paused: true, pausedAt: t0, busy: true };
         drawLive(); show(0);
-        TV.log("timeshift: pause " + c.name);
+        tsNote("pause " + c.name);
         function started(info) {
             if (tsh !== my) { TV.helper.tsStop(); return; }
             if (tsHelperOld(from, info)) { TV.helper.tsStop(); tsHold(c, "HLS, older helper", tries > 0); return; }
             my.id = info.id; my.from = info.from || t0;
+            TV.helper.tsHold(my.id, my.from);
             tsPlayFrom(t0, true);                          // the first moment kept, paused
         }
         function failed(e) {
@@ -1680,25 +1791,64 @@
     }
     function tsResume() {
         if (!tsh || tsh.busy || !tsh.paused) return;
+        // (3.8.5) nothing is left of the pause: the provider's replay at that moment when it keeps one, else live, and it is said
+        if (tsh.lost) { if (!tsReplayAt(tsh.at)) { TV.toast(T("The paused channel was lost: back to live.")); tsFresh(); } return; }
         if (tsh.hold) {                                            // (tsHold) the player's own pause: it goes on, or live again after a minute
             if (Date.now() - tsh.pausedAt > TS_HOLD) { tsLive(); return; }
             tsh = null; TV.player.resume(); drawLive(); show();
             return;
         }
         // a short pause: the same stream goes on (the service waited for it); a long one: opened again where it was
-        if (tsh.start !== null && tsh.pos0 !== null && Date.now() - tsh.pausedAt < 60000) {
+        if (!tsh.cut && tsh.start !== null && tsh.pos0 !== null && Date.now() - tsh.pausedAt < 60000) {
             var pos = TV.player.position() * 1000;
             tsh.start = tsh.at; tsh.pos0 = pos; tsh.paused = false;
             TV.log("timeshift: goes on after " + Math.round((Date.now() - tsh.pausedAt) / 1000) + " s of pause");
+            TV.helper.tsHold(tsh.id, 0);
             TV.player.resume(); drawLive(); show();
             return;
         }
-        TV.log("timeshift: goes on after " + Math.round((Date.now() - tsh.pausedAt) / 1000) + " s of pause, opened again there");
-        tsPlayFrom(tsh.at, false);
+        tsNote("goes on after " + Math.round((Date.now() - tsh.pausedAt) / 1000) + " s of pause, opened again there");
+        var my = tsh, at = tsh.at;
+        TV.helper.tsHold(my.id, 0);
+        TV.helper.tsInfo(my.id).then(function (i) {
+            if (tsh !== my || !my.paused) return;
+            /* (3.8.2, #248) the moment of the pause is gone (a helper from before 3.8.2, its memory full): the provider's replay
+               at that moment, else where what is kept begins, and it is said */
+            if (i.from && at < i.from - 5000) {
+                TV.log("timeshift: the moment of the pause is no longer kept (" + Math.round((i.from - at) / 1000) + " s missing)");
+                if (tsReplayAt(at)) return;
+                TV.toast(T("The start of the pause could not be kept: it goes on a little later."), true);
+            }
+            my.cut = false;
+            tsPlayFrom(at, false);
+        }, function () { tsGone(my); });
+    }
+    /* (3.8.2, #248) What a pause kept has an end when the memory was full: is it near (ms)? There, the provider's replay takes
+       over at that moment when it has one, else the channel is live again, and it is said */
+    function tsDone(ms) { return !!tsh && !!tsh.full && !tsh.paused && !tsh.busy && tsh.pos0 !== null && tsNow() >= tsh.full - ms; }
+    function tsKeptEnd() {
+        var t = tsh.full;
+        TV.log("timeshift: the end of what the pause kept");
+        if (tsReplayAt(t)) return;
+        TV.toast(T("That is all this screen could keep of the pause: back to live."), true);
+        tsFresh();
+    }
+    // live again, and kept by itself again when it was
+    function tsFresh() {
+        var c = tsh.ch, auto = tsh.auto;
+        tsLive(true);
+        if (!auto || !tsAuto(c)) TV.live.playChannel(c, TV.player.FULL);
+        if (open) { drawLive(); show(); }
     }
     function tsJump(dir, stepMs) {
-        if (!tsh || tsh.busy || tsh.hold) return;
-        if (tsTarget === null) tsTarget = tsNow();
+        if (!tsh || tsh.hold || (tsh.busy && !(tsh.auto && dir < 0))) return;
+        var at = tsTarget === null ? tsNow() : tsTarget, kept = tsh.busy ? 0 : at - (tsh.from || 0), one = stepMs || 1000 * skipSec();
+        /* (3.8.1, #244, reported by Upper2810: "four times before it worked") a press while the channel opens, in its first
+           seconds or while the last jump waits was lost: with a replay at the provider, each press goes back */
+        if (dir < 0 && kept < Math.max(TS_LEAST, one / 2) && tsReplay(one)) return;
+        if (tsh.busy) return;
+        if (dir < 0 && kept < TS_LEAST) { if (tsTarget === null && !TV.isHeld()) tsNothing(); else { TV.sound.edge(); show(); } return; }
+        if (tsTarget === null) tsTarget = at;
         var step = stepMs || (TV.isHeld() ? 3000 : 1000) * skipSec();
         tsTarget = Math.max(tsh.from || 0, Math.min(Date.now(), tsTarget + dir * step));
         TV.sound.tick(); drawLive(); show(0);
@@ -1706,9 +1856,37 @@
         tsJumpTimer = setTimeout(function () {
             var t = tsTarget; tsTarget = null;
             if (!tsh || t === null) return;
-            if (Date.now() - t < 6000 + (tsh.auto ? tsh.lag : 0)) { tsCatchUp(); return; }       // back at the live edge
+            var by = t - tsNow();
+            if (Math.abs(by) < 2000 && !tsh.paused) { drawLive(); show(); return; }          // there and back again: nothing to open
+            if (by > 0 && (Date.now() - t < 6000 + (tsh.auto ? tsh.lag : 0) || (tsh.full && t > tsh.full - 4000))) { tsCatchUp(); return; }       // back at the live edge
+            tsh.back = by < 0 || !!tsh.back;
             tsPlayFrom(t, false);
         }, 800);
+    }
+    /* (3.6.2, #244) "It pauses all the time, but I can't go back": ◀ in the first seconds of a channel had nothing kept to go
+       back to, and opened it again at live each time, a cut for nothing. Said now, the picture goes on, and from three
+       seconds kept (TS_LEAST) ◀ goes back in them. The provider's replay, when there is one, is the way further back */
+    function tsAt() { return tsTarget !== null ? tsTarget : tsNow(); }
+    function tsProg(t) { var l = TV.epg.range(ch, t, t + 1); return l.length ? l[0] : null; }
+    /* (3.8, #244, asked by Upper2810) At the start of what is kept, ◀ pressed once more (not held: the key repeats by itself)
+       goes on in the channel's replay, at that moment, when the provider keeps one. Its end, or Back, comes back to live.
+       (3.8.1) Twenty seconds ago at the latest: a provider's replay is written with a little delay */
+    function tsReplay(ms) {
+        if (TV.isHeld()) return false;
+        return tsReplayAt((tsh.from || Date.now()) - ms, "the start of what is kept");
+    }
+    function tsReplayAt(at, why) {
+        if (!TV.catchup) return false;
+        var t = Math.min(at, Date.now() - 20000), p = tsProg(t), c = ch, ctx0 = ctx;
+        if (!p || !TV.catchup.can(c, p[0])) return false;
+        TV.log("timeshift: " + (why ? why + ", " : "") + "on in the replay");
+        tsLive(true);                                          // (3.8.2) not the live channel again for an instant: some accounts allow one stream at a time
+        finish(); TV.catchup.play(c, p, function () { TV.live.play(c, ctx0); }, Math.max(0, Math.round((t - p[0]) / 1000)), true);
+        return true;
+    }
+    function tsNothing() {
+        TV.sound.edge(); drawLive(); show();
+        if (tsh.auto) TV.toast(T(startOverOf() ? "Nothing earlier yet: APL TV keeps a channel from the moment you open it. Further back: Start Over in the menu." : "Nothing earlier yet: APL TV keeps a channel from the moment you open it."));
     }
     function tsLive(quiet) {
         if (!tsh) return;
@@ -1724,6 +1902,7 @@
        channel itself, live, under a bar that still said how far behind you were */
     function tsAgain(c) {
         if (!tsh || !tsh.id || tsh.ch !== c || !tsBehind()) return false;
+        if (tsDone(15000)) { tsKeptEnd(); return true; }
         if (!tsh.busy && !tsh.paused) { TV.log("timeshift: opened again where it was"); tsPlayFrom(tsNow(), false); }
         return true;
     }
@@ -1735,16 +1914,19 @@
             tsLive();
             return;
         }
+        // (3.8.5, #248) paused: it stays so, nobody may be there; what comes next is chosen when it goes on (tsResume)
+        if (tsh.paused && !tsh.busy) { tsh.lost = true; tsNote("what the pause kept is lost, still paused"); drawLive(); return; }
         TV.toast(T("The paused channel was lost: back to live."));
         tsLive();
     }
     function tsTick() {
         // (tsHold) the channel was opened again under the pause (its connection was lost): it is live
         if (tsh && tsh.hold && !tsh.busy && TV.player.state() === "PLAYING") { tsh = null; drawLive(); return; }
-        if (!tsh || !tsh.id || ++tsPoll % (tsBehind() ? 3 : 10)) return;
+        if (tsDone(1500)) { tsKeptEnd(); return; }
+        if (!tsh || !tsh.id || tsh.lost || tsh.asking || ++tsPoll % (tsBehind() ? 3 : 10)) return;
         var my = tsh;
-        TV.helper.tsInfo(my.id).then(function (i) { if (tsh === my) { my.from = i.from || my.from; my.segs = i.segs || my.segs; if (i.err && !i.live) TV.log("timeshift: " + i.err); } },
-                                     function () { if (tsh === my) tsLost(); });
+        TV.helper.tsInfo(my.id).then(function (i) { if (tsh === my) { my.from = i.from || my.from; my.segs = i.segs || my.segs; if ((i.full || 0) !== (my.full || 0)) { my.full = i.full || 0; if (my.full) tsNote("full, " + Math.round((i.bytes || 0) / 1048576) + " MB kept"); drawLive(); } if (i.err && !i.live) TV.log("timeshift: " + i.err); } },
+                                     function () { tsGone(my); });
     }
     /* (2.5) the kept copy as the system's seek bar sees it (ms since 1970): from when it holds to now, the place shown */
     function tsWindow() {
@@ -1754,12 +1936,13 @@
     }
     function tsLine() {
         if (!tsBehind()) return "";
-        var now = Date.now(), from = Math.min(tsh.from || now, now - 1000), at = tsTarget !== null ? tsTarget : tsNow(), behind = Math.max(0, now - at);
-        var pct = TV.clamp((at - from) / (now - from) * 100, 0, 100);
-        var label = tsh.busy ? T("Pausing…") : behind < 4000 ? T("Live") : "−" + TV.duration(Math.round(behind / 1000));
+        /* (3.8, #244) the channel's own times: at the left the moment you watch, at the right end the live point and its time */
+        var now = Date.now(), from = Math.min(tsh.from || now, now - 1000), at = tsAt(), behind = Math.max(0, now - at);
+        var pct = TV.clamp((at - from) / (now - from) * 100, 0, 100), live = behind < 4000;
         return "<div class='osd__ts" + (tsh.paused ? " is-paused" : "") + "'><span class='osd__tsicon'>" + TV.icon(tsh.paused ? "pause" : "play", 22) + "</span>" +
-            "<div class='bar'><i style='width:" + pct.toFixed(1) + "%'></i></div><b>" + esc(label) + "</b></div>" +
-            "<div class='osd__tshint'>" + esc(T("◀ ▶ 10 s  ·  Play/Pause  ·  ▲ Back to Live").replace("10", skipSec()).split("  ·  ").slice(tsh.hold ? 1 : 0).join("  ·  ")) + "</div>";
+            (tsh.busy ? "<b>" + esc(T("Pausing…")) + "</b>" : "<b>" + TV.hhmm(at) + "</b>" + (live ? "" : "<span class='osd__tsby'>−" + TV.duration(Math.round(behind / 1000)) + "</span>")) +
+            "<div class='bar'><i style='width:" + pct.toFixed(1) + "%'><u></u></i></div><span class='osd__tslive" + (live ? " is-on" : "") + "'>" + esc(T("Live")) + " <b>" + TV.hhmm(now) + "</b></span></div>" +
+            "<div class='osd__tshint'>" + esc(tsh.full && tsh.paused ? T("Kept: {time}. Then live again.", { time: TV.duration(Math.max(1, Math.round((tsh.full - at) / 1000))) }) : T("◀ ▶ 10 s  ·  Play/Pause  ·  ▲ Back to Live").replace("10", skipSec()).split("  ·  ").slice(tsh.hold ? 1 : 0).join("  ·  ")) + "</div>";
     }
 
     /* ---------- movies and episodes ---------- */
@@ -1785,12 +1968,14 @@
         if (!o.anyway && TV.crash && TV.crash.vidClosed(o.url) > 1 && !(TV.party && TV.party.active())) { vodAsk(o); return; }
         if (pip) { onClose = null; finish(); }            // (2.0) a video in the corner: its place is kept, it closes
         vidWatch(o);
+        o.openT = Date.now(); o.began = false;                 // placeNow
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
         segs = null; skipOn = null; skipDone = {}; srvSegs = null; chapters = null;
         var keptDelay = o.ep && o.item ? (TV.load("subDelay", {}) || {})[o.item.id] : 0;
         if (keptDelay) { delayMs = keptDelay; setTimeout(function () { if (vod === o) { TV.player.subtitleDelay(delayMs); TV.log("subtitle delay " + delayMs + " ms, kept for this series"); } }, 2500); }
         if (TV.motion) TV.motion.play(o);
         openOsd("vod");
+        if (o.item && o.item.id && o.resumeKey && !o.noResume) lastSeen(vodPlace(o));
         // an episode's intro and recap (IntroDB): offered to skip, or skipped (Settings › Skip Intros)
         if (o.ep && o.imdb && TV.pref("skipIntro") !== "off" && TV.meta.segments) TV.meta.segments(o.imdb, o.ep.season, o.ep.episode).then(function (s) {
             if (vod !== o || !s) return;
@@ -1820,8 +2005,9 @@
             onReconnect: function () { stateBox.classList.add("is-on"); tracksDone = false; },
             onBuffering: function (b) { stateBox.classList.toggle("is-on", !!b); },
             // the picture moves: no spinner and no error left over it (a slow start had shown "timeout" first)
-            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); setTimeout(function () { if (vod === o) restoreOS(); }, 1500); tell("start"); trakt("start"); if (TV.learn) TV.learn.playing(o);
-                if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; } },
+            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); setTimeout(function () { if (vod === o) restoreOS(); }, 1500); tell("start"); tracked("start"); if (TV.learn) TV.learn.playing(o);
+                // (3.8.2) after a cut in the middle, the one before was good: this one is not remembered in its place
+                if (usingAlt && o.onAltPlays) { if (!usingAlt.cut) o.onAltPlays(usingAlt); usingAlt = null; } },
             onTime: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (vod === o && vb && !vb.timed && TV.player.duration()) { vb.timed = true; drawVod(); } },
             onSubtitle: function (s) { if (lineFn) lineFn(s); if (TV.subtools) TV.subtools.heard(s, nowMs() - delayMs); if (TV.learn && TV.learn.heard(s)) return; if (!subsOn) return; if (TV.findLine) TV.findLine.heard(o, s); if (!ext) showSub(s); else if (dualOn()) showSub2(s); },
             onEnded: function () { o.ended = true; save(true); var wn = TV.party && TV.party.endedHere ? TV.party.endedHere() : null; if (wn) { finish(); wn(); } else if (o.findNext && vod === o && !pip) replayEnd(o); else if (o.next && o.onEpisode && TV.pref("autoNext") && !pip) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
@@ -1840,6 +2026,7 @@
                 }
                 if (o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
+                    a.cut = !!popts._ran || !!(usingAlt && usingAlt.cut);
                     usingAlt = a;
                     freshOpts(a);
                     // (2.5, #148) its own 4K or not (an HD version was opened in Samsung's 4K mode when the first one was 4K)
@@ -1949,11 +2136,51 @@
         drawVod(); show();
         clearInterval(saveTimer);
         saveTimer = setInterval(function () { save(false); tell("progress"); }, 10000);
+        elsewhere(o, false);
     }
-    /* (2.0) Your Trakt account, when linked (js/trakt.js): what you watch, paused, stopped */
-    function trakt(event) {
+    /* (3.8, Reddit) A video begun here, gone on with on another screen, then taken up again here: this screen may not know
+       yet how far it went (just back from standby, or the video was still open on it), and its next save took the other
+       screen's place away. The account is asked first, nothing is saved until it answered (25 s at most), and the video
+       goes on where it was stopped last. Start Over stays at the start */
+    function elsewhere(o, woke) {
+        if (!o.resumeKey || o.noResume || o.shuffle || TV.privateSession || !TV.account || !TV.account.fresh || (TV.party && TV.party.active && TV.party.active())) return;
+        var r0 = D.resumeOf(o.resumeKey), s0 = o.ep ? D.resumeOf(o.item.id) : null, at0 = r0 ? r0.at : 0, sat0 = s0 ? s0.at : 0;
+        if (!woke && r0 && (r0.done || r0.pos > D.BEGUN) && !(o.start > 1)) return;
+        var p = TV.account.fresh(woke ? 0 : 120000);
+        if (!p) return;
+        o.asking = Date.now() + 26000;
+        p.then(function () { moved(o, at0, sat0); }, function () { o.asking = 0; });
+    }
+    function moved(o, at0, sat0) {
+        if (vod !== o) return;
+        o.asking = 0;
+        var r = D.resumeOf(o.resumeKey), s = o.ep ? D.resumeOf(o.item.id) : null, n = 0;
+        // finished there, or another episode since: this one goes on, and only counts again after two minutes of it
+        if ((r && r.done && r.at > at0) || (s && s.at > sat0 && s.ep !== o.ep.id)) { o.asking = Date.now() + 120000; return; }
+        if (!r || !(r.at > at0)) return;
+        o.asking = Date.now() + 30000;
+        (function go() {
+            if (vod !== o) return;
+            if (!TV.player.duration()) { if (++n < 50) setTimeout(go, 500); return; }
+            o.asking = 0;
+            if (Math.abs(r.pos - TV.player.position()) < 15) return;
+            TV.log("resume: from " + Math.round(TV.player.position()) + " to " + Math.round(r.pos) + " s, where another screen stopped");
+            TV.player.seekTo(r.pos);
+            TV.toast(T("Continued at {t}, where you stopped on another screen.", { t: TV.duration(Math.round(r.pos)) }));
+            if (vb) drawVod();
+        })();
+    }
+    var awayAt = 0;
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden) { awayAt = TV.STILL ? 0 : Date.now(); return; }
+        if (awayAt && Date.now() - awayAt > 30000 && open && mode === "vod" && vod) elsewhere(vod, true);
+        awayAt = 0;
+    });
+    /* (2.0) Your Trakt account, when linked (js/trakt.js): what you watch, paused, stopped. (3.8.3) Simkl too (js/simkl.js) */
+    function tracked(event) {
         if (mode !== "vod" || !vod) return;
         if (TV.trakt && TV.trakt.linked()) TV.trakt.watch(vod, event, TV.player.position(), TV.player.duration());
+        if (TV.simkl && TV.simkl.linked()) TV.simkl.watch(vod, event, TV.player.position(), TV.player.duration());
     }
     /* Your Jellyfin, Emby or Plex server hears where you are: once the picture moves, every 10 s, and once when
        the video stops (other sources: js/media.js sends nothing). A video that never started tells nothing. */
@@ -1976,13 +2203,24 @@
         });
     }
     /* Where you are, every 10 s. Finished (past 94 %): marked watched; an episode's series then waits on the next one */
+    /* (3.8.1, #223) When APL TV Opens: Where You Left Off (js/app.js takeUp). Written while it plays: a TV switched off in the
+       middle never says that the video was left */
+    function lastSeen(w) {
+        if (TV.pref("startPlay") !== "resume" || TV.privateSession) return;
+        if (w) w.at = Date.now();
+        TV.save("lastWatch", w);
+    }
+    TV.lastSeen = lastSeen;
+    // the movie, or the episode by its season and number (the app may start before the series' list is read)
+    function vodPlace(o) { var w = { kind: "vod", item: o.item.id, key: o.resumeKey, at: Date.now() }; if (o.ep && o.ep.season !== undefined) { w.s = +o.ep.season; w.e = +o.ep.episode; } return w; }
     function save(ended) {
-        if (!vod || vod.noResume) return;
+        if (!vod || vod.noResume || (vod.asking > Date.now() && !ended && !vod.ended)) return;
         var pos = TV.player.position(), dur = TV.player.duration();
         if (!dur || pos < 5) return;
         var done = ended || vod.ended || (D.finished ? D.finished(pos, dur, !vod.ep) : pos > dur * 0.94), base = { item: vod.item.id, ep: vod.ep ? vod.ep.id : null };
         if (done) D.setResume(vod.resumeKey, { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true });
         else D.setResume(vod.resumeKey, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "" });
+        if (!ended) lastSeen(done ? null : vodPlace(vod));
         // an episode picked at random (js/detail.js): the series stays where you are in it
         if (vod.ep && !vod.shuffle) {
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
@@ -2004,10 +2242,21 @@
         if (vod.ep) {
             if (vod.prev) t.push({ id: "prev", label: T("Previous Episode"), icon: "back10" });
             if (vod.next) t.push({ id: "next", label: vod.nextWord || T("Next Episode"), icon: "fwd10" });       // (2.4) a universe's next title: Up Next
-        } else t.push({ id: "restart", label: T("Start Over"), icon: "restart" });
+        } else {
+            if (vod.near && vod.near(-1)) t.push({ id: "before", label: T("Previous Program"), icon: "back10" });          // (3.8.3, #244) a replay: the program before it
+            t.push({ id: "restart", label: T("Start Over"), icon: "restart" });
+        }
         if (!vod.ep && vod.next && vod.findNext) t.push({ id: "next", label: vod.nextWord, icon: "fwd10" });           // (3.4, #218) a replay: the program after it
         t.push({ id: "said", label: T("What Did They Say?"), icon: "back10" });
         return t;
+    }
+    // (3.8.3) the channel's guide has more: a replay's Previous and Next Program come, the focus stays on its button
+    function replayTabs() {
+        if (!vod.next) vod.next = vod.findNext();
+        var was = vb.tabDefs, now = vodTabs(), on = zone === "tabs" && was[tabIndex] && was[tabIndex].id;
+        if (now.length === was.length) return;
+        if (on) now.forEach(function (t, i) { if (t.id === on) tabIndex = i; });
+        vb = null; drawVod();
     }
     /* "What did they say?" (2.0, like Siri on Apple TV): 15 s back, with subtitles in your language for those 15 s only
        when none are on (the full ones, else the forced ones, else the first there is); then as they were. */
@@ -2048,11 +2297,15 @@
     }
     function buildVodBar() {
         var tabs = vodTabs(), kinds = vodIcons();
-        bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span><span class='pv__badges'></span></div><div class='pv__title'></div>" + (TV.quality.on() ? "<div class='q-row'></div>" : "") + "</div>" +
-            "<div class='pv__icons'>" + kinds.map(function (k) { return "<div class='pv__btn' aria-label='" + esc(nameOfIcon(k)) + "'>" + TV.icon(iconOf(k), 30) + "</div>"; }).join("") + "</div></div>" +
+        root.classList.toggle("has-rows", !!barSet("vod") && kinds.length > (TV.PORTRAIT ? 7 : 10));
+        var fold = folds(),
+            icons = "<div class='pv__icons" + (root.classList.contains("has-rows") ? " is-rows" : "") + "'>" + kinds.map(function (k) { return "<div class='pv__btn'" + (k === "findline" ? " data-tip='findline'" : k === "subs" ? " data-tip='learn'" : "") + " aria-label='" + esc(nameOfIcon(k)) + "'>" + TV.icon(iconOf(k), 30) + "</div>"; }).join("") + "</div>",
+            row = "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div>";
+        bar.innerHTML = "<div class='pv" + (fold ? " is-fold" : "") + "'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span><span class='pv__badges'></span></div><div class='pv__title'></div>" + (TV.quality.on() ? "<div class='q-row'></div>" : "") + "</div>" +
+            (fold ? "" : icons) + "</div>" +
             "<div class='osd__seek'><div class='bar'><i></i><em></em><b class='osd__bubble'><span></span><small></small></b><u></u></div></div>" +
-            "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span></div>" +
-            "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div></div>";
+            "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span>" + (fold ? "<div class='osd__fold'>" + TV.icon("chevronDown", 34) + "</div>" : "") + "</div>" +
+            (fold ? "<div class='pv__flap'>" + icons + row + "</div>" : row) + "</div>";
         var q = function (s) { return bar.querySelector(s); };
         vb = { q: q(".q-row"), root: bar.firstChild, age: q(".pv__age"), badges: q(".pv__badges"), pp: q(".pv__pp"), title: q(".pv__title"), sub: q(".pv__sub"), now: q(".osd__now"), left: q(".osd__left"), end: q(".pv__end"),
                fill: q(".bar i"), range: q(".bar em"), bubble: q(".osd__bubble"), bt: q(".osd__bubble span"), bd: q(".osd__bubble small"), dot: q(".bar u"), seek: q(".osd__seek"),
@@ -2086,13 +2339,15 @@
         // (2.6) until the player knows them: the place you resume at and the length kept with it (the bar came with 0:00, then jumped)
         if (now >= 1) vb.began = true;
         if (!vb.began && vod.start > 1) now = vod.start;
+        if (!dur) dur = barDur();
         if (!dur && !vb.began && vod.resumeKey) { if (vb.known === undefined) vb.known = (D.resumeOf(vod.resumeKey) || {}).dur || 0; dur = vb.known; }
-        var pos = scrub ? scrub.target : now, pct = dur ? TV.clamp(pos / dur, 0, 1) * 100 : 0, nowPct = dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
+        var fl = flowOn() && dur ? flowBar(now, dur) : null;
+        var pos = scrub ? scrub.target : now, pct = fl ? fl.pct : dur ? TV.clamp(pos / dur, 0, 1) * 100 : 0, nowPct = fl ? fl.nowPct : dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
         put("pp", paused, function (p) { vb.pp.innerHTML = p ? TV.icon("pause", 22) : ""; if (tc) tc.querySelector(".is-pp").innerHTML = TV.icon(p ? "play" : "pause", 76); });
         if (!vb.bAt || Date.now() - vb.bAt > 3000) { vb.bAt = Date.now(); put("badges", badgesOf().join("|"), function (b) { vb.badges.innerHTML = b ? b.split("|").map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") : ""; }); }
-        put("now", TV.duration(pos), function (t) { vb.now.textContent = t; });
-        put("left", dur ? "-" + TV.duration(Math.max(0, dur - pos)) : "", function (t) { vb.left.textContent = t; });
-        put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
+        put("now", fl ? fl.now : TV.duration(pos), function (t) { vb.now.innerHTML = t; });
+        put("left", fl ? fl.end : dur ? "-" + TV.duration(Math.max(0, dur - pos)) : "", function (t) { vb.left.innerHTML = t; });
+        put("end", dur && !fl ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
         put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
         if (!vb.w) vb.w = vb.dot.parentNode.offsetWidth || 1700;
         var x = Math.round(vb.w * pct / 100);
@@ -2101,11 +2356,20 @@
         if (scrub) {
             var d = Math.round(scrub.target - now);
             vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
-            vb.bubble.style.transform = "translate3d(" + (TV.thumbs ? TV.thumbs.draw(vb.bubble, scrub.target, x, vb.w) : x) + "px,0,0) translateX(-50%)";
-            vb.bt.textContent = TV.duration(scrub.target);
-            vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
+            if (fl) {                                          // the moment, and what was on at that moment
+                vb.bubble.classList.add("is-flow");
+                vb.bt.textContent = fl.live ? T("Live") : TV.hhmm(fl.t);
+                vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d)) + (fl.live || !fl.name ? "" : "  ·  " + fl.name);
+                var half = vb.bubble.offsetWidth / 2, out = TV.PHONE ? 0 : 60;
+                x = Math.round(TV.clamp(x, half - out, Math.max(half - out, vb.w - half + out)));
+            } else {
+                vb.bt.textContent = TV.duration(scrub.target);
+                vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
+            }
+            vb.bubble.style.transform = "translate3d(" + (TV.thumbs && !fl ? TV.thumbs.draw(vb.bubble, scrub.target, x, vb.w) : x) + "px,0,0) translateX(-50%)";
         }
-        put("zone", zone + iconIndex + "/" + tabIndex, function () {
+        put("zone", zone + iconIndex + "/" + tabIndex + unfolded, function () {
+            vb.root.classList.toggle("is-open", unfolded || zone === "icons" || zone === "tabs");
             vb.icons.forEach(function (b, i) { b.classList.toggle("is-focused", zone === "icons" && i === iconIndex); });
             vb.tabs.forEach(function (b, i) { if (zone === "tabs" && i === tabIndex) TV.grow(b); b.classList.toggle("is-focused", zone === "tabs" && i === tabIndex); });
             bar.classList.toggle("is-track", zone === "track");
@@ -2120,27 +2384,100 @@
     /* (3.5) how far one press goes: 10 s, or what was chosen (Settings > Playback > Skip Back and Forward); ⏪ ⏩ three
        times that. sec: this far, whatever was chosen (a swipe) */
     function skipSec() { var n = +TV.pref("skipSec"); return n >= 5 && n <= 60 ? n : 10; }
+    /* (3.8.2, #244, reported by Upper2810: "the cursor jumps all the way back to the far right") the place a skip starts from.
+       Until the player is where this video opens (it says 0 at first), that place; once you moved, the player's own. A video
+       moved while it opened stayed on that first place for good: each later press went back to it, a resumed movie's too */
+    function placeNow() {
+        var at = TV.player.position();
+        if (vod && vod.start > 1 && !vod.began) { if (at > vod.start - 30 || TV.player.movedAt() > vod.openT) vod.began = true; else return vod.start; }
+        return at;
+    }
+    /* (3.8.2, #244, asked by Upper2810) A replay moves in the channel's time (3.8.3: each one, a program chosen in the list or the Guide too):
+       its bar has the hours of the day, up to the live point when the program is still on; the bubble says what was on at that
+       moment; and the cursor goes on into the program before or after, whose bar it becomes. (seconds in the program that
+       plays everywhere: before it, below 0) */
+    function flowOn() { return !!(vod && vod.from && vod.at); }
+    // while it opens, the guide's own length: the cursor is in place at once and a press counts (flowGo opens it there)
+    function barDur() { return TV.player.duration() || (flowOn() && Date.now() - vod.openT < 20000 ? Math.max(0, (Math.min(vod.to, Date.now()) - vod.from) / 1000) : 0); }
+    var FAR = 6 * 3600000;
+    var LIVE_NEAR = 20000;                                     // a provider's replay is written with a little delay (tsReplayAt)
+    function flowAt(to) {
+        var t = vod.from + to * 1000, x;
+        if (t > Date.now() - LIVE_NEAR) return { live: true, p: (scrub && scrub.over && scrub.over.p) || null };
+        x = vod.at(t);
+        return x ? { p: x.p, sec: x.sec } : null;
+    }
+    // the cursor there: in the program that plays, else in the one of that moment, else as far as it can go
+    function aim(to, dur) {
+        var end = Math.max(0, dur - 2), x = flowOn() && (to < 0 || to > end || vod.from + to * 1000 > Date.now() - LIVE_NEAR) ? flowAt(to) : null;
+        scrub.target = x ? Math.min(to, (Date.now() - vod.from) / 1000) : TV.clamp(to, 0, end); scrub.over = x;
+    }
+    function flowBar(now, dur) {
+        var x = scrub && scrub.over, p = x && x.p, own = !p || p[0] === vod.from, a = own ? vod.from : p[0], n = Date.now(), z = Math.min(own ? vod.to : p[1], n), on = z > n - 1000;
+        if (own && !on) z = a + dur * 1000;                    // what the provider kept of it
+        var t = vod.from + (scrub ? scrub.target : now) * 1000, late = Math.max(0, n - t), live = !!(x && x.live);
+        function pc(m) { return TV.clamp((m - a) / Math.max(1000, z - a), 0, 1) * 100; }
+        return { t: t, live: live, name: own ? vod.title : p[2], pct: pc(t), nowPct: pc(vod.from + now * 1000), from: a, to: z,
+                 // (3.8.3) how far behind the channel; hours behind, on another day: that day
+                 now: "<b>" + TV.hhmm(t) + "</b>" + (live ? "" : late < FAR || new Date(t).toDateString() === new Date(n).toDateString() ? "<span class='osd__tsby'>−" + TV.duration(Math.round(late / 1000)) + "</span>"
+                     : "<span class='osd__tsday'>" + esc(TV.reminders.day(t)) + "</span>"),
+                 end: on ? "<span class='osd__tslive" + (live ? " is-on" : "") + "'>" + esc(T("Live")) + " <b>" + TV.hhmm(n) + "</b></span>" : "<span class='osd__tsleft'>−" + TV.duration(Math.round(Math.max(0, z - t) / 1000)) + "</span><b>" + TV.hhmm(z) + "</b>" };
+    }
+    function flowGo(s) {
+        var o = vod, x = s.over || flowAt(s.target);
+        clearTimeout(seekTimer); scrub = null;
+        if (!x) { drawVod(); show(); return; }
+        if (x.live) { TV.log("replay: back to live"); if (o.goLive) { finish(true); o.goLive(); } else finish(); return; }          // (3.8.3) opened from the Guide: the live channel, not the Guide
+        TV.log("replay: on at " + new Date(o.from + s.target * 1000).toISOString());
+        save(false);
+        o.goesOn = true;
+        finish(true);
+        o.onAt(x.p, x.sec);
+    }
     function seek(dir, big, sec) {
-        var dur = TV.player.duration();
+        var dur = barDur();
         if (!dur || (scrub && scrub.pending)) return;
-        if (!scrub) { scrub = { target: TV.player.position(), from: TV.player.position() }; holdFrom = 0; }
+        var here = scrub ? scrub.target : placeNow();
+        if (!scrub) { scrub = { target: here, from: here }; holdFrom = 0; }
         var step;
         if (TV.isHeld()) {                                 // held: faster the longer it is held
             if (!holdFrom) holdFrom = Date.now();
             var held = Date.now() - holdFrom;
             step = held < 1500 ? 5 : held < 4000 ? 15 : held < 7000 ? 40 : 90;
         } else { holdFrom = 0; step = sec || (big ? 3 : 1) * skipSec(); }
-        scrub.target = TV.clamp(scrub.target + dir * step, 0, Math.max(0, dur - 2));
+        aim(scrub.target + dir * step, dur);
         TV.sound.tick();
         drawVod(); show(0);
         clearTimeout(seekTimer);
         seekTimer = setTimeout(commitSeek, QUICK_SEEK ? 450 : 900);
     }
+    /* (3.8.3, #244, asked by Upper2810: "rewind programme by programme") The cursor at the start of the program before (dir -1)
+       or after (1) the one it is in; each press one more, and it opens when you stop. After the one on now: live */
+    function progStep(dir) {
+        if (!flowOn() || !vod.near || (scrub && scrub.pending)) return false;
+        var here = scrub ? scrub.target : placeNow(), q = (scrub && scrub.over && scrub.over.p) || [vod.from, vod.to], x = scrub && scrub.over && scrub.over.live && dir > 0 ? null : vod.near(dir, q), n = Date.now();
+        // from live, back: the start of the one on now first
+        if (dir < 0 && scrub && scrub.over && scrub.over.live) x = q;
+        if (!x && (dir < 0 || q[1] < n - 1800000)) { TV.sound.edge(); drawVod(); show(); return false; }          // nothing kept there
+        if (!scrub) { scrub = { target: here, from: here }; holdFrom = 0; }
+        scrub.target = ((x ? x[0] : n) - vod.from) / 1000;
+        scrub.over = !x ? { live: true, p: q[2] ? q : null } : x[0] === vod.from ? null : { p: x, sec: 0 };
+        TV.sound.tick();
+        drawVod(); show(0);
+        clearTimeout(seekTimer);
+        seekTimer = setTimeout(commitSeek, 1200);
+        return true;
+    }
+    // a place on the bar that shows (0 to 1)
+    function aimAt(f, dur) {
+        var b = flowOn() ? flowBar(0, dur) : null;
+        aim(b ? (b.from + (b.to - b.from) * f - vod.from) / 1000 : dur * f, dur);
+    }
     function jumpTo(fraction) {
         var dur = TV.player.duration();
         if (!dur || (scrub && scrub.pending)) return;
         if (!scrub) scrub = {};
-        scrub.target = TV.clamp(dur * fraction, 0, Math.max(0, dur - 2));
+        aimAt(fraction, dur);
         drawVod(); show(0);
         clearTimeout(seekTimer);
         seekTimer = setTimeout(commitSeek, QUICK_SEEK ? 120 : 700);
@@ -2154,6 +2491,7 @@
         clearTimeout(seekTimer);
         if (!scrub || scrub.pending) return;
         var s = scrub;
+        if (flowOn() && (s.over || !TV.player.duration())) { flowGo(s); return; }          // another program, or this one still opening: opened there
         putSub("");
         if (Math.abs(s.target - TV.player.position()) < 1) { scrub = null; drawVod(); show(); return; }
         s.pending = true;
@@ -2164,7 +2502,8 @@
             if (scrub !== s) return;
             scrub = null;
             stateBox.classList.remove("is-on");
-            if (!ok) TV.toast(T("This video does not let you move forward or back."));
+            // (3.8.2) not when its connection dropped at that moment: it is opened again there (js/player.js lostSeek)
+            if (!ok) setTimeout(function () { if (vod && !TV.player.reopening()) TV.toast(T("This video does not let you move forward or back.")); }, 500);
             if (ext) ext.at = 0;
             // (2.6) a few seconds back: something was not heard, those seconds come with their subtitles
             var gone = s.from - s.target;
@@ -2193,7 +2532,7 @@
         clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track";
         if (!o.next) o.next = o.findNext();
         if (!o.next || (TV.family && TV.family.last())) { finish(); return; }
-        if (TV.pref("autoNext")) { autoNext(); return; }
+        if (TV.pref("autoNext") || o.chain) { autoNext(); return; }          // (3.8.1) you went back in the channel's time, it goes on as the channel did
         TV.alert({ title: T("Watch the next program?"), message: o.next.label, buttons: [{ label: o.nextWord, run: function () { if (vod === o) goEpisode(o.next); } },
             { label: o.toLive ? T("Back to Live") : T("Close"), run: function () { if (vod === o) finish(); } }], onCancel: function () { if (vod === o) finish(); } });
     }
@@ -2215,7 +2554,7 @@
     function checkNextCard() {
         // (3.4) a program started over while it was on: the one after it has begun since
         if (!vod.next && vod.findNext && !nextShown && TV.player.duration() - TV.player.position() <= 45) vod.next = vod.findNext();
-        if (!vod.next || nextShown || scrub || (TV.family && TV.family.last())) return;     // (2.5) js/family.js: time is up after this one
+        if (!vod.next || nextShown || scrub || vod.chain || (TV.family && TV.family.last())) return;     // (2.5) js/family.js: time is up after this one
         var dur = TV.player.duration(), pos = TV.player.position();
         if (dur >= 300 && dur - pos <= 120 && vod.onNearEnd && !vod._near) { vod._near = true; try { vod.onNearEnd(); } catch (e) {} }
         if (!dur || dur < 300 || dur - pos > 40) return;
@@ -2290,8 +2629,8 @@
     function checkPause() {
         // (2.0) a video that could not play is not "paused": no "You're watching" over its message (each tap only took it away)
         var paused = TV.player.state() === "PAUSED" && !(TV.learn && TV.learn.on()) && !scrub && !pop && !errBox.classList.contains("is-on");
-        if (!paused) { if (pausedFor >= 3) trakt("start"); pausedFor = 0; if (pauseOn) hidePause(); return; }
-        if (pausedFor === 2) trakt("pause");                     // paused for 3 s: Trakt hears it (not a seek's short stop)
+        if (!paused) { if (pausedFor >= 3) tracked("start"); pausedFor = 0; if (pauseOn) hidePause(); return; }
+        if (pausedFor === 2) tracked("pause");                   // paused for 3 s: Trakt and Simkl hear it (not a seek's short stop)
         if (++pausedFor === 6 && !pauseOn) showPause();
         else if (pauseOn) { var e = pauseEl.querySelector(".pz__end"), dur = TV.player.duration(), pos = TV.player.position(); if (e && dur) e.textContent = T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }); }
     }
@@ -2338,6 +2677,13 @@
                      run: function () { scrub = null; TV.player.seekTo(c.at); TV.log("chapter " + (i + 1) + " at " + Math.round(c.at) + " s"); show(); } };
         }));
     }
+    function times(r) { return String(r).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×"; }
+    function speedMenu() {
+        var sp = TV.player.speed();
+        TV.menu(T("Playback Speed"), [0.5, 0.75, 1, 1.25, 1.5, 2].map(function (r) {
+            return { label: r === 1 ? T("Normal") : times(r), check: r === sp, focus: r === sp, run: function () { TV.player.setSpeed(r); TV.toast(r === 1 ? T("Normal speed") : T("Speed {n}", { n: times(r) })); } };
+        }));
+    }
     function vodMenu() {
         var items = [{ label: T("Start Over"), icon: "restart", run: function () { scrub = null; TV.player.seekTo(0); show(); } },
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
@@ -2347,12 +2693,7 @@
         // (2.0) playback speed
         if (TV.player.canSpeed()) {
             var sp = TV.player.speed();
-            items.push({ label: T("Playback Speed") + (sp !== 1 ? "  ·  " + String(sp).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×" : ""), icon: "speed", run: function () {
-                TV.menu(T("Playback Speed"), [0.5, 0.75, 1, 1.25, 1.5, 2].map(function (r) {
-                    return { label: r === 1 ? T("Normal") : String(r).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×", check: r === sp, focus: r === sp,
-                        run: function () { TV.player.setSpeed(r); TV.toast(r === 1 ? T("Normal speed") : T("Speed {n}", { n: String(r).replace(".", TV.locale && /^(fr|es|it|pl|de|pt)/.test(TV.locale) ? "," : ".") + "×" })); } };
-                }));
-            } });
+            items.push({ label: T("Playback Speed") + (sp !== 1 ? "  ·  " + times(sp) : ""), icon: "speed", run: speedMenu });
         }
         if (pipCan() || sysCan()) items.push({ label: T("Picture in Picture"), icon: "pip", run: function () { (sysCan() ? sysStart : pipStart)(); } });
         // (2.0, n°7) js/party.js: friends watch it at the same moment, each from their own playlists
@@ -2371,6 +2712,8 @@
         if (TV.learn && TV.learn.can()) items.push(TV.learn.item());             // (2.6)
         items = items.concat(extraItems("vod"));
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
+        var before = vod && vod.near && vod.near(-1);                            // (3.8.3, #244)
+        if (before) items.push({ label: T("Previous Program") + "  ·  " + TV.hhmm(before[0]) + "  " + (before[2] || ""), icon: "back10", run: function () { progStep(-1); } });
         if (vod && vod.prev) items.push({ label: T("Previous Episode") + "  ·  " + vod.prev.label, icon: "back10", run: function () { goEpisode(vod.prev); } });
         if (vod && vod.next) items.push({ label: (vod.nextWord || T("Next Episode")) + "  ·  " + vod.next.label, icon: "fwd10", run: function () { goEpisode(vod.next); } });
         sleepItem(items);
@@ -2593,10 +2936,10 @@
         try {
             if (mode === "vod" && vod) {
                 var r = D.resumeOf(vod.resumeKey);
-                if (!vod.noResume) TV.save("lastWatch", r && !r.done && r.pos > 60 ? { kind: "vod", item: vod.item.id, key: vod.resumeKey, at: Date.now() } : null);
+                if (!vod.noResume) TV.save("lastWatch", r && !r.done && r.pos > 60 ? vodPlace(vod) : null);
             } else if (mode === "live" && ch) TV.save("lastWatch", { kind: "live", id: ch.id, at: Date.now() });
         } catch (e) {}
-        if (mode === "vod") { save(false); tell("stop"); trakt("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
+        if (mode === "vod") { save(false); tell("stop"); tracked("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
         if (TV.thumbs) TV.thumbs.close();
         if (TV.blackbox && TV.blackbox.video) TV.blackbox.video("");       // (3.6) vidWatch
         stopExt(); clearTimeout(subTimer); putSub("");     // no subtitle line left on screen after the video
@@ -2653,6 +2996,8 @@
             var icons = liveIcons();
             if (code === K.LEFT) { if (iconIndex > 0) { iconIndex--; TV.sound.tick(); } else { zone = "live"; } drawLive(); show(); return; }
             if (code === K.RIGHT) { if (iconIndex < icons.length - 1) { iconIndex++; TV.sound.tick(); drawLive(); } else TV.sound.edge(); show(); return; }
+            var lr = code === K.UP ? rowTo(-1) : code === K.DOWN ? rowTo(1) : -1;
+            if (lr >= 0) { iconIndex = lr; TV.sound.tick(); drawLive(); show(); return; }
             if (TV.isBack(code) || code === K.UP || code === K.DOWN) { zone = "live"; drawLive(); show(); return; }
             return;
         }
@@ -2663,6 +3008,8 @@
         if (tsBehind() && (code === K.RIGHT || code === K.FF)) { tsJump(1); return; }
         if (tsBehind() && code === K.STOP) { tsCatchUp(); return; }
         if (tsBehind() && code === K.UP) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawLive(); show(); return; }
+        // (3.8.3) nothing kept yet (Automatic Timeshift off): the provider's replay, when it has one, a skip before now
+        if (code === K.RW && !tsh && !TV.isHeld() && tsReplayAt(Date.now() - (+TV.pref("skipSec") || 10) * 1000, "the rewind key")) return;
         if (code === K.RW && tsOn()) { TV.toast(T("Pause the channel first: APL TV keeps it from that moment.")); return; }
         // paused live TV: another channel would lose what was kept, the first press only warns
         if ((code === K.DOWN || code === K.CH_UP || code === K.CH_DOWN || code === K.PREV_CH || code === K.PREV) && tsAsk(code)) return;
@@ -2694,6 +3041,7 @@
     function tsArmed(code) { return !!tsh && tsWarn.code === code && Date.now() - tsWarn.at <= 3000; }
     function tsAsk(code) {
         if (!tsBehind() || tsh.hold) return false;                 // (tsHold: nothing is kept)
+        if (tsh.auto && !tsh.paused && !tsFar()) return false;     // a few seconds back: nothing worth a warning
         if (tsArmed(code)) { tsWarn.at = 0; return false; }
         tsWarn = { code: code, at: Date.now() };
         drawLive(); show();
@@ -2714,12 +3062,15 @@
         if (d >= 0) { jumpTo(d / 10); return; }
         if (zone === "icons") {
             if (code === K.LEFT) { if (iconIndex > 0) { iconIndex--; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
-            if (code === K.RIGHT) { if (iconIndex < vb.icons.length - 1) { iconIndex++; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
-            if (code === K.DOWN || TV.isBack(code)) { zone = "track"; TV.sound.tick(); drawVod(); show(); return; }
+            if (code === K.RIGHT) { if (iconIndex < vb.icons.length - 1) { iconIndex++; TV.sound.tick(); } else if (folds() && vb.tabs.length) { zone = "tabs"; tabIndex = 0; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
+            var vr = code === K.UP ? rowTo(-1) : code === K.DOWN ? rowTo(1) : -1;
+            if (vr >= 0) { iconIndex = vr; TV.sound.tick(); drawVod(); show(); return; }
+            if (folds() && code === K.DOWN) { TV.sound.edge(); return; }          // (they are under the timeline)
+            if (code === K.DOWN || TV.isBack(code) || (code === K.UP && folds())) { zone = "track"; TV.sound.tick(); drawVod(); show(); return; }
             if (code === K.UP) { TV.sound.edge(); return; }
         }
         if (zone === "tabs") {
-            if (code === K.LEFT) { if (tabIndex > 0) { tabIndex--; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
+            if (code === K.LEFT) { if (tabIndex > 0) { tabIndex--; TV.sound.tick(); } else if (folds() && vb.icons.length) { zone = "icons"; iconIndex = vb.icons.length - 1; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
             if (code === K.RIGHT) { if (tabIndex < vb.tabs.length - 1) { tabIndex++; TV.sound.tick(); } else TV.sound.edge(); drawVod(); show(); return; }
             if (code === K.UP || TV.isBack(code)) { zone = "track"; TV.sound.tick(); drawVod(); show(); return; }
             if (code === K.DOWN) { TV.sound.edge(); return; }
@@ -2730,18 +3081,21 @@
             case K.RW: seek(-1, true); return;
             case K.FF: seek(1, true); return;
             case K.UP:
-                if (shown && !scrub) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawVod(); show(); return; }
+                if (shown && !scrub && !folds() && !(vb && !vb.icons.length)) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawVod(); show(); return; }
                 drawVod(); show(); return;
             case K.DOWN:
-                if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(); return; }
+                if (shown && !scrub && vb && vb.icons.length && folds()) { zone = "icons"; iconIndex = 0; TV.sound.tick(); drawVod(); show(); return; }
+                if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = (vod.next && vod.prev) || vb.tabDefs[0].id === "before" ? 1 : 0; TV.sound.tick(); drawVod(); show(); return; }
                 drawVod(); show(); return;
             case K.INFO: drawVod(); show(); return;
             case K.PLAY: TV.player.resume(); drawVod(); show(); return;
             case K.PAUSE: TV.player.pause(); drawVod(); show(0); return;
             case K.PLAYPAUSE: TV.player.toggle(); drawVod(); show(); return;
             case K.STOP: finish(); return;
-            case K.NEXT: if (vod && vod.next) goEpisode(vod.next); return;
-            case K.PREV: if (vod && vod.prev) goEpisode(vod.prev); return;
+            case K.NEXT: if (vod && vod.near) progStep(1); else if (vod && vod.next) goEpisode(vod.next); return;
+            case K.PREV: if (vod && vod.near) progStep(-1); else if (vod && vod.prev) goEpisode(vod.prev); return;
+            // (3.8.3, #244) a replay: CH- the program before, CH+ the one after (many remotes have no other such key)
+            case K.CH_UP: case K.CH_DOWN: if (vod && vod.near) progStep(code === K.CH_UP ? 1 : -1); return;
         }
         if (TV.isBack(code)) {
             if (scrub) { cancelSeek(); return; }
@@ -2789,11 +3143,7 @@
         tz.appendChild(rip);
         root.insertBefore(tz, subsBox);
         // a round arrow with 10 in it (the remote's icons for these are "previous" and "next")
-        function ten(fwd) {
-            return "<svg viewBox='0 0 48 48' width='88' height='88' fill='none' stroke='currentColor' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'>" +
-                (fwd ? "<path d='M38 24a14 14 0 1 1-4.1-9.9'/><path d='M34 6v8.5h-8.5'/>" : "<path d='M10 24a14 14 0 1 0 4.1-9.9'/><path d='M14 6v8.5h8.5'/>") +
-                "<text x='24' y='29' text-anchor='middle' font-size='13' font-weight='700' fill='currentColor' stroke='none'>10</text></svg>";
-        }
+        function ten(fwd) { return TV.skipIcon(fwd, 10, 88); }
         tc = el("div", "osd__tc", "<div class='osd__tbtn' data-t='back'>" + ten(false) + "</div><div class='osd__tbtn is-pp' data-t='pp'></div>" +
             "<div class='osd__tbtn' data-t='fwd'>" + ten(true) + "</div>");
         tClose = el("div", "osd__tclose", TV.icon("chevron", 44));
@@ -2837,11 +3187,11 @@
         return best;
     }
     function barTo(x) {
-        var dur = TV.player.duration();
+        var dur = barDur();
         if (!dur || (scrub && scrub.pending)) return;
         var r = vb.dot.parentNode.getBoundingClientRect();
         if (!scrub) scrub = {};
-        scrub.target = TV.clamp(dur * TV.clamp((x - r.left) / (r.width || 1), 0, 1), 0, Math.max(0, dur - 2));
+        aimAt(TV.clamp((x - r.left) / (r.width || 1), 0, 1), dur);
         clearTimeout(seekTimer);
         drawVod(); show(0);
     }
@@ -2879,7 +3229,7 @@
         // the "You're watching" screen: a tap takes it away; on a button (the Back arrow…), the button works at once too
         if (pauseOn) { hidePause(); drawVod(); show(); if (!within(t, ".osd__tclose, .osd__tbtn, .pv__btn, .pv__tab")) { tp.kind = "done"; return; } }
         if (pop) { var lb = popEl.querySelector(".osd__poplist"); tp.kind = "pop"; tp.scroll = lb ? lb.scrollTop : 0; tp.lb = lb; return; }
-        if (within(t, ".osd__tbtn, .osd__tclose, .pv__btn, .pv__tab, .osd__skip, .osd__nextcard")) { tp.kind = "btn"; return; }
+        if (within(t, ".osd__tbtn, .osd__tclose, .pv__btn, .pv__tab, .osd__fold, .osd__skip, .osd__nextcard")) { tp.kind = "btn"; return; }
         var nb = !tp.mouse && nearBtn(x, y);
         if (nb) { tp.kind = "btn"; tp.t = nb; return; }
         if (nearBar(x, y)) {
@@ -2983,12 +3333,13 @@
             if (k === "pp") { TV.player.toggle(); drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 3000); return; }
             if (k === "close") { finish(); return; }
         }
+        if (within(t, ".osd__fold")) { foldTap(); return; }
         if (within(t, ".osd__skip")) { doSkip(); return; }
         if (within(t, ".osd__nextcard")) { goEpisode(vod.next); return; }
         var i = vb ? vb.icons.indexOf(within(t, ".pv__btn")) : -1;
         if (i >= 0 && vb.kinds[i] === "pip") { (sysCan() ? sysStart : pipStart)(); return; }
         if (i >= 0 && vb.kinds[i] === "more") { zone = "icons"; iconIndex = i; drawVod(); vodMenu(); return; }
-        if (i >= 0 && extraOf(vb.kinds[i])) { zone = "icons"; iconIndex = i; drawVod(); extraRun(vb.kinds[i]); return; }
+        if (i >= 0 && (extraOf(vb.kinds[i]) || shortOf(vb.kinds[i]))) { zone = "icons"; iconIndex = i; drawVod(); extraRun(vb.kinds[i]); return; }
         if (i >= 0) { zone = "icons"; iconIndex = i; drawVod(); openPop(vb.kinds[i] || "subs"); return; }
         i = vb ? vb.tabs.indexOf(within(t, ".pv__tab")) : -1;
         if (i >= 0) { zone = "tabs"; tabIndex = i; drawVod(); screen.ok(); }
@@ -3038,6 +3389,7 @@
             } else if (!t.closest(".osd__list")) closeList();
             return true;
         }
+        if (root.classList.contains("is-shown") && t.closest(".osd__fold")) { foldTap(); return true; }
         var b = root.classList.contains("is-shown") && t.closest(".osd__liveicons .pv__btn");
         if (b) { zone = "icons"; iconIndex = Array.prototype.indexOf.call(b.parentNode.children, b); drawLive(); screen.ok(); return true; }
         if (root.classList.contains("is-shown")) openList(); else { drawLive(); tickClock(); show(); }
@@ -3080,6 +3432,7 @@
                 var t = vb.tabDefs[tabIndex];
                 if (t && t.id === "said") { whatSaid(); zone = "track"; drawVod(); show(); }
                 else if (t && t.id === "prev") goEpisode(vod.prev);
+                else if (t && (t.id === "before" || (t.id === "next" && vod.near))) progStep(t.id === "next" ? 1 : -1);
                 else if (t && t.id === "next") goEpisode(vod.next);
                 else if (t && t.id === "restart") { TV.player.seekTo(0); zone = "track"; drawVod(); show(); }
                 return;
@@ -3112,12 +3465,14 @@
         seekTo: function (sec) { return voiceSeek(sec); },
         step: function (d) {
             if (!open) return false;
-            if (mode === "vod") { var ep = d > 0 ? vod && vod.next : vod && vod.prev; if (!ep) return false; goEpisode(ep); return true; }
+            if (mode === "vod") { if (vod && vod.near) return progStep(d); var ep = d > 0 ? vod && vod.next : vod && vod.prev; if (!ep) return false; goEpisode(ep); return true; }
             zap(d); return true;
         }
     };
 
     TV.osd = {
+        barList: barList,
+        byTurn: function (on) { if (on !== undefined) turning = on; return open && !pip && byTurn; },
         netHint: netHint, live: live, tsAuto: tsAuto, tsAutoCan: tsAutoCan, vod: vodPlay, isOpen: function () { return open && !pip; }, tap: liveTap, leave: function () { if (open) finish(); }, screenNav: screen, buffering: buffering, error: error, codecHint: codecHint, number: number,
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
         zapTo: function (c) { if (open && mode === "live") zapTo(c); },         // (2.3) js/simpletv.js: a channel of its list

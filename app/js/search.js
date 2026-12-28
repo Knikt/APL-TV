@@ -14,7 +14,7 @@
     var scope = "";                 // "": the main search; "live", "movies", "series": the quick search of that tab (only its row)
     /* The one-row keyboard (a to z, left and right only). Up on a letter: the Space and Delete capsule at the end of the field. */
     var kb, acts, spEl, delEl, kbKeys = [], kbIdx = 0, kbDel = false, kbAct = "del", kbLayer = 0, sysKb = false;     // kbDel: on the capsule at the end of the field (Space, Delete); kbAct: which of the two
-    var micEl = null, micKind = "", hearing = null, micUp = null;     // (2.4.2, #150) the microphone (js/mic.js); hearing: the words so far while it listens
+    var micTold = false, micEl = null, micKind = "", hearing = null, micUp = null;     // (2.4.2, #150) the microphone (js/mic.js); hearing: the words so far while it listens
     var LAYERS = [
         "abcdefghijklmnopqrstuvwxyz".split(""),
         "0123456789äöüßéèêàçñ".split("")
@@ -105,8 +105,13 @@
     // OK on it (or a click): the TV's keyboard with its microphone, Android's listening, or a browser's until the first pause
     function micPress() {
         if (micKind === "keyboard") {
-            TV.toast(T("Hold the microphone button of your remote, say what you are looking for, then let go."), true);
-            zone = "field"; tvKeyboard();
+            var first = TV.FIRETV && !micTold;
+            TV.toast(first ? T("When the keyboard opens, hold the microphone button of your remote and say what you are looking for.")
+                : T("Hold the microphone button of your remote, say what you are looking for, then let go."), true);
+            zone = "field";
+            // (3.8.4, #84) Fire TV's keyboard covers the whole screen: the first time, a moment to read what to do before it opens
+            if (first) { micTold = true; paint(); setTimeout(function () { if (zone === "field" && root && root.offsetWidth) tvKeyboard(); }, 2200); return; }
+            tvKeyboard();
             return;
         }
         if (micKind === "web" && TV.mic.busy()) { TV.mic.release(true); return; }

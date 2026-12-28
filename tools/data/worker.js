@@ -112,12 +112,19 @@ function recall(k) {
     memo.delete(k); memo.set(k, e);                       // the most recent last: the oldest go first
     return e.v;
 }
-const flying = new Map();
+/* The same thing asked by several screens at once is made once. The others wait for it 4 s at most, then make it themselves:
+   when the first screen goes away, Cloudflare stops its request, and what it was making never ends (28/12) */
+const flying = new Map(), FLY_MS = 4000;
 function once(k, make) {
-    if (flying.has(k)) return flying.get(k);
-    const p = make().finally(() => flying.delete(k));
-    flying.set(k, p);
-    return p;
+    const f = flying.get(k), left = f ? f.t + FLY_MS - Date.now() : 0;
+    if (left > 0) {
+        let t;
+        return Promise.race([f.p, new Promise((ok) => { t = setTimeout(ok, left, flying); })]).then((v) => { clearTimeout(t); return v === flying ? make() : v; }, (e) => { clearTimeout(t); throw e; });
+    }
+    const me = { t: Date.now() };
+    me.p = make().finally(() => { if (flying.get(k) === me) flying.delete(k); });
+    flying.set(k, me);
+    return me.p;
 }
 async function getJSON(url, ms) {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 12000);
@@ -712,13 +719,20 @@ async function fromGuidesWorkflow(req) {
     const now = Date.now() / 1000;
     return c.iss === GH_ISS && c.aud === GH_AUD && c.repository === GH_REPO && c.ref === "refs/heads/main" && c.exp > now && (!c.nbf || c.nbf <= now + 60);
 }
-let guidesReady = null;
-function guidesTables(db) {
-    return guidesReady || (guidesReady = db.batch([
+// only a yes or no is kept from one request to the next, never the promise of another request (it never ends when that one is stopped)
+let guidesReady = false;
+// a read asked once more when the database refuses it for a moment (it happens when it moves, or when many ask at once)
+const again = (f) => f().catch((e) => { if (/no such table/.test(String(e && e.message))) throw e; return new Promise((ok) => setTimeout(ok, 200)).then(f); });
+async function guidesTables(db) {
+    if (guidesReady) return;
+    // (3.8.4) looked at first, the last one made: creating them is a write, which each new copy of the server asked for nothing
+    try { await again(() => db.prepare("SELECT cc FROM guide_logos LIMIT 1").first()); guidesReady = true; return; } catch (e) { /* not there yet */ }
+    await db.batch([
         db.prepare("CREATE TABLE IF NOT EXISTS guide_index (cc TEXT PRIMARY KEY, v INTEGER NOT NULL, at INTEGER NOT NULL, head TEXT NOT NULL, idx TEXT NOT NULL)"),
         db.prepare("CREATE TABLE IF NOT EXISTS guide_shard (cc TEXT NOT NULL, v INTEGER NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (cc, v, n))"),
         db.prepare("CREATE TABLE IF NOT EXISTS guide_logos (cc TEXT PRIMARY KEY, v INTEGER NOT NULL, at INTEGER NOT NULL, head TEXT NOT NULL, idx TEXT NOT NULL, urls TEXT NOT NULL)")
-    ]).catch((e) => { guidesReady = null; throw e; }));
+    ]);
+    guidesReady = true;
 }
 async function putGuide(req, env, cc, v, part, url) {
     if (!env.GUIDES) return err("no_database", 503);
@@ -757,7 +771,7 @@ function cyrb53(str) {
 async function guideIndex(db, cc) {
     const hit = recall("gidx:" + cc);
     if (hit !== undefined) return hit;
-    const row = await db.prepare("SELECT v, at, head, idx FROM guide_index WHERE cc = ?").bind(cc).first();
+    const row = await again(() => db.prepare("SELECT v, at, head, idx FROM guide_index WHERE cc = ?").bind(cc).first());
     const g = row ? { v: row.v, at: row.at, head: JSON.parse(row.head), idx: row.idx } : null;
     remember("gidx:" + cc, g, 10 * 60000);
     return g;
@@ -809,9 +823,9 @@ async function guideOne(env, cc, names) {
     if (want.size) {
         // D1 cuts the pieces itself: one query, the places as a JSON list
         const places = [...want.keys()].map((r) => [parseInt(r.slice(0, 2), 36), parseInt(r.slice(2, 6), 36) + 1, parseInt(r.slice(6), 36), r]);
-        const rows = await env.GUIDES.prepare(
+        const rows = await again(() => env.GUIDES.prepare(
             "SELECT json_extract(j.value, '$[3]') AS r, substr(s.data, json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]')) AS d " +
-            "FROM json_each(?1) AS j JOIN guide_shard AS s ON s.cc = ?2 AND s.v = ?3 AND s.n = json_extract(j.value, '$[0]')").bind(JSON.stringify(places), cc, g.v).all();
+            "FROM json_each(?1) AS j JOIN guide_shard AS s ON s.cc = ?2 AND s.v = ?3 AND s.n = json_extract(j.value, '$[0]')").bind(JSON.stringify(places), cc, g.v).all());
         for (const row of rows.results || []) for (const name of want.get(row.r) || []) parts.push(JSON.stringify(name) + ":" + row.d);
     }
     return '{"at":' + g.at + ',"asked":' + names.length + ',"found":' + parts.length + ',"chans":{' + parts.join(",") + "}}";
@@ -835,7 +849,7 @@ async function putLogos(db, cc, v, text) {
 async function guideLogos(db, cc) {
     const hit = recall("glogo:" + cc);
     if (hit !== undefined) return hit;
-    const row = await db.prepare("SELECT at, head, idx, urls FROM guide_logos WHERE cc = ?").bind(cc).first();
+    const row = await again(() => db.prepare("SELECT at, head, idx, urls FROM guide_logos WHERE cc = ?").bind(cc).first());
     const g = row ? { at: row.at, dirs: JSON.parse(row.head).dirs || [], idx: row.idx, lines: row.urls.split("\n") } : null;
     remember("glogo:" + cc, g, 10 * 60000);
     return g;
@@ -884,9 +898,9 @@ async function getLogos(req, env) {
 async function listGuides(env) {
     if (!env.GUIDES) return err("no_database", 503);
     await guidesTables(env.GUIDES);
-    const rows = await env.GUIDES.prepare("SELECT cc, at, head FROM guide_index ORDER BY cc").all();
+    const rows = await again(() => env.GUIDES.prepare("SELECT cc, at, head FROM guide_index ORDER BY cc").all());
     // (2.1.3) and how many names have a logo, for each country
-    const lr = await env.GUIDES.prepare("SELECT cc, head FROM guide_logos").all(), logos = {};
+    const lr = await again(() => env.GUIDES.prepare("SELECT cc, head FROM guide_logos").all()), logos = {};
     for (const r of lr.results || []) logos[r.cc] = JSON.parse(r.head).names || 0;
     return json({ now: Date.now(), guides: (rows.results || []).map((r) => Object.assign({ cc: r.cc, at: r.at, hoursAgo: Math.round((Date.now() - r.at) / 360000) / 10 }, JSON.parse(r.head), { logos: logos[r.cc] || 0 })) }, 200, 60);
 }
@@ -1123,6 +1137,10 @@ export default {
             return err("https_only", 400);
         }
         try { return await route(req, env || {}, ctx); }
-        catch (e) { return err("server", 500); }
+        catch (e) {
+            // the reason, in the server's own log only: the path without its parameters
+            console.error("500 " + req.method + " " + u0.pathname + ": " + String((e && e.message) || e).slice(0, 300));
+            return err("server", 500);
+        }
     }
 };

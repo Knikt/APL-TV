@@ -9,9 +9,11 @@
      listens until you stop speaking;
    - Samsung and LG: the TV's own keyboard, whose microphone (the remote's
      button, held) types the words, as Search's field held already did.
+     (3.8.4, #84) Fire TV too: Fire OS gives apps no speech recognition,
+     but its own keyboard writes what the remote's microphone hears.
    Nothing on a computer's app (Electron has no speech service), on an
-   iPhone or iPad (the app has no microphone), on an Android device without
-   speech recognition (most Fire TVs): the button is not there.
+   iPhone or iPad (the app has no microphone), on another Android device
+   without speech recognition: the button is not there.
    ============================================================ */
 (function (global) {
     "use strict";
@@ -26,7 +28,7 @@
         if (TV.ANDROID) {
             // an older Android app (no voiceSearch), or nothing on the device that recognizes speech: none
             if (androidOk === null) { var B = bridge(); try { androidOk = !!(B && typeof B.canVoice === "function" && B.canVoice()); } catch (e) { androidOk = false; } }
-            return androidOk ? "android" : "";
+            return androidOk ? "android" : TV.FIRETV && global.APLAndroid && typeof global.APLAndroid.typeText === "function" ? "keyboard" : "";
         }
         if (TV.TIZEN || TV.WEBOS) return "keyboard";
         // a page in clear (http): the browser never lets it use the microphone

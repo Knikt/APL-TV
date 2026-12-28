@@ -462,6 +462,109 @@
             return out;
         });
     }
+    /* ---------- (3.8.4, #227) the live channels of your addons ----------
+       An addon's catalogs of channels ("tv") and of matches ("events", "sports"), some of Nuvio's too, are categories of
+       Live TV: Live TV, Search and Sports (a channel named after its match) find them like a playlist's. Stremio's "channel"
+       is a YouTube channel, not a live one: left to js/ytaddon.js. A channel's address is "stremio:<source>:live:<type>:<id>";
+       its streams are asked just before playing, as a portal's. */
+    var LIVE_TYPE = /^(tv|events?|sports?|live)$/i, CHAN_MAX = 3000, liveTurn = {};
+    function liveAddons(src) {
+        var list = (src.addons || []).slice(), urls = list.map(function (a) { return String(a.url); });
+        if (TV.nuvio && TV.nuvio.listAddons) TV.nuvio.listAddons(src).forEach(function (a) { if (urls.indexOf(String(a.url)) < 0) { urls.push(String(a.url)); list.push(a); } });
+        return list;
+    }
+    function liveJobs(src) {
+        var jobs = [];
+        liveAddons(src).forEach(function (a) {
+            ((a.m && a.m.catalogs) || []).forEach(function (c) {
+                var pick = c.req && c.optReq && c.opts && c.opts.length ? c.opts[0] : "";
+                if (LIVE_TYPE.test(c.type || "") && c.browse !== false && (!c.req || pick)) jobs.push({ a: a, c: c, g: pick });
+            });
+        });
+        return jobs.slice(0, CAT_MAX);
+    }
+    function hasLive(src) { return !!src && !src.noLive && liveJobs(src).length > 0; }
+    /* Its channels: { cats, chans }, or null when none of the catalogs answered (offline: the ones from before stay) */
+    function loadLive(src) {
+        var out = { cats: [], chans: [] }, jobs = src.noLive ? [] : liveJobs(src), seen = {}, answered = 0;
+        if (!jobs.length) return Promise.resolve(out);
+        return jobs.reduce(function (p, j) {
+            return p.then(function () {
+                var all = [];
+                function more(skip, left) {
+                    return catalogPage(j, skip).then(function (l) {
+                        all = all.concat(l);
+                        if (l.length >= 20 && left > 0 && j.c.skip && out.chans.length + all.length < CHAN_MAX) return more(all.length, left - 1).catch(function () {});
+                    });
+                }
+                return more(0, 15).then(function () {
+                    answered++;
+                    var base = (j.a.m.name ? j.a.m.name + " · " : "") + (j.c.name || T("Live TV")), id = src.id + ":l" + (j.a.m.id || "") + "/" + j.c.type + "/" + j.c.id, by = {}, kinds = {};
+                    function genre(m) { var g = m.genres || m.genre; g = Array.isArray(g) ? g[0] : g; return typeof g === "string" ? g.trim().slice(0, 60) : ""; }
+                    // a long list is cut by its own genres (News, Sports…), a category each
+                    all.forEach(function (m) { if (m) kinds[genre(m)] = 1; });
+                    var cut = all.length > 30 && Object.keys(kinds).length > 1 && Object.keys(kinds).length <= 40;
+                    all.forEach(function (m) {
+                        if (!m || !m.id || !m.name || S.isSeparator(m.name) || out.chans.length >= CHAN_MAX) return;
+                        var type = String(m.type || j.c.type), key = type + ":" + m.id, g = cut ? genre(m) : "", cid = id + (g ? "/" + g : ""), info;
+                        if (seen[key]) return;
+                        seen[key] = 1;
+                        if (!by[cid]) {
+                            info = S.category(g ? (j.a.m.name ? j.a.m.name + " · " : "") + g : base);
+                            by[cid] = { id: cid, name: info.name || base, raw: info.raw, tag: info.tag, lang: info.lang, adult: info.adult, kind: "live", count: 0 };
+                            out.cats.push(by[cid]);
+                        }
+                        info = S.channel(m.name);
+                        out.chans.push({ id: src.id + "|l" + key, src: src.id, sid: String(m.id), url: "stremio:" + src.id + ":live:" + encodeURIComponent(type) + ":" + encodeURIComponent(m.id), num: out.chans.length + 1,
+                            name: info.name || m.name, raw: m.name !== info.name ? m.name : undefined, q: info.quality, key: info.key, logo: m.logo || m.poster || "", cat: cid, epg: "", arch: 0 });
+                    });
+                }, function (e) { TV.log("stremio: live catalog " + j.c.id + " of " + (j.a.m.name || "an addon") + " not read (" + ((e && e.message) || e) + ")"); });
+            });
+        }, Promise.resolve()).then(function () {
+            if (!answered) return null;
+            TV.log("stremio: " + out.chans.length + " live channels in " + out.cats.length + " categories from the addons");
+            return out;
+        });
+    }
+    function liveUrl(url) {
+        var m = /^stremio:([^:]+):live:([^:]+):(.+)$/.exec(String(url || ""));
+        return m ? { src: src0(m[1]), type: decodeURIComponent(m[2]), id: decodeURIComponent(m[3]) } : null;
+    }
+    /* A channel's link: the streams its addons give for it, in their order (a 4K one last where 4K does not play). Some
+       addons put them in the channel's page (its meta) */
+    function liveLink(url) {
+        var u = liveUrl(url);
+        if (!u || !u.src) return Promise.reject(new Error(T("This playlist is no longer there.")));
+        function inMeta() {
+            var list = liveAddons(u.src).filter(function (a) { return gives(a, "meta", u.type, u.id); });
+            return list.reduce(function (p, a) {
+                return p.then(function (got) {
+                    if (got.length) return got;
+                    return getJSON(addonBase(a.url) + "/meta/" + encodeURIComponent(u.type) + "/" + pathId(u.id) + ".json", 15000).then(function (r) {
+                        var m = (r && r.meta) || {}, l = (m.streams || []).slice(), first = "";
+                        (m.videos || []).forEach(function (v) { if (v && v.streams) l = l.concat(v.streams); else if (v && v.id && !first && v.id !== u.id) first = v.id; });
+                        l = l.map(function (s, i) { return { s: s, addon: a.m.name || "", order: i, link: linkOf(u.src, s) }; }).filter(function (x) { return /^https?:/.test(x.link); });
+                        return l.length || !first ? l : streams(u.src, u.type, first).then(function (x) { return x.playable; });
+                    }, function () { return []; });
+                });
+            }, Promise.resolve([]));
+        }
+        return streams(u.src, u.type, u.id).then(function (r) { return r.playable.length ? r.playable : inMeta(); }).then(function (l) {
+            l = l.filter(function (x) { return /^https?:/.test(x.link); });
+            if (!l.length) throw new Error(T("Your addons gave no link for this channel."));
+            if (TV.canUhd && !TV.canUhd()) { var uhd = function (x) { return qualityOf(textOf(x)) === "2160p" ? 1 : 0; }; l.sort(function (a, b) { return uhd(a) - uhd(b) || a.order - b.order; }); }
+            var t = liveTurn[url] = liveTurn[url] || { i: 0 }, x = l[t.i % l.length];
+            t.n = l.length;
+            TV.log("stremio: channel, link " + (t.i % l.length + 1) + " of " + l.length + (x.addon ? " (" + x.addon + ")" : ""));
+            return finalLink(x.link);
+        });
+    }
+    /* js/player.js: its link stopped. next: it never played, another of its links now. How many it has */
+    function liveAgain(url, next) {
+        var t = liveTurn[url] = liveTurn[url] || { i: 0 };
+        if (next) t.i++;
+        return t.n || 1;
+    }
     /* The account itself: its addons, and (2.2) their catalogs. Beyond them a title shows when your playlist has it, or
        when your addons have a stream for it, js/data.js findTitles */
     function firstAddons(src) {
@@ -479,6 +582,10 @@
         return firstAddons(src).then(function () { return addons(src); }).then(function () {
             out.account = { server: isLocal(src) ? T("No account") : src.email || "Stremio", kind: "stremio" };
             return addonCatalogs(src, progress, out);
+        }).then(function () {
+            if (!hasLive(src) || (src.skip && src.skip.live)) return out;
+            progress(T("Loading channels…"));
+            return loadLive(src).then(function (l) { if (l) out.live = l; else out.failed.live = T("no list"); return out; });
         }).catch(function (e) {
             if (e.auth) { save(src, { refused: true }); throw new Error(T("Stremio refused the access. Link the screen again.")); }
             throw e;
@@ -1108,6 +1215,7 @@
         return x ? { x: x, how: "kind" } : { x: list[0], how: "best" };
     }
     function resolve(url) {
+        if (liveUrl(url)) return liveLink(url);
         if (chosen[url]) { if (taken[url]) taken[url].kept = false; return finalLink(chosen[url]); }
         var u = parseUrl(url);
         if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
@@ -1161,6 +1269,7 @@
        already, your debrid service's link of the one Play takes (a new title only looked at adds nothing to your account
        there). Nothing is chosen or remembered here, no engine starts. Answers with the link when it is a plain one, else "" */
     function ahead(url, part, begun) {
+        if (liveUrl(url)) return Promise.resolve("");
         return versions(url, part).then(function (r) {
             var x = r.playable.length ? take(r, realUrl(url)).x : null, l = chosen[url] || (x && x.link) || "";
             if (/^debrid:/.test(l)) return begun ? finalLink(l) : "";
@@ -1256,6 +1365,7 @@
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search, page: page,
+                   hasLive: hasLive, loadLive: loadLive, liveJobs: liveJobs, liveAgain: liveAgain, isLiveUrl: function (u) { return /^stremio:[^:]+:live:/.test(u || ""); },
                    account: account, failed: failed, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
                    wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, isReason: function (s) { return !!said && s === said; }, mayPlay: mayPlay,
