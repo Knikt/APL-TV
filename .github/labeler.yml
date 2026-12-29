@@ -20,6 +20,9 @@ macos:
 linux:
   - changed-files:
       - any-glob-to-any-file: ["desktop/**", "tools/make-appimage.sh", "tools/make-flatpak.sh", "packaging/flatpak/**"]
+apple-tv:
+  - changed-files:
+      - any-glob-to-any-file: ["tvos/**", "tools/make-tvos.py"]
 all-screens:
   - changed-files:
       - any-glob-to-any-file: ["app/js/**", "app/css/**", "app/index.html"]

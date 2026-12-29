@@ -2228,7 +2228,7 @@
     /* (2.5.5, #191) A playlist from a file. A phone, a computer, a browser, an Android TV with a file app: the system's own
        window; another TV: the phone's page sends it. id: a playlist already there, its file changed */
     function picks() {
-        if (TV.DESKTOP || TV.WEB || TV.IOS || (TV.ANDROID && TV.TOUCH)) return true;
+        if (TV.DESKTOP || TV.WEB || (TV.IOS && !TV.TVOS) || (TV.ANDROID && TV.TOUCH)) return true;
         try { return !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.filePicker && global.APLAndroid.filePicker()); } catch (e) { return false; }
     }
     function chooseList(id) {

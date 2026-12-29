@@ -543,7 +543,7 @@
         return crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64u(p[0]) }, keyObj, unb64u(p[1])).then(function (b) { return new TextDecoder("utf-8").decode(new Uint8Array(b)); });
     }
     function canPhone() { return !!(global.crypto && global.crypto.subtle && global.TextEncoder && global.TextDecoder && TV.account && TV.account.server && TV.qr); }
-    function canFile() { return TV.DESKTOP || TV.WEB || (TV.ANDROID && TV.TOUCH) || TV.IOS; }
+    function canFile() { return TV.DESKTOP || TV.WEB || (TV.ANDROID && TV.TOUCH) || (TV.IOS && !TV.TVOS); }
 
     // the QR code, then the boxes the phone leaves at the server (chunk 0 says how many there are)
     function viaPhone() {

@@ -25,5 +25,10 @@ android/app/src/main/res/drawable/banner.png
 *.apk
 *.jks
 *.keystore
+# Apple TV: made by tools/make-tvos.py
+tvos/build/
+xcuserdata/
+*.ipa
+
 tools/guides/out/
 __pycache__/

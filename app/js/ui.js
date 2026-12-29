@@ -1538,7 +1538,7 @@
     };
     var FACES = "🦊 🐼 🦁 🐯 🐨 🐸 🐵 🦄 🐙 🦉 🐧 🐶 🐱 🐰 🐢 🐬 👩 👨 👧 👦 👵 👴 👸 🤴 🤖 👻 👽 🎬 🎮 ⚽ 🎸 🍿".split(" ");
     // a phone, a computer, a browser: they can give a photo (Android's app from the one that opens its gallery)
-    function canPhoto() { return !!(TV.DESKTOP || TV.WEB || TV.IOS || (TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.canPick === "function" && APLAndroid.canPick())); }
+    function canPhoto() { return !!(TV.DESKTOP || TV.WEB || (TV.IOS && !TV.TVOS) || (TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.canPick === "function" && APLAndroid.canPick())); }
     function takePhoto(done) {
         var inp = document.createElement("input");
         inp.type = "file"; inp.accept = "image/*";

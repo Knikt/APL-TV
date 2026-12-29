@@ -12,6 +12,7 @@ name: Package
 #   apl-tv-vX.Y.Z-windows-x64.zip  (2.0) Windows: the app's folder, and APL-TV-Setup-X.Y.Z.exe, its installer.
 #   apl-tv-vX.Y.Z-linux-x64.tar.gz (2.0) Linux and the Steam Deck: the app's folder (it adds itself to the menu),
 #   apl-tv-vX.Y.Z-linux-x86_64.AppImage  and the same in one file (tools/make-appimage.sh).
+#   apl-tv-vX.Y.Z-tvos.ipa         (#120) Apple TV (tvos/). Not signed: Sideloadly signs it for each Apple TV.
 # Not in the Release, a workflow artifact only (the stores update the app themselves, see make-android.py):
 #   apl-tv-vX.Y.Z-googleplay.aab   (2.0) for Google Play;  apl-tv-vX.Y.Z-amazon.apk  for the Amazon Appstore.
 on:
@@ -223,9 +224,27 @@ jobs:
             dist/apl-tv-v*-macos-universal.dmg
           if-no-files-found: error
 
+  # (#120) Apple TV: the same page in an app of its own (tvos/), built with Xcode
+  tvos:
+    name: APL TV .ipa (Apple TV)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the package
+        run: python3 tools/make-tvos.py --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APL-TV-tvos
+          path: dist/apl-tv-v*-tvos.ipa
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wgt, ipk, apk, desktop]
+    needs: [wgt, ipk, apk, desktop, tvos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -234,11 +253,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-          pattern: APL-TV-{wgt,ipk,apk,win32,linux,darwin}
+          pattern: APL-TV-{wgt,ipk,apk,win32,linux,darwin,tvos}
       - name: Every package is there
         run: |
           ls -l dist
-          for f in dist/apl-tv-v*.wgt dist/apl-tv-tizen4-v*.wgt dist/apl-tv-v*-lg-webos.ipk dist/apl-tv-v*-lg-webos-4k.ipk dist/apl-tv-v*-android.apk dist/SHA256SUMS-wgt.txt dist/SHA256SUMS-ipk.txt dist/SHA256SUMS-apk.txt dist/apl-tv-v*-windows-x64.zip dist/APL-TV-Setup-*.exe dist/apl-tv-v*-linux-x64.tar.gz dist/apl-tv-v*-linux-x86_64.AppImage dist/apl-tv-v*-linux-x86_64.flatpak dist/apl-tv-v*-macos-universal.dmg; do
+          for f in dist/apl-tv-v*.wgt dist/apl-tv-tizen4-v*.wgt dist/apl-tv-v*-lg-webos.ipk dist/apl-tv-v*-lg-webos-4k.ipk dist/apl-tv-v*-android.apk dist/SHA256SUMS-wgt.txt dist/SHA256SUMS-ipk.txt dist/SHA256SUMS-apk.txt dist/apl-tv-v*-windows-x64.zip dist/APL-TV-Setup-*.exe dist/apl-tv-v*-linux-x64.tar.gz dist/apl-tv-v*-linux-x86_64.AppImage dist/apl-tv-v*-linux-x86_64.flatpak dist/apl-tv-v*-macos-universal.dmg dist/apl-tv-v*-tvos.ipa; do
             [ -e "$f" ] || { echo "::error::missing $f" >&2; exit 1; }
           done
           [ -z "$(ls dist/*-personal* 2>/dev/null)" ] || { echo "::error::a personal package must never be published" >&2; exit 1; }
@@ -262,8 +281,9 @@ jobs:
           mv apl-tv-v*-linux-x86_64.AppImage apl-tv-linux-x86_64.AppImage
           mv apl-tv-v*-linux-x86_64.flatpak apl-tv-linux-x86_64.flatpak
           mv apl-tv-v*-macos-universal.dmg apl-tv-macos-universal.dmg
+          mv apl-tv-v*-tvos.ipa apl-tv-tvos.ipa
           sha256sum apl-tv-android.apk > SHA256SUMS-apk.txt
-          sha256sum apl-tv.wgt apl-tv-v*.wgt apl-tv-tizen4.wgt apl-tv-lg-webos.ipk apl-tv-v*-lg-webos.ipk apl-tv-lg-webos-4k.ipk apl-tv-v*-lg-webos-4k.ipk apl-tv-android.apk APL-TV-Setup.exe apl-tv-windows-x64.zip apl-tv-macos-universal.dmg apl-tv-linux-x86_64.flatpak apl-tv-linux-x86_64.AppImage apl-tv-linux-x64.tar.gz > SHA256SUMS.txt
+          sha256sum apl-tv.wgt apl-tv-v*.wgt apl-tv-tizen4.wgt apl-tv-lg-webos.ipk apl-tv-v*-lg-webos.ipk apl-tv-lg-webos-4k.ipk apl-tv-v*-lg-webos-4k.ipk apl-tv-android.apk APL-TV-Setup.exe apl-tv-windows-x64.zip apl-tv-macos-universal.dmg apl-tv-linux-x86_64.flatpak apl-tv-linux-x86_64.AppImage apl-tv-linux-x64.tar.gz apl-tv-tvos.ipa > SHA256SUMS.txt
           ls -l
       - uses: softprops/action-gh-release@v2
         with:
@@ -289,5 +309,6 @@ jobs:
             dist/apl-tv-linux-x86_64.flatpak
             dist/apl-tv-linux-x86_64.AppImage
             dist/apl-tv-linux-x64.tar.gz
+            dist/apl-tv-tvos.ipa
             dist/SHA256SUMS.txt
           generate_release_notes: true
