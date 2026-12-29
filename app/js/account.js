@@ -194,7 +194,7 @@
         try { if (TV.crash && TV.crash.model && !TV.IOS) m = TV.crash.model(); } catch (e) {}
         if (TV.WEBOS) m = String(m || "").replace(/\.[A-Z0-9]{4,}$/i, "");      // LG's model without its region: "OLED55G56LS", not "OLED55G56LS.DEUQLJP"
         var ua = global.navigator ? navigator.userAgent : "", os = /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "";
-        var kind = TV.IOS ? (global.APLiOS.device === "pad" ? "iPad" : "iPhone") : TV.TIZEN ? "Samsung" : TV.WEBOS ? "LG" : TV.DESKTOP ? (global.APLDesktop && (global.APLDesktop.deck || global.APLDesktop.steamDeck) ? "Steam Deck" : T("Computer") + (os ? " " + os : "")) : TV.PHONE ? T("Phone") : TV.ANDROID ? "Android TV" : T("Browser");
+        var kind = TV.TVOS ? "Apple TV" : TV.IOS ? (global.APLiOS.device === "pad" ? "iPad" : "iPhone") : TV.TIZEN ? "Samsung" : TV.WEBOS ? "LG" : TV.DESKTOP ? (global.APLDesktop && (global.APLDesktop.deck || global.APLDesktop.steamDeck) ? "Steam Deck" : T("Computer") + (os ? " " + os : "")) : TV.PHONE ? T("Phone") : TV.ANDROID ? "Android TV" : T("Browser");
         return (kind + (m ? " " + m : "")).slice(0, 60);
     }
     function why(e) {

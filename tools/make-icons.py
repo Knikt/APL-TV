@@ -1,6 +1,6 @@
 """APL TV's logo at every size each platform shows it, drawn at that size (never a big picture made small).
 
-    python tools/make-icons.py [--font-dir folder with InterDisplay-Bold.ttf and InterDisplay-Regular.ttf]
+    python tools/make-icons.py [--font-dir folder with InterDisplay-Bold.ttf and InterDisplay-Regular.ttf] [--tvos: Apple TV's only]
 
 The logo: a play arrow of five metal bars on black, the middle one lit in red, longer than the others. Its shape is
 the one of the site's (1024 x 1024); at small sizes its bars and the gaps between them are whole pixels, and the arrow
@@ -16,9 +16,11 @@ Writes (kept in the repository, so that the packages need no font and no more th
                             TV banner: 320, 480 and 640 px wide, as each density wants)
   brand/apple/              icon-1024.png (iPhone, iPad: square, no transparency), mac-16...1024.png (Apple's grid:
                             824 of 1024, a soft shadow)
+  tvos/Assets.xcassets/     Apple TV: the icon in two layers (tvOS moves one over the other), 400 x 240 and 1280 x 768, and
+                            the picture over the Home screen's first row (Top Shelf), 1920 and 2320 x 720
   desktop/icon.ico          16, 20, 24, 32, 40, 48, 64, 128, 256
 """
-import io, math, os, struct, sys
+import io, json, math, os, struct, sys
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -170,7 +172,33 @@ def mac(size):
         sh.putalpha(a.filter(ImageFilter.GaussianBlur(size * 0.012)).point(lambda v: int(v * 0.34))); out.alpha_composite(sh)
     out.alpha_composite(t, (o, o)); return out
 
+def tvos():
+    """Apple TV's asset catalog, with the lists Xcode wants beside the pictures."""
+    at, info = ("tvos", "Assets.xcassets"), {"author": "xcode", "version": 1}
+    def listed(o, *path):
+        p = os.path.join(ROOT, *at, *path); os.makedirs(p, exist_ok=True)
+        with open(os.path.join(p, "Contents.json"), "w", encoding="utf-8", newline="\n") as f: json.dump(dict(o, info=info), f, indent=2); f.write("\n")
+    def pictures(make, w, h, scales, *path):
+        for s in scales: save(make(w * s, h * s), *at, *path, "%dx.png" % s)
+        listed({"images": [{"filename": "%dx.png" % s, "idiom": "tv", "scale": "%dx" % s} for s in scales]}, *path)
+    brand = "Brand.brandassets"
+    front = lambda w, h: centered(Image.new("RGBA", (w, h), (0, 0, 0, 0)), (w, h), h * 0.6, False)
+    back = lambda w, h: background(w, h)
+    for name, w, h, scales in (("Icon", 400, 240, (1, 2)), ("Icon-Large", 1280, 768, (1,))):
+        stack = (brand, name + ".imagestack")
+        listed({"layers": [{"filename": "Front.imagestacklayer"}, {"filename": "Back.imagestacklayer"}]}, *stack)
+        for layer, make in (("Front", front), ("Back", back)):
+            listed({}, *stack, layer + ".imagestacklayer")
+            pictures(make, w, h, scales, *stack, layer + ".imagestacklayer", "Content.imageset")
+    shelf = lambda w, h: wordmark(w, h, h * 0.3).convert("RGB")
+    pictures(shelf, 1920, 720, (1, 2), brand, "Shelf.imageset"); pictures(shelf, 2320, 720, (1, 2), brand, "Shelf-Wide.imageset")
+    listed({"assets": [{"filename": f, "idiom": "tv", "role": r, "size": z} for f, r, z in (
+        ("Icon-Large.imagestack", "primary-app-icon", "1280x768"), ("Icon.imagestack", "primary-app-icon", "400x240"),
+        ("Shelf-Wide.imageset", "top-shelf-image-wide", "2320x720"), ("Shelf.imageset", "top-shelf-image", "1920x720"))]}, brand)
+    listed({})
+
 if __name__ == "__main__":
+    if "--tvos" in sys.argv: tvos(); print("Apple TV's icons ready"); sys.exit()
     os.makedirs(os.path.join(ROOT, "brand", "web"), exist_ok=True)
     save(rounded(tile(512)), "app", "icon.png"); save(tile(512).convert("RGB"), "app", "icon-square.png")
     for s in (16, 32, 48): save(rounded(tile(s)), "brand", "web", "favicon-%d.png" % s)
@@ -197,4 +225,5 @@ if __name__ == "__main__":
     open(os.path.join(ROOT, "brand", "android", "mipmap-anydpi-v26", "ic_launcher.xml"), "w", encoding="utf-8", newline="\n").write(xml)
     save(tile(1024).convert("RGB"), "brand", "apple", "icon-1024.png")
     for s in (16, 32, 64, 128, 256, 512, 1024): save(mac(s), "brand", "apple", "mac-%d.png" % s)
+    tvos()
     print("icons ready")

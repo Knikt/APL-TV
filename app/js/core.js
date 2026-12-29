@@ -60,6 +60,8 @@
     /* (2.0) APL TV for iPhone and iPad (ios/): the iOS app gives the page the Android app's link (window.APLAndroid,
        so TV.ANDROID) and its own (window.APLiOS). Its App Store build has no torrents and no debrid service. */
     TV.IOS = TV.ANDROID && !!global.APLiOS;
+    /* (#120) an Apple TV (tvos/): the same player and link as an iPhone, a TV's page and remote, and no file nor photo to choose */
+    TV.TVOS = TV.IOS && global.APLiOS.device === "tv";
     /* the store this package came from: "play", "amazon", "apple", "samsung", "lg", "" for ours (GitHub). A store's package shows no price nor
        link to buy elsewhere (js/ui.js becomeSupporter, js/app.js DONATE); Google Play's and Apple's bring every update */
     TV.STORE = "";

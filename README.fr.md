@@ -302,6 +302,15 @@ En attendant la version App Store (janvier), APL TV se présente comme un fichie
 
 Le `.ipa` a tout, torrents et services debrid compris, et se met à jour tout seul. La version App Store n'aura ni torrents ni services debrid, comme Apple l'exige, et sera mise à jour par l'App Store.
 
+### Apple TV
+
+Pour une Apple TV 4K ou HD avec tvOS 16 ou plus récent. Ses pages sont affichées par le WebKit de tvOS, qu'Apple garde pour lui : elle ne pourra jamais être sur l'App Store. Elle se construit sur un Mac avec Xcode et sa plateforme tvOS, pour votre propre Apple TV.
+
+1. `python3 tools/make-tvos.py` crée `dist/apl-tv-tvos.ipa` : installez-le avec [Sideloadly](https://sideloadly.io), connecté à votre compte Apple.
+2. Ou ouvrez `tvos/APLTV.xcodeproj` dans Xcode, choisissez votre équipe dans Signing & Capabilities et votre Apple TV en haut, puis Run.
+
+Avec un compte Apple gratuit, il faut l'installer à nouveau après 7 jours. Son fonctionnement et ses limites : [tvos/README.md](tvos/README.md) (en anglais).
+
 ### Windows
 
 Lance [`APL-TV-Setup.exe`](https://github.com/Knikt/APL-TV/releases/latest/download/APL-TV-Setup.exe) : APL TV arrive dans le menu Démarrer. Ou dézippe [`apl-tv-windows-x64.zip`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-windows-x64.zip) où tu veux et ouvre `APL TV.exe`. Windows 10 et 11, 64 bits.
