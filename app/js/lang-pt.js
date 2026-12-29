@@ -3568,6 +3568,8 @@ window.TV_LANG_PT = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "Um palácio do cinema dos anos 1930: seu filme na tela, entre cortinas de veludo.",
     "Space Station": "Estação espacial",
     "3D Themes": "Temas em 3D",
+    "No picture right now": "Sem imagem no momento",
+    "Your provider may allow fewer videos at once.": "Seu provedor pode permitir menos vídeos ao mesmo tempo.",
     "Allow APL TV to Install Its Update": "Permita que o APL TV instale a atualização",
     "Android asks for it once. Turn it on for APL TV, then come back here: the installation goes on.": "O Android pede isso só uma vez. Ative para o APL TV e volte aqui: a instalação continua.",
     "If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.": "Se o Google Play Protect bloquear, escolha \"Mais detalhes\" e depois \"Instalar mesmo assim\": é um alarme falso que já informamos ao Google.",

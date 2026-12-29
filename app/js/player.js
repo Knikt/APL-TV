@@ -386,6 +386,13 @@
         var A = global.APLDesktop, c = cur, o = c && c.opts;
         if (!A || !A.why || useAv || !c || started || c.failed || !/^https?:\/\//i.test(String(at))) return false;
         if (c.asking) return true;                            // (the <video> says the same failure after mpegts.js)
+        if (o._old && c.url !== o._old) {                     // (3.8.11, #221) not through the helper either: the server itself again, and why
+            var plain = o._old;
+            o._old = null; o._oldNo = true; keepOld(plain, false);
+            TV.log("not through the helper either (" + why + "): the server itself again");
+            open(plain, o, false);
+            return true;
+        }
         if (!(code === 4 || (code === undefined && /^(TS Exception|TS ConnectingTimeout|HLS (manifest|level|frag|key)Load)/.test(why)))) return false;
         if (o._why >= 3) { if (o._whyIs) then(o._whyIs); return !!o._whyIs; }      // (its reconnections don't ask again and again)
         o._why = (o._why || 0) + 1;
@@ -398,11 +405,36 @@
                 open(c.url, o, false);
                 return;
             }
-            if (r && r.error) TV.log("this server can't be reached from here: " + r.error);
+            if (r && r.old && !o._oldNo && TV.helper && TV.helper.relay) {
+                TV.log("this server only speaks an old secure connection (" + r.error + "): its videos through the helper");
+                keepOld(at, true); oldOpen(c.url, o);
+                return;
+            }
+            if (r && r.error) TV.log("this server can't be reached from here: " + r.error + (r.helper ? " (the helper: " + String(r.helper).slice(0, 160) + ")" : ""));
             o._whyIs = r && r.error ? "NET " + r.error : r && r.status >= 400 ? "HTTP " + r.status : "";
             then(o._whyIs || why, r ? r.status : undefined);      // (its status: not asked a second time)
         });
         return true;
+    }
+    /* (3.8.11, #221) A computer: a server whose secure connection is too old for Chromium. The helper asks it instead (its
+       relay, as for a portal's movies), at once for its next videos. One that does not play that way is forgotten. */
+    function wantsOld(url) { return !!TV.MSE_PLAYER && !!global.APLDesktop && !!(TV.load("oldTls", {}) || {})[hostOf(url)] && !!TV.helper && !!TV.helper.relay; }
+    function keepOld(url, on) {
+        var m = TV.load("oldTls", {}) || {}, h = hostOf(url), k = Object.keys(m);
+        if (!h || !m[h] === !on) return;
+        if (on) { if (k.length > 60) delete m[k[0]]; m[h] = 1; } else delete m[h];
+        TV.save("oldTls", m);
+    }
+    function oldAsk(url) { var ua = TV.vidUaFor(url); return TV.helper.relay(url, "hls-" + fp(hostOf(url) + ua), ua ? { "User-Agent": ua } : {}); }
+    function oldOpen(url, opts) {
+        var my = ++token;
+        clearTimeout(watchdog); clearTimeout(retryTimer);
+        closeAv();
+        cur = { url: url, opts: opts, token: my };
+        buffering = true; emit("onBuffering", true);
+        opts._old = url;
+        oldAsk(url).then(function (a) { if (cur && cur.token === my) open(a, opts, false); },
+            function (e) { if (cur && cur.token === my) { TV.log("the helper's relay: " + e.message); keepOld(url, false); open(url, opts, false); } });
     }
     /* (2.1) A computer: a server that only lets some players in gets the name it lets in, as Samsung's and Android's
        players send it (core.js remembered it, or you gave it in the playlist's settings). The window sends it with that
@@ -498,8 +530,9 @@
         if (useAv) {
             // (2.3) the screen's own picture in a window (Live TV, the Guide, the corner) inside the margins (js/margins.js)
             var at = shaped(TV.margins ? TV.margins.rect(rect, FULL) : rect);
+            // (2.4) the window may not be 16:9 any more. (3.8.11, #255) Before its place, which so has the last word
+            if (wide169 && TV.TIZEN) applyPicture();
             try { av.setDisplayRect(at[0], at[1], at[2], at[3]); } catch (e) { TV.log("setDisplayRect: " + e.message); }
-            if (wide169 && TV.TIZEN) applyPicture();                // (2.4) the window may not be 16:9 any more
         } else if (video) {
             var on = shaped(rect);
             video.style.left = on[0] + "px"; video.style.top = on[1] + "px";
@@ -518,24 +551,34 @@
     }
     /* (2.4, mail from a Samsung owner: ghosting and double images on movement, the same stream smooth in other apps)
        Samsung: a 16:9 picture in a 16:9 window (full screen above all) shown in FULL_SCREEN, as other apps open it:
-       the same size as LETTER_BOX there, without Samsung's letterbox path. Other shapes keep Fit (LETTER_BOX). */
+       the same size as LETTER_BOX there, without Samsung's letterbox path. Other shapes keep Fit (LETTER_BOX).
+       (3.8.11, #255) Full screen only: in a window (Live TV > List, the corner) Fit, the same size there too. On a 2023 OLED
+       with Tizen 9 the picture filled the screen although its window had been given */
     var wide169 = false;
     function is169(w, h) { return w > 0 && h > 0 && Math.abs(w / h - 16 / 9) < 0.03; }
     function displayMethod(mode) {
         if (shape) return METHODS.fill;
         var at = TV.margins && rect ? TV.margins.rect(rect, FULL) : rect || FULL;
-        return mode === "fit" && TV.TIZEN && wide169 && is169(at[2], at[3]) ? METHODS.fill : METHODS[mode];
+        return mode === "fit" && TV.TIZEN && wide169 && (!rect || rect[2] >= FULL[2]) && is169(at[2], at[3]) ? METHODS.fill : METHODS[mode];
+    }
+    /* (3.8.11, #255) Samsung: the picture moved while its channel was still opening (from the Guide, where it plays full screen
+       behind the grid, to Live TV > List and its box). Nothing says that the TV keeps a place given while it prepares a stream:
+       given again once it is ready, and at the first picture */
+    function again0(opts) {
+        if (!TV.TIZEN || opts._at0 === undefined || opts._at0 === String(opts.rect || "")) return;
+        place(opts.rect);
+        opts._moved = true;
     }
     // Samsung: how the picture is shown, said once in the log at its first picture (a report then says it)
     function samsungPicture(si) {
         if (!TV.TIZEN || !cur) return;
         wide169 = !!(si && is169(si.w, si.h));
-        applyPicture();
+        if (wide169) place(cur.opts && cur.opts.rect); else applyPicture();
         var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit", at = TV.margins && rect ? TV.margins.rect(rect, FULL) : rect || FULL;
         var full = at[0] <= 0 && at[1] <= 0 && at[2] >= FULL[2] && at[3] >= FULL[3];
         TV.log("Samsung picture: " + displayMethod(mode).replace("PLAYER_DISPLAY_MODE_", "") + " (Picture Size " + (shape || mode) + ")" + ", " + (full ? "full screen" : "window " + at.join(",")) +
                ", 4K mode " + (cur.opts && cur.opts.uhd && canUhd() ? "on" : "off") + (cur.opts && cur.opts._best ? ", best picture through the helper" : "") +
-               (TV.pref("screenMargin") ? ", margins " + TV.pref("screenMargin") + " %" : "") + (document.body.classList.contains("is-fullscreen") ? ", the player full screen" : ", in a page"));
+               (TV.pref("screenMargin") ? ", margins " + TV.pref("screenMargin") + " %" : "") + (document.body.classList.contains("is-fullscreen") ? ", the player full screen" : ", in a page") + (cur.opts && cur.opts._moved ? ", moved while it opened" : ""));
     }
     function applyPicture() {
         var mode = METHODS[TV.pref("pictureMode")] ? TV.pref("pictureMode") : "fit";
@@ -1169,6 +1212,7 @@
         opts._best = false; opts._orig = null;
         opts._mpa = null;                                      // (2.4.2, #153)
         opts._add = null; opts._pieces = false;                // (3.8.3, #246)
+        opts._old = null; opts._oldNo = false;                 // (3.8.11, #221)
         if (cur && cur.opts && cur.opts._mk) boxClose(cur.opts._mk);      // the film before: its connection to the provider let go
         opts._mk = null; opts._box = ""; opts._stuck = false; opts._mkTried = opts._mkAgain = false;           // (2.4.5, #148)
         attempts = 0;
@@ -1199,6 +1243,7 @@
         }
         if (cantHere(url, opts)) return;                       // (2.5, #148) its file read before
         if (wantsAdd(url, opts.live) && TV.helper && TV.helper.relay && !opts.small) { addOpen(url, opts, false); return; }      // (3.8.3, #246)
+        if (wantsOld(url)) { oldOpen(url, opts); return; }     // (3.8.11, #221)
         // a link already seen keeping its smallest picture (#54): straight to the helper's copy with the best one
         if (useAv && bestOf[url]) { opts._best = true; opts._orig = url; open(bestOf[url], opts, false); return; }
         if (bestFirst(url, opts, false)) return;               // (2.5, #134) or seen so on this screen before
@@ -1434,6 +1479,7 @@
                         var si = streamInfo();
                         if (si) TV.log("picture " + si.w + "x" + si.h + " " + si.codec + " " + si.fps + "fps");
                         startLog();
+                        again0(opts);
                         samsungPicture(si);                        // (2.4)
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
                         if (opts._best && opts._orig && si && si.h) rememberBest(opts._orig, opts, true);      // (2.5, #134)
@@ -1484,6 +1530,7 @@
                 ondrmevent: function () {}
             });
             place(opts.rect);
+            opts._at0 = String(opts.rect || "");
             applyPicture();
             if (opts.uhd && canUhd()) { try { av.setStreamingProperty("SET_MODE_4K", "TRUE"); } catch (e) { TV.log("4K mode: " + e.message); } }
             // A stream with several qualities (HLS, DASH): the best one from the start, never the lowest
@@ -1513,6 +1560,7 @@
                 if (!cur || cur.token !== my) return;
                 if (opts.start && !opts.live) { try { av.seekTo(Math.floor(opts.start * 1000)); } catch (e) {} }
                 emit("onReady");                                   // audio tracks and subtitles are known now
+                again0(opts);
                 try { av.play(); emit("onPlaying"); } catch (e) { fail("play: " + e.message); }
             }, function (err) {
                 if (!cur || cur.token !== my) return;
@@ -2087,7 +2135,7 @@
 
     TV.player = {
         // (3.8.3, #246) an address for another player of the page (js/multiview.js): the helper's when this server wants the token on the pieces
-        address: function (url) { var add = wantsAdd(url, true); return add && TV.helper && TV.helper.relay ? TV.helper.relay(url, "hls-" + fp(hostOf(url) + TV.vidUaFor(url)), TV.vidUaFor(url) ? { "User-Agent": TV.vidUaFor(url) } : {}).then(function (a) { return relayName(a, add); }, function () { return url; }) : null; },
+        address: function (url) { var add = wantsAdd(url, true); if (!add && wantsOld(url)) return oldAsk(url).then(null, function () { return url; }); return add && TV.helper && TV.helper.relay ? TV.helper.relay(url, "hls-" + fp(hostOf(url) + TV.vidUaFor(url)), TV.vidUaFor(url) ? { "User-Agent": TV.vidUaFor(url) } : {}).then(function (a) { return relayName(a, add); }, function () { return url; }) : null; },
         stillCounted: stillCounted, known4k: knownUhd, slowLine: lineIsSlow,
         tvDrawsSubs: function () { return !useAv && lgOn >= 0; },
         hop: hop, looksHop: function (u) { return !!AV0 && (TV.TIZEN || TV.ANDROID) && looksHop(u); },          // (3.0) js/instant.js

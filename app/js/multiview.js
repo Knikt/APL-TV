@@ -18,6 +18,8 @@
    (3.3, asked on r/APLSuite) And one big with one small.
    (3.8.2, asked on r/APLSuite) A movie's or an episode's own controls on its
    tile: OK on the one you hear, or its menu (controls, below).
+   (3.8.11, #223) A tile that freezes is opened again by itself, the others go
+   on; after a few tries it says so, and OK tries again (watch, below).
    ============================================================ */
 (function (global) {
     "use strict";
@@ -27,7 +29,7 @@
     var main = 0;          // the tile the main player shows
     var audio = 0;         // the tile you hear
     var saved = -1;        // the saved multiview on screen (its place in the list), -1: none
-    var picker = null, followTimer = null, hintUntil = 0, hintTimer = null;
+    var picker = null, followTimer = null, hintUntil = 0, hintTimer = null, guard = null;
 
     // (3.3) the layout "one big, one small": 5, as the versions before open a saved one side by side
     var PAIR = 5;
@@ -124,6 +126,7 @@
         this.stop();
         o = o || {};
         this.held = false;
+        this.born = this.movedAt = Date.now(); this.last = -1; this.ran = false; this.buf = false;          // (3.8.11) still, below
         var store = global.webapis && global.webapis.avplaystore;
         var self = this;
         if (store && store.getPlayer && !TV.PREVIEW) {
@@ -133,7 +136,7 @@
                 TV.$("mv").appendChild(this.obj);
                 this.p = store.getPlayer();
                 this.p.open(url);
-                this.p.setListener({ onerror: function (e) { TV.log("multiview extra error " + e); onErr(String(e)); }, onbufferingstart: function () {}, onbufferingcomplete: function () {} });
+                this.p.setListener({ onerror: function (e) { TV.log("multiview extra error " + e); onErr(String(e)); }, onbufferingstart: function () { self.buf = true; }, onbufferingcomplete: function () { self.buf = false; } });
                 var at = TV.margins ? TV.margins.rect(r, TV.player.FULL) : r;        // (2.3) inside the margins (js/margins.js)
                 this.p.setDisplayRect(at[0], at[1], at[2], at[3]);
                 this.p.prepareAsync(function () { try { if (o.start > 0) self.p.seekTo(Math.floor(o.start * 1000), function () {}, function () {}); self.p.play(); } catch (e) { onErr(e.message); } }, function (e) { TV.log("multiview extra prepare " + (e && e.name)); onErr(String(e && e.name || e)); });
@@ -151,8 +154,10 @@
             this.again = B.mvPlace ? null : function (q) { try { if (o.vod && B.mvPlayAt) B.mvPlayAt(self.i, String(url), q[0], q[1], q[2], q[3], self.pos() || o.start || 0); else B.mvPlay(self.i, String(url), q[0], q[1], q[2], q[3]); } catch (e) {} };
             // (2.3) a movie: from where you stopped (an older app without it: from the beginning)
             try { if (B.mvTop) B.mvTop(this.i, !!o.top); } catch (e) {}            // (3.6) before it is made: over the main video
+            this.soft = !!(o.soft && B.mvSoft);
+            try { if (B.mvSoft) B.mvSoft(this.i, this.soft); } catch (e) {}       // (3.8.11) Android's own decoder first (watch, below)
             try { if (o.vod && B.mvPlayAt) B.mvPlayAt(this.i, String(url), r[0], r[1], r[2], r[3], o.start || 0); else B.mvPlay(this.i, String(url), r[0], r[1], r[2], r[3]); } catch (e) { onErr(e.message); }
-            TV.log("multiview: tile " + this.i + " with ExoPlayer");
+            TV.log("multiview: tile " + this.i + " with ExoPlayer" + (this.soft ? ", Android's own decoder" : ""));
             return;
         }
         // (3.8.3, #221) a computer: a server whose certificate is not valid is let in here too, once (js/player.js deskWhy)
@@ -207,6 +212,22 @@
     // (2.3) where its video is and how long it is, in seconds (0: it cannot tell)
     Extra.prototype.pos = function () { try { return this.v ? this.v.currentTime : this.p ? this.p.getCurrentTime() / 1000 : this.kind === "native" && B.mvPos ? B.mvPos(this.i) : 0; } catch (e) { return 0; } };
     Extra.prototype.dur = function () { try { var d = this.v ? this.v.duration : this.p ? this.p.getDuration() / 1000 : this.kind === "native" && B.mvDur ? B.mvDur(this.i) : 0; return isFinite(d) ? d : 0; } catch (e) { return 0; } };
+    /* (3.8.11, #223) for how long its picture has stood still, in ms (-1: it cannot tell: an Android package without mvStill).
+       ran: it has moved since it was opened */
+    Extra.prototype.still = function () {
+        var now = Date.now(), p;
+        if (this.kind === "native") {
+            if (typeof B.mvStill !== "function") return -1;
+            try { p = B.mvStill(this.i) * 1000; } catch (e) { return -1; }
+            if (p < now - this.born - 5000) this.ran = true;
+            return p;
+        }
+        p = this.pos();
+        if (p !== this.last) { if (p > 0 && this.last >= 0) this.ran = true; this.last = p; this.movedAt = now; }
+        // paused by the system; or a Samsung player that never said where it is and does not wait for anything: not known
+        else if (this.v ? this.v.paused && !this.v.ended : !this.ran && !this.buf) this.movedAt = now;
+        return now - this.movedAt;
+    };
     // (3.8.2) paused by you, and moved in its video
     Extra.prototype.canHold = function () { return this.kind !== "native" || typeof B.mvPause === "function"; };
     Extra.prototype.hold = function (on) {
@@ -269,15 +290,16 @@
             if (!s) t.innerHTML = "<div class='mvt__empty'><div class='mvt__plus'>" + TV.icon("plus", 44) + "</div><span>" + esc(T("Add a channel or a video")) + "</span></div>";
             else {
                 t.innerHTML = "<div class='mvt__label'><span class='mvt__audio'>" + TV.icon("speaker", 22) + "</span><span>" + esc(nameOf(s)) + "</span></div>" +
-                    (s.err ? "<div class='mvt__err'>" + esc(TV.WEBOS ? T("LG TVs play one video at a time.") : s.vod ? T("This screen cannot play one more video at once.") : T("This screen cannot play one more channel at once.")) + "</div>" : "");
+                    (s.err === "stopped" ? stoppedHtml(i) : s.err ? "<div class='mvt__err'>" + esc(TV.WEBOS ? T("LG TVs play one video at a time.") : s.vod ? T("This screen cannot play one more video at once.") : T("This screen cannot play one more channel at once.")) + "</div>" : "");
             }
+            if (s && s.busy && !s.err) t.appendChild(el("div", "mvt__wait", TV.spinner(r[2] >= 700 ? 72 : 52)));          // (3.8.11)
             // (3.8.2) paused by you: said in its middle, its controls gone
-            if (s && s.vod && !s.err && heldAt(i)) t.appendChild(el("div", "mvt__held", TV.icon("pause", 40)));
+            else if (s && s.vod && !s.err && heldAt(i)) t.appendChild(el("div", "mvt__held", TV.icon("pause", 40)));
             if (i === focus) t.classList.add("is-focused");
             root.insertBefore(t, listBox);
             tiles.push(t);
         });
-        if (ctl) { if (!slots[ctl.i] || slots[ctl.i].err || !rs[ctl.i]) closeCtl(); else ctl.place(rs[ctl.i]); }
+        if (ctl) { if (!slots[ctl.i] || slots[ctl.i].err || slots[ctl.i].wait || !rs[ctl.i]) closeCtl(); else ctl.place(rs[ctl.i]); }
         screen.tiles = tiles; screen.index = focus;          // a tap or a held finger on a tile (js/touch.js byTile)
         // the keys' hint for a few seconds (it would cover the bottom tiles' names)
         if (Date.now() > hintUntil || listBox) return;
@@ -286,45 +308,138 @@
         var name = saved >= 0 && list()[saved] ? list()[saved].name : "";
         root.insertBefore(el("div", "mvui__hint" + (low ? " is-top" : ""), (name ? "<b>" + esc(name) + "</b> · " : "") + esc(T("OK: sound or add · Hold OK: options · Back: full screen"))), listBox);
     }
-    function start(i) {
+    /* (3.8.11, #223) A tile that froze stayed so without a word (Android: three channels, a provider that lets one connection
+       in): only the main player watches its picture, an extra one said its errors and nothing else, once and for good. Each
+       extra tile is watched here: its picture still for 12 s (25 s to start; a movie 30 and 45), ended or refused, that tile
+       alone is opened again, three times at most (twice when it never had a picture), further and further apart: a provider that counts connections may cut
+       another tile for this one, and that one comes back too. Then it says so, and OK tries again. The player of a tile
+       that waits is closed, its connection goes back to the provider. Not on an LG (one video at a time), nor for a screen
+       that has no decoder left. */
+    var WAITS = [2000, 8000, 25000];
+    /* Android: a chip's decoder that takes one more video and shows nothing of it (the player says it plays): Android's own decoder
+       next. How many the chip really had room for beside the main one is kept two weeks: the tiles after them start with it */
+    var STUCK = "its decoder gives no picture";
+    function softFirst(i) {
+        var k = TV.load("mvSoft", null), n = 0;
+        if (!k || Date.now() - k.at > 14 * 86400000) return false;
+        for (var j = 0; j < 4; j++) if (j !== i && j !== main && players[j] && players[j].kind && !players[j].soft) n++;
+        return n >= k.n;
+    }
+    function softWorks(i) {
+        var n = 0;
+        for (var j = 0; j < 4; j++) if (j !== i && j !== main && players[j] && players[j].ran && !players[j].soft && !B.mvStuck(j)) n++;
+        TV.save("mvSoft", { n: n, at: Date.now() });
+        TV.log("multiview: this device's own decoder shows " + n + " more beside the main one, Android's for the next");
+    }
+    function noRoom(why) { return /ERROR_CODE_DECOD|PLAYER_ERROR_(NOT_SUPPORTED|INVALID|RESOURCE)|InvalidState|InvalidAccess|NotSupportedError|^video 3\b|codec/i.test(why) || why.indexOf(STUCK) === 0; }
+    function failed(i, s, why) {
+        if (!open || slots[i] !== s || s.err || s.wait) return;
+        var x = players[i], n = s.tries || 0, room = TV.WEBOS || noRoom(why), none = false;
+        if (x && x.ran) s.ran = true;
+        if (why.indexOf(STUCK) === 0) { if (x.soft) none = true; else s.soft = s.ran = true; }          // Android's decoder neither: no use
+        var most = WAITS.length - (s.ran ? 0 : 1), over = TV.WEBOS || (room && !s.soft && !(x && x.ran)) || none || n >= most;
+        keepPlace(i);
+        s.on = false;
+        if (x) x.stop();
+        s.busy = s.wait = !over;
+        if (over) s.err = room ? "room" : "stopped";
+        TV.log("multiview tile " + i + ": " + why + (over ? n ? ", given up after " + n + " tries" : "" : ", opened again in " + WAITS[n] / 1000 + " s (" + (n + 1) + " of " + most + ")"));
+        draw();
+        if (over) return;
+        s.tries = n + 1;
+        s.timer = setTimeout(function () {
+            var at = slots.indexOf(s);
+            if (!open || at < 0 || !s.wait) return;
+            start(at, true); applySound();
+        }, WAITS[n]);
+    }
+    function watch() {
+        var seen = Date.now();
+        clearInterval(guard);
+        guard = setInterval(function () {
+            // the app was away (standby, another app): its time does not count
+            var now = Date.now(), away = TV.pageHidden() || now - seen > 6000, drawn = false;
+            seen = now;
+            for (var i = 0; open && i < 4; i++) {
+                var s = slots[i], x = players[i];
+                if (!s || i === main || !x || !x.kind || s.err || s.wait) continue;
+                if (away || x.held) { x.movedAt = now; continue; }
+                var ended = !!(x.v && x.v.ended), still = x.still(), d = s.vod ? x.dur() : 0;
+                if (s.vod && (ended || (d > 0 && x.pos() >= d - 3))) continue;                 // a movie at its end
+                var busy = still < 0 ? false : x.ran ? still > (s.busy ? 1500 : 4000) : !!s.busy || still > 4000;
+                if (busy !== !!s.busy) { s.busy = busy; drawn = true; }
+                if (s.tries && now - x.born > 60000 && (still < 0 || (x.ran && still < 3000))) s.tries = 0;       // good for a minute
+                var stuck = still > 6000 && x.kind === "native" && !!B.mvStuck && B.mvStuck(i);
+                if (x.soft && s.soft && x.ran && still < 1500 && now - x.born > 10000) { s.soft = false; softWorks(i); }
+                if (stuck) failed(i, s, STUCK + " (still for " + Math.round(still / 1000) + " s, the sound goes on)");
+                else if (ended) failed(i, s, "the stream ended");
+                else if (still > (x.ran ? s.vod ? 30000 : 12000 : s.vod ? 45000 : 25000)) failed(i, s, "no picture for " + Math.round(still / 1000) + " s" + (x.ran ? "" : ", never started"));
+            }
+            if (drawn) draw();
+        }, 1000);
+    }
+    // the main player opens its stream again by itself (js/player.js watchStall): what it does is said on its tile too
+    function mainOpts(i, s, o) {
+        function mine() { return open && slots[i] === s && i === main; }
+        o.onError = function (e) { TV.log("multiview main: " + e); if (mine() && !s.err && e !== "cancelled") { s.busy = false; s.on = false; s.err = noRoom(e) ? "room" : "stopped"; draw(); } };
+        o.onReconnect = function (n) { if (mine() && n && !s.busy) { s.busy = true; draw(); } };
+        o.onPlaying = function () { if (slots[i] !== s) return; if (s.vod) s.on = true; if (mine() && (s.busy || s.err)) { s.busy = s.err = false; draw(); } };
+        return o;
+    }
+    // OK or a tap on a tile that says it has no picture
+    function tryAgain(i) { var s = slots[i]; s.tries = 0; s.ran = false; s.busy = true; start(i, true); applySound(); draw(); }
+    // the server a tile's video comes from (a portal's, a media server's: its own name)
+    function serverOf(s) { var u = !s ? "" : s.vod ? s.vod.url || D.vodUrl(s.vod.item, s.vod.ep || undefined) : D.streamUrl(s.ch), m = /^(https?:\/\/[^\/]+|\w+:[^:\/]+)/i.exec(u || ""); return m ? m[1].toLowerCase() : ""; }
+    function stoppedHtml(i) {
+        var h = serverOf(slots[i]), shared = !!h && slots.some(function (o, j) { return o && j !== i && !o.err && serverOf(o) === h; });
+        return "<div class='mvt__stop'><b>" + esc(T("No picture right now")) + "</b>" + (shared ? "<span>" + esc(T("Your provider may allow fewer videos at once.")) + "</span>" : "") + "<i>" + esc(T("Try Again")) + "</i></div>";
+    }
+    // again: opened again by itself (its tries go on)
+    function start(i, again) {
         var s = slots[i], r = rects()[i];
         if (!s) return;
-        s.err = false;
-        if (s.vod) { startVod(i, s, r); return; }
+        clearTimeout(s.timer);
+        s.err = s.wait = false;
+        if (!again) { s.tries = 0; s.busy = s.soft = false; }
+        var run = s.run = (s.run || 0) + 1;
+        if (s.vod) { startVod(i, s, r, run); return; }
         if (i === main) {
-            TV.player.play(D.streamUrl(s.ch), { live: true, rect: r, onError: function (e) { TV.log("multiview main: " + e); } });
+            TV.player.play(D.streamUrl(s.ch), mainOpts(i, s, { live: true, rect: r }));
             D.pushRecent(s.ch.id);
         } else {
-            var x = players[i] = players[i] || new Extra(i), url = D.streamUrl(s.ch), other = TV.player.address ? TV.player.address(url) : null;
-            var go = function (u) { x.play(u, rects()[i] || r, function (e) { TV.log("multiview tile " + i + ": " + e); if (slots[i] === s && !s.err) { s.err = true; draw(); } }, { top: layout === OVER }); };
-            if (!other) { go(url); return; }
-            other.then(function (u) { if (open && slots[i] === s && i !== main && players[i] === x) { go(u); applySound(); } });
+            var x = players[i] = players[i] || new Extra(i), url = D.streamUrl(s.ch);
+            var mine = function () { return open && slots[i] === s && s.run === run && i !== main && players[i] === x; };
+            var go = function (u) { x.play(u, rects()[i] || r, function (e) { if (s.run === run) failed(i, s, String(e)); }, { top: layout === OVER, soft: s.soft || softFirst(i) }); };
+            var send = function (u) {
+                var other = TV.player.address ? TV.player.address(u) : null;
+                if (!other) { go(u); return; }
+                other.then(function (a) { if (mine()) { go(a); applySound(); } });
+            };
+            // (3.8.11) a portal's channel: its real link asked here, as for a movie (the extra player was given the portal's own name for it)
+            if (/^https?:/i.test(url)) { send(url); return; }
+            realUrl(url).then(function (u) { if (mine()) { send(u); applySound(); } }, function (e) { if (s.run === run) failed(i, s, e.message); });
         }
     }
     /* (2.3) a movie or an episode: its episode found first (a series), then the main player (it asks the real link itself)
        or an extra one (asked here); a tile changed meanwhile is left alone */
-    function startVod(i, s, r) {
+    function startVod(i, s, r, run) {
         var v = s.vod;
         s.on = false;
         (v.item.kind === "series" ? episodeOf(v) : Promise.resolve(null)).then(function (ep) {
-            if (slots[i] !== s || !open) return;
+            if (slots[i] !== s || s.run !== run || !open) return;
             if (v.item.kind === "series" && !ep) { TV.toast(T("This episode is no longer in your playlist."), true); remove(i); return; }
             draw();
             var url = v.url || D.vodUrl(v.item, ep || undefined), at = startOf(s);
-            if (!url) { s.err = true; draw(); return; }
-            if (i === main) {
-                TV.player.play(url, { live: false, start: at, rect: r, onError: function (e) { TV.log("multiview main: " + e); },
-                    onPlaying: function () { if (slots[i] === s) s.on = true; } });
-                return;
-            }
+            if (!url) { s.err = "stopped"; s.busy = false; draw(); return; }
+            if (i === main) { TV.player.play(url, mainOpts(i, s, { live: false, start: at, rect: r })); return; }
             realUrl(url).then(function (real) {
-                if (slots[i] !== s || !open || i === main) return;
+                if (slots[i] !== s || s.run !== run || !open || i === main) return;
                 players[i] = players[i] || new Extra(i);
-                players[i].play(real, r, function (e) { TV.log("multiview tile " + i + ": " + e); if (slots[i] === s && !s.err) { s.err = true; draw(); } }, { vod: true, start: at, top: layout === OVER });
+                players[i].play(real, r, function (e) { if (s.run === run) failed(i, s, String(e)); }, { vod: true, start: at, top: layout === OVER, soft: s.soft || softFirst(i) });
                 s.on = true;
                 applySound();
-            }, function (e) { TV.log("multiview tile " + i + ": " + e.message); if (slots[i] === s && !s.err) { s.err = true; draw(); } });
-        }, function () { if (slots[i] === s) { s.err = true; draw(); } });
+            }, function (e) { if (s.run === run) failed(i, s, e.message); });
+        }, function (e) { if (slots[i] === s && s.run === run) { TV.log("multiview tile " + i + ": " + (e && e.message)); s.err = "stopped"; s.busy = false; draw(); } });
     }
     // who you hear: the main player and the extra players that have a switch for it
     function applySound() {
@@ -350,7 +465,7 @@
         var s = slots[k];
         if (!s || k === audio) return;
         var x = players[k], canMain = TV.player.canMute && TV.player.canMute();
-        if (k === main || (canMain && x && x.canSound())) { audio = k; applySound(); draw(); TV.log("multiview: sound on tile " + k); return; }
+        if (k === main || (canMain && x && (x.canSound() || (!TV.WEBOS && (s.busy || s.err))))) { audio = k; applySound(); draw(); TV.log("multiview: sound on tile " + k); return; }
         mainTo(k);
         TV.log("multiview: sound on tile " + k + " (the main player moved there)");
     }
@@ -517,6 +632,7 @@
         TV.pushNav(screen);
         draw();
         restartAll();
+        watch();
     }
     function closeMv(toFull, at) {
         // (2.3) the movies and episodes keep where you are (Continue Watching)
@@ -525,7 +641,7 @@
         open = false;
         closeCtl();
         if (picker) picker.close();                // (3.6) closed with its list open (another page asked for): the list too
-        clearTimeout(followTimer); clearTimeout(namesTimer); namesOf = "";
+        clearTimeout(followTimer); clearTimeout(namesTimer); clearInterval(guard); namesOf = "";
         if (TV.wholePage) TV.wholePage(false);
         if (!toFull && TV.PHONE && TV.videoTurn) TV.videoTurn(false);
         for (var i = 0; i < 4; i++) if (players[i]) players[i].stop();
@@ -805,6 +921,7 @@
         ok: function () {
             clearTimeout(followTimer);
             if (!slots[focus]) { pick(focus); return; }
+            if (slots[focus].err === "stopped") { tryAgain(focus); return; }                  // (3.8.11)
             if (focus === audio && canCtl(focus)) { controls(focus); return; }          // (3.8.2) heard already: its controls
             giveSound(focus);
         },
@@ -869,8 +986,7 @@
     function tileError(i, why) {
         var p = players[i], s = slots[i];
         if (!open || !p || p.kind !== "native" || !s) return;
-        TV.log("multiview tile " + i + ": " + why);
-        if (!s.err) { s.err = true; draw(); }
+        failed(i, s, String(why));
     }
     function refit() {
         if (!open) return;

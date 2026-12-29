@@ -3434,6 +3434,8 @@ window.TV_LANG_TR = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "1930'lardan bir sinema sarayı: filminiz perdede, kadife perdelerin arasında.",
     "Space Station": "Uzay istasyonu",
     "3D Themes": "3B Temalar",
+    "No picture right now": "Şu anda görüntü yok",
+    "Your provider may allow fewer videos at once.": "Sağlayıcın aynı anda daha az videoya izin veriyor olabilir.",
     "Allow APL TV to Install Its Update": "APL TV'nin güncellemesini yüklemesine izin ver",
     "Android asks for it once. Turn it on for APL TV, then come back here: the installation goes on.": "Android bunu yalnızca bir kez sorar. APL TV için aç, sonra buraya dön: yükleme devam eder.",
     "If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.": "Google Play Protect engellerse \"Diğer ayrıntılar\"ı, sonra \"Yine de yükle\"yi seç: bu, Google'a bildirdiğimiz yanlış bir alarm.",

@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "3.8.10") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "3.8.11") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -117,11 +117,12 @@ function reqOpts(target, more) {
     var u = require("url").parse(target), o = { protocol: u.protocol, hostname: u.hostname, port: u.port, path: u.path };
     if (u.auth) o.auth = u.auth;
     if (ipv4Only) o.family = 4;
+    if (oldTls[tlsHost(target)]) oldTlsOpts(o);
     Object.keys(more).forEach(function (k) { o[k] = more[k]; });
     return o;
 }
 
-var PORT = 8765, VERSION = "3.8.10";
+var PORT = 8765, VERSION = "3.8.11";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -251,6 +252,23 @@ function redact(s) {
 }
 
 /* ---------- outgoing requests (redirects, gzip) ---------- */
+/* (3.8.11, #221) A server that only speaks the secure connections of before 2018 (TLS 1.0 and 1.1): refused by browsers and
+   by Node since, while many players still take them. Asked once more with them, its certificate checked as any other's, and
+   so for the rest of this run. OpenSSL also wants its old signatures allowed; Electron's BoringSSL has no such word. */
+var TLS_OLD = /protocol[_ ]version|unsupported[_ ]protocol|version[_ ]too[_ ]low|legacy[_ ]sigalg|handshake[_ ]failure/i;
+var oldTls = {};
+function oldTlsOpts(o) {
+    o.minVersion = "TLSv1";
+    var v = String(process.versions.openssl || "").split(".");
+    if (!process.versions.electron && (+v[0] >= 3 || (+v[0] === 1 && +v[1] >= 1))) o.ciphers = "DEFAULT@SECLEVEL=0";
+}
+function tryOldTls(target, e) {
+    var h = tlsHost(target);
+    if (!h || oldTls[h] || !/^https:/i.test(target) || !TLS_OLD.test(String(e.code || "") + " " + String(e.message || ""))) return false;
+    oldTls[h] = 1;
+    log("the secure connection of " + h + " is an old one (" + (e.code || e.message) + "): asked again with TLS 1.0 and 1.1 allowed");
+    return true;
+}
 var TLS_RETRY = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|DEPTH_ZERO/i;
 /* (2.0) A server that showed a valid certificate once never gets the second try without the check: someone on the
    network could break its certificate on purpose to read a provider's login. Only a server whose own certificate was
@@ -303,6 +321,7 @@ function get(target, timeoutMs, cb, hops, insecure, extra) {
             finish(null, { status: res.statusCode, type: res.headers["content-type"] || "", body: out });
         });
         rq.on("error", function (e) {
+            if (!finished && tryOldTls(target, e)) { finished = true; clearTimeout(timer); get(target, timeoutMs, cb, hops, insecure, extra); return; }
             // IPTV providers often have expired or self-made certificates: once more without the check
             if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) {
                 if (finished) return;
@@ -2009,6 +2028,7 @@ function pxGet(target, hd, cb, hops, insecure) {
             finish(null, res, target);
         });
         rq.on("error", function (e) {
+            if (!done && tryOldTls(target, e)) { done = true; clearTimeout(timer); pxGet(target, hd, cb, hops, insecure); return; }
             if (noV6Route(e) && !done) { done = true; clearTimeout(timer); useIpv4(e, target); pxGet(target, hd, cb, hops, insecure); return; }
             if (!insecure && !done && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { done = true; clearTimeout(timer); pxGet(target, hd, cb, hops, true); return; }
             finish(e);
@@ -8430,6 +8450,14 @@ module.exports.editPage = editPage;
 module.exports.signedManifest = signedManifest;      // (#178) desktop/winupdate.js: the new version for Windows
 module.exports.UPDATE_BASE = UPDATE_BASE;
 module.exports.tlsVerified = tlsVerified;      // (3.4, #221) desktop/certs.js: the same rule for a computer's player
+/* (3.8.11, #221) desktop/certs.js: does this address answer here, an old secure connection included? cb(why not, or "", its status) */
+module.exports.reach = function (u, ua, cb) {
+    pxGet(u, ua ? { "User-Agent": ua } : {}, function (e, res) {
+        if (e) { cb(String(e.code || "") + " " + String(e.message || ""), 0); return; }
+        res.on("error", function () {}); res.destroy();
+        cb("", res.statusCode);
+    });
+};
 module.exports.tlsKnown = function (u) { return !!tlsOkMap()[tlsHost(u)]; };
 module.exports.mpa = mpa;                // (2.4.2) the 44.1 kHz sound converter, for the tests on the PC
 module.exports.ytPage = ytPage;          // and the summaries' player        // and the phone editor

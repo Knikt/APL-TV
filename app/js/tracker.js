@@ -164,5 +164,26 @@
         });
     }
 
-    TV.tracker = { ls: ls, lsSet: lsSet, server: server, appId: appId, tmdbNow: tmdbNow, tmdbOf: tmdbOf, isSeries: isSeries, keyOf: keyOf, localKeys: localKeys, refOf: refOf, numbered: numbered, findMine: findMine, matched: matched, takePauses: takePauses };
+    function addons() { var s = TV.stremio, a = s && s.account && s.account(); return !!a; }          // (js/stremio.js) an addon to play titles with
+    /* (3.8.11, Reddit) The series you watch in a service's other apps: their next episode waits in Continue Watching too
+       (js/home.js lookBack). list: [{ it, at }], the latest first -> { id, item, s, e: the last episode watched there, at,
+       other: 1 }. Left out: one watched here since, taken out of Continue Watching since, rated down, dropped or put on hold
+       there, and a media server's (js/media.js asks the server). */
+    function underWay(list, max) {
+        var d = TV.data, f = d.forgotten(), out = [];
+        list.forEach(function (x) {
+            var it = x.it, src = d.sourceOf && d.sourceOf(it), r = d.resumeOf(it.id), n = { id: it.id, item: it, s: 0, e: 0, at: x.at, other: 1 }, away = false;
+            if (out.length >= max || !isSeries(it) || !x.at || f[it.id] >= x.at || (r && r.at > x.at - 300000)) return;
+            if ((src && (src.type === "jellyfin" || src.type === "plex")) || (TV.likes && TV.likes.of(it.id) < 0)) return;
+            [TV.trakt, TV.simkl].forEach(function (t) {
+                var l = t && t.linked() ? t.seenEps(it) : null, k, m;
+                if (l && t.left && t.left(it)) away = true;
+                for (k in l) if ((m = /^(\d+):(\d+)$/.exec(k)) && +m[1] > 0 && (+m[1] > n.s || (+m[1] === n.s && +m[2] > n.e))) { n.s = +m[1]; n.e = +m[2]; }
+            });
+            if (n.s && !away) out.push(n);
+        });
+        return out;
+    }
+
+    TV.tracker = { ls: ls, lsSet: lsSet, server: server, appId: appId, tmdbNow: tmdbNow, tmdbOf: tmdbOf, isSeries: isSeries, keyOf: keyOf, localKeys: localKeys, refOf: refOf, numbered: numbered, findMine: findMine, matched: matched, takePauses: takePauses, addons: addons, underWay: underWay };
 })(window);

@@ -3329,6 +3329,11 @@
             return more.reduce(function (p, v) { return p.then(function (ok) { return ok || comeOn(x, fresh, v); }); }, Promise.resolve(false));
         });
     }
+    // the episode of a series' line, watched there: Trakt or Simkl says so
+    function seenThere(it, r) {
+        var m = r.sn !== undefined ? [r.sn, r.en] : epNums[it.id + "|" + r.ep] || ((m = /(\d+)\D+(\d+)/.exec(r.epLabel || "")) && [+m[1], +m[2]]);
+        return !!m && [TV.trakt, TV.simkl].some(function (t) { return !!t && t.seen(it, { season: +m[0], episode: +m[1] }); });
+    }
     // it: the copy of the series asked (its own number keeps the line)
     function comeOn(x, fresh, it) {
         var id = it === x.item ? x.id : it.id;
@@ -3342,7 +3347,8 @@
             // a hole in the numbers (S1, then S4): the episodes between are not there, not the next one
             if (!next || +next.season > x.s + 1 || (+next.season === x.s + 1 && +next.episode > 1) || (+next.season === x.s && +next.episode > x.e + 1)) return false;
             r = resumes()[id];
-            if (r && !(r.done || r.manual) && (r.upNext || r.pos >= BEGUN)) return false;                 // begun again meanwhile
+            // begun again meanwhile (3.8.11: but an episode finished since in one of Trakt's or Simkl's other apps)
+            if (r && !(r.done || r.manual) && (r.upNext || r.pos >= BEGUN) && !(x.other && r.at < x.at && seenThere(it, r))) return false;
             setResume(id, { pos: 0, dur: 0, item: id, ep: next.id, series: true, upNext: true, isNew: fresh ? (+next.season > x.s ? "season" : "episode") : "",
                               epLabel: T("S{s} E{e}", { s: next.season, e: next.episode }) + ((next._name || next.title) ? " · " + (next._name || next.title) : "") });
             if (!fresh) { r = resumes(); if (r[id]) { r[id].at = x.at + 1; saveResume(r); } }
@@ -4464,7 +4470,7 @@
         ticksChanged: function () { fire("resume"); },          // (2.0) js/trakt.js, js/simkl.js: the ticks drawn again
         versionInfo: versionInfo, newestFitting: newestFitting, rankVersions: rankVersions, versionWorked: versionWorked,      // (2.4, #143)
         forgetGenre: function (kind, gid) { delete genreLists[kind + ":" + gid]; delete genreLoading[kind + ":" + gid]; },
-        BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, seasonAt: seasonAt, watchedTitles: watchedTitles,
+        BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, forgotten: forgotten, seasonAt: seasonAt, watchedTitles: watchedTitles,
         isHidden: isHidden, words: wordsOn, setWords: setWords, wordCount: wordCount, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, setAllOff: setAllOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds

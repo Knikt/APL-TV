@@ -25,6 +25,9 @@
      DELETE /v1/devices/<id>        (token) a screen signed out
      GET  /v1/sync                  (token) -> {version, data, updated}
      PUT  /v1/sync                  (token) {base, data} -> {version} | 409 {version} when another screen wrote first
+     GET  /v1/home                  (token) -> {version, data, updated}   (3.8.11) APL Launcher's Home Screen, the same on every TV: a
+                                    text encrypted on the TV, apart from /v1/sync. Any account reads it
+     PUT  /v1/home                  (token, Supporter) {base, data} -> {version} | 409 {version} | 403 {error: "supporter"}
      POST /v1/password              (token) {auth, nauth, salt, iter, wkey} the password changed (data kept)
      POST /v1/recover/start         {email, rauth, human?} -> {rwkey, ticket}
                                     (2.0) these three: a limit per connection (10 sign-ups an hour, 30 sign-ins in 10
@@ -199,12 +202,14 @@
 "use strict";
 
 // MAX_BLOB: 900 KB until 2.5.2 (report #357: an account over it was refused at every sync); D1 takes 2,000,000 bytes a row
-const MAX_BLOB = 1800 * 1024, LINK_MS = 10 * 60 * 1000, TRY_MAX = 10, TRY_MS = 15 * 60 * 1000;
+const MAX_BLOB = 1800 * 1024, MAX_HOME = 256 * 1024, LINK_MS = 10 * 60 * 1000, TRY_MAX = 10, TRY_MS = 15 * 60 * 1000;
 const SCHEMA = [
     "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, iter INTEGER NOT NULL, auth TEXT NOT NULL, ssalt TEXT NOT NULL, wkey TEXT NOT NULL, rsalt TEXT NOT NULL, rauth TEXT NOT NULL, rssalt TEXT NOT NULL, rwkey TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'free', created INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, device TEXT, created INTEGER NOT NULL, seen INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user)",
     "CREATE TABLE IF NOT EXISTS blobs (user TEXT PRIMARY KEY, version INTEGER NOT NULL, data TEXT NOT NULL, updated INTEGER NOT NULL)",
+    // (3.8.11) APL Launcher's Home Screen (/v1/home), encrypted on the TV
+    "CREATE TABLE IF NOT EXISTS homes (user TEXT PRIMARY KEY, version INTEGER NOT NULL, data TEXT NOT NULL, updated INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, code TEXT UNIQUE NOT NULL, pub TEXT NOT NULL, device TEXT, created INTEGER NOT NULL, user TEXT, token TEXT, box TEXT)",
     "CREATE TABLE IF NOT EXISTS tries (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, user TEXT NOT NULL, created INTEGER NOT NULL)",
@@ -264,7 +269,7 @@ const SITE_ORIGINS = ["https://aplsuite.com", "https://www.aplsuite.com"];
 // says it is there every 2 minutes at most: the database keeps its writes); an invitation holds 15 minutes
 const ONLINE_MS = 260 * 1000, SEEN_MS = 110 * 1000, INVITE_MS = 15 * 60 * 1000, FTICKET_MS = 15 * 60 * 1000, FRIENDS_MAX = 200;
 // per account: [how many, in how long] (a code typed: 20 an hour, so 6 letters and digits can't be guessed)
-const USER_LIMITS = { fadd: [20, 3600 * 1000], finvite: [60, 3600 * 1000], fticket: [20, 3600 * 1000], room: [30, 3600 * 1000], fask: [20, 3600 * 1000], ljoin: [30, 3600 * 1000], lpick: [300, 3600 * 1000], linvite: [60, 3600 * 1000] };
+const USER_LIMITS = { fadd: [20, 3600 * 1000], finvite: [60, 3600 * 1000], fticket: [20, 3600 * 1000], room: [30, 3600 * 1000], fask: [20, 3600 * 1000], ljoin: [30, 3600 * 1000], lpick: [300, 3600 * 1000], linvite: [60, 3600 * 1000], home: [120, 3600 * 1000] };
 // (2.5) a child's question holds 20 minutes, and is gone from here after 6 hours
 const ASK_MS = 20 * 60 * 1000, ASK_KEEP = 6 * 3600 * 1000;
 const REACTIONS = ["laugh", "wow", "love", "clap", "scream", "like"], PRESETS = 8, SAY_MS = 3600 * 1000;
@@ -321,10 +326,10 @@ function d1(DB) {
             const r = await run("DELETE FROM restarts WHERE id = ?", tk);          // taken by one request only
             if (!(r.meta && r.meta.changes)) return false;
             await DB.batch([DB.prepare("UPDATE users SET salt = ?, iter = ?, auth = ?, ssalt = ?, wkey = ?, rsalt = ?, rauth = ?, rssalt = ?, rwkey = ? WHERE id = ?").bind(u.salt, u.iter, u.auth, u.ssalt, u.wkey, u.rsalt, u.rauth, u.rssalt, u.rwkey, id),
-                DB.prepare("DELETE FROM blobs WHERE user = ?").bind(id), DB.prepare("DELETE FROM sessions WHERE user = ?").bind(id), DB.prepare("DELETE FROM tickets WHERE user = ?").bind(id)]);
+                DB.prepare("DELETE FROM blobs WHERE user = ?").bind(id), DB.prepare("DELETE FROM homes WHERE user = ?").bind(id), DB.prepare("DELETE FROM sessions WHERE user = ?").bind(id), DB.prepare("DELETE FROM tickets WHERE user = ?").bind(id)]);
             return true;
         },
-        delUser: (id) => DB.batch([DB.prepare("DELETE FROM restarts WHERE user = ?").bind(id), DB.prepare("DELETE FROM users WHERE id = ?").bind(id), DB.prepare("DELETE FROM sessions WHERE user = ?").bind(id), DB.prepare("DELETE FROM blobs WHERE user = ?").bind(id), DB.prepare("DELETE FROM plans WHERE user = ?").bind(id), DB.prepare("DELETE FROM links WHERE user = ?").bind(id), DB.prepare("DELETE FROM tickets WHERE user = ?").bind(id),
+        delUser: (id) => DB.batch([DB.prepare("DELETE FROM restarts WHERE user = ?").bind(id), DB.prepare("DELETE FROM users WHERE id = ?").bind(id), DB.prepare("DELETE FROM sessions WHERE user = ?").bind(id), DB.prepare("DELETE FROM blobs WHERE user = ?").bind(id), DB.prepare("DELETE FROM homes WHERE user = ?").bind(id), DB.prepare("DELETE FROM plans WHERE user = ?").bind(id), DB.prepare("DELETE FROM links WHERE user = ?").bind(id), DB.prepare("DELETE FROM tickets WHERE user = ?").bind(id),
             // (2.3) its profiles' cards, their friends, invitations and tickets
             DB.prepare("DELETE FROM friend_links WHERE a IN (SELECT id FROM friend_cards WHERE user = ?) OR b IN (SELECT id FROM friend_cards WHERE user = ?)").bind(id, id),
             DB.prepare("DELETE FROM invites WHERE src IN (SELECT id FROM friend_cards WHERE user = ?) OR dst IN (SELECT id FROM friend_cards WHERE user = ?)").bind(id, id),
@@ -343,6 +348,12 @@ function d1(DB) {
         putBlob: async (u, base, data, t) => {
             if (!base) { const r = await run("INSERT OR IGNORE INTO blobs (user, version, data, updated) VALUES (?, 1, ?, ?)", u, data, t); return r.meta && r.meta.changes ? 1 : 0; }
             const r = await run("UPDATE blobs SET version = version + 1, data = ?, updated = ? WHERE user = ? AND version = ?", data, t, u, base);
+            return r.meta && r.meta.changes ? base + 1 : 0;
+        },
+        home: (u) => one("SELECT version, data, updated FROM homes WHERE user = ?", u),
+        putHome: async (u, base, data, t) => {
+            if (!base) { const r = await run("INSERT OR IGNORE INTO homes (user, version, data, updated) VALUES (?, 1, ?, ?)", u, data, t); return r.meta && r.meta.changes ? 1 : 0; }
+            const r = await run("UPDATE homes SET version = version + 1, data = ?, updated = ? WHERE user = ? AND version = ?", data, t, u, base);
             return r.meta && r.meta.changes ? base + 1 : 0;
         },
         addLink: (l) => run("INSERT INTO links (id, code, pub, device, created) VALUES (?, ?, ?, ?, ?)", l.id, l.code, l.pub, l.device, l.created),
@@ -899,6 +910,21 @@ async function route(req, env, db) {
         if (typeof b.data !== "string" || b.data.length > MAX_BLOB) return err("too_big", 413);
         const base = Math.floor(Number(b.base) || 0), v = await db.putBlob(me.u.id, base, b.data, Date.now());
         if (!v) { const cur = await db.blob(me.u.id); return json({ error: "conflict", version: cur ? cur.version : 0 }, 409); }
+        return json({ version: v });
+    }
+    /* (3.8.11) APL Launcher's Home Screen, the same on every TV of an account (its launcher/js/homesync.js). The text is
+       encrypted on the TV and never read here. Reading is for every account (a plan that ends loses nothing), writing is
+       what Supporter brings. */
+    if (p === "/v1/home" && m === "GET") { const h = await db.home(me.u.id); return json(h || { version: 0, data: null, updated: 0 }); }
+    if (p === "/v1/home" && m === "PUT") {
+        if (!(await supporterNow(db, me))) return err("supporter", 403);
+        if (await slowUser(db, "home", me.u.id)) return err("slow", 429);
+        const b = await body(req, MAX_HOME + 4096);
+        if (typeof b.data !== "string") return err("fields");
+        if (b.data.length > MAX_HOME) return err("too_big", 413);
+        if (!/^h[1-9]\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(b.data)) return err("fields");
+        const base = Math.floor(Number(b.base) || 0), v = await db.putHome(me.u.id, base, b.data, Date.now());
+        if (!v) { const cur = await db.home(me.u.id); return json({ error: "conflict", version: cur ? cur.version : 0 }, 409); }
         return json({ version: v });
     }
     if (p === "/v1/password" && m === "POST") {

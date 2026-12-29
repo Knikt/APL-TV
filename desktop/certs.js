@@ -46,8 +46,15 @@ module.exports = function (app, session, net, ipcMain, svc, uaOf) {
             } catch (e) { end({ error: "ERR_FAILED" }); }
         });
     }
+    /* (3.8.11, #221) a secure connection Chromium refuses, and no switch turns back on (TLS 1.0 and 1.1): the helper, in this
+       same app, still speaks it. "" when it gets an answer there: the player then asks through it (js/player.js oldOpen) */
+    const helperGets = (url) => new Promise((ok) => {
+        const t = setTimeout(() => ok("timeout"), 10000);
+        try { svc.reach(url, uaOf(url) || session.defaultSession.getUserAgent(), (why, status) => { clearTimeout(t); ok(why || (status >= 400 ? "HTTP " + status : "")); }); } catch (e) { clearTimeout(t); ok(String(e.message)); }
+    });
     /* { status } the server's answer, { error } the network's word (ERR_NAME_NOT_RESOLVED, ERR_CONNECTION_RESET...), and
-       again: true when a certificate was the reason, and its server is let in now */
+       again: true when a certificate was the reason, and its server is let in now; old: true when the helper gets what
+       Chromium was refused, else helper: what it was told */
     ipcMain.handle("apl:why", async (e, url) => {
         if (!/^https?:\/\//i.test(url) || url.length > 4000) return null;
         const r = await ask(url);
@@ -59,7 +66,8 @@ module.exports = function (app, session, net, ipcMain, svc, uaOf) {
             cert = bad;
             if (!letIn.has(host(u))) { letIn.add(host(u)); fresh = true; }
         });
-        return { status: r.status || 0, error: r.error || "", cert, again: fresh && r.status >= 200 && r.status < 300 };
+        const no = r.error && /ERR_SSL_/.test(r.error) && svc.reach ? await helperGets(url) : null;
+        return { status: r.status || 0, error: r.error || "", cert, again: fresh && r.status >= 200 && r.status < 300, old: no === "", helper: no || "" };
     });
     // the Dolby sound's requests (sound/relay.js), made here and not by the window: the same servers
     const window_ = chromiumGet(net, session.defaultSession), mine = chromiumGet(net, own);

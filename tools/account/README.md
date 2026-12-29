@@ -13,7 +13,10 @@ What it holds, and only that:
   read here, nor by anyone who reads the database;
 - that key twice, encrypted with the password's key and with the recovery code's key (shown once at sign up: with
   it a forgotten password does not lose the data);
-- the screens signed in (a name and when) and the plan (free; Supporter later).
+- for a Supporter who turns it on in APL Launcher, its Home Screen (the apps, their order, folders, names and icons), so
+  that every TV shows the same: one more text encrypted on the TV with a key made from the same one, 256 KB at most, apart
+  from the rest (`/v1/home`). It goes with the account;
+- the screens signed in (a name and when) and the plan (free, Supporter, Lifetime).
 
 **No playlist nor key unless the person asks**: by default no provider's login, no debrid, Plex or TMDB key, not even
 encrypted, and each screen keeps its own playlists. With Sync Playlists and Accounts on (2.1.1, each screen's own

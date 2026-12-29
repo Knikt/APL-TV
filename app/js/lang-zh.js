@@ -3392,6 +3392,8 @@ window.TV_LANG_ZH = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "20 世纪 30 年代的电影宫：你的电影在天鹅绒幕布之间放映。",
     "Space Station": "空间站",
     "3D Themes": "3D 主题",
+    "No picture right now": "暂时没有画面",
+    "Your provider may allow fewer videos at once.": "你的服务商可能只允许同时播放更少的视频。",
     "Allow APL TV to Install Its Update": "允许 APL TV 安装更新",
     "Android asks for it once. Turn it on for APL TV, then come back here: the installation goes on.": "Android 只会询问一次。请为 APL TV 打开此权限，然后返回此处，安装会继续。",
     "If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.": "如果 Google Play Protect 阻止安装，请选择“更多详情”，然后选择“仍要安装”：这是我们已向 Google 报告的误报。",

@@ -330,6 +330,9 @@
         return null;
     }
 
+    // dropped or put on hold there: its next episode is not offered (js/tracker.js underWay)
+    function left(item) { var id = C.tmdbNow(item), ix = id ? index() : null, st = ix && ix.st["s" + id]; return st === "d" || st === "h"; }
+
     /* ---------- reading the library: once whole, then what changed ---------- */
     var EN = "language=en", FULL = EN + "&extended=full,full_seasons_tmdb&include_all_episodes=";       // (the names most playlists have)
     function items(path, query) {
@@ -676,15 +679,18 @@
 
     /* ---------- what you watched in Simkl's other apps ----------
        Home and the calendar (js/home.js, js/vod.js): the titles watched last your playlists have, [{ it, ref }], found once
-       for a list and a catalog. following: its series, those already found */
-    var found = null;
-    function titles(name) {
+       for a list and a catalog. following: its series, those already found. wide (3.8.11): what your addons play too */
+    var found = null, wider = null;
+    function titles(name, wide) {
         var l = lib(), d = D(), sig, f;
+        wide = !!wide && C.addons();
         if (name !== "hist" || !opt("history") || !l || !l.last || !l.last.length || !d || !d.findTitles || !d.catalog || !d.catalog()) return Promise.resolve([]);
         sig = catGen + "|" + l.last.map(function (x) { return x.k + x.id + "@" + x.at; }).join();
-        if (found && found.sig === sig) return found.p;
-        f = found = { sig: sig, l: [] };
-        f.p = C.matched(l.last, true).then(function (r) { return (f.l = r); }, function () { return []; });
+        f = wide ? wider : found;
+        if (f && f.sig === sig) return f.p;
+        f = { sig: sig, l: [] };
+        if (wide) wider = f; else found = f;
+        f.p = C.matched(l.last, !wide).then(function (r) { return (f.l = r); }, function () { return []; });
         return f.p;
     }
     function following() { return opt("history") && found ? found.l.filter(function (x) { return x.ref.k === "s"; }).map(function (x) { return x.it; }) : []; }
@@ -846,7 +852,7 @@
     TV.simkl = {
         linked: linked, opt: opt, setOpt: setOpt, user: function () { var s = state(); return (s && s.user) || null; },
         startLink: startLink, unlink: unlink, syncNow: function () { return run(true); },
-        watch: watch, seen: seen, seenEps: seenEps, mark: mark, row: row, page: page,
+        watch: watch, seen: seen, seenEps: seenEps, left: left, mark: mark, row: row, page: page,
         titles: titles, following: following, watched: watched,
         asked: function () { return count; }                // the requests made since the start (tests)
     };

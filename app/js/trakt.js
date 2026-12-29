@@ -415,13 +415,15 @@
     /* The titles of one of these lists your playlists have, in Trakt's order: [{ it, ref }] (ref: its date, its episode).
        Found once per list and per catalog. "recs" also takes what your Stremio addons play (as TMDB's rows do). */
     var finds = {}, catGen = 0;
-    function titles(name) {
-        var m = more()[name], d = D();
+    function titles(name, wide) {
+        var m = more()[name], d = D(), key;
         if (!linked() || (name === "hist" && !opt("history")) || !m || !m.list || !m.list.length || !d || !d.findTitles || !d.catalog || !d.catalog()) return Promise.resolve([]);
-        var f = finds[name];
+        wide = !!wide && C.addons();                        // (3.8.11) what your addons play too
+        key = name + (wide ? "+" : "");
+        var f = finds[key];
         if (f && f.at === m.at && f.gen === catGen) return f.p;
-        var p = C.matched(m.list, name !== "recs").then(null, function () { return []; });
-        finds[name] = { at: m.at, gen: catGen, p: p };
+        var p = C.matched(m.list, name !== "recs" && !wide).then(null, function () { return []; });
+        finds[key] = { at: m.at, gen: catGen, p: p };
         return p;
     }
     function listOf(name) { var m = more()[name]; return linked() && m && m.list ? m : null; }

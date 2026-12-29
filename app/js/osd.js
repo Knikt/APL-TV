@@ -121,8 +121,20 @@
     var KEEP_FOCUS_MS = 8000;
     function focusKeeps() { return zone !== (mode === "live" ? "live" : "track") && keyIn >= ptrAt && Date.now() - keyIn < KEEP_FOCUS_MS; }
     function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || focusKeeps() || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
+    /* (3.8.11, Reddit: "while watching a movie every few minutes, the information screen will pop-up") What brought the bar
+       over a movie, in the log when no key was pressed: a report then says it. 12 times a video at most */
+    var whyFor = null, whyN = 0;
+    function whyShown(what) {
+        if (mode !== "vod" || !vod || Date.now() - Math.max(keyIn, openedAt) < 3000) return;
+        if (whyFor !== vod) { whyFor = vod; whyN = 0; }
+        if (whyN++ >= 12) return;
+        var st = "";
+        try { st = String(new Error().stack || "").split("\n").slice(3, 6).map(function (l) { return (/at (?:Object\.|HTML\w+\.)?([\w$.]+)/.exec(l) || ["", "?"])[1]; }).join(" < "); } catch (e) {}
+        TV.log(what + " without a key, at " + Math.round(TV.player.position()) + " s (" + (Date.now() - (mouseAt || 0) < 1000 ? "a mouse moved" : Date.now() - ptrAt < 1000 ? "a tap or a click" : st || "?") + ", player " + TV.player.state() + ")");
+    }
     function show(ms) {
         stillEnd("bar");
+        if (!root.classList.contains("is-shown")) whyShown("bar: shown");
         root.classList.add("is-shown");
         TV.toastRoom();
         clearTimeout(hideTimer);
@@ -2792,6 +2804,7 @@
             if (TV.whois) TV.whois.draw(pauseEl, vod, m);                // (2.6) js/whois.js: who is in this episode (Supporter)
         }
         pauseOn = true;
+        whyShown("pause screen: shown");
         root.classList.add("is-pausing");
         draw(TV.meta.known(it));
         if (!TV.meta.known(it)) TV.meta.lookup(it).then(draw, function () {});
@@ -3444,12 +3457,23 @@
             fastEl.classList.add("is-on");
         }, 550);
     }
+    /* (3.8.11) A mouse that lies still trembles by a pixel now and then, and so does a remote with a pointer left on the sofa:
+       the bar came over the movie each time. It has to move for real: 8 pixels without stopping for a second */
+    var restX = 0, restY = 0, restAt = 0;
+    function nudged(e) {
+        var n = Date.now(), still = n - restAt > 1000;
+        restAt = n;
+        if (still) { restX = e.clientX; restY = e.clientY; return false; }
+        if (Math.abs(e.clientX - restX) + Math.abs(e.clientY - restY) < 8) return false;
+        restX = e.clientX; restY = e.clientY;
+        return true;
+    }
     function tMove(e) {
         if (!tOwn()) return;
         if (pins[e.pointerId]) { pins[e.pointerId].x = e.clientX; pins[e.pointerId].y = e.clientY; if (pinch) { pinch.d = pinDist(); return; } }
         if (!tp) {
             // the mouse moving over the picture: the bar shows (and stays while it moves)
-            if (e.pointerType === "mouse" && Date.now() - mouseAt > 400) { mouseAt = Date.now(); drawVod(); show(); }
+            if (e.pointerType === "mouse" && Date.now() - mouseAt > 400 && nudged(e)) { mouseAt = Date.now(); drawVod(); show(); }
             /* (2.3) the mouse over a button of the bar: it lights up, as a computer's player does (the remote's light
                stayed where it was, on another button) */
             if (e.pointerType === "mouse" && vb && !pop && root.classList.contains("is-shown")) {
@@ -3473,7 +3497,7 @@
        a film's does, and its buttons light up under it (only a click showed the bar) */
     function liveMove(e) {
         if (!open || mode !== "live" || e.pointerType !== "mouse" || e.buttons || pop || pauseOn || root.classList.contains("has-list")) return;
-        if (Date.now() - mouseAt > 400) { mouseAt = Date.now(); if (!root.classList.contains("is-shown")) { drawLive(); tickClock(); } show(); }
+        if (Date.now() - mouseAt > 400 && nudged(e)) { mouseAt = Date.now(); if (!root.classList.contains("is-shown")) { drawLive(); tickClock(); } show(); }
         var lb = root.classList.contains("is-shown") && within(e.target, ".osd__liveicons .pv__btn");
         if (!lb) return;
         var li = Array.prototype.indexOf.call(lb.parentNode.children, lb);

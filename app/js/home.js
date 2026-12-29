@@ -51,18 +51,29 @@
     /* (2.3, #123) Trakt (js/trakt.js): what it says you watched lately, here or in another app, and its recommendations
        for you, the titles your playlists have; Home drawn again when they come or change. (3.8.3) what you watched
        lately: Simkl's too (js/simkl.js), the latest of both first, a title once */
-    var elsewhere = { sig: "", items: [] }, traktRec = { sig: "", items: [] };
+    var elsewhere = { sig: "", items: [] }, under = { when: "", items: [] }, traktRec = { sig: "", items: [] };
     function traktOn() { return !!(TV.trakt && TV.trakt.titles && TV.trakt.linked()); }
     function seenElsewhere() {
         var from = [TV.trakt, TV.simkl].filter(function (x) { return x && x.titles && x.linked(); });
-        if (!from.length) return (elsewhere = { sig: "", items: [] }).items;
-        Promise.all(from.map(function (x) { return x.titles("hist"); })).then(function (ls) {
-            var had = {}, items = [].concat.apply([], ls).map(function (x) { return { it: x.it, at: x.ref.at || 0 }; }).filter(function (x) { return !D.isHidden(x.it); })
+        if (!from.length) { under = { when: "", items: [] }; return (elsewhere = { sig: "", items: [] }).items; }
+        function latest(ls) {
+            var had = {};
+            return [].concat.apply([], ls).map(function (x) { return { it: x.it, at: x.ref.at || 0 }; }).filter(function (x) { return !D.isHidden(x.it); })
                 .sort(function (a, b) { return b.at - a.at; }).filter(function (x) { if (had[x.it.id]) return false; return (had[x.it.id] = true); });
-            var sig = items.map(function (x) { return x.it.id; }).join(",");
+        }
+        Promise.all(from.map(function (x) { return x.titles("hist"); })).then(function (ls) {
+            var items = latest(ls), sig = items.map(function (x) { return x.it.id; }).join(",");
             if (sig === elsewhere.sig) return;
             elsewhere = { sig: sig, items: items };
             view.invalidate();
+        });
+        // (3.8.11) the same with what your addons play: an episode watched there since, its next one is looked for (lookBack
+        // below; its first time comes by itself)
+        Promise.all(from.map(function (x) { return x.titles("hist", true); })).then(function (ls) {
+            var items = latest(ls).filter(function (x) { return x.it.kind === "series"; }), when = items.map(function (x) { return x.it.id + "@" + x.at; }).join(",");
+            if (when === under.when) return;
+            under = { when: when, items: items };
+            if (backAt) { backAt = 0; clearTimeout(backTimer); backTimer = setTimeout(lookBack, 8000); }
         });
         return elsewhere.items;
     }
@@ -242,13 +253,16 @@
     /* (2.4.7, #169) A series you had finished has a new season or episode in your playlist: it comes back to Continue
        Watching by itself. TMDB says whether something came out after your last episode (kept 12 hours, js/meta.js airing),
        and only then the playlist is asked for the series; without TMDB, when the playlist says the series changed.
-       Started 40 s after Home, one series at a time, nothing playing; then every 6 hours */
+       Started 40 s after Home, one series at a time, nothing playing; then every 6 hours.
+       (3.8.11, Reddit) And the series you watch in Trakt's or Simkl's other apps: the next episode of each, the same way */
     var backAt = 0, backTimer = null;
     function lookBack() {
         if (Date.now() - backAt < 6 * 3600000) return;
         if (!visible || !D.catalog() || (TV.player && TV.player.current && TV.player.current())) { backTimer = setTimeout(lookBack, 120000); return; }
         backAt = Date.now();
-        var seen = TV.load("cameBack", {}) || {}, now = Date.now(), any = 0, told = 0, keep = {}, list = D.finishedSeries().slice(0, TV.SMALL ? 15 : 50);
+        var seen = TV.load("cameBack", {}) || {}, now = Date.now(), any = 0, told = 0, keep = {}, there = TV.tracker ? TV.tracker.underWay(under.items, TV.SMALL ? 5 : 15) : [], ids = {}, list;
+        there.forEach(function (x) { ids[x.id] = 1; });
+        list = there.concat(D.finishedSeries().slice(0, TV.SMALL ? 15 : 50).filter(function (x) { return !ids[x.id]; }));
         list.forEach(function (x) { if (seen[x.id]) keep[x.id] = seen[x.id]; });
         pool(list, 1, function (x) {
             var k = keep[x.id];

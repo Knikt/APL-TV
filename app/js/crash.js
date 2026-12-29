@@ -93,6 +93,12 @@
             TV.log("last session ended normally (Android: swiped away from the recent apps, " + exit.desc + "): not reported");
             return null;
         }
+        /* (3.8.11, crash report #514) the person changed "Install unknown apps" for APL TV (js/updater.js, Update Now): Android stops an app
+           whose permission changes, and it starts again. No crash */
+        if (exit && exit.reason === "stopped by the system" && /REQUEST_INSTALL_PACKAGES changed/.test(String(exit.desc || "")) && !java && !page) {
+            TV.log("last session ended normally (Android: the permission to install changed): not reported");
+            return null;
+        }
         /* (2.1.3) Android closed it while it was not on screen (importance 300 and more: a service, the background), and
            not for a crash nor for no answer: Android ending an app it keeps in the background is no stop of APL TV (crash
            reports #120 and #124: an app of 1.4 around the page never told it it had left the screen) */

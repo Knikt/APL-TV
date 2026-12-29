@@ -19,7 +19,7 @@ const mod = await import(pathToFileURL(copy).href + "?" + Date.now()), worker = 
 
 /* the store, in memory (the same calls as d1() in worker.js) */
 function memory() {
-    const users = new Map(), sessions = new Map(), blobs = new Map(), links = new Map(), tries = new Map(), tickets = new Map(), parties = new Map(), moves = new Map(), plans = new Map(), billing = new Map();
+    const users = new Map(), sessions = new Map(), blobs = new Map(), homes = new Map(), links = new Map(), tries = new Map(), tickets = new Map(), parties = new Map(), moves = new Map(), plans = new Map(), billing = new Map();
     const fasks = new Map();      // (2.5)
     const restarts = new Map();   // (2.5.9)
     const says = [], cards = new Map(), flinks = new Map(), invites = new Map(), fticks = new Map(), memo = new Map();      // (2.3) (2.6)
@@ -38,7 +38,7 @@ function memory() {
         setPassword: async (id, p) => Object.assign(users.get(id), p),
         delUser: async (id) => {
             for (const [k, a] of fasks) if (a.user === id) fasks.delete(k);
-            users.delete(id); for (const [k, s] of sessions) if (s.user === id) sessions.delete(k); blobs.delete(id); plans.delete(id);
+            users.delete(id); for (const [k, s] of sessions) if (s.user === id) sessions.delete(k); blobs.delete(id); homes.delete(id); plans.delete(id);
             for (const c of [...cards.values()]) if (c.user === id) {        // (2.3) its profiles' cards and all that goes with them
                 for (const [k, l] of flinks) if (l.a === c.id || l.b === c.id) flinks.delete(k);
                 for (const [k, v] of invites) if (v.src === c.id || v.dst === c.id) invites.delete(k);
@@ -60,6 +60,15 @@ function memory() {
             if (!b || b.version !== base) return 0;
             blobs.set(u, { version: base + 1, data, updated: t }); return base + 1;
         },
+        // (3.8.11) APL Launcher's Home Screen
+        _homes: homes,
+        home: async (u) => homes.get(u) || null,
+        putHome: async (u, base, data, t) => {
+            const b = homes.get(u);
+            if (!base) { if (b) return 0; homes.set(u, { version: 1, data, updated: t }); return 1; }
+            if (!b || b.version !== base) return 0;
+            homes.set(u, { version: base + 1, data, updated: t }); return base + 1;
+        },
         addLink: async (l) => { if (find(links, (x) => x.code === l.code)) throw new Error("UNIQUE"); links.set(l.id, Object.assign({ user: null }, l)); },
         link: async (id) => links.get(id) || null,
         linkByCode: async (c) => find(links, (l) => l.code === c),
@@ -74,7 +83,7 @@ function memory() {
         restart: async (id, t) => { const r = restarts.get(id); return r && r.created > t - 3 * 86400000 ? r : null; },
         startOver: async (id, tk, u) => {
             if (!restarts.delete(tk)) return false;
-            Object.assign(users.get(id), u); blobs.delete(id);
+            Object.assign(users.get(id), u); blobs.delete(id); homes.delete(id);
             for (const [k, s] of sessions) if (s.user === id) sessions.delete(k);
             for (const [k, x] of tickets) if (x.user === id) tickets.delete(k);
             return true;
@@ -885,6 +894,60 @@ if (test) {
     r = await ipCall("/v1/login", le, "198.51.100.2");
     expect(r.status === 200 && asked.length === n0, "human: an app (no site Origin) is not asked");
     delete env.TURNSTILE_SECRET; delete env.__fetch;
+    /* (3.8.11) APL Launcher's Home Screen, the same on every TV: /v1/home */
+    {
+    const enter = async (em, pass) => { const st = rand(16), k = await derive(pass, st, ITER), x = await call("POST", "/v1/signup", { email: em, auth: k.auth, salt: st, iter: ITER, wkey: "AA.BB", rsalt: st, rauth: k.auth, rwkey: "AA.BB", device: "APL Launcher" }); return { em, id: x.j.user.id, tok: x.j.token, k, st }; };
+    const text = (n, tag) => "h1." + "A".repeat(15) + (tag || "a") + "." + "b".repeat(n - 20);              // as homesync.js writes it: n characters
+    const get = (w) => call("GET", "/v1/home", null, w.tok), put = (w, base, data) => call("PUT", "/v1/home", { base, data }, w.tok);
+    const give = (w, plan, until) => env.__store.setPlan(w.id, { plan, until, updated: Date.now() }), fresh = () => env.__store._tries.clear();
+    fresh();
+    const a = await enter("home-a@example.com", "home password 1"), b = await enter("home-b@example.com", "home password 2"), A1 = text(3000), A2 = text(3000, "c");
+    let q = await get(a);
+    expect(q.status === 200 && q.j.version === 0 && q.j.data === null && q.j.updated === 0, "home: nothing kept yet, version 0");
+    expect((await call("GET", "/v1/home")).status === 401 && (await call("PUT", "/v1/home", { base: 0, data: A1 })).status === 401, "home: without a session, 401");
+    q = await put(a, 0, A1);
+    expect(q.status === 403 && q.j.error === "supporter" && (await get(a)).j.version === 0, "home: not a Supporter, it reads and does not write (403)");
+    await give(a, "supporter", Date.now() + DAY); await give(b, "lifetime", 0);
+    q = await put(a, 0, A1); const g = await get(a);
+    expect(q.status === 200 && q.j.version === 1 && g.j.version === 1 && g.j.data === A1 && g.j.updated > 0, "home: a Supporter writes, the same text comes back");
+    q = await put(a, 0, A2);
+    expect(q.status === 409 && q.j.error === "conflict" && q.j.version === 1 && (await get(a)).j.data === A1, "home: from nothing twice, the second is told (409, version 1)");
+    const two = await Promise.all([put(a, 1, A1), put(a, 1, A2)]);
+    expect(two.map((x) => x.status).sort().join() === "200,409" && (await get(a)).j.version === 2, "home: two TVs at once on the same version, one only");
+    q = await put(a, 9, A1);
+    expect(q.status === 409 && q.j.version === 2 && (await get(a)).j.version === 2, "home: a version ahead of the one kept, 409, nothing changed");
+    q = await put(b, 0, A2);
+    expect(q.status === 200 && (await get(b)).j.data === A2 && (await get(b)).j.version === 1 && (await get(a)).j.version === 2, "home: a lifetime writes too, and each account has its own");
+    expect((await put(b, 1, text(256 * 1024))).status === 200 && (await get(b)).j.data.length === 256 * 1024, "home: 256 KB passes");
+    q = await put(b, 2, text(256 * 1024 + 1)); const far = await put(b, 2, text(600 * 1024));
+    expect(q.status === 413 && q.j.error === "too_big" && far.status === 413 && (await get(b)).j.version === 2, "home: one character more, or far more, 413");
+    let odd = 0; const ODD = [5, "", null, undefined, {}, "h1.", "h1." + "A".repeat(16) + ".", "h0." + "A".repeat(16) + ".bb", "x1." + "A".repeat(16) + ".bb", "h1." + "A".repeat(15) + ".bb", A1 + "\n", A1 + "<b>", "\n" + A1];
+    for (const x of ODD) { q = await put(b, 2, x); if (q.status === 400 && q.j.error === "fields") odd++; else console.log("     let in: " + JSON.stringify(x === undefined ? "undefined" : x).slice(0, 60)); }
+    expect(odd === ODD.length && (await get(b)).j.version === 2, "home: anything that is not a text of the launcher's, 400");
+    fresh();
+    expect((await call("PUT", "/v1/sync", { base: 0, data: "aa.bb" }, a.tok)).j.version === 1 && (await get(a)).j.version === 2, "home: /v1/sync leaves it alone");
+    q = await put(a, 2, A1);
+    expect(q.j.version === 3 && (await call("GET", "/v1/sync", null, a.tok)).j.version === 1 && (await call("GET", "/v1/sync", null, a.tok)).j.data === "aa.bb", "home: and it leaves /v1/sync alone");
+    fresh();
+    let passed = 0; for (let i = 0; i < 120; i++) if ((await put(a, 3 + i, A1)).status === 200) passed++;
+    q = await put(a, 123, A1);
+    expect(passed === 120 && q.status === 429 && q.j.error === "slow" && (await get(a)).status === 200 && (await call("PUT", "/v1/sync", { base: 1, data: "aa.cc" }, a.tok)).status === 200, "home: 120 writes an hour, then 429; reading and /v1/sync go on");
+    fresh(); await give(a, "supporter", Date.now() - 1000);
+    q = await put(a, 123, A2);
+    expect(q.status === 403 && q.j.error === "supporter" && (await get(a)).j.version === 123 && (await get(a)).j.data === A1, "home: a plan that ended writes no more, its text is still there");
+    await give(a, "supporter", Date.now() + DAY);
+    const st2 = rand(16), k2 = await derive("home password 3", st2, ITER);
+    q = await call("POST", "/v1/password", { auth: a.k.auth, nauth: k2.auth, salt: st2, iter: ITER, wkey: "AA.CC" }, a.tok);
+    expect(q.status === 200 && (await get(a)).j.version === 123, "home: a new password keeps it");
+    const adm = async (path, o) => (await (await worker.fetch(new Request("https://accounts" + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": "test-admin" }, body: JSON.stringify(o) }), env)).json());
+    const lk = await adm("/v1/admin/restart", { email: a.em });
+    q = await call("POST", "/v1/restart", { ticket: lk.ticket, email: a.em, auth: k2.auth, salt: st2, iter: ITER, wkey: "AA.DD", rsalt: st2, rauth: k2.auth, rwkey: "AA.DD" });
+    a.tok = (await call("POST", "/v1/login", { email: a.em, auth: k2.auth })).j.token;
+    expect(q.status === 200 && (await get(a)).j.version === 0 && (await get(b)).j.version === 2, "home: starting over with new keys takes it away, that account's only");
+    q = await call("POST", "/v1/account/delete", { auth: b.k.auth }, b.tok, { Origin: "https://aplsuite.com" });
+    expect(q.status === 200 && (await env.__store.home(b.id)) === null, "home: it goes with the account");
+    fresh();
+    }
     /* (2.6) Ask APL TV and Learn with Your Series */
     {
     const ae = "ask@example.com", as = rand(16), adk = await derive("ask password 1", as, ITER);

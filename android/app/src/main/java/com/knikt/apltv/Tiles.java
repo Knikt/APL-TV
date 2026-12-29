@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -14,8 +15,11 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
@@ -23,6 +27,10 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /* (2.0) The multiview's other tiles on Android (js/multiview.js): up to three more ExoPlayers, each in its own view
    under the page, placed in the page's coordinates like the main video (Player.java). They start silent; the page
@@ -45,6 +53,21 @@ final class Tiles {
     // (2.3) a movie or an episode: where it starts (ms, -1 live), and where it is, read every second for the page
     private final long[] at = new long[N];
     private volatile long[] posMs = new long[N], durMs = new long[N];
+    /* (3.8.11, #223) since when each one's picture stands still: a stream whose server goes quiet, or ends, is no error for the
+       player. Nor is a chip's decoder that takes one more video and gives a few pictures only (seen on the emulator: the player
+       says it plays, the sound goes on, silent in a tile): the pictures shown are counted. The page looks at it every second
+       and opens that tile again (js/multiview.js watch); stuck: the sound goes on without a picture, then with Android's own
+       decoder first (soft) */
+    private final long[] moved = new long[N];
+    private final int[] shown = new int[N];
+    private volatile long[] stillMs = new long[N];
+    private volatile boolean[] stuck = new boolean[N];
+    private final boolean[] soft = new boolean[N];
+    private static final MediaCodecSelector SOFT = (mime, secure, tunnel) -> {
+        List<MediaCodecInfo> l = new ArrayList<>(MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel));
+        if (mime.startsWith("video/")) Collections.sort(l, (a, b) -> Boolean.compare(b.softwareOnly, a.softwareOnly));
+        return l;
+    };
     private WebView web;
     private boolean away = false;
 
@@ -66,10 +89,12 @@ final class Tiles {
         // a small cushion each: four players share the memory the app may use
         DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(8000, 20000, 2000, 4000).setTargetBufferBytes(16 << 20).build();
         // (2.4.2) the main player's renderers: MP2 and Dolby sound with our own decoders where the device has none (or a silent one)
-        ExoPlayer p = new ExoPlayer.Builder(act, new Player.SyncedRenderers(act).setEnableDecoderFallback(true))
+        ExoPlayer p = new ExoPlayer.Builder(act, new Player.SyncedRenderers(act).setEnableDecoderFallback(true).setMediaCodecSelector(soft[i] ? SOFT : MediaCodecSelector.DEFAULT))
             .setMediaSourceFactory(new TsSounds(null).with(new DefaultMediaSourceFactory(http, ex), http).setLoadErrorHandlingPolicy(new Tls.Policy()))       // (3.5, #152) not the description for the blind
             .setLoadControl(load)
             .build();
+        // (3.8.11) a stream with several qualities: Full HD at most in a tile, as on an LG (its 4K is for the whole screen)
+        p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setMaxVideoSize(1920, 1080).build());
         p.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
                 if (url[i] != null && exo[i] != null && Tls.letIn(act, e, Player.urlOf(e, url[i]))) { exo[i].prepare(); return; }       // (3.8.3, #221)
@@ -117,21 +142,33 @@ final class Tiles {
         if (at[i] > 0) p.setMediaItem(b.build(), at[i]); else p.setMediaItem(b.build());
         p.setPlayWhenReady(!held[i]);
         p.prepare();
+        moved[i] = SystemClock.elapsedRealtime(); shown[i] = 0;
         if (loud[i]) told();
     }
 
-    // (2.3) the movies' places, each second while one plays (the page reads them on its own thread)
+    // (2.3) the movies' places, each second while one plays (the page reads them on its own thread); (3.8.11) and every tile's stillness
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             boolean any = false;
-            long[] p = new long[N], d = new long[N];
+            long[] p = new long[N], d = new long[N], q = new long[N];
+            boolean[] k = new boolean[N];
+            long now = SystemClock.elapsedRealtime();
             for (int i = 0; i < N; i++) {
-                if (exo[i] == null || at[i] < 0) continue;
+                if (exo[i] == null) continue;
                 any = true;
+                DecoderCounters c = exo[i].getVideoDecoderCounters();          // null: no picture in it (a radio)
+                if (c != null) c.ensureUpdated();
+                int n = c == null ? 0 : c.renderedOutputBufferCount;
+                boolean plays = exo[i].isPlaying();
+                if (held[i] || (c == null ? plays : n != shown[i])) moved[i] = now;
+                shown[i] = n;
+                q[i] = now - moved[i];
+                k[i] = plays && c != null && q[i] > 3000;
+                if (at[i] < 0) continue;
                 p[i] = Math.max(0, exo[i].getCurrentPosition());
                 d[i] = Math.max(0, exo[i].getDuration());
             }
-            posMs = p; durMs = d;
+            posMs = p; durMs = d; stillMs = q; stuck = k;
             if (any) ui.postDelayed(this, 1000);
         }
     };
@@ -149,7 +186,7 @@ final class Tiles {
     // (2.3) start (s): a movie or an episode from there (0 from the beginning); -1 a channel
     void play(int i, String u, double x, double y, double w, double h, double start) {
         if (i < 0 || i >= N) return;
-        ui.post(() -> { url[i] = u; rect[i] = new double[]{x, y, w, h}; loud[i] = false; held[i] = false; at[i] = start < 0 ? -1 : Math.round(start * 1000); if (!away) start(i); if (at[i] >= 0) ticking(); });
+        ui.post(() -> { url[i] = u; rect[i] = new double[]{x, y, w, h}; loud[i] = false; held[i] = false; at[i] = start < 0 ? -1 : Math.round(start * 1000); long[] q = stillMs.clone(); q[i] = 0; stillMs = q; if (!away) start(i); ticking(); });
     }
     // (3.6) the page turned or changed size: the same tile, elsewhere
     void move(int i, double x, double y, double w, double h) { if (i >= 0 && i < N) ui.post(() -> { if (url[i] == null) return; rect[i] = new double[]{x, y, w, h}; place(i); }); }
@@ -162,6 +199,9 @@ final class Tiles {
     }
     double pos(int i) { long[] p = posMs; return i < 0 || i >= N ? 0 : p[i] / 1000.0; }
     double dur(int i) { long[] d = durMs; return i < 0 || i >= N ? 0 : d[i] / 1000.0; }
+    boolean stuck(int i) { boolean[] k = stuck; return i >= 0 && i < N && k[i]; }
+    void soft(int i, boolean on) { if (i >= 0 && i < N) ui.post(() -> soft[i] = on); }
+    double still(int i) { long[] q = stillMs; return i < 0 || i >= N ? 0 : q[i] / 1000.0; }
     void volume(int i, boolean on) {
         if (i < 0 || i >= N) return;
         ui.post(() -> { loud[i] = on; if (exo[i] != null) exo[i].setVolume(on ? level : 0f); told(); });
