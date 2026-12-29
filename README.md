@@ -49,13 +49,15 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 
 - **A lighter page for each movie and series**: Play, then every button on one line, round ones with their sign and their name under the one you are on. The words are one setting away (Settings › Display › Appearance).
 - **Choose the stream of a match**: when a Stremio addon gives several for a live channel or a match, **Versions** in the player lists them.
+- **Going back in live TV**: the bar shows the channel's own time of day, how far behind live you are and what was on then. In a replay, **Previous Program** and **Next Program**, and the next one can follow by itself.
+- **With APL Launcher**: the home screen by the same maker shows your favorite channels with what is on, finds your channels in its Search and, if you say yes, shares its profiles with APL TV (see [below](#from-the-maker-of-apl-launcher)).
 - **LG's Magic Remote**: point at anything and press OK; the wheel scrolls every page and list, and a long press opens the same menus.
 - **Pick the version of an episode**: OK on an episode shows it at the top of the page, with Play and its versions, before it starts. **Versions** also finds the copies your playlist has under another name (its title in another language), and **One Source Only** searches one playlist or one addon alone.
 - **Simkl**: link your account with a code, and your list, your history and where you stopped are the same here and in Simkl's other apps. **Feature tips**: a small bubble says what a button does when you come near it for the first time.
 - **Pictures of what is on**: the cards of Live TV, the page behind them and Tonight show the program's own picture. The **TV Guide** says more at the top: the channel's logo, the genre, the age rating, the episode, the score and the plot. You choose how many past and upcoming days it holds.
 - **Live TV and the TV Guide your way**: the channels in a row, as a list with their long names whole, or as a wall of large pictures where the channel you stay on plays in place; the categories in a column on the left, which can step aside when you reach the posters of Movies and Series; one tab for both if you use only one; and channel numbers you can turn off. In the guide, its own text size, compact rows, a glass guide over the channel, a wide column for long names, or no names at all, and new episodes have their NEW tag.
 - **Your player, your buttons**: show, hide and move each button of the player, for live TV and for movies, with the remote or by dragging them on your phone's page. Add a **Settings** button that opens a panel over the video, or keep **Back, Play and Forward** in the middle. The clock over the video has its own size and shade. APL TV can also start **where you left off**, or always on a movie or a series you choose.
-- **Multiview, a small one on top**: one channel or movie on the whole screen, a small one over it in the corner (computers, phones, tablets, Android TVs and the browser). The names on the videos can be hidden. On a phone held upright, two channels **one above the other**; on an open foldable or a tablet too, on the whole screen.
+- **Multiview, a small one on top**: one channel or movie on the whole screen, a small one over it in the corner (computers, phones, tablets, Android TVs and the browser). A movie or an episode has its own controls there: pause, back, forward. The names on the videos can be hidden. On a phone held upright, two channels **one above the other**; on an open foldable or a tablet too, on the whole screen.
 - **Your debrid service as a library**: sign in to Real-Debrid, AllDebrid, Premiumize or TorBox with a code, find what your account holds in **My Cloud**, and use several services that take over from each other.
 - **Opening Cards**: a poster you stay on opens into a wide picture, or a much larger one if you like, and plays its trailer. Movies and series from portals, addons and media servers start sooner.
 - **Podcasts**: video and audio shows, search, speed and your place in each episode, without any playlist.
@@ -95,7 +97,7 @@ The same app on every screen: same look, same features, same updates.
 - **The provider's replay (catch-up).** Past programs carry a replay mark in the guide: OK plays one from its start; a channel's menu has Start Over, also for a favorite whose other quality has the archive. When your provider refuses one address of a replay, APL TV tries the others, then the channel's other qualities. At the end, the next program is one press away, or starts by itself. The bar shows the time of day, and Previous Program and Next Program (or CH- and CH+) take you through the channel, up to live.
 - **The player.** Subtitles and Audio menus, OpenSubtitles with a delay and Sync to a Line, subtitles made for your very file first, subtitle style, two subtitles at once, precise seeking, previous and next episode, a next episode card that spoils nothing, Skip Intro (and recaps and credits, from IntroDB), a sleep timer, Picture Size, playback speed, What Did They Say?, a pause screen, Stream Info and Quality. Subtitles are remembered for each title, and another copy of a movie is tried by itself when one doesn't play. H.265 (HEVC) and AV1 where your screen decodes them (Settings › Playback › Video Format puts the one you prefer first). When a movie has no sound in your language but another version has, APL TV offers to switch at the same moment. On Android, Dolby Digital and Dolby Digital Plus sound play through APL TV's own decoder on devices without one.
 - **Another player if you prefer.** Settings › Playback › Player: VLC, MX Player and others on Android, VLC or mpv on computers, with the next episodes after the one you start.
-- **Multiview** on Samsung TVs, Android TVs and computers (LG TVs play one video at a time): up to four channels, movies or episodes at once, or one big picture and a small one, with saved layouts and the sound that follows the tile you choose. **Picture in picture** from Live TV and the Guide. A **backup channel**: when a channel cuts out, the same channel from another playlist takes over.
+- **Multiview** on Samsung TVs, Android TVs, computers, phones, tablets and in the browser (LG TVs play one video at a time): up to four channels, movies or episodes at once, or one big picture and a small one, with saved layouts and the sound that follows the tile you choose. **Picture in picture** from Live TV and the Guide. A **backup channel**: when a channel cuts out, the same channel from another playlist takes over.
 - **Beside the title, what really plays**: 4K or 1080p, HDR, the sound and its language, as the player reads them. **Preview pictures** when you move in a movie of your Jellyfin, Emby or Plex server. **Channel Volume** (a channel too loud or too quiet, set once) and **Night Mode**, on Android and computers. **Sharper Picture** for SD and HD on computers and in the browser (Supporter).
 - **Downloads.** Movies and episodes of your own Jellyfin, Emby or Plex server, kept on a phone, a tablet or a computer: they play without a network, and your place goes back to the server afterwards.
 - **Recordings.** A channel now, a program of the guide at its time, every airing of a program, or a match from Sports, MPEG-TS and HLS channels alike, to a USB drive (TV) or your Videos folder (computer). Record is also in the player's menu, and a channel that can't be recorded says why.
@@ -139,7 +141,7 @@ The same app on every screen: same look, same features, same updates.
 - **Set up from your phone.** A TV shows a QR code; your phone opens a page served by the TV itself on your Wi-Fi, protected by a one-time code and sealed with a key only your TV knows. Your phone can also edit your playlist: hide and order categories, make groups, order favorites, rename channels.
 - **Text Size** from normal to extra large, **screen protection for OLED screens**, **Light Mode** for devices with 1 GB of memory, **Reduce Motion**.
 - **Reminders**, alerts on your phone through ntfy, Settings locked by a code, and a private session.
-- **Voice with Alexa.** The small [APL TV skill](alexa-skill/) brings your searches and channels to APL TV: "Alexa, ask APL TV to put on M6".
+- **Your voice.** With Alexa, the small [APL TV skill](alexa-skill/) brings your searches and channels to APL TV: "Alexa, ask APL TV to put on M6". On a Fire TV, the microphone in Search opens the keyboard that writes what you say.
 - **Automatic updates.** On TVs and computers (Mac and Linux from version 3.8.8), APL TV checks this repository every 6 hours and updates itself when nothing is playing; your playlists and settings stay. Store versions are updated by their store. Settings › Updates, with a Stable or Beta channel.
 - **Send a Report and crash reports**, never without your OK.
 - English, French, German, Spanish, Italian, Polish, Portuguese (Brazil and Portugal), Catalan, Turkish, Arabic and Chinese, Simplified and Traditional (it follows your screen's language).
@@ -150,7 +152,7 @@ The same app on every screen: same look, same features, same updates.
 
 A whole tab for sports, in the style of Apple TV and Apple Sports: live scores, your teams, and the channels of your own playlist that show each match.
 
-- **Every match, live.** Soccer, rugby, basketball, handball, volleyball, American football, ice hockey, boxing, wrestling (WWE, AEW) and MMA (PFL), more than a hundred competitions: the Premier League, LaLiga, Ligue 1, Serie A, the Bundesliga and the Champions League, the Six Nations and the Top 14, the NBA, every Division I college basketball game and the EuroLeague, the NFL, the NHL and many more. Matches in play come first and update by themselves, and the scores never run into the logos or the clock.
+- **Every match, live.** Soccer, rugby, cricket, basketball, handball, volleyball, American football, ice hockey, boxing, wrestling (WWE, AEW) and MMA (PFL), more than a hundred competitions: the Premier League, LaLiga, Ligue 1, Serie A, the Bundesliga and the Champions League, the Six Nations and the Top 14, the NBA, every Division I college basketball game and the EuroLeague, the NFL, the NHL and many more. Matches in play come first and update by themselves, and the scores never run into the logos or the clock.
 - **Konferenz / RedZone.** When several matches of a league kick off together, a card shows them with their channels and opens a multiview of the games.
 - **Your teams.** Choose your sports, competitions, clubs and national teams. The banner shows your team's match in play or its next one, with a photo of the stadium, and My Teams keeps their results together.
 - **Where to watch it.** A match's page finds the channels of your playlist that show it, in your provider's guide, in public TV guides, in the names of event channels or in a channel named after one team, your language first. OK and it plays, or Record This Match, or open it in multiview. The official broadcasters in your country are shown too, weeks ahead.
@@ -233,11 +235,17 @@ What people told us about their own screens, in issues and on Reddit. Tell us ab
 | Samsung The Frame QE50LS03AAUXXN (2021) | Tizen 6 | Running | |
 | Samsung Neo QLED (2021) | Tizen 6 | Running | |
 | Samsung S90 (2026) | Tizen 10 | Installed and running | |
+| Samsung S95F | Tizen 10 | Live TV and replays, installed with Apps2Samsung | A 4K channel paused for more than about two minutes needs a USB drive ([#248](../../issues/248)) |
+| Samsung QN70F | Tizen 10 | Installed with Apps2Samsung, Stremio addons | |
+| Samsung QN55S90C | Tizen 7 | Installed with Apps2Samsung, a Plex server | |
 | LG OLED G5 | webOS 25 | Everything (the developer's own screen) | |
+| LG OLED C1 (2021) | webOS 6 | Installed with Developer Mode, updates by itself | |
 | LG 43UR7500PSC | webOS 23 | A big Stalker portal: live TV, movies and series, through APL TV's helper for its MAG-only movies | |
 | Fire TV Stick (3rd gen), 1 GB | Fire OS 7 | Live TV and movies, with Light Mode | |
+| Fire TV Stick 4K Max | Fire OS (Android 11) | Installed and running | |
 | Fire TV Stick 4K Plus | Fire OS | Live TV and movies, MP2 sound through APL TV's own decoder | |
 | KickPI KP1 | Android TV 14 | An Xtream account: live TV, movies and series | |
+| TCL 43T69C | Google TV | Installed and running | |
 | Homatics Box R 4K+ | Android TV | Running, smooth interface | |
 | iPhone | iOS | Everything, .mkv files and their subtitles too (the developer's own phone) | |
 | Samsung Galaxy S7 | Android 8 | Running, smooth | |
@@ -283,6 +291,8 @@ LG's Developer Mode lasts a set number of hours: press **Extend Session Time** i
 
 - **On the TV, with the Downloader app:** type the code **9141513**. It always gives the latest version (`https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk`). Android asks once to allow apps from Downloader.
 - **From a PC:** turn on the TV's developer options, then `adb connect <TV address>` and `adb install apl-tv-android.apk`.
+
+APL TV updates its pages by itself. When the app around them is an old one, it offers the new one: choose **Update Now** in that window, or later in **Settings > Updates > Install the New APL TV App**. It downloads and installs it (Android asks once to allow it; before Android 12 it also shows its own Install screen).
 
 A newer `.apk` installs over the old one and keeps your playlists. Every `.apk` of APL TV is signed with the same key.
 
@@ -392,7 +402,7 @@ Search is timed on the device: every 25 searches, and when you leave Search, one
 **APL TV is free, and everything in it today stays free.** No account is needed.
 
 - **An APL TV account** is only useful to sync your screens and to unlock Supporter. Sign up in Settings › APL TV Account or on [aplsuite.com](https://aplsuite.com). Your profiles, Continue Watching, history, My List, favorites and settings are encrypted on your screen before they are sent: the server keeps them but cannot read them. Your playlists, their passwords and your keys (debrid, Plex, TMDB) never go to it: each screen keeps its own, and the same playlist on two screens is recognized by its address, so a movie stopped on the TV is found on the phone. A TV signs in by scanning its QR code with your phone. A recovery code, shown once, keeps your data if you forget your password.
-- **Supporter** keeps APL TV going, on all the screens of your account, and adds the extras below: **$2.49 a month** or **$14.99 a year**, or **Lifetime at $29.99**, once (plus your country's VAT). Only on [aplsuite.com/supporter](https://aplsuite.com/supporter); APL TV never asks for a card.
+- **Supporter** keeps APL TV going, on all the screens of your account, and adds the extras below: **$2.49 a month** or **$14.99 a year**, or **Lifetime at $29.99**, once (plus your country's VAT). Only on [aplsuite.com/supporter](https://aplsuite.com/supporter), where Alipay and WeChat Pay are accepted too; APL TV never asks for a card.
 
 | What Supporter adds | |
 |---|---|
@@ -409,9 +419,9 @@ APL TV sells no channels, no playlists and no subscriptions to content.
 
 ## From the maker of APL Launcher
 
-APL TV is made by Knikt (Gero Corp.), who also makes **[APL Launcher](https://github.com/Knikt/APL-Launcher)**: an Apple TV style home screen for Samsung, LG and Android TV, with a live Top Shelf for every app, a glass dock, a Control Center over any app, Apple TV style Settings and Sources, and household profiles with Memoji.
+APL TV is made by Knikt (Gero Corp.), who also makes **[APL Launcher](https://github.com/Knikt/APL-Launcher)**: a free Apple TV style home screen for Samsung, LG and Android TV, with a live Top Shelf for every app, a glass dock, a Control Center over any app, Apple TV style Settings and Sources, wallpapers that follow the sky outside, your own photos, widgets, Up Next for everything you were watching, and household profiles with Memoji, a PIN and screen time for the kids.
 
-The two are made to go together: APL TV has the launcher's look, its sounds and its fonts; on the launcher's Home Screen, APL TV's Top Shelf shows the movie or episode you were watching and your last channel; APL Launcher's profile and Kids Profile open the matching APL TV profile; and on Samsung, APL Launcher Setup installs APL TV with one switch and keeps it up to date.
+The two are made to go together: APL TV has the launcher's look, its sounds and its fonts; on the launcher's Home Screen, APL TV's Top Shelf shows the movie or episode you were watching, and your favorite channels with what is on; the launcher's Search finds your channels, and your reminders and matches show over any app; APL Launcher's profile and Kids Profile open the matching APL TV profile; and on Samsung, APL Launcher Setup installs APL TV with one switch and keeps it up to date.
 
 ## Questions
 

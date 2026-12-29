@@ -1064,8 +1064,8 @@
         remote: remote, markOf: markOf,            // (2.4) js/data.js removeSource: a profile's playlist deleted here, still known on the other screens
         moveOut: moveOut, moveIn: moveIn, packAll: packAll, unpackAll: unpackAll, summary: summary,
         signedIn: function () { return !!acct(); },
-        // this screen's name: js/data.js puts it on each resume point. It was only in remote: signed in, saving one failed, so
-        // no place was kept and Back never left a film
+        // this screen's name, on each resume point (js/data.js setResume) and for APL Launcher. (3.8.10, PR 257) It was in
+        // remote only: signed in, saving a place failed, nothing was kept and Back never left a movie
         device: device,
         email: function () { var a = acct(); return a ? a.email : ""; },
         lastSync: function () { var a = acct(); return a ? a.at : 0; },

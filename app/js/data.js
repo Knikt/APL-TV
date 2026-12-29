@@ -3081,7 +3081,7 @@
         return n ? { st: "on", n: n, of: of, ep: T("S{s} E{e}", { s: best[0], e: best[1] }) } : null;
     }
     /* Marked by hand (OK held): watched or not, a movie, an episode, or many episodes at once */
-    function markWatched(item, eps, on) {
+    function markWatched(item, eps, on, stay) {
         var r = resumes(), list = eps && eps.length ? eps : [null], keys = [];
         if (on) keepTitle(item);
         // a movie ticked from the server's answer (js/media.js srvDone, kept in the saved catalog): unticked
@@ -3099,6 +3099,7 @@
         trimResumes(r);
         saveResume(r);
         fire("resume");
+        if (on && !stay && eps && eps.length) movesOn(item, eps);
         if (resave) saveVod("catm:" + item.src, cats[item.src].movies, "movies", item.src);
         // the same on your Jellyfin or Emby server (js/media.js; other sources: nothing)
         if (TV.media && TV.media.played) TV.media.played(item, eps, on).then(function (ok) { if (ok && on) serverHas(keys); });
@@ -3106,6 +3107,41 @@
         if (TV.trakt) TV.trakt.mark(item, eps, on);
         if (!on && TV.imports) TV.imports.untick(item, eps);          // (2.5) a tick brought from a file goes too
         if (TV.simkl) TV.simkl.mark(item, eps, on);
+    }
+    /* (3.8.10) The episode a series waits on was ticked by hand (left in its end credits, then Mark as Watched on its page,
+       or its whole season): Continue Watching goes to the one after, as at the end of a video. It stayed on the credits, on
+       Home, while the page said the next one. Kept under another copy of the series too. */
+    function movesOn(item, eps) {
+        if (TV.privateSession) return;
+        var mine = {}, ids = {}, nums = {};
+        titleKeys(item).forEach(function (k) { mine[k] = 1; });
+        eps.forEach(function (e) { if (e) { ids[item.id + "|" + e.id] = 1; if (e.season !== undefined) nums[+e.season + "x" + +e.episode] = 1; } });
+        function numOf(e) { var n = e.sn !== undefined ? [e.sn, e.en] : epNums[e.item + "|" + e.ep]; return n ? +n[0] + "x" + +n[1] : ""; }
+        function same(id) { var it = id === item.id ? item : merged && titleById(id); return !!it && (it === item || titleKeys(it).some(function (k) { return mine[k]; })); }
+        // the lines still open on one of these episodes, the series' own among them
+        function open() {
+            var r = resumes();
+            return Object.keys(r).filter(function (k) { var e = r[k]; return !!(e && e.item && e.ep && !e.done) && (ids[e.item + "|" + e.ep] || nums[numOf(e)]) && same(e.item); });
+        }
+        var l = open(), r = resumes(), at = null;
+        l.forEach(function (k) { if (r[k].series && (!at || r[k].at > at.at)) at = r[k]; });
+        if (!at) return;
+        var id = at.ep, num = numOf(at), label = at.epLabel || "";
+        function go(all) {
+            var i = -1, n = null, j, r = resumes();
+            all.forEach(function (e, x) { if (i < 0 && e && (String(e.id) === String(id) || (num && +e.season + "x" + +e.episode === num))) i = x; });
+            for (j = i + 1; i >= 0 && j < all.length && !n; j++) if (all[j] && !ids[item.id + "|" + all[j].id]) n = all[j];
+            open().forEach(function (k) { delete r[k]; });
+            if (n) setResume(item.id, { pos: 0, dur: 0, item: item.id, ep: n.id, series: true, upNext: true,
+                                        epLabel: T("S{s} E{e}", { s: n.season, e: n.episode }) + ((n._name || n.title) ? " · " + (n._name || n.title) : "") });
+            else setResume(item.id, { pos: 1, dur: 1, item: item.id, ep: i >= 0 ? all[i].id : id, epLabel: label, series: true, done: true });
+            fire("resume");
+        }
+        seriesInfo(item).then(function (info) {
+            var ss = (info && info.seasons) || {}, all = [];
+            Object.keys(ss).sort(function (a, b) { return a - b; }).forEach(function (k) { all = all.concat(ss[k] || []); });
+            go(all);
+        }, function () { go([]); });
     }
     /* Your media server took these (it answered): if it drops one later (marked unwatched there), so does APL TV */
     function serverHas(keys) {
@@ -3168,7 +3204,7 @@
             if (i < 0 && r.sn !== undefined) all.forEach(function (e, j) { if (i < 0 && e && +e.season === +r.sn && +e.episode === +r.en) i = j; });
             if (i < 0) return false;
             var ep = all[i], n = all[i + 1] || null;
-            markWatched(item, [ep], true);
+            markWatched(item, [ep], true, true);
             if (n) setResume(item.id, { pos: 0, dur: 0, item: r.item || item.id, ep: n.id, series: true, upNext: true,
                                         epLabel: T("S{s} E{e}", { s: n.season, e: n.episode }) + ((n._name || n.title) ? " · " + (n._name || n.title) : "") });
             else setResume(item.id, { pos: 1, dur: 1, item: r.item || item.id, ep: ep.id, epLabel: r.epLabel || "", series: true, done: true });

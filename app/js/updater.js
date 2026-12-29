@@ -387,6 +387,7 @@
             if (typeof global.APLAndroid.apkInstallOnLeave === "function") global.APLAndroid.apkInstallOnLeave(); else global.APLAndroid.apkInstall();
             return;
         }
+        if (!document.hidden && apkNow && apkPending && !global.APLAndroid.apkCanInstall()) { appStop(); return; }           // not allowed: nothing starts later by surprise
         if (!document.hidden && apkPending && apkOk() && global.APLAndroid.apkCanInstall()) { var a = apkPending; apkPending = null; setTimeout(function () { onApk(a); }, 1500); }
     });
     /* (2.4.6) The .apk's own updates stopped with 2.0.2: Google's Play Protect calls it harmful by mistake, and people would
@@ -407,18 +408,60 @@
     function newerApp() { return appBelow(APP_LAST); }
     function oldApp() { return appBelow(APP_MIN) || newerApp() && !!TV.crash && TV.crash.froze(); }
     function tellApp(asked) {
-        if (!(asked ? newerApp() : oldApp()) || (!asked && TV.pref("oldAppTold") === APP_MIN + " " + U.installed)) return;
-        TV.setPref("oldAppTold", APP_MIN + " " + U.installed);
+        var told = APP_MIN + " " + U.installed + (apkOk() ? " +" : "");                  // (3.8.10) "+": said once more, now with the button
+        if (!(asked ? newerApp() : oldApp()) || (!asked && TV.pref("oldAppTold") === told)) return;
+        TV.setPref("oldAppTold", told);
         TV.log("told: a newer APL TV app to install (installed " + U.installed + ")");
+        if (!apkOk()) { appSteps(); return; }
+        TV.alert({ title: T("Install the New APL TV App"), message: oldAppText() + (TV.FIRETV ? "" : "\n\n" + T("If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.")),
+                   buttons: [{ label: T("Update Now"), run: appNow }, { label: T("Later") }] });
+    }
+    function oldAppText() { return T("APL TV updates its pages by itself, but the app installed on this device is still {v}. The new one brings fixes for the sound, the picture and devices with little memory. Your playlists and settings stay.", { v: U.installed }); }
+    /* by hand: an app too old to install its update by itself, or when that did not work */
+    function appSteps() {
         var steps = TV.FIRETV ? T("Open the Downloader app, type 9141513, then Install.")
             : TV.TOUCH ? T("Open aplsuite.com/download on this device and install the Android file. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.")
             : T("Open the Downloader app, type 9141513, then Install. If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.");
-        TV.alert({ title: T("Install the New APL TV App"), message: T("APL TV updates its pages by itself, but the app installed on this device is still {v}. The new one brings fixes for the sound, the picture and devices with little memory. Your playlists and settings stay.", { v: U.installed }) + "\n\n" + steps, buttons: [{ label: T("OK") }] });
+        TV.alert({ title: T("Install the New APL TV App"), message: oldAppText() + "\n\n" + steps, buttons: [{ label: T("OK") }] });
     }
-    function apkList() { return TV.FIRETV ? ["update-fire.json", "update-fire.sig"] : ["update.json", "update.sig"]; }
+    /* (3.8.10, asked by mail) Update Now, in that window: the new app downloaded and Android's "Install" screen opened, on any
+       Android device. Only when it is asked for: Play Protect may show its warning, never by surprise. The list is Fire TV's
+       (update-fire.json, signed: the release's .apk, the same for all), which no version before reads elsewhere: nothing
+       starts by itself there. apkNowAt: Android may close APL TV when it is allowed to install; it goes on at the next start. */
+    var apkNow = false;
+    function appNow() {
+        if (apkNow === true || !apkOk()) return;
+        apkNow = true; apkPending = apkOnLeave = null;
+        var v = "", t = 0;
+        function say() { clearTimeout(t); if (apkNow !== true) return; TV.toast(v ? T("Downloading APL TV {v}…", { v: v }) : T("Downloading…")); t = setTimeout(say, 2600); }
+        say();
+        getRaw(FIRE[0]).then(function (j) { v = JSON.parse(j).version; say(); return Promise.all([j, getText(raw() + FIRE[1])]); }).then(function (r) {
+            global.APLAndroid.apkFetch(r[0], r[1].trim());
+        }).catch(function (e) { onApk({ state: "error", error: e.message }); });
+    }
+    function appInstall(a) {
+        apkNow = "ready";
+        if (!global.APLAndroid.apkCanInstall()) {
+            TV.toastOff();
+            TV.alert({ title: T("Allow APL TV to Install Its Update"), message: T("Android asks for it once. Turn it on for APL TV, then come back here: the installation goes on."),
+                       buttons: [{ label: T("Continue"), run: function () { apkNow = "ready"; apkPending = a; TV.setPref("apkNowAt", Date.now()); global.APLAndroid.apkAllow(); } }, { label: T("Later"), run: appStop }], onCancel: appStop });
+            return;
+        }
+        TV.setPref("apkNowAt", 0);
+        apkSay(a.version, function () { global.APLAndroid.apkInstall(); });
+    }
+    function appStop() { apkNow = false; apkPending = null; TV.setPref("apkNowAt", 0); }
+    setTimeout(function () {
+        var at = TV.ANDROID && apkOk() ? TV.pref("apkNowAt") || 0 : 0;
+        if (!at) return;
+        TV.setPref("apkNowAt", 0);
+        if (Date.now() - at < 600000 && newerApp() && global.APLAndroid.apkCanInstall()) { TV.log("apk update: allowed, goes on"); appNow(); }
+    }, 5000);
+    var FIRE = ["update-fire.json", "update-fire.sig"];
+    function apkList() { return TV.FIRETV ? FIRE : ["update.json", "update.sig"]; }
     function apkUpdate(manual) {
         // a manual check asks once (check() and TV.updater.check both come here: the .apk was downloaded twice at once)
-        if (!TV.ANDROID || !apkOk() || Date.now() - apkAsked < (manual ? 15000 : 3 * 3600000)) return;
+        if (!TV.ANDROID || !apkOk() || apkNow || Date.now() - apkAsked < (manual ? 15000 : 3 * 3600000)) return;
         apkAsked = Date.now();
         getRaw(apkList()[0]).then(function (j) { return Promise.all([j, getText(raw() + apkList()[1])]); }).then(function (r) {
             global.APLAndroid.apkFetch(r[0], r[1].trim());
@@ -430,11 +473,17 @@
     }
     function onApk(a) {
         a = a || {};
-        if (a.state === "error" || a.state === "failed") { TV.log("apk update: " + (a.error || a.state)); apkWaiting = false; return; }
+        if (a.state === "error" || a.state === "failed") {
+            TV.log("apk update: " + (a.error || a.state)); apkWaiting = false;
+            // Update Now: said, with how to do it by hand; nothing more when it was refused on Android's screen (3: STATUS_FAILURE_ABORTED)
+            if (apkNow) { appStop(); TV.toastOff(); if (!/^3 /.test(a.error || "")) appSteps(); }
+            return;
+        }
         if (a.state === "installing" || a.state === "asking") { TV.log("apk update: " + a.state); return; }
         if (a.state === "permission") { askAllow(); return; }
         if (a.state !== "ready" || apkWaiting) return;
         TV.log("apk update " + a.version + " downloaded and checked");
+        if (apkNow) { appInstall(a); return; }
         // without a click (Android 12+, its own last update): installed when you leave APL TV, never in front of you
         if (typeof global.APLAndroid.apkSilent === "function" && global.APLAndroid.apkSilent()) { apkOnLeave = a; TV.log("apk update " + a.version + ": installed when APL TV is left"); return; }
         apkWaiting = true;
@@ -442,12 +491,15 @@
             if (!idleNow()) { setTimeout(wait, 20000); return; }
             if (!global.APLAndroid.apkCanInstall()) { apkWaiting = false; apkPending = a; askAllow(a.version); return; }
             apkPending = null;
-            /* Android 14 and later refuse to open an app from the background: after its update APL TV can't open again by
-               itself (Updater.Replaced), so you are told before it closes */
-            var noReopen = (parseInt((/Android (\d+)/.exec(navigator.userAgent) || [])[1], 10) || 0) >= 14;
-            TV.toast(noReopen ? T("APL TV {v} is installing: open it again in a moment", { v: a.version }) : T("APL TV {v} is installing…", { v: a.version }));
-            setTimeout(function () { global.APLAndroid.apkInstall(); }, noReopen ? 4000 : 1500);
+            apkSay(a.version, function () { global.APLAndroid.apkInstall(); });
         })();
+    }
+    /* Android 14 and later refuse to open an app from the background: after its update APL TV can't open again by
+       itself (Updater.Replaced), so you are told before it closes */
+    function apkSay(v, then) {
+        var noReopen = (parseInt((/Android (\d+)/.exec(navigator.userAgent) || [])[1], 10) || 0) >= 14;
+        TV.toast(noReopen ? T("APL TV {v} is installing: open it again in a moment", { v: v }) : T("APL TV {v} is installing…", { v: v }), noReopen);
+        setTimeout(then, noReopen ? 4000 : 1500);
     }
     function askAllow(v) {
         if (TV.pref("apkAllowAsked") === (v || "1") ) return;

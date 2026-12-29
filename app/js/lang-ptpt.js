@@ -5,6 +5,9 @@
    Formal address without "você", "a + infinitive", sentence case for labels.
    ============================================================ */
 window.TV_LANG_PTPT = {
+    "Allow APL TV to Install Its Update": "Permita que a APL TV instale a atualização",
+    "Android asks for it once. Turn it on for APL TV, then come back here: the installation goes on.": "O Android pede isto só uma vez. Ative para a APL TV e volte aqui: a instalação continua.",
+    "If Google Play Protect stops it, choose More details, then Install anyway: it is a false alarm we have reported to Google.": "Se o Google Play Protect bloquear, escolha \"Mais detalhes\" e depois \"Instalar mesmo assim\": é um falso alarme que já comunicámos à Google.",
     "On the page of a movie or a series: round buttons with their sign, all on one line, or their names in full.": "Na página de um filme ou de uma série: botões redondos com o seu ícone, todos numa linha, ou os nomes por extenso.",
     "A part of APL TV on this TV is still from before 2.0 and can't update itself: the new movies and series of your playlist no longer arrive. Install APL TV once again the way you first installed it (APL Launcher Setup, Apps2Samsung, or its .ipk on LG). Your playlists and settings stay. After that, it updates itself.": "Uma parte do APL TV neste televisor ainda é anterior à 2.0 e não consegue atualizar-se: os filmes e séries novos da sua playlist já não chegam. Instale o APL TV mais uma vez como da primeira vez (APL Launcher Setup, Apps2Samsung ou o .ipk na LG). As suas playlists e definições mantêm-se. Depois disso, atualiza-se sozinho.",
     "Back, Play and Forward": "Recuar, Reproduzir e Avançar",
@@ -696,6 +699,7 @@ window.TV_LANG_PTPT = {
     "Every {n} Days": "De {n} em {n} dias",
     "How often the programs are downloaded again while APL TV is open. Automatic: every 3 hours.": "Com que frequência os programas são transferidos de novo com o APL TV aberto. Automático: a cada 3 horas.",
     "APL TV closes, installs it and opens again, in less than a minute. Your playlists and settings stay.": "O APL TV fecha, instala e abre de novo em menos de um minuto. As suas listas e definições ficam.",
+    "Downloading APL TV {v}…": "A transferir o APL TV {v}…",
     "Downloading APL TV {v}… {p} %": "A transferir o APL TV {v}… {p}%",
     "Thriller": "Thriller",
     "Western": "Western",

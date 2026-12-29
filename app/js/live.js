@@ -1115,6 +1115,9 @@
             if (col) buildChips();
             paintChips();
             if (shapeCards()) cards.refresh();
+            /* (3.8.10, #255) from the TV Guide the channel goes on, full screen as it was behind the grid: with Channels in Live TV >
+               List it stayed so, behind the names, which a bright picture hid. Back in its box, at the right */
+            if (boxed()) place();
             loadCategory(TV.pref("lastChannel"));
             this.blur();
         },

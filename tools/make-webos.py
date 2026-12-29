@@ -127,6 +127,17 @@ if store:
     store_variant.mark(app_dir, "lg", no_torrents)
     store_variant.ids(app_dir, [(GITHUB_ID, APP_ID)])
     store_variant.ids(svc_dir, [(GITHUB_ID, APP_ID)])
+    # (3.8.10) LG looks for the names of the companies that resell people's connections, in every file, and stops the submission when it
+    # finds one. A picture written as text can hold such letters by chance ("pmbs" was its word, twice in 3.8.9): save that picture again.
+    import re
+    PROXY_NAMES = re.compile(rb"pmbs|soax|bright_?data|brd_?sdk|luminati|honeygain|iproyal|infatica|proxyrack|packetstream|peer2profit|earnapp|oxylabs|smartproxy|"
+                             rb"netnut|repocket|traffmonetizer|castar|asocks|getgrass|bitping|residential|proxy[ _-]?sdk|ipidea|proxylite|tuxler", re.I)
+    for folder in (app_dir, svc_dir):
+        for base, _, names in os.walk(folder):
+            for name in names:
+                hit = PROXY_NAMES.search(open(os.path.join(base, name), "rb").read())
+                if hit:
+                    sys.exit("LG would stop at %r in %s: save that picture or that text again" % (hit.group(0), os.path.join(base, name)))
 
 print("APL TV", version, "for webOS:", "LG's store" + (", no torrents" if no_torrents else "") if store else "release" if release else ("dev" if dev else "personal"), "->", work)
 
