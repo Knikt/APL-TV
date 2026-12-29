@@ -38,6 +38,7 @@ Chaque fichier est sur la page [Releases](../../releases/latest), avec son SHA25
 | **Android TV, Google TV, Fire TV** | Dans l'app Downloader, tape le code **9141513** | [`apl-tv-android.apk`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk) |
 | **Téléphone et tablette Android** | Ouvre le `.apk` sur le téléphone (Google Play bientôt) | [`apl-tv-android.apk`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk) |
 | **iPhone et iPad** | Le `.ipa`, installé avec Sideloadly ou AltStore (l'App Store en janvier) | [`apl-tv-ios.ipa`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-ios.ipa) |
+| **Apple TV** (tvOS 16 ou plus récent) | Le `.ipa`, installé avec Sideloadly | [`apl-tv-tvos.ipa`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-tvos.ipa) |
 | **Windows 10 et 11** | L'installateur | [`APL-TV-Setup.exe`](https://github.com/Knikt/APL-TV/releases/latest/download/APL-TV-Setup.exe), ou [`apl-tv-windows-x64.zip`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-windows-x64.zip) |
 | **Mac** (puces Apple et Intel) | Le `.dmg` | [`apl-tv-macos-universal.dmg`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-macos-universal.dmg) |
 | **Linux et Steam Deck** | Le Flatpak (Discover sur le Steam Deck), ou l'AppImage | [`apl-tv-linux-x86_64.flatpak`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-linux-x86_64.flatpak), [`apl-tv-linux-x86_64.AppImage`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-linux-x86_64.AppImage) |
@@ -314,12 +315,12 @@ Le `.ipa` a tout, torrents et services debrid compris, et se met à jour tout se
 
 ### Apple TV
 
-Pour une Apple TV 4K ou HD avec tvOS 16 ou plus récent. Ses pages sont affichées par le WebKit de tvOS, qu'Apple garde pour lui : elle ne pourra jamais être sur l'App Store. Elle se construit sur un Mac avec Xcode et sa plateforme tvOS, pour votre propre Apple TV.
+Pour une Apple TV 4K ou HD avec tvOS 16 ou plus récent. Ses pages sont affichées par le WebKit de tvOS, qu'Apple garde pour lui : elle ne pourra jamais être sur l'App Store, tu l'installes toi-même.
 
-1. `python3 tools/make-tvos.py` crée `dist/apl-tv-tvos.ipa` : installez-le avec [Sideloadly](https://sideloadly.io), connecté à votre compte Apple.
-2. Ou ouvrez `tvos/APLTV.xcodeproj` dans Xcode, choisissez votre équipe dans Signing & Capabilities et votre Apple TV en haut, puis Run.
+1. Télécharge [`apl-tv-tvos.ipa`](https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-tvos.ipa) sur un PC Windows ou un Mac.
+2. Installe-le sur ton Apple TV avec [Sideloadly](https://sideloadly.io), connecté avec ton compte Apple. Avec un compte Apple gratuit, il faut le réinstaller au bout de 7 jours.
 
-Avec un compte Apple gratuit, il faut l'installer à nouveau après 7 jours. Son fonctionnement et ses limites : [tvos/README.md](tvos/README.md) (en anglais).
+Il ne se met pas à jour tout seul : installe le nouveau `.ipa` par-dessus. Pour le construire toi-même sur un Mac avec Xcode, et ce qu'il ne fait pas encore : [tvos/README.md](tvos/README.md) (en anglais).
 
 ### Windows
 

@@ -6,7 +6,7 @@
     python3 tools/make-tvos.py --host       tvos/build/host: the helper alone, on this Mac (tvos/tests/node-check.js)
     python3 tools/make-tvos.py --into DIR   only the files: the page, the helper (what Xcode runs at each build)
 
-The .ipa (dist/apl-tv-tvos.ipa) is not signed: Sideloadly signs it with your Apple Account. With Xcode: open
+The .ipa (dist/apl-tv-vX.Y.Z-tvos.ipa, or -tvos-personal.ipa for your own) is not signed: Sideloadly signs it with your Apple Account. With Xcode: open
 tvos/APLTV.xcodeproj, choose your team under Signing & Capabilities and your Apple TV at the top, then Run.
 
 The app is the same code as on every other screen (app/), shown by tvOS's own WebKit, which Apple keeps for itself: this app
@@ -99,7 +99,7 @@ elif "--sim" in sys.argv:
         subprocess.check_call(["xcrun", "simctl", "launch", on[0]["udid"], "com.knikt.apltv.tvos"])
 else:
     xcode("Release", "generic/platform=tvOS", "CODE_SIGNING_ALLOWED=NO")
-    out, pay = os.path.join(ROOT, "dist", "apl-tv-tvos.ipa"), os.path.join(BUILD, "ipa")
+    out, pay = os.path.join(ROOT, "dist", "apl-tv-v%s-tvos%s.ipa" % (version, "" if release else "-personal")), os.path.join(BUILD, "ipa")
     shutil.rmtree(pay, ignore_errors=True)
     os.makedirs(os.path.join(pay, "Payload")); os.makedirs(os.path.dirname(out), exist_ok=True)
     if os.path.exists(out): os.remove(out)

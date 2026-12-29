@@ -14,7 +14,7 @@ The same page as on every other screen (`app/`), over a native player, with the 
 
 ## Build
 
-`python3 tools/make-tvos.py` (its options are at the top of the file), or `APLTV.xcodeproj` in Xcode. No library is needed.
+`python3 tools/make-tvos.py` makes the `.ipa` in `dist/` (its options are at the top of the file). Or open `APLTV.xcodeproj` in Xcode, choose your team under Signing & Capabilities and your Apple TV at the top, then Run. No library is needed.
 
 ## Tests
 
