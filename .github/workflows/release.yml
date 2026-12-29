@@ -13,6 +13,7 @@ name: Package
 #   apl-tv-vX.Y.Z-linux-x64.tar.gz (2.0) Linux and the Steam Deck: the app's folder (it adds itself to the menu),
 #   apl-tv-vX.Y.Z-linux-x86_64.AppImage  and the same in one file (tools/make-appimage.sh).
 # Not in the Release, a workflow artifact only (the stores update the app themselves, see make-android.py):
+#   apl-tv-tvos.ipa                Apple TV (tvos/), not signed: Sideloadly signs it.
 #   apl-tv-vX.Y.Z-googleplay.aab   (2.0) for Google Play;  apl-tv-vX.Y.Z-amazon.apk  for the Amazon Appstore.
 on:
   push:
@@ -221,6 +222,24 @@ jobs:
             dist/apl-tv-v*-linux-x86_64.AppImage
             dist/apl-tv-v*-linux-x86_64.flatpak
             dist/apl-tv-v*-macos-universal.dmg
+          if-no-files-found: error
+
+  # (#120) Apple TV: a workflow artifact only, not in the Release yet
+  tvos:
+    name: APL TV .ipa (Apple TV)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the package
+        run: python3 tools/make-tvos.py --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APL-TV-tvos
+          path: dist/apl-tv-tvos.ipa
           if-no-files-found: error
 
   release:
