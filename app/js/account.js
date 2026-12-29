@@ -1064,6 +1064,9 @@
         remote: remote, markOf: markOf,            // (2.4) js/data.js removeSource: a profile's playlist deleted here, still known on the other screens
         moveOut: moveOut, moveIn: moveIn, packAll: packAll, unpackAll: unpackAll, summary: summary,
         signedIn: function () { return !!acct(); },
+        // this screen's name: js/data.js puts it on each resume point. It was only in remote: signed in, saving one failed, so
+        // no place was kept and Back never left a film
+        device: device,
         email: function () { var a = acct(); return a ? a.email : ""; },
         lastSync: function () { var a = acct(); return a ? a.at : 0; },
         lastError: function () { return lastErr; },
