@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "3.9.2") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "3.9.3") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -114,8 +114,12 @@ function useIpv4(e, target) {
     log("no IPv6 route (" + e.code + " " + e.address + "): IPv4 from now on, " + redact(target).replace(/^(https?:\/\/[^\/]+).*$/, "$1"));
 }
 // (3.9) where a server sends to ("Location"), whole; "" when it cannot be read ("//:8080/get.php": it ended the service)
+/* (3.9.3, #261) A redirect to a file's real name, sent as it is (a name in Hindi, a curly apostrophe, an accent): Node
+   reads a header one byte at a time, each byte a letter, and the URL made from it wrote those letters again in UTF-8: another
+   name, answered 404, while every player found it. Each such byte is written %XX here: the very name that was sent. */
+function sentTo(loc) { return String(loc).replace(/[\u0080-\u00ff]/g, function (c) { return "%" + c.charCodeAt(0).toString(16).toUpperCase(); }); }
 function whereTo(loc, base) {
-    try { var U = require("url").URL || global.URL, u = new U(String(loc), base); return /^https?:$/.test(u.protocol) && u.hostname ? u.toString() : ""; } catch (e) { return ""; }
+    try { var U = require("url").URL || global.URL, u = new U(sentTo(loc), base); return /^https?:$/.test(u.protocol) && u.hostname ? u.toString() : ""; } catch (e) { return ""; }
 }
 var BAD_TO = "the server sends to an address that can't be read";
 function reqOpts(target, more) {
@@ -127,7 +131,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "3.9.2";
+var PORT = 8765, VERSION = "3.9.3";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -1634,7 +1638,8 @@ function request(target, ua, from, to, ticket, hops, insecure, cb) {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
             done = true; clearTimeout(t); res.resume();
             var next = "";
-            try { next = new URLc(res.headers.location, target).toString(); } catch (e) {}
+            // (3.9.3, #261) a name sent as it is, in Hindi or with an accent: its bytes kept (app/service/service.js sentTo)
+            try { next = new URLc(String(res.headers.location).replace(/[\u0080-\u00ff]/g, function (c) { return "%" + c.charCodeAt(0).toString(16).toUpperCase(); }), target).toString(); } catch (e) {}
             if (!/^https?:/i.test(next)) { cb(new Error("the server sends to an address that can't be read")); return; }
             request(next, ua, from, to, ticket, hops + 1, insecure, cb);
             return;
@@ -1936,7 +1941,7 @@ function nvSend(o, u, host, port, list, at, cb, hops) {
                 if (done) return;
                 done = true; clearTimeout(timer);
                 var next = "";
-                try { next = new URL(loc, o.url).toString(); } catch (e) {}
+                try { next = new URL(sentTo(loc), o.url).toString(); } catch (e) {}
                 if (!next) { cb(new Error("bad redirect")); return; }
                 // a form sent, then sent elsewhere: asked there with GET, as browsers do (the next address checked again)
                 var get2 = st === 303 || ((st === 301 || st === 302) && o.method === "POST"), h2 = {};
@@ -2043,6 +2048,7 @@ function pxGet(target, hd, cb, hops, insecure) {
                 pxGet(next, hd, cb, hops + 1, insecure);
                 return;
             }
+            res.aplHops = hops;
             finish(null, res, target);
         });
         rq.on("error", function (e) {
@@ -2066,6 +2072,11 @@ function pxServe(req, res, q) {
         var type = String(up.headers["content-type"] || "");
         var playlist = /mpegurl/i.test(type) || /\.m3u8?(\?|$)/i.test(url.split("#")[0]);
         cors(res);
+        // (3.9.3, #261) refused after being sent elsewhere: said to the page, for its log (js/stalker.js status)
+        if (up.statusCode >= 400 && up.aplHops) {
+            res.setHeader("Access-Control-Expose-Headers", "X-Apl-Way");
+            res.setHeader("X-Apl-Way", up.aplHops + (/%[89A-F][0-9A-F]/i.test(url.split("?")[0]) ? " letters" : ""));
+        }
         if (up.statusCode >= 400) log("relay: HTTP " + up.statusCode + " for " + redact(url).replace(/^(https?:\/\/[^\/]+).*?([^\/?]*)(\?.*)?$/, "$1/.../$2"));
         if (playlist && up.statusCode < 400) {
             var chunks = [];
@@ -3259,7 +3270,7 @@ function recGet(job, target, range, cb, hops, insecure, tok) {
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
                 res.resume(); done = true; clearTimeout(timer);
                 var next = "";
-                try { next = new URL(res.headers.location, target).toString(); } catch (e) {}
+                try { next = new URL(sentTo(res.headers.location), target).toString(); } catch (e) {}
                 if (!next) { cb(new Error("bad redirect")); return; }
                 recGet(job, next, range, cb, hops + 1, insecure);
                 return;
@@ -6717,7 +6728,7 @@ function proxyStream(req, res, path, u) {
         catch (e) { log("stremio proxy: " + e.message); send(res, 502, { error: e.message }); done(); return; }
         function answer(r) {
             if (closed) { r.resume(); return; }
-            if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops < 5) { r.resume(); go(require("url").resolve(url, r.headers.location), hops + 1); return; }
+            if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && hops < 5) { r.resume(); go(require("url").resolve(url, sentTo(r.headers.location)), hops + 1); return; }
             var out = {};
             ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"].forEach(function (k) { if (r.headers[k]) out[k] = r.headers[k]; });
             if (!out["accept-ranges"] && r.statusCode === 206) out["accept-ranges"] = "bytes";
@@ -6769,7 +6780,7 @@ function radioPull(r, url, hops, insecure) {
     function again(why) { if (over || radio !== r) return; over = true; if (why) { r.error = why; log("radio: " + why); } r.again = setTimeout(function () { radioPull(r, r.url, 0, insecure); }, 2000); }
     try {
         r.rq = (/^https:/i.test(url) ? https : http).get(reqOpts(url, { headers: { "User-Agent": UA, "Accept": "*/*" }, rejectUnauthorized: !insecure }), function (res) {
-            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) { over = true; res.resume(); radioPull(r, require("url").resolve(url, res.headers.location), hops + 1, insecure); return; }
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) { over = true; res.resume(); radioPull(r, require("url").resolve(url, sentTo(res.headers.location)), hops + 1, insecure); return; }
             if (res.statusCode !== 200) { res.resume(); again("HTTP " + res.statusCode); return; }
             r.type = String(res.headers["content-type"] || "audio/mpeg"); r.error = "";
             res.on("data", function (c) {
@@ -8340,7 +8351,7 @@ function getBuf(url, max, cb, hops, roots) {
     var o = { headers: { "User-Agent": UA } }; if (roots) o.ca = [ISRG_X1];
     var req = mod.get(reqOpts(url, o), function (res) {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (hops || 0) < 4) {
-            res.resume(); getBuf(require("url").resolve(url, res.headers.location), max, cb, (hops || 0) + 1, roots); return;
+            res.resume(); getBuf(require("url").resolve(url, sentTo(res.headers.location)), max, cb, (hops || 0) + 1, roots); return;
         }
         if (res.statusCode !== 200) { res.resume(); end(new Error("HTTP " + res.statusCode)); return; }
         var parts = [], got = 0;

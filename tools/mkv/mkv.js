@@ -1266,7 +1266,8 @@ function request(target, ua, from, to, ticket, hops, insecure, cb) {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
             done = true; clearTimeout(t); res.resume();
             var next = "";
-            try { next = new URLc(res.headers.location, target).toString(); } catch (e) {}
+            // (3.9.3, #261) a name sent as it is, in Hindi or with an accent: its bytes kept (app/service/service.js sentTo)
+            try { next = new URLc(String(res.headers.location).replace(/[\u0080-\u00ff]/g, function (c) { return "%" + c.charCodeAt(0).toString(16).toUpperCase(); }), target).toString(); } catch (e) {}
             if (!/^https?:/i.test(next)) { cb(new Error("the server sends to an address that can't be read")); return; }
             request(next, ua, from, to, ticket, hops + 1, insecure, cb);
             return;

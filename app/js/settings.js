@@ -2056,6 +2056,11 @@
             rows.push({ label: T("Streaming Server"), value: s.server || T("None"), acc: "chevron",
                 desc: T("For the torrents: the address of Stremio's app on a computer of your network, like 192.168.1.20:11470. Direct links play without it."),
                 run: function (row) { edit(row, { value: s.server || "", url: true, onDone: function (v) { v = String(v || "").trim(); s.server = v; D.updateSource(id, { server: v }); redraw(); } }); } });
+            // (3.9.3, #270)
+            if (TV.stremio.hasSpare(s)) { var dn = TV.pref("serverDown") || "";
+                rows.push({ label: T("Play Here When It Doesn't Answer"), value: dn === "own" ? T("Always") : dn === "off" ? T("Never") : T("Ask"),
+                    desc: T("The computer is off: this screen plays the torrent itself, over its own connection. The computer is used again as soon as it answers."),
+                    run: function () { TV.setPref("serverDown", dn === "own" ? "off" : dn === "off" ? "" : "own"); redraw(); } }); }
             }
             if (s.local && !s.authKey) rows.push({ label: T("Use a Stremio Account Instead"), icon: "link", acc: "chevron", desc: T("The addons of your Stremio account replace the ones kept here."), run: function () { push(stremioPage(s.id)); } });
             else rows.push({ label: T("Link the Screen Again"), icon: "link", acc: "chevron", desc: T("If Stremio asks for it, or to use another Stremio account."), run: function () { push(stremioPage(s.id)); } });

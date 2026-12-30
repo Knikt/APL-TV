@@ -186,7 +186,7 @@ module.exports = function (app, ipcMain, getWin, dialog) {
             }
             if (code >= 300 && code < 400 && res.headers.location) {            // a redirect: followed, five at most
                 res.resume(); finished = true;
-                const to = (() => { try { return new URL(res.headers.location, it.url).href; } catch (e) { return ""; } })();
+                const to = (() => { try { return new URL(String(res.headers.location).replace(/[\u0080-\u00ff]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()), it.url).href; } catch (e) { return ""; } })();
                 if (hops >= 5 || !okUrl(to)) return fail(it, "other");
                 it.url = to; return transfer(it, attempt, turn, hops + 1);
             }

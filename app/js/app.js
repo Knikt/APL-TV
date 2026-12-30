@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "3.9.2";
+    TV.VERSION = "3.9.3";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -1124,6 +1124,14 @@
         if (!TV.epg || !TV.epg.warm) return null;
         return Promise.race([TV.epg.warm(), new Promise(function (r) { setTimeout(r, 1500); })]).catch(function () {});
     }
+    /* (3.9.3) a person found APL TV slower to open on a Samsung when it runs a downloaded update: a report now says how
+       long it took, and where (what came before its first script, its scripts, then the playlist up to the first page) */
+    function sayOpened() {
+        var o = TV.openAt, sec = function (ms) { return (Math.round(ms / 100) / 10) + " s"; };
+        if (!o || o.length !== 2) return;
+        o.push(global.performance.now());
+        TV.log("opened in " + sec(o[2]) + ": first script after " + sec(o[0]) + ", the scripts " + sec(o[1] - o[0]) + ", then the first page " + sec(o[2] - o[1]) + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update)" : " (as installed)"));
+    }
     function startData() {
         var bootMsg = TV.$("bootMsg");
         setTimeout(function () { if (document.body.classList.contains("is-booting") && !bootMsg.textContent) bootMsg.textContent = T("Starting…"); }, 6000);
@@ -1143,6 +1151,7 @@
         // (2.1.3, #114) each profile its own Sports tab: the tabs were drawn before the profile was chosen
         if (["sports", "podcasts"].some(function (id) { return TABS.some(function (t) { return t.id === id; }) !== (TV.pref(id + "Tab") !== false); })) retab();
         paintProfile();
+        if (TV.openAt && TV.openAt.length === 1) TV.openAt.push(global.performance.now());
         TV.log("APL TV " + TV.VERSION + (global.TV_UPDATE && global.TV_UPDATE.fromBundle ? " (downloaded update, installed " + global.TV_UPDATE.installed + ")" : "") + " starting, " + (TV.PREVIEW ? "preview" : "screen") + ", avplay " + (TV.player.native ? "yes" : "no") + (TV.UHD_PAGE ? ", drawn in 4K" : ""));
         if (TV.clock && (TV.clock.said() || TV.clock.how())) TV.log("clock: " + TV.clock.said() + (TV.clock.how() === "hand" ? " (" + TV.clock.shift() + " min chosen by hand)" : ""));   // (2.4.9)
         TV.heap("start");
@@ -1171,7 +1180,7 @@
             }
             // a stop without warning last time (js/crash.js): its box comes first
             if (TV.crash) TV.crash.check(offers); else offers();
-            setTimeout(function () { TV.$("boot").classList.add("is-hidden"); document.body.classList.remove("is-booting"); if (TV.worlds) TV.worlds.begin(); global.TV_BOOT_OK = true; }, 150);
+            setTimeout(function () { TV.$("boot").classList.add("is-hidden"); document.body.classList.remove("is-booting"); if (TV.worlds) TV.worlds.begin(); global.TV_BOOT_OK = true; sayOpened(); }, 150);
             // (2.1) a Samsung or LG TV whose helper is still 1.4's (js/helper.js onOld): said once, a while after the start
             if (TV.helper && TV.helper.onOld) TV.helper.onOld(function (v) { setTimeout(function () { tellOldHelper(v); }, 20000); });
             /* (2.1) an Android box whose APL TV app is still 1.4's: the page is new, the app around it is not (a Shield on

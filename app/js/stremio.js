@@ -742,6 +742,8 @@
         if (ownEngine()) return TV.helper.base() + "/bt";
         return engineUp || startable() ? localBase() : "";
     }
+    /* (3.9.3, #270) Settings: something here can play the torrents when the computer doesn't answer */
+    function hasSpare(src) { return !!String(src.server || "").trim() && !!TV.helper && !!TV.helper.sget && !!serverOf({}); }
     // (2.5.9) without APL TV's helper, Stremio's engine is not started nor asked for by anyone: only one already answering
     function startable() { return !TV.NO_HELPER && stremioInstalled(); }
     function ownEngine() { return !TV.NO_TORRENTS && (TV.TIZEN || TV.WEBOS || TV.ANDROID || TV.DESKTOP) && !!TV.helper && !!TV.helper.base && TV.helper.hasBt() !== false && TV.pref("torrentEngine") !== "stremio"; }
@@ -753,16 +755,54 @@
     function debrid() { return !!TV.debrid && TV.debrid.on(); }
     function hashOf(x) { return x.link.slice(7, 47); }
     function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    /* (3.9.3, #270) "Streaming Server": the torrents play through Stremio on a computer. It is off: APL TV's own engine takes
+       this one, once you said so ("serverDown": nothing: asked, "own": at once, "off": never). Looked at again each time: the
+       computer comes first as soon as it answers. through: what linkOf made with its address, and the file's name */
+    var through = {}, before = {}, throughN = 0, upAt = {}, agreed = {};
+    function noted(link, base, name) {
+        if (++throughN > 1500) { before = through; through = {}; throughN = 1; }
+        through[link] = { base: base, name: name };
+        return link;
+    }
+    function answers(base) {
+        if (upAt[base] && Date.now() - upAt[base] < 20000) return Promise.resolve(true);
+        // (the helper says 502 for a computer that is not there; any other answer is the server's, even an error)
+        return TV.helper.sget(base + "/settings", {}, 3500).then(function () { return true; }, function (e) { return !/^50[234]$/.test(String(e.status)); }).then(function (ok) {
+            if (ok) { upAt[base] = Date.now(); delete agreed[base]; }
+            return ok;
+        });
+    }
+    /* quiet: a link only made ready (the next episode's): nothing is asked on the screen */
+    function byComputer(link, t, quiet) {
+        var how = TV.pref("serverDown") || "", own = how === "off" ? "" : serverOf({});
+        if (!own || !TV.helper || !TV.helper.sget) return Promise.resolve(link);
+        return answers(t.base).then(function (up) {
+            if (up) return link;
+            var path = link.slice(t.base.length), here = own + (t.name && isOwnLink(own + "/") ? path.replace(/^(\/[0-9a-f]{40}\/-?\d+)/, function (m) { return m + t.name; }) : path);
+            function mine() { TV.log("stremio: the streaming server doesn't answer, " + (isOwnLink(here) ? "APL TV's own engine" : "Stremio on this TV") + " plays it"); return finalLink(here); }
+            if (how === "own" || agreed[t.base]) return mine();
+            var no = new Error(T("Your streaming server doesn't answer. Is the computer on?"));
+            if (quiet) throw no;
+            no.cancel = true;
+            return new Promise(function (res, rej) {
+                TV.alert({ title: T("Your Streaming Server Doesn't Answer"), message: T("The computer may be off. APL TV can play this torrent itself, on this screen."),
+                    buttons: [{ label: T("Play Here"), run: function () { agreed[t.base] = true; res(); } }, { label: T("Cancel"), run: function () { rej(no); } }], onCancel: function () { rej(no); } });
+            }).then(mine);
+        });
+    }
     /* What the screen plays for a version: a debrid file's link asked now, the engine started for a local torrent */
-    function finalLink(link) {
+    function finalLink(link, quiet) {
         if (/^debrid:/.test(link || "")) return TV.debrid.link(link);
+        var t = through[link] || before[link];
+        // (its address is this TV's own: Stremio's app here, started below)
+        if (t && !(TV.TIZEN && (t.base === localBase() || /\/\/(127\.0\.0\.1|localhost)[:\/]/.test(t.base + "/")))) return byComputer(link, t, quiet);
         // APL TV's own engine: its helper started first (the base that answers may have changed port)
         if (isOwnLink(link)) return TV.helper.ready().then(function () { return link.replace(/^http:\/\/[^\/]+:876\d/, TV.helper.base()); }, function () { return link; });
         return isLocalLink(link) ? engine().then(function () { return link; }) : Promise.resolve(link);
     }
     /* The link the screen plays for a stream, or "" when it cannot play it */
     function linkOf(src, s) {
-        var srv = serverOf(src), h = s.behaviorHints || {};
+        var srv = serverOf(src), h = s.behaviorHints || {}, far = String(src.server || "").trim() && srv;
         // a torrent with your debrid service: its file's link is asked when it plays (js/debrid.js)
         if (s.infoHash && !s.url && debrid() && /^[0-9a-f]{40}$/i.test(String(s.infoHash))) {
             return "debrid:" + String(s.infoHash).toLowerCase() + ":" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + ":" + encodeURIComponent(h.filename || "");
@@ -777,14 +817,16 @@
             // headers the screen cannot send itself: through the Stremio server, as Stremio does
             var m = s.url.match(/^(https?:\/\/[^\/]+)(\/[^?]*)?(\?.*)?$/), q = "d=" + encodeURIComponent(m[1]);
             Object.keys(px).forEach(function (k) { q += "&h=" + encodeURIComponent(k + ":" + px[k]); });
-            return srv + "/proxy/" + q + "/" + String(m[2] || "/").replace(/^\//, "") + (m[3] || "");
+            var pl = srv + "/proxy/" + q + "/" + String(m[2] || "/").replace(/^\//, "") + (m[3] || "");
+            return far ? noted(pl, far, "") : pl;
         }
         if (s.infoHash && srv) {
             var tr = (s.sources || []).filter(function (x) { return /^(tracker|dht):/.test(x); }).map(function (x) { return "tr=" + encodeURIComponent(x); });
             // (2.0) APL TV's own engine: the file's name at the end of the link (Samsung's player knows an .mkv by it,
             // and APL TV reads its tracks' names and languages: a link without it had one audio and no subtitles)
-            var fname = h.filename && isOwnLink(srv + "/") ? "/" + encodeURIComponent(String(h.filename).split("/").join("_").split("\\").join("_")) : "";
-            return srv + "/" + String(s.infoHash).toLowerCase() + "/" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + fname + (tr.length ? "?" + tr.join("&") : "");
+            var name = h.filename ? "/" + encodeURIComponent(String(h.filename).split("/").join("_").split("\\").join("_")) : "", fname = isOwnLink(srv + "/") ? name : "",
+                l = srv + "/" + String(s.infoHash).toLowerCase() + "/" + (s.fileIdx !== undefined && s.fileIdx !== null ? s.fileIdx : -1) + fname + (tr.length ? "?" + tr.join("&") : "");
+            return far ? noted(l, far, name) : l;
         }
         return "";
     }
@@ -1364,14 +1406,14 @@
         if (x && !p.low && list[0].lang > x.lang + 5) return { x: list[0], how: "best", tongue: true };
         return x ? { x: x, how: how } : { x: list[0], how: "best" };
     }
-    function resolve(url) {
+    function resolve(url, quiet) {
         if (liveUrl(url)) return liveLink(url);
-        if (chosen[url]) { if (taken[url]) taken[url].kept = false; return finalLink(chosen[url]); }
+        if (chosen[url]) { if (taken[url]) taken[url].kept = false; return finalLink(chosen[url], quiet); }
         var u = parseUrl(url);
         if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
             if (!imdb) throw reason(T("Your Stremio addons found nothing that plays on a TV for this title."));
             var to = real[url] = "stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb);
-            return resolve(to).then(function (l) { taken[url] = taken[to]; return l; });
+            return resolve(to, quiet).then(function (l) { taken[url] = taken[to]; return l; });
         });
         // (2.0) what plays is taken as soon as it is there: the version chosen before for this series as soon as its
         // addon answers, else the best one after 4 s; a slow addon (WebStreamrMBG: 15 s, then HTTP 504) no longer
@@ -1411,7 +1453,7 @@
             if (r.showKey && (!p || (w.how === "kind" && p.w === undefined))) remember(r.showKey, x, !p || !!p.auto, !!p && !!p.low);
             taken[url] = { link: x.link, key: copyKey(x) };
             TV.log("stremio: " + list.length + " versions, playing " + x.label + (w.how === "copy" ? " (the same as last time)" : w.how === "kind" ? " (the usual source)" : w.how === "near" ? " (the nearest to your choice)" : p ? " (the usual source is not there)" : ""));
-            return finalLink(x.link);
+            return finalLink(x.link, quiet);
         });
     }
 
@@ -1513,7 +1555,7 @@
         }).catch(function (e) { libAt = Date.now() + LIB_FAIL_MS - LIB_MS; TV.log("stremio library: not read (" + ((e && e.message) || e) + ")"); return false; });
     }
 
-    TV.stremio = { sorts: sorts, subtitles: subtitles, hintsOf: hintsOf, releaseOf: releaseOf, ahead: ahead, tagOf: tagOf, byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, sources: sources, now: now, only: only, gaveIt: gaveIt, leave: leave, choose: choose, chosen: chosenOf,
+    TV.stremio = { sorts: sorts, hasSpare: hasSpare, subtitles: subtitles, hintsOf: hintsOf, releaseOf: releaseOf, ahead: ahead, tagOf: tagOf, byAddon: byAddon, libWatch: libWatch, libFresh: libFresh, uncache: uncache, foundFor: foundFor, reset: reset, filterPage: filterPage, filtersOn: filtersOn, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, sources: sources, now: now, only: only, gaveIt: gaveIt, leave: leave, choose: choose, chosen: chosenOf,
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search, page: page,

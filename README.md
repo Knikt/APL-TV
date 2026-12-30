@@ -52,6 +52,8 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 - **Zoom to Fill**, in Picture Size: a wide movie or an old 4:3 show fills the screen without being stretched, its edges cut (LG, Android, computers and phones; on a Samsung, only where its player can crop the picture).
 - **Find Subtitles Online** (Settings › Playback, off until you turn it on): when a movie or an episode has no subtitles in your language, they are found on OpenSubtitles and in your subtitle addons, and turned on by themselves.
 - **Order of the Versions** (Settings › Addons › Your Addons): keep the order of your Stremio addons, or sort their versions by quality, seeders or size.
+- **Streaming Server off?** If the torrents of your addons play through Stremio on a computer and it doesn't answer, APL TV offers to play them itself (Settings › your addons' playlist: ask, always or never).
+- **Episodes that said "error 404".** On some MAG portals, an episode whose file has a name in Hindi, in Arabic or with an accent was not found. It plays now.
 - **How many people share a torrent** is written next to each version, and the subtitle files of a Plex, Jellyfin or Emby server open on TVs too.
 - **Going back in live TV**: the bar shows the channel's own time of day, how far behind live you are and what was on then. In a replay, **Previous Program** and **Next Program**, and the next one can follow by itself.
 - **With APL Launcher**: the home screen by the same maker shows your favorite channels with what is on, finds your channels in its Search and, if you say yes, shares its profiles with APL TV (see [below](#from-the-maker-of-apl-launcher)).

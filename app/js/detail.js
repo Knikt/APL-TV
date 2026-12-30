@@ -1445,7 +1445,7 @@
         if ((!url || !TV.stremio) && TV.instant) TV.instant.next(D.vodUrl(it, ep), it);      // (3.0) a portal's, your server's
         if (!url || !TV.stremio) return;
         TV.log("next episode prepared: S" + ep.season + "E" + ep.episode);
-        TV.stremio.resolve(url).then(function (link) { if (TV.mkv && TV.mkv.wanted(link, {})) TV.mkv.read(link); }, function () {});
+        TV.stremio.resolve(url, true).then(function (link) { if (TV.mkv && TV.mkv.wanted(link, {})) TV.mkv.read(link); }, function () {});
     }
 
     var screen = {

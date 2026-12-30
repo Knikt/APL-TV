@@ -12,6 +12,8 @@
 (function (global) {
     "use strict";
     var TV = global.TV = global.TV || {};
+    // (3.9.3) how long APL TV takes to open, said in its log (js/app.js): the first of its scripts runs now
+    TV.openAt = global.performance && global.performance.now ? [global.performance.now()] : null;
     var D0 = global.Date, P = D0.prototype, own = {}, S = 0, on = false, how = "", zone = "", seen = "";
     ["getTimezoneOffset", "getTime", "setTime"].forEach(function (k) { own[k] = P[k]; });
 

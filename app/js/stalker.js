@@ -808,10 +808,21 @@
        the name alone): only the answer's status, the connection cut at once. The first that is let in is asked again for
        a fresh link (a portal's link may be good once, unless "once") and played with those headers. Every way refused:
        the first link through the helper, so the error and the report say what happened. */
+    var way = "";          // (3.9.3, #261) how the last answer came: after which redirects (app/service/service.js pxServe)
     function status(u) {
+        way = "";
         return new Promise(function (resolve) {
             var x = null, over = false;
-            function end(st) { if (over) return; over = true; clearTimeout(t); try { if (x) x.abort(); } catch (e) {} resolve(st); }
+            function end(st) {
+                if (over) return;
+                over = true; clearTimeout(t);
+                try {
+                    var m = st >= 400 && /^(\d+)( letters)?$/.exec(x.getResponseHeader("X-Apl-Way") || "");
+                    if (m) way = ", after " + m[1] + (m[1] === "1" ? " redirect" : " redirects") + (m[2] ? " to a name with accents or other letters" : "");
+                } catch (e) {}
+                try { if (x) x.abort(); } catch (e) {}
+                resolve(st);
+            }
             var t = setTimeout(function () { end(-1); }, 10000);
             try {
                 x = new XMLHttpRequest();
@@ -822,7 +833,7 @@
             } catch (e) { end(0); }
         });
     }
-    function said(st) { return st > 0 ? "HTTP " + st : st === 0 ? "no answer" : "too slow"; }
+    function said(st) { return st > 0 ? "HTTP " + st + way : st === 0 ? "no answer" : "too slow"; }
     // the players' names a video's server may want: this screen's own first (what the TV's player says), then the usual ones
     function vidNames() {
         return [String((global.navigator || {}).userAgent || "")].concat(TV.playerNames ? TV.playerNames() : [], "Lavf/60.16.100").filter(function (n, i, l) { return n && l.indexOf(n) === i; });
