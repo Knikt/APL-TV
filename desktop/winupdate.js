@@ -30,7 +30,10 @@ module.exports = function (app, svc) {
             const w = m.windows;
             if (!w || !/^[\d.]{3,20}$/.test(String(w.version)) || !/^https?:\/\//.test(String(w.url)) || !/^[0-9a-f]{64}$/.test(String(w.sha256)) || !newer(w.version, app.getVersion())) { ok({}); return; }
             part = w;
-            ok({ version: w.version });
+            // the installer of last time failed (desktop/setup writes why, and takes it away once it works)
+            let failed = "";
+            try { failed = fs.readFileSync(path.join(dir, "setup-failed.txt"), "utf8").slice(0, 300); } catch (x) {}
+            ok({ version: w.version, failed });
         }));
     }
     function sumOf(file) {

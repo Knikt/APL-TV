@@ -7,6 +7,7 @@
    Command line (tests, scripted installs): /S quiet, /D=<folder> elsewhere, /noshortcuts, /norun, /shot=<file.png> a
    picture of the window. */
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -14,6 +15,9 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -59,7 +63,8 @@ namespace AplTvSetup
             }
             if (quiet)
             {
-                try { Installer.Run(dir, shortcuts, false, null); Console.WriteLine("installed: " + dir); return 0; }
+                try { Installer.Run(dir, shortcuts, false, null, true); Console.WriteLine("installed: " + dir); return 0; }
+                catch (Installer.Reopened) { Console.WriteLine("later: APL TV was opened again"); return 0; }
                 catch (Exception e) { Console.Error.WriteLine("install failed: " + e.Message); return 1; }
             }
             Application.EnableVisualStyles();
@@ -78,19 +83,83 @@ namespace AplTvSetup
 
     static class Installer
     {
-        /* The app's files from the payload (payload.zip in this program: the folder "APL TV" of the release zip) */
-        public static void Run(string dir, bool shortcuts, bool desktop, Action<int, string> progress)
+        /* One installer at a time for a folder. APL TV closed by this window can start its own at that very moment (a version
+           it had ready: winupdate.js): the two emptied each other's folders, "The process cannot access the file", or an APL
+           TV without its files. The second one waits here, and has nothing left to do if the first put the same version.
+           quiet: started by APL TV when it is left, nobody sees it */
+        public static void Run(string dir, bool shortcuts, bool desktop, Action<int, string> progress, bool quiet)
         {
             if (progress == null) progress = delegate { };
+            dir = Path.GetFullPath(dir).TrimEnd('\\');
+            HashSet<int> leaving = null;
+            if (quiet) { leaving = new HashSet<int>(); foreach (var p in Running(dir)) leaving.Add(p.Id); }
+            using (var turn = new Mutex(false, "Local\\APLTVSetup-" + Key(dir)))
+            {
+                bool mine = false, waited = false;
+                try
+                {
+                    try
+                    {
+                        mine = turn.WaitOne(0);
+                        if (!mine)
+                        {
+                            waited = true;
+                            progress(1, Info.T("Finishing another installation…", "Fin d'une autre installation…", "正在完成另一个安装…"));
+                            mine = turn.WaitOne(300000);
+                        }
+                    }
+                    catch (AbandonedMutexException) { mine = true; }        // the other one was stopped
+                    if (!mine) throw new Exception(Info.T("another installation is still running", "une autre installation est encore en cours", "另一个安装仍在进行"));
+                    if (!((quiet || waited) && InPlace(dir))) Files(dir, leaving, progress);
+                    Finish(dir, shortcuts, desktop, progress);
+                    try { File.Delete(Path.Combine(dir, Failed)); } catch { }
+                }
+                catch (Reopened) { throw; }
+                catch (Exception e)
+                {
+                    // for APL TV's own log: a quiet one that fails says nothing to anybody (winupdate.js)
+                    try { File.WriteAllText(Path.Combine(dir, Failed), AppVersion.Text + " " + e.GetType().Name + ": " + e.Message); } catch { }
+                    throw;
+                }
+                finally { if (mine) turn.ReleaseMutex(); }
+            }
+        }
+        const string Failed = "setup-failed.txt", Mark = "installed.txt";
+        /* APL TV opened again while it was being updated quietly: it is left alone, the version goes in the next time */
+        public class Reopened : Exception { }
+        class InUse : Exception { public InUse(Exception e) : base(e.Message, e) { } }
+
+        static string Key(string dir)
+        {
+            using (var h = SHA256.Create()) return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(dir.ToLowerInvariant())), 0, 12).Replace("-", "");
+        }
+        /* This version, or a newer one, is there and whole: the mark is the last file written, in a folder that every
+           installer (the older ones too) replaces */
+        static bool InPlace(string dir)
+        {
+            try
+            {
+                Version mine = new Version(AppVersion.Text), mark, exe;
+                return Version.TryParse(File.ReadAllText(Path.Combine(dir, "resources", Mark)).Trim(), out mark) && mark >= mine
+                    && Version.TryParse(FileVersionInfo.GetVersionInfo(Path.Combine(dir, Info.Exe)).FileVersion, out exe)
+                    && new Version(exe.Major, exe.Minor, Math.Max(0, exe.Build)) >= mine;
+            }
+            catch { return false; }
+        }
+
+        /* The app's files from the payload (payload.zip in this program: the folder "APL TV" of the release zip) */
+        static void Files(string dir, HashSet<int> leaving, Action<int, string> progress)
+        {
             Directory.CreateDirectory(dir);
             /* Unpacked beside the version in place first, then put in its place once it is closed: a full disk or a damaged
                file leaves the version you had as it was */
-            string stage = Path.Combine(dir, ".new");
-            if (Directory.Exists(stage)) Directory.Delete(stage, true);
-            Directory.CreateDirectory(stage);
+            string id = Process.GetCurrentProcess().Id.ToString(), stage = Path.Combine(dir, ".new-" + id), old = Path.Combine(dir, ".old-" + id);
+            Sweep(dir);
             var me = Assembly.GetExecutingAssembly();
+            var back = new Stack<Action>();
             try
             {
+                Directory.CreateDirectory(stage);
                 using (var s = me.GetManifestResourceStream("payload.zip"))
                 {
                     if (s == null) throw new Exception(Info.T("payload missing", "fichiers d’installation manquants", "缺少安装文件"));
@@ -115,22 +184,61 @@ namespace AplTvSetup
                     }
                 }
                 progress(72, Info.T("Closing APL TV…", "Fermeture d'APL TV…", "正在关闭 APL TV…"));
-                CloseRunning(dir);
-                // the old version's files go first (a file it had and this one has not would stay forever)
-                Again(delegate { string d = Path.Combine(dir, "resources"); if (Directory.Exists(d)) Directory.Delete(d, true); });
-                Again(delegate { string d = Path.Combine(dir, "locales"); if (Directory.Exists(d)) Directory.Delete(d, true); });
+                Close(dir, leaving);
+                /* What was there is put aside, not deleted: it all comes back if a file is still held at the end. The old
+                   version's folders go whole (a file it had and this one has not would stay forever) */
+                Action<string> aside = delegate (string rel)
+                {
+                    string from = Path.Combine(dir, rel), to = Path.Combine(old, rel);
+                    if (Directory.Exists(from))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(to));
+                        Again(dir, leaving, delegate { Directory.Move(from, to); });
+                        back.Push(delegate { if (Directory.Exists(from)) Directory.Delete(from, true); Directory.Move(to, from); });
+                    }
+                    else if (File.Exists(from))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(to));
+                        Again(dir, leaving, delegate { File.Move(from, to); });
+                        back.Push(delegate { if (File.Exists(from)) File.Delete(from); File.Move(to, from); });
+                    }
+                };
+                aside("resources"); aside("locales");
                 string[] all = Directory.GetFiles(stage, "*", SearchOption.AllDirectories);
                 for (int k = 0; k < all.Length; k++)
                 {
-                    string from = all[k], to = Path.Combine(dir, from.Substring(stage.Length + 1));
+                    string from = all[k], rel = from.Substring(stage.Length + 1), to = Path.Combine(dir, rel);
+                    aside(rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(to));
-                    Again(delegate { if (File.Exists(to)) File.Delete(to); File.Move(from, to); });
+                    Again(dir, leaving, delegate { File.Move(from, to); });
+                    back.Push(delegate { File.Delete(to); });
                     progress(74 + 16 * (k + 1) / all.Length, Info.T("Installing…", "Installation…", "正在安装…"));
                 }
+                Directory.CreateDirectory(Path.Combine(dir, "resources"));
+                File.WriteAllText(Path.Combine(dir, "resources", Mark), AppVersion.Text);
             }
-            finally { try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { } }
-            // the uninstaller, from this program's second resource (not for a copy unpacked by hand)
-            if (shortcuts) using (var u = me.GetManifestResourceStream("uninstall.exe"))
+            catch
+            {
+                while (back.Count > 0) try { back.Pop()(); } catch { }
+                throw;
+            }
+            finally { Gone(stage); Gone(old); }
+        }
+        static void Gone(string d) { try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { } }
+        // left by an installer stopped halfway (an hour at least: an older one, without the turns above, can be at work)
+        static void Sweep(string dir)
+        {
+            foreach (string d in Directory.GetDirectories(dir))
+            {
+                string n = Path.GetFileName(d);
+                if ((n == ".new" || n.StartsWith(".new-") || n.StartsWith(".old-")) && Directory.GetCreationTimeUtc(d) < DateTime.UtcNow.AddHours(-1)) Gone(d);
+            }
+        }
+
+        // the uninstaller, the shortcuts and Windows' list of apps (not for a copy unpacked by hand)
+        static void Finish(string dir, bool shortcuts, bool desktop, Action<int, string> progress)
+        {
+            if (shortcuts) using (var u = Assembly.GetExecutingAssembly().GetManifestResourceStream("uninstall.exe"))
             using (var o = File.Create(Path.Combine(dir, Info.Uninstaller))) u.CopyTo(o);
             progress(93, Info.T("Adding APL TV to Windows…", "Ajout d'APL TV à Windows…", "正在将 APL TV 添加到 Windows…"));
             string exe = Path.Combine(dir, Info.Exe);
@@ -143,32 +251,54 @@ namespace AplTvSetup
             progress(100, Info.T("APL TV is installed.", "APL TV est installé.", "APL TV 已安装。"));
         }
 
-        // a file still held by the app that just closed: again, for 10 seconds
-        static void Again(Action a)
+        /* a file still held (by the app that just closed, by an antivirus reading it): again, for 30 seconds, and APL TV is
+           closed again if it was opened meanwhile */
+        static void Again(string dir, HashSet<int> leaving, Action a)
+        {
+            for (int t = 1; ; t++)
+            {
+                try { a(); return; }
+                catch (Exception e) { if (!Held(e)) throw; if (t > 120) throw new InUse(e); }
+                Thread.Sleep(250);
+                if (t % 8 == 0) Close(dir, leaving);
+            }
+        }
+        static bool Held(Exception e)
+        {
+            int c = Marshal.GetHRForException(e) & 0xFFFF;
+            return e is UnauthorizedAccessException || (e is IOException && (c == 32 || c == 33 || c == 5));
+        }
+        public static string Say(Exception e)
+        {
+            return e is InUse ? Info.T("APL TV's files are in use. Close APL TV, then choose Try Again.", "Les fichiers d'APL TV sont utilisés. Ferme APL TV, puis choisis Réessayer.", "APL TV 的文件正在使用中。请关闭 APL TV，然后点击“重试”。")
+                : Info.T("Could not install: ", "Installation impossible : ", "安装失败：") + e.Message;
+        }
+
+        // this folder's APL TV (another copy elsewhere is left alone)
+        static List<Process> Running(string dir)
+        {
+            var l = new List<Process>();
+            foreach (var p in Process.GetProcessesByName("apl-tv"))
+            {
+                string path = null;
+                try { path = p.MainModule.FileName; } catch { }
+                if (path == null || path.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase)) l.Add(p);
+            }
+            return l;
+        }
+        static bool Window(Process p) { try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; } }
+        /* A running APL TV (its files cannot be replaced): asked to close as a person would (its window, the other processes
+           leave with it), then stopped. leaving: a quiet installer only closes the APL TV that started it */
+        static void Close(string dir, HashSet<int> leaving)
         {
             for (int t = 0; ; t++)
             {
-                try { a(); return; }
-                catch (IOException) { if (t >= 40) throw; }
-                catch (UnauthorizedAccessException) { if (t >= 40) throw; }
+                var l = Running(dir);
+                if (l.Count == 0) return;
+                if (leaving != null) foreach (var p in l) if (!leaving.Contains(p.Id) && Window(p)) throw new Reopened();
+                if (t % 12 == 0) foreach (var p in l) try { if (Window(p)) p.CloseMainWindow(); } catch { }
+                if (t >= 32) { foreach (var p in l) try { p.Kill(); p.WaitForExit(3000); } catch { } return; }
                 Thread.Sleep(250);
-            }
-        }
-
-        /* A running APL TV (its files cannot be replaced): asked to close as a person would (its window), then stopped */
-        static void CloseRunning(string dir)
-        {
-            foreach (var p in Process.GetProcessesByName("apl-tv"))
-            {
-                try
-                {
-                    string path = null;
-                    try { path = p.MainModule.FileName; } catch { }
-                    if (path != null && !path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) continue;   // another copy elsewhere: left alone
-                    if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow();
-                    if (!p.WaitForExit(4000)) { p.Kill(); p.WaitForExit(3000); }
-                }
-                catch { }
             }
         }
 
@@ -274,7 +404,7 @@ namespace AplTvSetup
             {
                 try
                 {
-                    Installer.Run(dir, shortcuts, onDesk, delegate (int pc, string msg) { BeginInvoke((Action)delegate { bar.Value = Math.Min(100, pc); status.Text = msg; }); });
+                    Installer.Run(dir, shortcuts, onDesk, delegate (int pc, string msg) { BeginInvoke((Action)delegate { bar.Value = Math.Min(100, pc); status.Text = msg; }); }, false);
                     BeginInvoke((Action)delegate
                     {
                         Done = true; bar.Visible = false; go.Visible = true;
@@ -289,7 +419,7 @@ namespace AplTvSetup
                     BeginInvoke((Action)delegate
                     {
                         working = false; bar.Visible = false; go.Visible = true; go.Text = Info.T("Try Again", "Réessayer", "重试");
-                        status.Text = Info.T("Could not install: ", "Installation impossible : ", "安装失败：") + ex.Message;
+                        status.Text = Installer.Say(ex);
                     });
                 }
             });

@@ -281,6 +281,8 @@
             run: function () { choose(T("Subtitles"), "subLang", [["auto", T("Automatic")], ["off", T("Off")]].concat(langChoices())); } });
         rows.push({ label: T("Second Subtitle Language"), value: langLabel(TV.pref("subLang2"), true), acc: "chevron", desc: ownDesc(T("Used when the first subtitle language is not in the video.")),
             run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
+        // (3.9.2, #267) js/osd.js autoWeb
+        rows.push(toggleRow(T("Find Subtitles Online"), "subFind", ownDesc(T("When a movie or an episode doesn't have them in your language, APL TV looks for them on OpenSubtitles and in your subtitle addons, and turns them on."))));
         if (TV.learn) rows.push(TV.learn.row());
         // (2.6) js/thememusic.js: only with a Jellyfin, Emby or Plex server
         if (TV.themeMusic && TV.themeMusic.can()) rows.push(TV.supporter && TV.supporter() ? toggleRow(T("Theme Music"), "themeMusic", T("The page of a series plays its music, softly, when your Jellyfin, Emby or Plex server has it."))
@@ -2741,6 +2743,11 @@
                     { label: T("Leave Out the Addons with Your Settings"), icon: "lock", run: function () { copy(false); } },
                     { label: T("Copy Them All, Settings Included"), icon: "list", run: function () { copy(true); } }]);
             } });
+        // (3.9.2, #268) and the order of the ones you see
+        var sorted = TV.stremio.sorts(), by = String(TV.pref("streamSort") || "");
+        rows.push({ label: T("Order of the Versions"), icon: "sort", acc: "chevron", value: (sorted.filter(function (o) { return o[0] === by; })[0] || sorted[0])[1],
+            desc: T("Play takes the first one. Recommended: what starts fast, in your languages, and plays well on this screen."),
+            run: function () { choose(T("Order of the Versions"), "streamSort", sorted); } });
         // (2.0, n°25) the versions you never want (js/stremio.js)
         rows.push({ label: T("Stream Filters"), icon: "quality", acc: "chevron", value: TV.stremio.filtersOn() ? T("On") : T("Off"),
             desc: T("Leave out cinema copies, versions above a quality or a size, Dolby Vision, or with a word you name."),
@@ -3005,7 +3012,7 @@
             src.server = f.server || ""; src.user = f.user || ""; src.pass = f.pass || ""; delete src.epg;
             if (!src.server || !src.user) { TV.toast(T("Fill in the server's address and your user name.")); return; }
         } else {
-            src.url = f.url;
+            src.url = TV.oneScheme(String(f.url || "").trim());
             if (!/^https?:\/\//i.test(src.url || "")) { TV.toast(T("The address must start with http:// or https://")); return; }
         }
         var ua = String(f.ua || "").trim().slice(0, 200);

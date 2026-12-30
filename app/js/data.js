@@ -58,7 +58,7 @@
     }
 
     function normServer(s) {
-        s = String(s || "").trim().replace(/\s+/g, "");
+        s = TV.oneScheme(String(s || "").trim().replace(/\s+/g, ""));
         if (!s) return "";
         if (!/^https?:\/\//i.test(s)) s = "http://" + s;
         s = s.replace(/\/(player_api\.php|get\.php|xmltv\.php|panel_api\.php|c\/?)(\?.*)?$/i, "").replace(/\/+$/, "");
@@ -90,6 +90,7 @@
         var list = sources(), text = src.text;
         delete src.text;
         if (src.type === "m3u" && !src.file) {
+            src.url = TV.oneScheme(String(src.url || "").trim());
             var x = xtreamFromUrl(src.url);
             var ua = src.ua;                    // (2.5, #130) its User Agent kept
             if (x) { src = { type: "xtream", name: src.name, server: x.server, user: x.user, pass: x.pass, epg: src.epg || "" }; if (ua) src.ua = ua; }
@@ -3773,13 +3774,19 @@
        the index and the lists too, at most once every 3 minutes. */
     var droppedAt = 0;
     if (TV.onMemoryLow) TV.onMemoryLow(function (level) {
-        var out = ["channel groups"];
+        // (3.9.2, crash report #567) what was really held, with how many: "channel groups" was written each time, held or not
+        var out = [], groups = Object.keys(groupCache).length;
+        function kept(o) { return Object.keys(o).length; }
+        if (groups) out.push(groups + " channel groups");
+        if (oldMovies || refIndex) out.push("small lists");
         groupCache = {}; oldMovies = null; refIndex = null; catThemeCache = {};
         if (foldsMade && !(TV.shell && TV.shell.current && TV.shell.current() === "search")) { unfold(); out.push("search forms"); }
         if (level >= 15 && Date.now() - droppedAt > 3 * 60000) {
             droppedAt = Date.now();
+            var lists = kept(topLists) + kept(genreLists) + kept(trendLists), idx = kept(idxCache);
             idxCache = {}; topLists = {}; genreLists = {}; trendLists = {};
-            out.push("catalog lists");
+            if (lists) out.push(lists + " catalog lists");
+            if (idx) out.push(idx + " title indexes");
         }
         return out.join(", ");
     });

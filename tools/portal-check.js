@@ -1,6 +1,8 @@
 /* A portal that stops answering (HTTP 502) while its catalog is read: js/stalker.js in a small world of its own.
    node tools/portal-check.js [app/js folder]. Time runs 2000 times faster. */
 var fs = require("fs"), vm = require("vm"), path = require("path"), dir = process.argv[2] || path.join(__dirname, "..", "app", "js"), bad = 0;
+// the real TV.oneScheme (js/core.js), for the files loaded alone here
+const oneScheme = new Function("return " + /TV\.oneScheme = (function \(s\) \{.*\});/.exec(require("fs").readFileSync(require("path").join(__dirname, "../app/js/core.js"), "utf8"))[1])();
 var CATS = 3, PAGES = 40, PER = 14, ALL = CATS * PAGES * PER, shows = null;
 function world(down) {
     var w = { asked: 0, failed: 0, log: [], vt: 0 };
@@ -8,7 +10,7 @@ function world(down) {
               setTimeout: function (f, ms) { return setTimeout(f, Math.ceil((ms || 0) / 2000)); }, Image: function () {} };
     g.window = g; g.global = g; g.self = g; g.T = function (s, o) { return String(s).replace(/\{(\w+)\}/g, function (a, k) { return o && o[k]; }); };
     var store = {};
-    g.TV = { log: function (s) { w.log.push(s); }, t: g.T, load: function (k, d) { return k in store ? store[k] : d; }, save: function (k, v) { store[k] = v; }, pref: function () {}, redact: function (s) { return s; }, player: { current: function () { return null; } }, clock: { zone: function () { return "Europe/Paris"; } }, data: {},
+    g.TV = { oneScheme: oneScheme, log: function (s) { w.log.push(s); }, t: g.T, load: function (k, d) { return k in store ? store[k] : d; }, save: function (k, v) { store[k] = v; }, pref: function () {}, redact: function (s) { return s; }, player: { current: function () { return null; } }, clock: { zone: function () { return "Europe/Paris"; } }, data: {},
         helper: { ready: function () { return Promise.resolve(); }, sget: function (url) {
             var q = {}; url.split("?")[1].split("&").forEach(function (p) { var a = p.split("="); q[a[0]] = decodeURIComponent(a[1] || ""); });
             return new Promise(function (ok, no) { setTimeout(function () {

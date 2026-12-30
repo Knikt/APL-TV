@@ -614,7 +614,7 @@
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
     var DEFAULTS = { skipSec: 10, osdFold: false, osdTrio: false, whoAtStart: true, kidLeaveCode: true, kidsCodeOnly: false, guideEvery: 0, guideBack: 0, guideAhead: 0, guideKeep: false, guideNames: true, guideCol: "normal", guideText: "auto", liveTabs: "both", tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", backdropQuality: "standard", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
-                     audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, leavePip: true, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
+                     audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subFind: false, subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, leavePip: true, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     /* a store's package: the services' logos are for those who ask for them (Settings > Streaming Services). Shown first to someone
        who has no playlist yet, they look like an app that offers those services, which stores refuse */
@@ -648,7 +648,7 @@
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
        start page, last channel, lists' sorts, teams… (their defaults). A kids profile never sees adult content. */
-    var PER_PREF = { audioLang: 1, audioLang2: 1, subLang: 1, subLang2: 1, subSize: 1, subColor: 1, subBg: 1, subPos: 1, subNeat: 1, subBack: 1,
+    var PER_PREF = { audioLang: 1, audioLang2: 1, subLang: 1, subLang2: 1, subFind: 1, subSize: 1, subColor: 1, subBg: 1, subPos: 1, subNeat: 1, subBack: 1,
                      opinions: 1, epOk: 1, startTab: 2, lastChannel: 2, startPlay: 2, moviesCat: 2, seriesCat: 2, moviesSort: 2, seriesSort: 2, moviesHideWatched: 2, seriesHideWatched: 2,
                      liveCat: 2, liveStart: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
@@ -2016,6 +2016,8 @@
         f.cancel = function () { clearTimeout(t); t = null; };
         return f;
     };
+    /* An address pasted after a start already typed ("httphttp://...", "http://https://..."): the whole one is kept */
+    TV.oneScheme = function (s) { return String(s || "").replace(/^(?:https?:?\/{0,2})+(?=https?:\/\/)/i, ""); };
     TV.uid = function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); };
 
     /* Left on purpose: no "Oops" at the next start. (2.5) The app closes once that note is on the disk (a few ms, 0.3 s at

@@ -9,7 +9,7 @@
    Next episode under it (▼). ◀ ▶ on the timeline: the picture pauses and
    a cursor moves (10 s a press, faster when held); it jumps there when
    you stop, or at once with OK; Back cancels. 0-9 jump to 0-90 %.
-   Subtitles: the video's own, or OpenSubtitles (never chosen by itself),
+   Subtitles: the video's own, or found online (chosen by itself only with Find Subtitles Online, 3.9.2),
    with a delay you set while watching. Near the end of an episode, the
    next one is offered (the series' picture, no spoiler); it only starts
    by itself if you turned that on.
@@ -387,12 +387,13 @@
         delete m[k]; delete m[one];
         if (o) {
             m[one] = { id: o.id, url: o.url, name: o.name, l: o.lang || "", fps: o.fps || 0, exact: !!o.exact, d: delayMs, f: o.fix || null };
+            if (o.web && o.from) m[one].from = o.from;         // (3.9.2, #267) one of your addons'
             if (vod.ep) m[k] = { l: o.lang || "" };
             for (ks = Object.keys(m); ks.length > 200;) delete m[ks.shift()];
         }
         TV.save("subOS", m);
     }
-    function isOS(o) { return !!o && !o.from && /^https?:\/\/[^\/]*(opensubtitles|strem\.io)/i.test(String(o.url || "")); }
+    function isOS(o) { return !!o && (!!o.web || !o.from) && (!!o.web || /^https?:\/\/[^\/]*(opensubtitles|strem\.io)/i.test(String(o.url || ""))); }
     var osBack = null;                                     // the video its OpenSubtitles were already put back on
     function restoreOS() {
         if (!vod || osBack === vod || ext) return;
@@ -403,10 +404,12 @@
         var side = function () { if (vod === my && !ext && !mem.one && !subsOn && TV.folders && subMem() !== "off") TV.folders.autoSub(my, subWants(), heardLang(), function (o) { if (vod === my && !ext && !subsOn) useOS(o, true); }); };
         var srv = TV.media && TV.media.besideLoad(my);
         if (srv) srv.then(function () { side(); refreshPop(); }); else side();
+        // (3.9.2, #267) then online, when these gave nothing in your language
+        if (!mem.one && !mem.lang) { var web = function () { setTimeout(function () { autoWeb(my); }, 1500); }; if (srv) srv.then(web, web); else web(); }
         if (mem.one) {
             TV.log("opensubtitles: the ones chosen for this video come back (" + (mem.one.l || "?") + ")");
             if (mem.one.d && !delayMs) { delayMs = mem.one.d; TV.player.subtitleDelay(delayMs); }
-            useOS({ id: mem.one.id, url: mem.one.url, name: mem.one.name, lang: mem.one.l, fps: mem.one.fps, exact: mem.one.exact, fix: mem.one.f || null }, true);
+            useOS({ id: mem.one.id, url: mem.one.url, name: mem.one.name, lang: mem.one.l, fps: mem.one.fps, exact: mem.one.exact, fix: mem.one.f || null, from: mem.one.from || "", web: !!mem.one.from }, true);
         } else if (mem.lang) findOS(function () {
             if (vod !== my || ext || subMem() === "off") return;
             var hit = os.list.filter(function (s) { return s.lang === mem.lang; })[0];
@@ -418,7 +421,62 @@
     function heardLang() { var c = TV.player.currentTrack("AUDIO"), a = TV.player.tracks().filter(function (t) { return t.type === "AUDIO" && t.index === c; })[0]; return a ? norm(a.lang) : ""; }
     function subWants() { var mem = subMem(); return (mem && mem !== "off" ? [mem] : []).concat([TV.pref("subLang"), TV.pref("subLang2")]); }
 
-    /* Audio and subtitles of a new video: your language first, then the second choice (never OpenSubtitles) */
+    /* (3.9.2, #267) Settings > Find Subtitles Online: the video, its file and what is beside it have none in your language: the
+       ones found online (OpenSubtitles, your addons) come on by themselves. Your first language found online goes before the
+       second one in the video. A choice made in the player always wins, and nothing found this way is kept as your choice. */
+    var ownPick = -1, webAsked = null, fileAsk = null;          // the track chosen by your settings; the video asked for; the file being read (autoFileSub)
+    // the languages still wanted, the best first; none: what is on is right, or no subtitles are wanted
+    function webWants() {
+        var t = null, on = "", l = [], sw = subWants(), heard = heardLang();
+        if (subMem() === "off") return l;
+        if (ext) {
+            if (ext.file !== undefined) fileSubs().forEach(function (x) { if (x.num === ext.file) t = x; });
+            else t = ext.of || null;
+            if (!t || !t.lang) return l;
+            on = norm(t.lang);
+        } else if (subsOn) {
+            var c = TV.player.currentTrack("TEXT");
+            if (c !== ownPick) return l;                         // chosen by you in the player
+            TV.player.tracks().forEach(function (x) { if (x.type === "TEXT" && x.index === c) t = x; });
+            on = t && !isForced(t) ? norm(t.lang) : "";
+        }
+        for (var i = 0; i < sw.length; i++) {
+            var w = sw[i];
+            if (!w || w === "off") continue;
+            if (w === "auto") { if (!heard || heard === TV.lang) return l; w = TV.lang; }
+            if (w === on) return l;
+            if (l.indexOf(w) < 0) l.push(w);
+        }
+        return l;
+    }
+    function autoWeb(my) {
+        var from = Date.now(), tried = {}, n = 0;
+        if (!TV.pref("subFind") || !vod || vod !== my || webAsked === my || !(my.ep || ((my.item || {}).kind === "movie" && !/^(rec|pod)/.test(String(my.item.id))))) return;
+        webAsked = my;
+        (function wait() {
+            if (vod !== my) return;
+            // the video's own tracks first, and the file's that APL TV's helper reads
+            if ((!tracksDone && Date.now() - from < 6000) || (fileAsk === my && Date.now() - from < 18000)) { setTimeout(wait, 400); return; }
+            if (!webWants().length) return;
+            if (os.state === "idle" || os.state === "error") findOS();
+            (function look() {
+                if (vod !== my) return;
+                if (os.state === "loading") { setTimeout(look, 300); return; }
+                next();
+            })();
+        })();
+        function next() {
+            var want = webWants(), hit = null;
+            if (vod !== my || !want.length || ++n > 4) return;
+            want.forEach(function (w) { if (!hit) hit = os.list.filter(function (s) { return s.lang === w && !tried[s.id]; })[0] || null; });
+            TV.log("subtitles online, by themselves: " + (hit ? hit.lang + " (" + (hit.from || "OpenSubtitles") + (hit.exact ? ", made for this file" : "") + ")" : "none in " + want.join(", ")));
+            if (!hit) return;
+            tried[hit.id] = 1;
+            useOS(hit, true, { over: ext, still: function () { return webWants().indexOf(hit.lang) >= 0; }, fail: next });
+        }
+    }
+
+    /* Audio and subtitles of a new video: your language first, then the second choice (online ones: autoWeb) */
     function applyTrackPrefs() {
         if (tracksDone) return;
         var tr = TV.player.tracks();
@@ -492,7 +550,7 @@
         }
         if (picked) { TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", picked.index); }
         else TV.player.subtitlesOff(true);
-        subsOn = !!picked;
+        subsOn = !!picked; ownPick = picked ? picked.index : -1;
         if (!picked) autoFileSub(heard, vod);                // (2.0) the file's own ones the TV does not list
     }
 
@@ -612,42 +670,52 @@
     function osTarget() {
         return TV.meta.lookup(vod.item).then(function (m) {
             if (!m || !m.imdbId) return null;
-            if (vod.ep) return OS + "series/" + m.imdbId + ":" + vod.ep.season + ":" + vod.ep.episode + ".json";
-            return OS + "movie/" + m.imdbId + ".json";
+            return vod.ep ? { type: "series", id: m.imdbId + ":" + vod.ep.season + ":" + vod.ep.episode } : { type: "movie", id: m.imdbId };
         });
+    }
+    /* (3.9.2) how close a subtitle's release is to the file that plays: 2 the same source and group, 1 the same source */
+    function likeFile(file, rel) {
+        function from(s) { return /\b(web|webrip|web-?dl|amzn|nf|dsnp|hmax|atvp)\b/i.test(s) ? "web" : /\b(blu-?ray|bdrip|brrip|bdremux|remux)\b/i.test(s) ? "disc" : /\bhdtv\b/i.test(s) ? "tv" : /\bdvd/i.test(s) ? "dvd" : ""; }
+        function group(s) { var m = /-\s*([a-z0-9]{2,15})$/i.exec(s); return m ? m[1].toLowerCase() : ""; }
+        function plain(s) { return String(s || "").replace(/\.(mkv|mp4|avi|ts|m4v|srt|vtt|ass)$/i, "").replace(/[._]+/g, " ").replace(/\[[^\]]*\]\s*$/, "").trim(); }
+        file = plain(file); rel = plain(rel);
+        var a = from(file);
+        return !a || a !== from(rel) ? 0 : group(file) && group(file) === group(rel) ? 2 : 1;
     }
     function findOS(then) {
         if (!vod || os.state === "loading") return;
         os = { state: "loading", list: [] };
         refreshPop();
-        var my = vod;
-        osTarget().then(function (url) {
-            if (!url) throw new Error("no IMDb id");
-            var ask = function (u) { return TV.fetchJSON(u, { timeout: 15000 }); };
-            if (!canReadFile()) return ask(url);
-            return fileHash(my.url).then(function (h) {
+        var my = vod, X = TV.stremio, hint = X && X.hintsOf ? X.hintsOf(my.url) : {}, bad = null;
+        var at = osTarget(), web = at.then(function (t) {
+            if (!t) throw new Error("no IMDb id");
+            var url = OS + t.type + "/" + t.id + ".json", ask = function (u) { return TV.fetchJSON(u, { timeout: 15000 }); };
+            function withSum(h) {
                 TV.log("opensubtitles: this file's fingerprint " + h.hash + " (" + h.size + " bytes)");
                 return ask(url.replace(/\.json$/, "/videoHash=" + h.hash + "&videoSize=" + h.size + ".json"));
-            }, function (e) { TV.log("opensubtitles: no fingerprint (" + e.message + ")"); return ask(url); });
-        }).then(function (j) {
+            }
+            if (hint.hash && hint.size) return withSum(hint);      // (3.9.2) told by the addon the link comes from
+            if (!canReadFile()) return ask(url);
+            return fileHash(my.url).then(withSum, function (e) { TV.log("opensubtitles: no fingerprint (" + e.message + ")"); return ask(url); });
+        }).then(function (j) { return (j && j.subtitles) || []; }, function (e) { bad = e; return []; });
+        // (3.9.2, #267) your own subtitle addons, and the ones the link came with
+        var mine = !X || !X.subtitles ? Promise.resolve([]) : at.then(null, function () { return null; }).then(function (t) { return X.subtitles(my.url, t && t.type, t && t.id); }).then(null, function () { return []; });
+        Promise.all([web, mine]).then(function (r) {
             if (vod !== my) return;
             var order = [wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")), TV.pref("subLang2"), TV.lang, "en"];
-            var list = (j && j.subtitles || []).map(function (s, i) {
+            // yours go before OpenSubtitles', but after one made for this very file
+            var list = r[1].concat(r[0]).map(function (s, i) {
                 var l = norm(s.lang), rank = order.indexOf(l);
-                var rel = String(s.movieReleaseName || s.subtitleFileName || "").replace(/\.(srt|sub|ass)$/i, "").replace(/[._]+/g, " ").trim();
+                var full = String(s.title || s.movieReleaseName || s.subtitleFileName || ""), rel = full.replace(/\.(srt|sub|ass|vtt)$/i, "").replace(/[._]+/g, " ").trim();
                 return { id: s.id, url: s.url, lang: l, name: LANG_NAMES[l] || String(s.lang).toUpperCase(), release: rel.length > 52 ? rel.slice(0, 50) + "…" : rel, rank: rank < 0 ? 9 : rank, i: i,
-                         exact: s.m === "h", fps: +s.fpsMilli > 0 ? +s.fpsMilli / 1000 : 0 };
-            }).filter(function (s) { return s.url; }).sort(function (a, b) { return a.rank - b.rank || (b.exact ? 1 : 0) - (a.exact ? 1 : 0) || a.i - b.i; });
+                         exact: s.m === "h" || !!s.own, fps: +s.fpsMilli > 0 ? +s.fpsMilli / 1000 : 0, from: s.from || "", web: !!s.from, like: hint.file ? likeFile(hint.file, full) : 0 };
+            }).filter(function (s) { return s.url; }).sort(function (a, b) { return a.rank - b.rank || (b.exact ? 1 : 0) - (a.exact ? 1 : 0) || b.like - a.like || a.i - b.i; });
             if (list.some(function (s) { return s.exact; })) TV.log("opensubtitles: " + list.filter(function (s) { return s.exact; }).length + " made for this file");
-            os = { state: list.length ? "ready" : "none", list: list };
-            TV.log("opensubtitles: " + list.length + " found");
+            if (bad) TV.log("opensubtitles: " + bad.message);
+            os = { state: list.length ? "ready" : bad ? "error" : "none", list: list };
+            if (!bad || list.length) TV.log("opensubtitles: " + list.length + " found" + (r[1].length ? ", " + r[1].length + " of them by your addons" : ""));
             refreshPop();
-            if (typeof then === "function") then();
-        }).catch(function (e) {
-            if (vod !== my) return;
-            TV.log("opensubtitles: " + e.message);
-            os = { state: "error", list: [] };
-            refreshPop();
+            if (typeof then === "function" && (!bad || list.length)) then();
         });
     }
     function parseSubs(txt) {
@@ -663,21 +731,28 @@
         });
         return cues.sort(function (a, b) { return a.s - b.s; });
     }
-    // back: put back by itself (restoreOS), so nothing is said when they cannot be had
-    function useOS(o, back) {
+    // back: put back by itself (restoreOS), so nothing is said when they cannot be had. by: found by itself (autoWeb)
+    function useOS(o, back, by) {
         os.loadingId = o.id; refreshPop();
         var my = vod;
         // (3.9, #259) a file next to the video: its text is here already (js/folders.js)
-        (typeof o.text === "string" ? Promise.resolve(o.text) : TV.fetchText(o.url, { timeout: 20000 })).then(function (txt) {
+        (typeof o.text === "string" ? Promise.resolve(o.text) : subText(o)).then(function (txt) {
             if (vod !== my) return;
             var cues = parseSubs(txt);
             if (typeof o.text === "string") { TV.log("subtitles next to the video: " + txt.length + " characters, " + cues.length + " lines"); o.text = null; }
             os.loadingId = null;
-            if (back && (ext || subMem() === "off")) { refreshPop(); return; }        // another choice made while they came
-            if (!cues.length) { if (!back) TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
+            if (back && ((ext && !(by && ext === by.over)) || subMem() === "off" || (by && !by.still()))) { refreshPop(); return; }        // another choice made while they came
+            if (!cues.length) { if (!back) TV.toast(T("These subtitles could not be read.")); refreshPop(); if (by) by.fail(); return; }
+            if (by && ext) { stopExt(); putSub(""); }
             useCues(o, cues, back);
-            if (isOS(o)) setOsMem(o);
-        }).catch(function (e) { os.loadingId = null; TV.log("opensubtitles download: " + e.message); if (!back) TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
+            if (isOS(o) && !by) setOsMem(o);
+        }).catch(function (e) { if (vod !== my) return; os.loadingId = null; TV.log("opensubtitles download: " + e.message); if (!back) TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); if (by) by.fail(); });
+    }
+    // an addon's own file may be in another alphabet's old encoding, or an .ass: read as the ones beside a video (js/folders.js)
+    function subText(o) {
+        if (!o.web || !TV.folders || !TV.folders.textOf) return TV.fetchText(o.url, { timeout: 20000 });
+        var m = /\.(ass|ssa|srt|vtt)(?:[?#]|$)/i.exec(o.url);
+        return TV.folders.textOf(null, { url: o.url, lang: o.lang, ext: m ? m[1].toLowerCase() : "" }).then(function (t) { return /^\s*\[Script Info\]/i.test(t) ? TV.folders.x.plainAss(t) : t; });
     }
     // OpenSubtitles' lines, downloaded and read: drawn by APL TV (the video's own stay on with Two Subtitles at Once)
     function useCues(o, cues, back) {
@@ -785,13 +860,15 @@
         var c = TV.player.current(), u = c && String(c.url || ""), m = u && OWN_RE.exec(u), tries = 0;
         if (!m || !(TV.TIZEN || TV.WEBOS || TV.DESKTOP)) return;
         if (osMem().one) return;                           // the OpenSubtitles chosen for this very video come back instead
+        fileAsk = my;
+        function asked() { if (fileAsk === my) fileAsk = null; }
         (function ask() {
-            if (vod !== my || ext || subsOn) return;
+            if (vod !== my || ext || subsOn) { asked(); return; }
             TV.http(m[1] + "/subs", { timeout: 3000 }).then(function (r) {
                 var j = {}; try { j = JSON.parse(r.text || "{}"); } catch (e) {}
-                if (j.tracks) { engineTracks[u] = j.tracks; pick(); }
-                else if (!j.none && !j.bad && ++tries < 40) setTimeout(ask, 400);
-            }, function () { if (++tries < 40) setTimeout(ask, 800); });
+                if (j.tracks) { engineTracks[u] = j.tracks; pick(); asked(); }
+                else if (!j.none && !j.bad && ++tries < 40) setTimeout(ask, 400); else asked();
+            }, function () { if (++tries < 40) setTimeout(ask, 800); else asked(); });
         })();
         function pick() {
             if (vod !== my || ext || subsOn || subMem() === "off") return;
@@ -850,7 +927,8 @@
         // (3.1) js/folders.js: the ones beside a file of this device
         if (mode === "vod" && TV.folders) TV.folders.subItems(vod, useOS, setSubMem).forEach(function (x) { x.check = !!ext && ext.id === x.id; items.push(x); });
         if (mode === "vod") {
-            items.push({ head: "OpenSubtitles" });
+            var mixed = os.list.some(function (o) { return o.from; });          // (3.9.2) your addons' too: each says where it comes from
+            items.push({ head: mixed ? T("Online") : "OpenSubtitles" });
             if (os.state === "idle") items.push({ label: T("Find Subtitles"), icon: "search", keep: true, run: findOS });
             else if (os.state === "loading") items.push({ label: T("Searching…"), keep: true, run: function () {} });
             else if (os.state === "none") items.push({ label: T("None found for this video"), keep: true, run: function () {} });
@@ -859,7 +937,7 @@
                 // your languages first (8 at most); the others behind "Other Languages"
                 var mine = os.list.filter(function (o) { return o.rank < 9; }), others = os.list.length - Math.min(mine.length, 8);
                 (os.expanded ? os.list.slice(0, 80) : mine.slice(0, 8)).forEach(function (o) {
-                    items.push({ label: o.name, sub: os.loadingId === o.id ? T("Downloading…") : o.exact ? T("Made for this file") + (o.release ? " · " + o.release : "") : o.release, check: ext && ext.id === o.id, keep: true, run: function () { useOS(o); } });
+                    items.push({ label: o.name, sub: os.loadingId === o.id ? T("Downloading…") : [mixed ? o.from || "OpenSubtitles" : "", o.exact ? T("Made for this file") : "", o.release].filter(Boolean).join(" · "), check: ext && ext.id === o.id, keep: true, run: function () { useOS(o); } });
                 });
                 if (!os.expanded && others > 0) items.push({ label: T("Other Languages ({n})", { n: others }), keep: true, run: function () { os.expanded = true; } });
             }
@@ -1101,7 +1179,7 @@
         function row(label, value) { if (value) items.push({ label: label, value: value, run: function () {} }); }
         var fps = +s.fps ? Math.round(+s.fps * 100) / 100 : 0;
         row(T("Picture"), s.w ? s.w + " × " + s.h + (fps ? " · " + T("{n} fps", { n: fps }) : "") : "");
-        row(T("Video Format"), [codecName(s.vcodec), s.hdr || ""].filter(Boolean).join(" · "));
+        row(T("Video Format"), [codecName(s.vcodec), s.hdr || (qctx() && TV.quality.marksOf(qctx()).filter(function (x) { return x.p === 2; }).map(function (x) { return x.t; })[0]) || ""].filter(Boolean).join(" · "));
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
         row(T("Sound"), [codecName(s.acodec), chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
         // (3.4, #152) Android (SoundLevel.java): no sound in the room, is it the stream or what comes after?
@@ -2487,13 +2565,19 @@
         if (!open) return null;
         if (mode === "live") return ch ? { id: "c" + ch.id, chId: ch.id, name: (ch.raw || "") + " " + (ch.name || "") + " " + (ch.q || ""), lang: langName } : null;
         var it = vod && vod.item;
-        return vod ? { id: "v" + (it && it.id) + (vod.sub || "") + (vod.url || ""), name: String((it && (it.raw || it.name)) || "") + " " + String(vod.label || ""), src: vod.url || "", lang: langName } : null;
+        return vod ? { id: "v" + (it && it.id) + (vod.sub || "") + (vod.url || ""), name: playName(), src: vod.url || "", lang: langName } : null;
+    }
+    /* What the names say of the film that plays: its own, and its version's as the Stremio addon wrote it (3.9.2, #265: only
+       the title came here, "Dune", never "4k HDR": no HDR mark on a Samsung, whose player doesn't tell) */
+    function playName() {
+        var it = vod && vod.item;
+        return vod ? String((it && (it.raw || it.name)) || "") + " " + (TV.stremio && TV.stremio.releaseOf && vod.url ? TV.stremio.releaseOf(vod.url) : "") : "";
     }
     function put(key, val, fn) { if (vb.last[key] !== val) { vb.last[key] = val; fn(val); } }
     /* What is playing, as Apple TV shows it next to the title: 4K, Dolby Vision or HDR, Dolby Atmos or 5.1 (2.0, the
        most asked for in Nuvio). From the stream itself, else from its name ("4K HDR DV Atmos"); read every 3 s. */
     function badgesOf() {
-        var name = String((vod && vod.item && (vod.item.raw || vod.item.name)) || "") + " " + String((vod && vod.label) || ""), out = [];
+        var name = playName(), out = [];
         // (2.5) the picture, HDR and sound that play are in the row under the title (js/quality.js); here only what the
         // version's name says and no player can: IMAX, 70 mm, Open Matte
         TV.formatsOf(name).forEach(function (f) { if (/IMAX|70 mm|Open Matte/.test(f) && out.indexOf(f) < 0) out.unshift(f); });

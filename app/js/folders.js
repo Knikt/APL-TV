@@ -493,6 +493,6 @@
 
     TV.folders = { can: can, row: row, addNew: addNew, onNative: onNative, drop: drop, rows: rows, own: own, named: named, inLog: inLog, hush: hush,
         load: load, seriesInfo: function () { return Promise.resolve({ seasons: {}, info: {} }); }, info: function () { return null; }, resolve: resolve, fresh: fresh, whyNot: whyNot,
-        subItems: subItems, autoSub: autoSub, textSubs: textSubs,
+        subItems: subItems, autoSub: autoSub, textSubs: textSubs, textOf: textOf,
         x: { what: what, build: build, extra: extra, plainAss: plainAss, decode: decode, subsOf: subsOf } };
 })(window);

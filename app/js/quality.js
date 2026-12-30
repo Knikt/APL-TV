@@ -71,7 +71,8 @@
         if (TV.ANDROID || TV.WEBOS) return "";               // these players tell: nothing said is SDR
         var n = String(name || ""), f = TV.TIZEN ? fileHdr(src) : null;
         if (f !== null) return f === "HDR10" && /\bhdr10(\+|plus)/i.test(n) ? "HDR10+" : f;
-        if (/\b(dolby[ ._-]?vision|dovi)\b|(^|[ ._\-\[(])dv([ ._\-\])]|$)/i.test(n)) return TV.TIZEN ? "" : "Dolby Vision";
+        // (3.9.2, #265) "4k DV | HDR": a Samsung shows the HDR under the Dolby Vision, and nothing was said
+        if (!TV.TIZEN && /\b(dolby[ ._-]?vision|dovi)\b|(^|[ ._\-\[(])dv([ ._\-\])]|$)/i.test(n)) return "Dolby Vision";
         if (/\bhdr10(\+|plus)/i.test(n)) return "HDR10+";
         if (/\bhdr(10)?\b/i.test(n)) return "HDR10";
         return "";

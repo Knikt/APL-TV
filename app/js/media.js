@@ -43,7 +43,7 @@
 
     /* ---------- Jellyfin and Emby ---------- */
     function normServer(s) {
-        s = String(s || "").trim().replace(/\s+/g, "");
+        s = TV.oneScheme(String(s || "").trim().replace(/\s+/g, ""));
         if (!s) return "";
         if (!/^https?:\/\//i.test(s)) s = "http://" + s;
         return s.replace(/#.*$/, "").replace(/\/web(\/.*)?$/i, "").replace(/\/+$/, "");

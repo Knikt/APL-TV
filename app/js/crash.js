@@ -215,7 +215,9 @@
             app: "APL TV", id: TV.uid() + Math.random().toString(36).slice(2, 6),
             version: (p && p.version) || TV.VERSION, installed: global.TV_UPDATE ? global.TV_UPDATE.installed : "", apk: apk(),
             platform: platform(), model: model(), os: os(), lang: TV.lang || "",
-            kind: kind, why: why, reason: mask(reason).slice(0, 6000), memory: mask((a.memory || "") + (p && p.mem ? (a.memory ? " · at the last save: " : "Memory at the last save: ") + p.mem : "") + how(p)),
+            kind: kind, why: why, reason: mask(reason).slice(0, 6000), memory: mask((a.memory || "") + (p && p.mem ? (a.memory ? " · at the last save: " : "Memory at the last save: ") + p.mem : "") + how(p)
+                // (3.9.2, crash report #568) how soon the device was on again: at once, it started again by itself; later, someone turned it off
+                + (restarted && p && a.boot > p.at ? " · the device started " + Math.round((a.boot - p.at) / 1000) + " s after the last note" : "")),
             upFor: p && p.started ? Math.round(((p.at || p.started) - p.started) / 1000) : 0,
             when: p && p.at ? new Date(p.at).toISOString() : java && java.at ? new Date(java.at).toISOString() : "",
             screen: p ? p.screen || "" : "", playing: p ? p.playing || "" : "",

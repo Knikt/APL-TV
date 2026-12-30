@@ -46,7 +46,7 @@
     }
     /* What people paste: http://host:port/c/, http://host/stalker_portal/c/, http://host:port/portal.php… */
     function normPortal(p) {
-        p = String(p || "").trim();
+        p = TV.oneScheme(String(p || "").trim());
         if (p && !/^https?:\/\//i.test(p)) p = "http://" + p;
         return p.replace(/[?#].*$/, "").replace(/\/+$/, "");
     }

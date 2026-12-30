@@ -165,7 +165,13 @@
         return D.look(global.TV_UPDATE_RAW || betaRaw()).then(function (r) {
             if (r && r.error) TV.log("app update: " + r.error);
             if (!r || !r.version) return false;
-            var v = r.version, said = 0, cut = deskCut(v);
+            var v = r.version, said = 0, cut = deskCut(v), failed = String(r.failed || ""), ask = manual;
+            /* Installed when you leave, nobody sees it fail: APL TV stayed at its version for good without a word. Asked once
+               for a version then, "Update Now" shows the installer's window and what it says */
+            if (failed) {
+                TV.log("app update: the last installation failed: " + failed);
+                if (!manual && TV.load("deskFail", "") !== v) ask = true;
+            }
             /* (3.8.3, report 467) APL TV gone in the middle of this download, twice (something on the computer that stops it, an
                antivirus for one): no more by itself, it closed at each start. A day after the first time; asked for: always */
             if (!manual && (cut.n > 1 || (cut.n && Date.now() - cut.at < 86400000))) { TV.log("app update " + v + ": APL TV closed during its download (" + cut.n + "): not by itself" + (cut.n > 1 ? "" : " before tomorrow")); return false; }
@@ -177,10 +183,11 @@
                 deskLoading = false; TV.drop("deskDl");
                 if (!f || !f.version) { TV.log("app update: " + (f && f.error || "?")); return false; }
                 TV.log("app update " + v + " downloaded and checked");
-                if (!manual) {
+                if (!ask || (!manual && TV.player.state() !== "NONE")) {
                     if (deskTold !== v) { deskTold = v; TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: v })); }
                     return true;
                 }
+                if (failed) TV.save("deskFail", v);
                 TV.alert({ title: T("APL TV {v} is ready", { v: v }), message: T("APL TV closes, installs it and opens again, in less than a minute. Your playlists and settings stay."),
                     buttons: [{ label: T("Update Now"), run: function () { D.install().then(function (ok) { if (!ok) TV.toast(T("Update failed: {error}. Try again later.", { error: "setup" })); }); } }, { label: T("When I Leave APL TV") }] });
                 return true;

@@ -3,6 +3,8 @@
    what may be made ready (one connection, connections not known, something playing, recording, several channels), a link
    taken once and never when it is old, the focus moved on, nobody at the remote, a link refused. */
 const fs = require("fs"), path = require("path"), vm = require("vm");
+// the real TV.oneScheme (js/core.js), for the files loaded alone here
+const oneScheme = new Function("return " + /TV\.oneScheme = (function \(s\) \{.*\});/.exec(require("fs").readFileSync(require("path").join(__dirname, "../app/js/core.js"), "utf8"))[1])();
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", "app", "js", f), "utf8");
 let fails = 0, checks = 0;
 function ok(cond, what) { checks++; if (!cond) fails++; console.log((cond ? "ok   " : "FAIL ") + what); }
@@ -45,7 +47,7 @@ function screen(o) {
     const sources = [{ id: "p1", type: "stalker", portal: "http://portal.test/c/", mac: "00:1A:79:00:00:01", account: { max: 1 } }, { id: "p2", type: "stalker", portal: "http://other.test/c/", mac: "00:1A:79:00:00:02" },
         { id: "x1", type: "xtream", server: "http://x.test", account: { max: "1" } }, { id: "x2", type: "xtream", server: "http://x2.test", account: { max: "2" } }, { id: "x0", type: "xtream", server: "http://x0.test" },
         { id: "m1", type: "m3u" }, { id: "j1", type: "jellyfin", base: "http://nas.test" }, { id: "s1", type: "stremio" }];
-    const TV = w.TV = { load: function (k, d) { return d; }, save: function () {}, t: (s, v) => s.replace(/\{(\w+)\}/g, (a, k) => (v || {})[k]), smart: {}, log: (s) => logs.push(s), redact: (s) => s, PREVIEW: true, SMALL: !!o.light, ANDROID: true, WEB: false,
+    const TV = w.TV = { oneScheme: oneScheme, load: function (k, d) { return d; }, save: function () {}, t: (s, v) => s.replace(/\{(\w+)\}/g, (a, k) => (v || {})[k]), smart: {}, log: (s) => logs.push(s), redact: (s) => s, PREVIEW: true, SMALL: !!o.light, ANDROID: true, WEB: false,
         player: { current: () => TV._cur || null, looksHop: (u) => /relinker/.test(u), hop: (u) => { asked.push("hop"); return new Promise((r) => setT(() => r({ to: "https://cdn.test/a.m3u8", hls: true }), 400)); } },
         rec: { where: () => ({ list: TV._rec ? [{ state: "recording" }] : [] }) }, multiview: { isOpen: () => !!TV._multi },
         data: { sources: () => sources, streamUrl: (c) => c.url, seriesInfo: (it) => { asked.push("series"); return new Promise((r) => setT(() => r({ seasons: {} }), 400)); } },
