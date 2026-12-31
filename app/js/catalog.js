@@ -279,7 +279,7 @@
     function previewSoon() {
         if (!TV.preview || !root) return;
         var it = previewNow();
-        TV.preview.want("catalog", it, function () { return previewNow() === it; }, root);
+        TV.preview.want("catalog", it, function () { return previewNow() === it; }, root, grid);
     }
     // the first control there: Sort when the switch is gone
     function firstCtl() { return bothKinds() ? 0 : 2; }

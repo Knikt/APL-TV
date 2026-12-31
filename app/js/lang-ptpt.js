@@ -1658,6 +1658,8 @@ window.TV_LANG_PTPT = {
     "“{name}” won't be suggested again": "“{name}” já não será sugerido",
     "Liked by itself, because you watched it. Choose your own rating to change it.": "Gostei automático, porque viu. Escolha a sua própria nota para mudar.",
     "Full-Screen Trailers": "Trailers em ecrã inteiro",
+    "Trailers One After Another": "Trailers uns a seguir aos outros",
+    "When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.": "Quando um trailer acaba numa fila, o título seguinte passa o seu, até ao fim da fila. Qualquer botão para isto.",
     "After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.": "Depois de alguns segundos sem usar o comando, a página desaparece e o trailer ocupa o ecrã inteiro. Qualquer botão traz a página de volta.",
     "The order and the names of the channels, the preview, pausing live TV, the stream's format.": "A ordem e os nomes dos canais, a pré-visualização, a pausa em direto, o formato da transmissão.",
     "The order and the names of the channels, the preview, the stream's format.": "A ordem e os nomes dos canais, a pré-visualização, o formato da transmissão.",

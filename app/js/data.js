@@ -1983,6 +1983,7 @@
                 // and the ones saved unfinished (closed while a big portal was loading, or its movies did not come),
                 // once their saved movies and series are in
                 (inTime ? Promise.resolve() : vod).then(function () {
+                    noVod = gaps;
                     staleRefresh(list);
                 });
             });
@@ -1992,18 +1993,71 @@
        APL TV stays open, for the ones you gave a delay of your own */
     var staleWait = false;
     function due(s) { var c = cats[s.id]; return !s.off && !!c && (c.unfinished || (!s.file && s.type !== "folder" && Date.now() - (c.at || 0) > maxAge(s)) || (c.v || 1) < CATALOG_V); }
+    /* (3.9.7, Reddit, New-Fox1838: "if I don't do it by hand, it doesn't seem to happen by itself") It waited for 45 s without a
+       key and without a video. Whoever starts a channel as soon as APL TV opens, and turns the TV off after, never had them:
+       the list stayed as old as the last Refresh Now, whatever its delay. And Automatic was looked at when APL TV opened only,
+       which a TV that keeps its apps in memory seldom does. A playlist that is late (its own delay has passed; Automatic: twice
+       6 hours) is now read at the first moment nothing plays: as soon as APL TV has opened, or 10 s after a video stopped.
+       A heavy one: its channels then, its movies and series later, as before. Still never while a video plays. Not in Light
+       Mode; and a TV that closed APL TV during such a reading goes back to the 45 s for a day, then 3, then 7 (bigWait) */
+    var noVod = {};
+    function isLate(s) {
+        var c = cats[s.id];
+        return due(s) && !TV.SMALL && !c.unfinished && (c.v || 1) >= CATALOG_V && !noVod[s.id] && (typeof s.every === "number" || Date.now() - (c.at || 0) > 2 * MAX_AGE) &&
+            (!medium(c) || s.type === "xtream" || s.type === "stalker");
+    }
+    function chansOnly(s) { return s.type === "stalker" ? !stalkerFull(s) : (TV.SMALL || big(cats[s.id])) && !fullDue(s); }
+    /* A heavy playlist whose channels were read first: its movies and series are still owed, at the next opening too (they
+       would have waited for the playlist's own date otherwise, renewed by its channels) */
+    function vodOwed(s) {
+        var c = cats[s.id], wait = maxAge(s);
+        return !s.off && !!c && !TV.SMALL && hasVod(c) && medium(c) && !s.file && s.type !== "folder" && Date.now() - (c.vodAt || c.at || 0) > wait && !chansOnly(s);
+    }
+    function wanted(s) { return due(s) || vodOwed(s); }
     function staleRefresh(list) {
-        var old = list.filter(due);
+        var old = list.filter(wanted);
         if (!old.length || staleWait) return;
         staleWait = true;
+        var mark = TV.load("soonRefresh", null), soon = mark && Date.now() - mark.at < bigWait(mark) ? [] : old.filter(isLate);
+        if (!soon.length) { inPeace(old); return; }
+        var heavy = soon.some(function (s) { return medium(cats[s.id]); }), since = Date.now(), seen = false;
+        (function check() {
+            var P = TV.player, plays = !!(P && ((P.current && P.current()) || P.isBuffering()));
+            if (plays) seen = true;
+            if (plays || busyN > 0 || document.hidden || (TV.phoneEdits && TV.phoneEdits()) || Date.now() - Math.max(TV.keyAt || 0, since) < (seen ? 10000 : heavy ? 4000 : 1500)) {
+                if (plays) since = Date.now();
+                setTimeout(check, seen ? 2000 : 500);
+                return;
+            }
+            // (as they are now: read by hand, turned off or deleted meanwhile)
+            var now = sources().filter(function (s) { return forProfile(s) && old.some(function (o) { return o.id === s.id; }) && wanted(s); });
+            var go = now.filter(isLate);
+            function rest() {
+                var left = sources().filter(function (s) { return now.some(function (o) { return o.id === s.id; }) && wanted(s); });
+                if (left.length) inPeace(left); else staleWait = false;
+            }
+            if (!go.length) { rest(); return; }
+            TV.log("catalog refresh: late, before a video (" + go.length + ", " + Math.round((Date.now() - bootAt) / 1000) + " s after start" + (go.some(vodOwed) ? ", the channels first" : "") + ")");
+            TV.save("soonRefresh", { at: Date.now(), n: mark ? (mark.n || 1) + 1 : 1 });
+            refresh(go, function () {}, function (s) { return medium(cats[s.id]) || chansOnly(s); }).then(function () { TV.drop("soonRefresh"); rest(); }, function () { TV.drop("soonRefresh"); rest(); });
+        })();
+    }
+    // once it is quiet (whenQuiet)
+    function inPeace(old) {
         var heavy = old.some(function (s) { return medium(cats[s.id]); }), mark = TV.load("bigRefresh", null);
         if (mark && Date.now() - mark.at < bigWait(mark)) TV.log("the last full refresh of a big playlist closed APL TV" + (mark.n > 1 ? " (" + mark.n + " times in a row)" : "") + ": its channels only, its movies and series again after " + new Date(mark.at + bigWait(mark)).toISOString().slice(0, 16).replace("T", " ") + " UTC");
-        whenQuiet(function () { staleWait = false; refresh(old, function () {}, function (s) { return s.type === "stalker" ? !stalkerFull(s) : (TV.SMALL || big(cats[s.id])) && !fullDue(s); }); }, heavy);
+        whenQuiet(function () {
+            staleWait = false;
+            refresh(old, function () {}, chansOnly);
+        }, heavy);
     }
-    setInterval(function () {
+    // while APL TV stays open, and when it comes back in front (a TV that keeps it in memory)
+    function lookAgain() {
         if (!merged || busyN > 0) return;
-        staleRefresh(sources().filter(function (s) { return typeof s.every === "number" && forProfile(s) && !(cats[s.id] || {}).unfinished; }));
-    }, 10 * 60000);
+        staleRefresh(sources().filter(function (s) { return forProfile(s) && !(cats[s.id] || {}).unfinished; }));
+    }
+    setInterval(lookAgain, 10 * 60000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(lookAgain, 3000); });
     /* (#179) What a playlist brings. Taken off: gone at once, here and from the saved copy; put back: read again (true) */
     function setSkip(id, skip) {
         var s = sources().filter(function (x) { return x.id === id; })[0], c = cats[id], was = s && s.skip || {}, more = false, keep = {}, any = false;

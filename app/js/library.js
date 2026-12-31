@@ -169,7 +169,7 @@
         function previewSoon() {
             if (!TV.preview) return;
             var it = previewNow();
-            TV.preview.want("library:" + srcId, it, function () { return previewNow() === it; });
+            TV.preview.want("library:" + srcId, it, function () { return previewNow() === it; }, null, zone >= 0 ? strips[zone] : null);
         }
         function addRow(title, items, kind, opts) {
             if (!items.length) return;

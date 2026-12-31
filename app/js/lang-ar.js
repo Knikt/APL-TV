@@ -3425,6 +3425,8 @@ window.TV_LANG_AR = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "قصر سينما من ثلاثينيات القرن الماضي: فيلمك على شاشته بين ستائر مخملية.",
     "Space Station": "محطة الفضاء",
     "3D Themes": "سمات ثلاثية الأبعاد",
+    "Trailers One After Another": "الإعلانات الترويجية واحدًا تلو الآخر",
+    "When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.": "عندما ينتهي إعلان ترويجي في صف، يشغّل العنوان التالي إعلانه، حتى نهاية الصف. أي زر يوقف ذلك.",
     "{n} min missing": "ينقص {n} دقيقة",
     "Already done by Automatic, above. Choose a language there to set it yourself.": "يقوم به الخيار «تلقائي» أعلاه. اختر لغة هناك لتضبطه بنفسك.",
     "The Version with Addons": "الإصدار مع الإضافات",
