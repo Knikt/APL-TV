@@ -20,6 +20,14 @@ const HOME = "http://web.aplsuite.com:8080";
 
 export default {
     async fetch(req, env) {
+        /* (3.9.4) The signed list of an update and the Samsung helper's file, as they are on GitHub, without a certificate too: the
+           helpers of 2018 and 2019 TVs do not know GitHub's (js/updater.js serviceUpdate). They check the signature themselves. */
+        const up = /^\/upd\/(update\.json|update\.sig|service\/[\w-]+(?:\.[\w-]+)*\.js)$/.exec(new URL(req.url).pathname);
+        if (up) {
+            if (req.method !== "GET" && req.method !== "HEAD") return new Response("", { status: 405 });
+            const r = await fetch("https://raw.githubusercontent.com/Knikt/APL-TV/main/app/" + up[1], { cf: { cacheTtl: 300 } });
+            return new Response(r.ok ? r.body : "", { status: r.ok ? 200 : r.status === 404 ? 404 : 502, headers: { "Content-Type": up[1].endsWith(".json") ? "application/json" : "text/plain; charset=utf-8", "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" } });
+        }
         const url = new URL(req.url);
         if (url.hostname === "web.aplsuite.com") {
             const to = url.protocol === "https:" ? "https://aplsuite.com/web?to=" + encodeURIComponent(url.pathname + url.search)

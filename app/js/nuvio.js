@@ -1395,4 +1395,5 @@
         isRepo: isRepo, addRepo: addRepo, repoUrl: repoUrl, repos: repos, canRun: canRun,
         addonsFor: addonsFor, listAddons: listAddons, stop: stop, again: function () { quiet = {}; }
     };
+    if (TV.NO_ADDONS) TV.nuvio = null;          // (3.9.4) js/core.js
 })(window);

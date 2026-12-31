@@ -680,7 +680,9 @@
     var lostSeek = null;          // a skip the player refused as the connection dropped: where to
     function fail(why) {
         if (cur && cur.failed) return;                         // one message for one stream given up
-        if (askAgain(why)) return;
+        var last = !started && cur && cur.opts && cur.opts._last;
+        if (last) { TV.log("the TV's own player does not open it either (" + why + ")"); cur.opts._last = ""; TV.stalker.lastWas(cur.opts._via, false); why = last; }      // (3.9.4, #261)
+        else if (askAgain(why)) return;
         ranHere(cur);
         if (cur) cur.failed = true;
         clearTimeout(watchdog); clearTimeout(retryTimer);
@@ -913,6 +915,7 @@
         // Samsung's player says one failure two or three times (an error, then the prepare failing): one try (#27: the five
         // tries were used up in 8 s)
         if (retrying === c || c.failed) return;               // and once given up, the rest of its errors are not said again
+        if (c.opts && c.opts._last && !started) { fail(why); return; }
         if (askAgain(why)) return;
         /* The best picture through the helper (#54) that never showed a picture here: back to the stream as it is, at once,
            not five more tries of the same copy under a spinner (Reddit: a Samsung "waiting for the picture" on HLS) */
@@ -1191,6 +1194,7 @@
     function startLog() {
         var o = cur && cur.opts, now = Date.now();
         if (o) hasPlayed(o);
+        if (o && o._last) { o._last = ""; TV.log("the TV's own player opens this portal's video"); TV.stalker.lastWas(o._via, true); }      // (3.9.4, #261)
         if (!o || !o._t0) return;
         TV.log("start: picture after " + (now - o._t0) + " ms" + (o._t1 ? " (its link " + (o._t1 - o._t0) + (o._early ? ", ready before OK" : "") + ", the player " + (now - o._t1) + ")" : ""));
         if (o._again) { o._again = false; TV.instant.spoil(o._via); }          // the new one plays: that server's links do not wait
@@ -1202,7 +1206,15 @@
         var c = cur, o = c && c.opts;
         // (3.1, #205) a Jellyfin .strm whose address only the server can reach: the server's own stream (js/media.js), once
         if (o && o._via && !started && TV.media && TV.media.strmFailed && TV.media.strmFailed(o._via)) { o._early = false; anew(o); return true; }
-        if (!o || !o._early || !o._via || started || /^(NOT_SUPPORTED|UHD_BLOCKED)/.test(String(why)) || Date.now() - o._t1 > 15000) return false;
+        if (!o || !o._via || started || /^(NOT_SUPPORTED|UHD_BLOCKED)/.test(String(why))) return false;
+        if (!o._early || Date.now() - o._t1 > 15000) {
+            // (3.9.4, #261) Android, a portal's video answered 404: its other ways are looked at, once
+            if (!/\b(404|410)\b/.test(String(why)) || !TV.stalker || !TV.stalker.missing(o._via)) return false;
+            o._early = false;
+            TV.log("the portal's link was refused (" + why + "): its other ways are looked at");
+            anew(o);
+            return true;
+        }
         o._early = false; o._again = true;
         TV.log("the link asked before OK was refused (" + why + "): a new one");
         anew(o);
@@ -1236,8 +1248,13 @@
             opts._via = url;                                   // a portal's link is asked again after a while in the background (unshelve)
             cur = { url: url, opts: opts, token: my };
             buffering = true; emit("onBuffering", true);
-            (TV.instant ? TV.instant.resolve(via, url, opts) : via.resolve(url)).then(function (real) { if (cur && cur.token === my) play(real, opts); },
-                function (e) { if (cur && cur.token === my) { TV.log("link: " + e.message); emit("onError", e.cancel ? "cancelled" : e.message); } });
+            (TV.instant ? TV.instant.resolve(via, url, opts) : via.resolve(url)).then(function (real) {
+                if (!cur || cur.token !== my) return;
+                // (3.9.4, #261) a portal's link answered 404 to the helper: this player's one try, 20 s at most
+                opts._last = via.last ? via.last(real) : "";
+                if (opts._last) setTimeout(function () { if (cur && cur.opts === opts && opts._last && !started) fail("no picture after 20 s"); }, 20000);
+                play(real, opts);
+            }, function (e) { if (cur && cur.token === my) { TV.log("link: " + e.message); emit("onError", e.cancel ? "cancelled" : e.message); } });
             return;
         }
         // (2.4, #134) a link whose address names a page, not a video: where it leads first (hop below)
@@ -2112,6 +2129,7 @@
         backAt = Date.now();
         if (pipWent()) { TV.log("back from iOS's small window: the video goes on"); return false; }
         if (!TV.ANDROID || !cur || !cur.opts.live || cur.opts.onHide) return false;
+        if (typeof cur.opts.onBack === "function" && cur.opts.onBack(gap) === true) return true;
         TV.log("back after " + Math.round(gap / 1000) + " s: the channel starts again live");
         open(cur.url, cur.opts, true);
         return true;
@@ -2147,10 +2165,13 @@
         closeAv();
         TV.log("in the background: player closed");
     }
+    // (3.9.4, #275) js/osd.js tsReturn: true when it opened the channel itself. away: how long APL TV was not in front
+    function backBy(c) { return typeof c.opts.onBack === "function" && c.opts.onBack(Math.max(0, Date.now() - hiddenAt)) === true; }
     function unshelve() {
         var s = shelved, c = cur;
         shelved = null;
         if (!c) return;
+        if (backBy(c)) return;
         TV.log("back in front: the " + (c.opts.live ? "channel" : "video") + " opens again");
         attempts = 0;
         c.opts._paused = s.paused;
@@ -2186,7 +2207,7 @@
             if (!(hiddenAt && now - hiddenAt > 30000 && now - backAt > 10000 && backLive(now - hiddenAt))) { try { av.restore(); } catch (e) {} }
         } else if (!document.hidden && cur && video && TV.WEBOS) {
             // Back in front on LG: a channel starts again live, a movie goes on where it was
-            if (cur.opts.live) open(cur.url, cur.opts, true);
+            if (cur.opts.live) { if (!backBy(cur)) open(cur.url, cur.opts, true); }
             else { try { quietPlay(); } catch (e) {} }
         }
     });

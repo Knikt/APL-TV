@@ -67,6 +67,12 @@
     if (TV.IOS) TV.PLATFORM = "ios";
     // (2.5.7) or a store's package made without them (the same file: --no-torrents)
     TV.NO_TORRENTS = (TV.IOS && !!global.APLiOS.store) || !!global.TV_NO_TORRENTS;
+    /* (3.9.4) Amazon's store refuses an app that plays or saves what third-party addons find (its answer of December 31): its package has none.
+       No Stremio nor Nuvio account, addon or provider, nothing asked from their servers (OpenSubtitles' addon; the ratings come through APL TV's own server), and not
+       a word about them. Your playlists, portals, media server, files and the public domain movies stay */
+    TV.NO_ADDONS = !!global.TV_NO_ADDONS;
+    // where the version with addons is, said once and in Settings (js/ui.js fullVersion); "" in a package made without that word (--no-full-note)
+    TV.FULL_SITE = TV.NO_ADDONS && !global.TV_NO_FULL_NOTE ? "https://aplsuite.com/download" : "";
     /* (2.5.9) Samsung's store keeps a background service for its partners: that package has none (tools/make-samsung.py,
        samsung/js/nohelper.js). TV.HELPED: APL TV has its helper here, so what only a helper does is offered (recordings,
        timeshift, editing on the phone...): everywhere but in a web browser and in that package */
@@ -614,7 +620,7 @@
     TV.forget = function (fullKey) { delete memo[fullKey]; if (/^prefs(@|$)/.test(fullKey)) prefsReload(); };
 
     var DEFAULTS = { skipSec: 10, osdFold: false, osdTrio: false, whoAtStart: true, kidLeaveCode: true, kidsCodeOnly: false, guideEvery: 0, guideBack: 0, guideAhead: 0, guideKeep: false, guideNames: true, guideCol: "normal", guideText: "auto", liveTabs: "both", tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, nightMode: "off", pictureMode: "fit", language: "auto", titleArt: "auto", backdropQuality: "standard", sounds: true, searchSuggest: false, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
-                     audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subFind: false, subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, leavePip: true, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
+                     audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subForced: false, subFind: false, subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, backToCorner: false, leavePip: true, skipIntro: "button", resumePrompt: true, autoUpdate: true, screenSaver: "auto", oledMode: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto",
                      phoneRemote: true };                           // (2.3) js/remote.js: a phone of the account can control this screen
     /* a store's package: the services' logos are for those who ask for them (Settings > Streaming Services). Shown first to someone
        who has no playlist yet, they look like an app that offers those services, which stores refuse */
@@ -648,7 +654,7 @@
     var prefListeners = [];
     /* (2.0) A profile's own settings: its languages and subtitles (the first profile's until it chooses), and its
        start page, last channel, lists' sorts, teams… (their defaults). A kids profile never sees adult content. */
-    var PER_PREF = { audioLang: 1, audioLang2: 1, subLang: 1, subLang2: 1, subFind: 1, subSize: 1, subColor: 1, subBg: 1, subPos: 1, subNeat: 1, subBack: 1,
+    var PER_PREF = { audioLang: 1, audioLang2: 1, subLang: 1, subLang2: 1, subForced: 1, subFind: 1, subSize: 1, subColor: 1, subBg: 1, subPos: 1, subNeat: 1, subBack: 1,
                      opinions: 1, epOk: 1, startTab: 2, lastChannel: 2, startPlay: 2, moviesCat: 2, seriesCat: 2, moviesSort: 2, seriesSort: 2, moviesHideWatched: 2, seriesHideWatched: 2,
                      liveCat: 2, liveStart: 2, sportsFav: 2, spoilerFree: 2, ntfyTopic: 2, mvSaved: 2,
                      theme: 1, accent: 1, focusAccent: 1,           // (2.0) js/look.js: each profile its own colours
@@ -1329,6 +1335,9 @@
         /* (3.4.1) the film or the episode paused: someone who pauses, then turns the TV off, looked like a stop of APL TV
            (crash reports #441 and #444, the same Samsung, both a few seconds after OK). (3.6, #452) A channel paused too */
         function paused() { try { return !!playing() && TV.player.state() === "PAUSED"; } catch (e) { return false; } }
+        /* (3.9.4, crash reports 575 and 576) the player's own word while it plays nothing yet: opening, or opening again. Those
+           two were noted as the video opened and never after: "1 s after OK" said nothing of when they stopped */
+        function opening() { try { if (!playing()) return ""; var st = String(TV.player.state() || ""); return st === "PLAYING" || st === "PAUSED" ? "" : st; } catch (e) { return ""; } }
         /* (2.1.2) the memory left, for a report from a Samsung or an LG (they said "Memory ?": a TV that closed after hours
            of channels could not be told from one out of memory): the TV's free memory, and the page's own */
         function memNow() {
@@ -1354,15 +1363,16 @@
                 var idle = Date.now() - Math.max(TV.keyAt || 0, started), saver = !!(TV.saver && TV.saver.isShown && TV.saver.isShown());
                 o = { v: 1, started: started, at: Date.now(), shown: !TV.pageHidden() && !away, end: end, version: TV.VERSION || "",
                     idle: idle, saver: saver, away: away, mem: memNow(), shell: shell, key: TV.keyCode || 0, held: TV.backHeld ? 1 : undefined, back: backAt, n: TV.logTotal || 0, yt: ytOn,
-                    screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), paused: (wasPaused = paused()), vid: vid, lines: logs.slice(-150) };
+                    screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), paused: (wasPaused = paused()), player: opening() || undefined, vid: vid, lines: logs.slice(-150) };
                 global.localStorage.setItem(KEY, JSON.stringify(o));
             } catch (e) {}
             if (o) { o.lines = o.lines.slice(-40); keep(o, typeof then === "function" ? then : null); }
             else if (typeof then === "function") then();
         }
         /* (2.2.1) and once a minute even with nothing new (a film writes nothing for 2 hours): "at" is then when it
-           stopped, and "idle" how long the remote had slept, for the next start to tell a TV's standby from a stop */
-        setInterval(function () { if (changed || Date.now() - savedAt > 60000 || paused() !== wasPaused) save(); }, 5000);
+           stopped, and "idle" how long the remote had slept, for the next start to tell a TV's standby from a stop.
+           (3.9.4) Every 5 s while a video opens and in its first 2 minutes (vid): half of the stops during a film are there */
+        setInterval(function () { if (changed || Date.now() - savedAt > 60000 || paused() !== wasPaused || vid || opening()) save(); }, 5000);
         // (2.4) the storage full: your things before these lines (written again at the next save, shorter)
         TV.onFull(function () {
             var v = null;

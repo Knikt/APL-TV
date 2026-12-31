@@ -845,7 +845,105 @@
         return "a link " + (m[1] || "?") + "://…" + String(m[2] || "").split("/").slice(-4).map(function (x) { return !x || /^(movies?|live|vod|media|play|series|videos?|files?|hls|index\.\w+|\w+\.php)$/i.test(x) ? x : "(" + x.length + ")" + (/\.\w{2,4}$/.exec(x) || [""])[0]; }).join("/") +
             (m[3] ? "?" + m[3].slice(1).split("&").map(function (x) { return x.split("=")[0].slice(0, 20); }).slice(0, 8).join(",") : "");
     }
-    function playable(src, makers, fail) {
+    /* (3.9.4, #261) Every link of an episode was answered 404 to the helper, whatever the headers, while another app's player opens
+       that same episode: the TV's own player is given a link as the portal made it, once. No picture: the 404 is said at once
+       (js/player.js). Where it played, this portal's next videos go there at their first 404. The server's own words, for the log. */
+    var GONE = "Your provider's server says it doesn't have this video (error 404).", lastOne = null;
+    function gone() { return err(T(GONE), "gone"); }
+    function byPlayer(src, mk) {
+        return Promise.resolve().then(mk.make).then(function (seen) {
+            if (seen && TV.helper.why) TV.helper.why(seen, src.id + "-1").then(function (s) { if (s) TV.log("stalker: its server: " + s); }, function () {});
+            return mk.make();
+        }).then(function (link) {
+            if (!/^https?:/i.test(link || "")) throw gone();
+            lastOne = { url: link, say: T(GONE) };
+            TV.log("stalker: the TV's own player tries the portal's link");
+            return link;
+        }, function () { throw gone(); });
+    }
+    function ownPlays(id, yes) {
+        var m = TV.load("portalOwn", {}) || {};
+        if (yes === undefined) return !!m[id];
+        if (!!m[id] === yes) return yes;
+        if (yes) m[id] = 1; else delete m[id];
+        TV.save("portalOwn", m);
+        return yes;
+    }
+    /* (3.9.4, #261) An episode's link answered 404 to everybody, a phone's own player too, while its own address, the same form
+       without the portal's key, answered 403: two other addresses may hold it, its own with that key, and the same list under
+       the usual name. Asked once each, last, and played only where the server says yes. (Not proven: the log tells.) */
+    function others(link, own) {
+        var m = /^(https?:\/\/[^\/?#]+[^?#]*\/)([^\/?#]+)(\?[^#]+)/i.exec(link), out = [];
+        if (!m) return out;
+        if (own && own.indexOf("?") < 0 && own !== m[1] + m[2] && /^https?:\/\//i.test(own)) out.push({ name: "its own address with the portal's key", url: own + m[3] });
+        if (/^(video|mono)\.m3u8$/i.test(m[2])) out.push({ name: "its list under the usual name", url: m[1] + "index.m3u8" + m[3] });
+        return out;
+    }
+    // how the two addresses differ, for the log: lengths and a place, never a letter of them
+    function apart(link, own) {
+        var a = String(link).replace(/[?#].*$/, ""), b = String(own).replace(/[?#].*$/, ""), i = 0, j = 0, n = Math.min(a.length, b.length);
+        if (a === b) return "the same address";
+        while (i < n && a.charAt(i) === b.charAt(i)) i++;
+        while (j < n - i && a.charAt(a.length - 1 - j) === b.charAt(b.length - 1 - j)) j++;
+        return a.length + " and " + b.length + " letters, the first " + i + " and the last " + j + " the same";
+    }
+    function ownOf(makers) { var o = makers.filter(function (m) { return m.once; })[0]; return o ? String(o.make() || "") : ""; }
+    /* (3.9.4, #261) Android plays the portal's link itself. Answered 404 there (js/player.js), the video is asked once more, and
+       here each way's link is looked at first: its list of pieces only (.m3u8), a film's own file is not read for that. */
+    var missed = {};
+    function missing(via) {
+        if (!TV.ANDROID || !TV.helper || !TV.helper.sget || !/^stalker:[^:]+:(vod|vodep):/.test(String(via))) return false;
+        if (missed[via] && Date.now() - missed[via] < 600000) return false;
+        missed[via] = Date.now();
+        return true;
+    }
+    function look(link) { return TV.helper.sget(link, {}, 10000).then(function () { return 200; }, function (e) { return (e && e.status) || 0; }); }
+    function lookFirst(src, makers, fail) {
+        var i = 0, own = ownOf(makers), good = null, rest = null, none = 0, n = 0;
+        function next() {
+            if (i >= makers.length) return more();
+            var mk = makers[i++];
+            return Promise.resolve().then(mk.make).then(function (link) {
+                if (!link) return next();
+                if (!/\.m3u8(\?|$)/i.test(link)) return mk.once ? next() : link;
+                TV.log("stalker: " + mk.name + ": " + shape(link) + (own && !mk.once ? "; it and the file's own address: " + apart(link, own) : ""));
+                return look(link).then(function (st) {
+                    TV.log("stalker: " + mk.name + ": " + said(st));
+                    if (st === 200) return link;
+                    if (!mk.once) { n++; if (st === 404 || st === 410) none++; if (!good) { good = mk; } }
+                    return next();
+                });
+            }, function (e) { TV.log("stalker: " + mk.name + ": " + (e && e.message)); return next(); });
+        }
+        function more() {
+            if (!good) throw fail;
+            return Promise.resolve().then(good.make).then(function (link) {
+                rest = others(link || "", own);
+                function one() {
+                    var o = rest.shift();
+                    if (!o) { if (n && none === n) throw gone(); return link; }
+                    return look(o.url).then(function (st) { TV.log("stalker: " + o.name + ": " + said(st)); return st === 200 ? o.url : one(); });
+                }
+                return one();
+            });
+        }
+        return next();
+    }
+    // the same two addresses through the helper (Samsung, LG, a computer)
+    function byOthers(src, mk, own, headers1) {
+        return Promise.resolve().then(mk.make).then(function (link) {
+            var l = others(link || "", own), k = 0;
+            if (own && link) TV.log("stalker: its link and the file's own address: " + apart(link, own));
+            function one() {
+                var o = l.shift(), id = src.id + "-o" + (++k);
+                if (!o) return "";
+                return TV.helper.relay(o.url, id, headers1).then(function (u) { return status(u).then(function (st) { TV.log("stalker: " + o.name + ": " + said(st)); return st === 200 || st === 206 ? u : one(); }); });
+            }
+            return one();
+        }).then(null, function () { return ""; });
+    }
+    function playable(src, makers, fail, url) {
+        if (missed[url]) return lookFirst(src, makers, fail);
         var i = 0, first = "", s = sessions[src.id], full = headers(src, s && s.token);
         var sets = [["all the portal's", full], ["a MAG box's name and the portal's cookie", { "User-Agent": full["User-Agent"], "Cookie": full.Cookie }], ["a MAG box's name", { "User-Agent": full["User-Agent"] }]];
         var relay = !TV.ANDROID && !relayOld && TV.helper && TV.helper.relay;
@@ -889,8 +987,9 @@
                 return asPlayers().then(function (u) {
                     if (u) return u;
                     if (asked > 2 && missing === asked) {
-                        TV.log("stalker: this video is not on its server: every link the portal made for it answers 404");
-                        throw err(T("Your provider's server no longer has this video (error 404)."), "gone");
+                        TV.log("stalker: every link the portal made for this video answers 404");
+                        var mine = gave.filter(function (mk) { return !mk.once; })[0];
+                        return byOthers(src, mine, ownOf(makers), full).then(function (o) { return o || byPlayer(src, mine); });
                     }
                     TV.log("stalker: every way to this video was refused by its server");
                     return viaRelay(src, first);
@@ -913,6 +1012,7 @@
                             if (!was) counted(mk, st);
                             // (3.0) refused, but it was asked before OK: it may only have run out, the same way with a new link
                             if (st !== 200 && st !== 206 && was) { was = false; i--; if (first === link) first = ""; return nextMaker(); }
+                            if (st === 404 && !mk.once && ownPlays(src.id)) return byPlayer(src, mk);
                             if (st !== 200 && st !== 206) return nextSet();
                             if (mk.once) return u;
                             return Promise.resolve().then(mk.make).then(function (fresh) {
@@ -933,17 +1033,27 @@
     /* A video's files (a movie's, an episode's): the ways they give, the file's id first ("/media/file_<id>.mpg", how a MAG
        box asks for a file), then its own cmd, then its own address as it is */
     function fileWays(file, ask, linkFrom2) {
-        var out = [];
+        var out = [], told = false;
         if (!file) return out;
-        if (file.id !== undefined && file.id !== "") out.push({ name: "the file's id", make: function () { var c = "/media/file_" + file.id + ".mpg"; return ask(c).then(function (j) { return linkFrom2(j, ""); }); } });
+        if (file.id !== undefined && file.id !== "") out.push({ name: "the file's id", make: function () { var c = "/media/file_" + file.id + ".mpg"; return ask(c).then(function (j) { if (!told) { told = true; linkLog(j); } return linkFrom2(j, ""); }); } });
         // (3.9, #261) last when it is an address: the portal gave nothing for it, 10 s at each try
         var cmd = { name: "the file's cmd", make: function () { return ask(file.cmd).then(function (j) { return linkFrom2(j, ""); }); } }, own = /^https?:\/\//i.test(String(file.cmd || ""));
         if (file.cmd && !own) out.push(cmd);
         if (own) out.push({ name: "the file's own address", once: true, make: function () { return String(file.cmd).replace(/^(ffmpeg|ffrt\d*|auto)\s+/i, "").trim(); } }, cmd);
         return out;
     }
+    // (3.9.4, #261) an answer's short words ("protocol=custom"), never an address nor a code
+    function shorts(o, names) {
+        return names.filter(function (k) { return o && o[k] !== undefined && o[k] !== null && /^[\w .-]{0,16}$/.test(String(o[k])); }).map(function (k) { return k + "=" + o[k]; }).join(", ");
+    }
     function fileLog(what, list, file) {
         TV.log("stalker: " + what + ": " + list.length + " files" + (file ? ", id " + file.id + ", fields " + Object.keys(file).slice(0, 16).join(",") + ", cmd " + TV.redact(String(file.cmd || "")).slice(0, 100) : ""));
+        if (file) TV.log("stalker: the file: " + shorts(file, ["protocol", "tmp_link_type", "status", "accessed", "quality", "for_rent"]) + (file.url ? file.url === file.cmd ? ", its url is its cmd" : ", its url: " + shape(String(file.url)) : ", no url"));
+    }
+    // what came with a link: the portal's short words, and anything written after the address
+    function linkLog(j) {
+        var m = /^\s*(?:(\w+)\s+)?\w+:\/\/\S+(?:\s+(\S[\s\S]*))?$/.exec(String((j && j.cmd) || ""));
+        TV.log("stalker: the portal's answer: " + shorts(j, ["storage_id", "load", "error", "type", "status"]) + (m && m[1] ? ", for " + m[1].slice(0, 10) : "") + (m && m[2] ? ", after its link: " + m[2].replace(/[^\s:=]{17,}/g, "…").slice(0, 80) : ""));
     }
     function viaRelay(src, link) {
         if (TV.ANDROID || relayOld || !TV.helper || !TV.helper.relay || !/^https?:\/\//i.test(link)) return Promise.resolve(link);
@@ -1018,7 +1128,7 @@
                 var ways = fileWays(file, ask, function (j) { return linkFrom(j, ""); });
                 if (own) ways.push({ name: "the episode's cmd", make: function () { return ask(own).then(function (j) { return linkFrom(j, own); }); } });
                 if (!ways.length) throw noLink(null);
-                return playable(src, ways, noLink(null));
+                return playable(src, ways, noLink(null), v[0]);
             });
     }
     function resolve(url) {
@@ -1069,7 +1179,7 @@
                 }, function () {});
                 return filesP.then(function () { return ""; });
             } });
-            return playable(src, ways, fail(null)).catch(function (e) { throw lastAnswer && e && e.noLink ? fail(lastAnswer) : e; });
+            return playable(src, ways, fail(null), url).catch(function (e) { throw lastAnswer && e && e.noLink ? fail(lastAnswer) : e; });
         }
         var found = ask(cmd, m[4]).then(function (j) {
             var link = linkOf(j, cmd);
@@ -1103,7 +1213,10 @@
         });
     }
 
-    TV.stalker = { ahead: ahead, forget: function () { early = {}; }, early: function () { return tookLink; },          // (3.0) js/instant.js
+    TV.stalker = { last: function (link) { return lastOne && lastOne.url === link ? lastOne.say : ""; },                       // (3.9.4, #261) the last try, by the TV's own player: what to say if it fails
+                   missing: missing,
+                   lastWas: function (via, plays) { ownPlays((/^stalker:([^:]+)/.exec(String(via)) || [])[1], plays); },
+                   ahead: ahead, forget: function () { early = {}; }, early: function () { return tookLink; },          // (3.0) js/instant.js
                    MODELS: MODELS, modelOf: modelOf, load: load, seriesInfo: seriesInfo, resolve: resolve, shortEpg: shortEpg, normMac: normMac, normPortal: normPortal, apiCandidates: apiCandidates,
                    logoAlternatives: logoAlternatives };
 })(window);

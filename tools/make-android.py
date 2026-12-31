@@ -4,7 +4,8 @@
     python tools/make-android.py --release    the package for GitHub Releases: no personal file
     python tools/make-android.py --dev        your own devices, with the development log (js/dev.local.js)
     python tools/make-android.py --store play     (2.0) Google Play: an .aab, no personal file, no self-install
-    python tools/make-android.py --store amazon   (2.0) Amazon Appstore (Fire TV): an .apk, the same
+    python tools/make-android.py --store amazon   (2.0) Amazon Appstore (Fire TV): an .apk, the same, without addons (3.9.4, js/core.js TV.NO_ADDONS)
+    ... --no-full-note  with it: not a word on where the version with addons is (js/ui.js fullVersion)
     ... --no-torrents  (2.5.7) with --store: no torrent engine nor debrid service in the app (js/core.js TV.NO_TORRENTS),
                    for a store that does not take them (Amazon's rules name torrents): its name ends with -no-torrents
     ... --try 1   the same version sent again to a store, which refuses a number it already had (1 to 9)
@@ -95,7 +96,8 @@ dev_src = os.path.join(A, "js", "dev.local.js")
 if dev and os.path.exists(dev_src):
     shutil.copy2(dev_src, os.path.join(app_dir, "js", "dev.local.js"))
 else:
-    open(os.path.join(app_dir, "js", "dev.local.js"), "w", encoding="utf-8", newline="\n").write("/* release build */\n" + ("window.TV_NO_TORRENTS = true;\n" if no_torrents else ""))
+    open(os.path.join(app_dir, "js", "dev.local.js"), "w", encoding="utf-8", newline="\n").write("/* release build */\n" + ("window.TV_NO_TORRENTS = true;\n" if no_torrents else "")
+        + ("window.TV_NO_ADDONS = true;\n" + ("window.TV_NO_FULL_NOTE = true;\n" if "--no-full-note" in sys.argv else "") if store == "amazon" else ""))      # (3.9.4) js/core.js TV.NO_ADDONS: Amazon refused 2.5.8 for its addons
 
 # ---- the phone setup page: the very one of service.js (Samsung, LG), for Helper.java
 helper_dir = os.path.join(assets, "helper")

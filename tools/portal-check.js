@@ -7,7 +7,7 @@ var CATS = 3, PAGES = 40, PER = 14, ALL = CATS * PAGES * PER, shows = null;
 function world(down) {
     var w = { asked: 0, failed: 0, log: [], vt: 0 };
     var g = { console: console, JSON: JSON, Promise: Promise, Math: Math, Date: Date, encodeURIComponent: encodeURIComponent, decodeURIComponent: decodeURIComponent, Intl: Intl, clearTimeout: clearTimeout,
-              setTimeout: function (f, ms) { return setTimeout(f, Math.ceil((ms || 0) / 2000)); }, Image: function () {} };
+              setTimeout: function (f, ms) { return setTimeout(f, ms === 8000 ? 200 : Math.ceil((ms || 0) / 2000)); }, Image: function () {} };
     g.window = g; g.global = g; g.self = g; g.T = function (s, o) { return String(s).replace(/\{(\w+)\}/g, function (a, k) { return o && o[k]; }); };
     var store = {};
     g.TV = { oneScheme: oneScheme, log: function (s) { w.log.push(s); }, t: g.T, load: function (k, d) { return k in store ? store[k] : d; }, save: function (k, v) { store[k] = v; }, pref: function () {}, redact: function (s) { return s; }, player: { current: function () { return null; } }, clock: { zone: function () { return "Europe/Paris"; } }, data: {},
@@ -77,11 +77,32 @@ function is(what, ok, more) { if (!ok) bad++; console.log((ok ? "ok   " : "BAD  
         w.g.XMLHttpRequest = function () { var x = this; x.open = function (m, u) { x.u = u; }; x.abort = function () {}; x.send = function () { asked2.push(x.u); setTimeout(function () { x.readyState = 2; x.status = letIn && /link/.test(x.u) && x.u.indexOf(letIn) > 0 ? 206 : letIn === "" ? 403 : 404; x.onreadystatechange(); }, 0); }; };
         var ep = "stalker:s1:vodep:5:1:2:x:vod", got = await T2.stalker.resolve(ep).catch(function (e) { return "said|" + e.message; }), n1 = asked2.length, name = got.split("|")[2]; asked2.length = 0; var got2 = await T2.stalker.resolve(ep).catch(function (e) { return "said|" + e.message; });
         if (letIn === "MAG") is("a video let in for a MAG box: nothing more is asked", /MAG/.test(name) && n1 === 1 && !store2.portalVid, n1 + " asked, " + name.slice(0, 40));
-        // (3.9, #261) every link answered 404: the video is not on its server, said at once instead of played for 2 minutes
-        else if (letIn === "404") is("a video that is not there (404 to everybody): said", /^said\|.*404/.test(got) && n1 < 30, n1 + " asked, " + got);
+        // (3.9, #261) every link answered 404: not played for 2 minutes. (3.9.4) The TV's own player has one try with a link as the portal made it, and what to say if it fails
+        else if (letIn === "404") {
+            is("a video answered 404 to everybody: one try by the TV's own player, the 404 to say if it fails", /^http:\/\/v\/link\/\d+$/.test(got) && got !== got2 && T2.stalker.last(got2).indexOf("404") > 0 && !T2.stalker.last("http://v/link/1") && n1 < 30, n1 + " asked, " + got);
+            T2.stalker.lastWas(ep, true); asked2.length = 0; got = await T2.stalker.resolve(ep);
+            is("  it played there: at the first 404 the next time", asked2.length === 1 && /^http:/.test(got), asked2.length + " asked");
+            T2.stalker.lastWas(ep, false); asked2.length = 0; got = await T2.stalker.resolve(ep);
+            is("  it did not: every way again", asked2.length === n1 && !Object.keys(store2.portalOwn || {}).length, asked2.length + " asked");
+        }
         else if (letIn) { is("refused to a MAG box, let in as VLC: played as VLC, with a new link", name === "VLC/3" && +got.split("|")[1].split("/").pop() === links - 2, n1 + " asked, " + got); is("  kept for this portal: asked first the next time", asked2.length === 1 && got2.split("|")[2] === "VLC/3", asked2.length + " asked"); }
         else is("refused to everybody: it says so, and ends", w.log.some(function (l) { return /every way to this video was refused/.test(l); }) && /^px/.test(got) && n1 < 30, n1 + " asked");
         if (!letIn) console.log("      log: " + w.log.filter(function (l) { return /a link |no link|as VLC/.test(l); }).slice(0, 5).join(" | "));
+    }
+    // (3.9.4, #261) a Flussonic list answered 404 under the portal's link: the file's own address with the portal's key, then the list's usual name. On a TV through its helper; on Android asked again after the player's 404
+    for (var how of ["own", "index", "none"]) for (var droid of [false, true]) {
+        shows = null; w = world(function () { return false; }); var T3 = w.TV, h3 = T3.helper, was3 = h3.sget, key = 0, seen3 = [], store3 = {};
+        var says = function (u) { return (how === "own" && /\/own\/video\.m3u8\?token=/.test(u)) || (how === "index" && /\/made\/index\.m3u8\?token=/.test(u)) ? 200 : /token=/.test(u) ? 404 : 403; };
+        T3.ANDROID = droid; T3.data = { sources: function () { return [src]; } }; T3.load = function (k, d) { return k in store3 ? store3[k] : d; }; T3.save = function (k, v) { store3[k] = v; }; T3.playerNames = function () { return ["VLC/3"]; };
+        h3.sget = function (url) { if (/^http:\/\/v\//.test(url)) { seen3.push(url); var st3 = says(url), e3 = new Error("HTTP " + st3); e3.status = st3; return st3 === 200 ? Promise.resolve("#EXTM3U") : Promise.reject(e3); }
+            return /get_ordered_list/.test(url) ? Promise.resolve(JSON.stringify({ js: { data: [{ id: "77", cmd: "http://v/own/video.m3u8" }] } })) : /create_link/.test(url) ? Promise.resolve(JSON.stringify({ js: { cmd: /file_77/.test(decodeURIComponent(url)) ? "ffmpeg http://v/made/video.m3u8?token=" + (++key) : "" } })) : was3.apply(h3, arguments); };
+        h3.relay = function (u) { return Promise.resolve("px|" + u); };
+        w.g.XMLHttpRequest = function () { var x = this; x.open = function (m, u) { x.u = u; }; x.abort = function () {}; x.send = function () { setTimeout(function () { x.readyState = 2; x.status = says(x.u); x.onreadystatechange(); }, 0); }; };
+        var ep3 = "stalker:s1:vodep:5:1:2:x:vod", ask3 = function () { return T3.stalker.resolve(ep3).catch(function (e) { return "said|" + e.message; }); }, got3 = await ask3(), nm = (droid ? "Android" : "a TV") + ", " + how + ": ";
+        if (droid) { is(nm + "the first time, the portal's link as before", got3 === "http://v/made/video.m3u8?token=1" && !seen3.length, got3); is("  its 404 is looked at once", T3.stalker.missing(ep3) === true && T3.stalker.missing(ep3) === false && !T3.stalker.missing("http://x/a.mp4") && !T3.stalker.missing("stalker:s1:itv:5")); got3 = await ask3(); }
+        else is(nm + "never asked to look (Android only)", T3.stalker.missing(ep3) === false);
+        is(nm + (how === "none" ? "the 404 is said" : "the address that answers plays"), how === "own" ? /^(px\|)?http:\/\/v\/own\/video\.m3u8\?token=\d+$/.test(got3) : how === "index" ? /^(px\|)?http:\/\/v\/made\/index\.m3u8\?token=\d+$/.test(got3) : droid ? /^said\|.*404/.test(got3) : T3.stalker.last(got3).indexOf("404") > 0, got3);
+        var told3 = w.log.filter(function (l) { return /letters, the first|same address/.test(l); }); is("  the log tells how the two addresses differ, without them", told3.length > 0 && !/v\/|own\/|token=/.test(told3.join(" ")), told3[0]);
     }
     console.log(bad ? bad + " BAD" : "ALL GOOD"); process.exit(bad ? 1 : 0);
 })().catch(function (e) { console.log("BAD  " + e.stack); process.exit(1); });

@@ -685,8 +685,12 @@
             onBuffering: function (b) { if (TV.osd.playing()) TV.osd.buffering(b); else wait.classList.toggle("is-hidden", !b); },
             onReady: own ? function () { own.ear = 0; setTimeout(hear, 0); } : null,
             onPlaying: function () { wait.classList.add("is-hidden"); if (own) setTimeout(hear, 600); if (TV.osd.playing()) TV.osd.buffering(false); if (own && !own.said) { own.said = 1; TV.own.started(ch, own); } },
+            // (3.9.4) a channel's own subtitles, chosen in the player: Android's and Samsung's players only say the words
+            onSubtitle: function (s) { if (TV.osd.liveSub) TV.osd.liveSub(s); },
             // the picture moves: no spinner left, in Live TV or full screen
             onTime: function (ms) { if (own) TV.own.time(ch, own); if (!seen && !url && !own) said4k(ch); if (!seen && more.tell) TV.toast(more.tell, true); if (!seen) { cameFor = ch.id; wallSoon(0); } seen = true; if (!wait.classList.contains("is-hidden")) wait.classList.add("is-hidden"); if (TV.osd.playing()) TV.osd.buffering(false); if (even) hiccupFree(ch); if (more.onTime) more.onTime(ms); },
+            // (3.9.4, #275) back in front (js/player.js): a channel kept by the timeshift says itself where it opens again
+            onBack: more.back || null,
             onReconnect: function (n) {
                 if (more.over && more.over()) return;                      // (3.8.2, #248) the end of what a pause kept
                 // (3.9, reports #465 #470) n = 0: opened again because APL TV came back in front, nothing wrong with the channel

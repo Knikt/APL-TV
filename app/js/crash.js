@@ -89,6 +89,9 @@
         if (tvBoot && !TV.ANDROID) a.boot = tvBoot;
         var onScreen = !!(p && p.v === 1 && p.shown && !p.end);
         var java = a.crash || null, page = a.page || null, exit = a.exit || null;
+        /* (3.9.4, #223) Android keeps no word of a device that started again: the end it gives is then the one of an earlier session, and
+           a Fire TV that restarted during Multiview was "ended in the background, not reported" */
+        if (exit && exit.at && p && p.started && exit.at < p.started - 2000) { TV.log("crash check: Android's last word on an end is older than the last session: not its end"); exit = null; }
         seen = { p: p, exit: exit, java: java, page: page, onScreen: onScreen };
         /* (2.0) Android 11 and later say how the app's last process ended: updated while open (a new version installed
            over it), stopped by the person, or quit by itself is no crash (installing over an open app sent reports) */
@@ -263,6 +266,7 @@
         if (p.key) out.push("last key " + (name || p.key) + " " + span(p.idle) + " before");
         if (p.paused) out.push(p.playing === "live" ? "live TV paused" : "the video paused");              // (3.4.1; 3.6 live TV too, report 452) js/core.js paused()
         if (vids) out.push("just after a video was opened" + (vids > 1 ? ", " + vids + " times with this one" : ""));
+        if (p.player) out.push("the player still opening (" + p.player + ")");                                // (3.9.4) js/core.js opening()
         if (p.back) out.push("back on screen " + span(p.at - p.back) + " before");
         if (p.yt) out.push("a YouTube video in the page");                                                    // (3.8.3) js/core.js blackbox yt
         var day = (TV.load("stops", null) || []).filter(function (t) { return Date.now() - t < 86400000 && !(Math.abs(t - p.at) < 90000); });         // (data.js capBudget may have counted it)

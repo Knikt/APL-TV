@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "3.9.3") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "3.9.4") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -131,7 +131,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "3.9.3";
+var PORT = 8765, VERSION = "3.9.4";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -2058,6 +2058,47 @@ function pxGet(target, hd, cb, hops, insecure) {
             finish(e);
         });
     } catch (e) { finish(e); }
+}
+/* (3.9.4, #261) What a video's server says when it refuses, for the log: its software, the answer's type, length and first
+   words (no address, no code), and whether its name leads to several machines that do not all answer alike: this service
+   always asks the first one. */
+function pxWords(b) {
+    return b.toString("utf8").replace(/<(style|script|title)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\w+:\/\/\S+/g, "…").replace(/(\d{1,3}\.){3}\d{1,3}/g, "…").replace(/[^\s:=]{17,}/g, "…").replace(/[\s\u0000-\u001f]+/g, " ").trim().slice(0, 80);
+}
+function pxMachines(url, hd, cb) {
+    var host = require("url").parse(url).hostname || "", out = [];
+    if (!host || require("net").isIP(host)) { cb(out); return; }
+    require("dns").lookup(host, { all: true }, function (e, list) {
+        list = e || !Array.isArray(list) ? [] : list.slice(0, 4);
+        if (list.length < 2) { cb(out); return; }
+        var left = list.length;
+        list.forEach(function (a, i) {
+            var over = false, rq = null, t = setTimeout(function () { end("too slow"); }, 6000);
+            function end(st) { if (over) return; over = true; clearTimeout(t); try { rq.destroy(); } catch (x) {} out[i] = "IPv" + a.family + " " + st; if (!--left) cb(out); }
+            try {
+                rq = (/^https:/i.test(url) ? https : http).get(reqOpts(url, { headers: hd, agent: false, family: a.family, lookup: function (h, o, done) { if (o && o.all) done(null, [a]); else done(null, a.address, a.family); } }), function (r) { r.resume(); end(r.statusCode); });
+                rq.on("error", function (x) { end(x.code || "error"); });
+            } catch (x) { end("error"); }
+        });
+    });
+}
+function pxWhy(u, hd, cb) {
+    pxGet(u, hd, function (err, up, url) {
+        if (err) { cb({ error: String(err.code || err.message).slice(0, 60) }); return; }
+        var got = [], n = 0, over = false, h = { "User-Agent": UA, "Accept": "*/*" };
+        var o = { code: up.statusCode, hops: up.aplHops || 0, server: String(up.headers.server || "").slice(0, 30), type: String(up.headers["content-type"] || "").split(";")[0].slice(0, 40), length: String(up.headers["content-length"] || "").slice(0, 12) };
+        Object.keys(hd).forEach(function (k) { h[k] = hd[k]; });
+        function end() {
+            if (over) return;
+            over = true; clearTimeout(t);
+            try { up.destroy(); } catch (e) {}
+            if (o.code >= 400) o.text = pxWords(Buffer.concat(got));
+            pxMachines(url, h, function (l) { o.machines = l; cb(o); });
+        }
+        var t = setTimeout(end, 4000);
+        up.on("data", function (c) { got.push(c); n += c.length; if (n > 4000) end(); });
+        up.on("end", end); up.on("error", end);
+    });
 }
 function pxServe(req, res, q) {
     if (!isLocal(req) || !/^https?:\/\//i.test(q.u || "")) { send(res, 400, { error: "bad request" }); return; }
@@ -4143,16 +4184,28 @@ function tsWrite(r, buf) {
 /* most: (2.4.7) at most that many bytes kept (automatic timeshift keeps every channel watched: less than a pause you ask for)
    (2.5.6) ua: the User-Agent the player sends that server; alt: the HLS address an Xtream .ts was made from
    (2.5.7) lang: the language heard, for a channel that sends each one apart; rawOk: the app knows /ts/live.m3u8 */
-function tsStart(url, most, ua, alt, lang, rawOk, cb, usb, light) {
+/* (3.9.4, #275) a channel kept by itself went on all night after the TV was turned off: the provider's connection taken, the
+   drive written. Nobody reads it for three minutes, and it is not a pause (r.hold): let go, what is kept stays */
+var TS_ALONE = global.APLTV_TS_ALONE || 180000;
+function tsAlone(r) {
+    if (tsRec !== r || r.stopped || r.full || r.err) { clearInterval(r.alone); return; }
+    if (r.hold || r.readers > 0 || r.onFirst || Date.now() - r.readAt < TS_ALONE) return;
+    clearInterval(r.alone);
+    log("timeshift: nobody watches it any more");
+    tsFull(r);
+}
+function tsStart(url, most, ua, alt, lang, rawOk, cb, usb, light, only) {
     tsStop();
     var fs = require("fs"), place = usb ? tsUsbDir() : null, room = place ? tsUsbRoom(place) : 0;
     if (place && room < Math.min(200 * 1024 * 1024, TS_USB_BYTES)) { log("timeshift: the drive is almost full, the memory is used"); place = null; }
     TS_DIR = place || TS_MEM;
+    if (only && !place) { log("timeshift: no drive for it, not kept"); cb(new Error("no drive")); return; }          // (3.9.4, #276)
     if (usb) log("timeshift: " + (place ? "on the drive, up to " + Math.round(room / 1048576) + " MB" : "no drive for it, in the memory"));
     try { fs.mkdirSync(TS_DIR, { recursive: true }); } catch (e) { try { fs.mkdirSync(TS_DIR); } catch (x) {} }   // Node 8: no recursive
     tsSweep();
     var r = tsRec = { id: newToken(), url: url, segs: [], next: 0, total: 0, usb: !!place, few: [], fewN: 0, fewAt: 0, max: place ? room : most > 0 ? Math.min(TS_MAX_BYTES, Math.max(20 * 1024 * 1024, most)) : TS_MAX_BYTES, waiters: [], retries: 0, started: Date.now(), err: "", live: false,
-                      ua: ua, alt: alt, lang: lang, raw: null, rawOk: rawOk, light: !!light, useAlt: false, job: null, stopped: false, hold: 0, full: 0 };
+                      ua: ua, alt: alt, lang: lang, raw: null, rawOk: rawOk, light: !!light, useAlt: false, job: null, stopped: false, hold: 0, full: 0, readers: 0, readAt: Date.now() };
+    r.alone = setInterval(function () { tsAlone(r); }, Math.min(15000, TS_ALONE / 4));
     var done = false;
     r.onFirst = function (err) { if (done) return; done = true; clearTimeout(t); if (err) { if (tsRec === r) tsStop(); cb(err); } else cb(null, r); };
     var t = setTimeout(function () { if (r.onFirst && !(r.raw && rawReady(r, true))) r.onFirst(new Error("timeout")); }, 20000);
@@ -4405,6 +4458,7 @@ function rawList(r, t, play, k) {
     return out.replace(/((?:^|\n|")p\/[vam]\d+\.\w+)/g, "$1?id=" + r.id) + ((r.err || r.full) && !r.live ? "#EXT-X-ENDLIST\n" : "");
 }
 function rawServe(req, res, r, path, q) {
+    r.readAt = Date.now();
     var raw = r.raw, v = raw.tracks[0], a = raw.tracks[1], fs = require("fs"), M3 = "application/vnd.apple.mpegurl", i, j, k, play, at, inf;
     function text(b) { cors(res); res.writeHead(200, { "Content-Type": M3, "Cache-Control": "no-store" }); res.end(b); }
     if (path === "/ts/live.m3u8") {
@@ -4446,10 +4500,13 @@ function rawServe(req, res, r, path, q) {
 function tsStream(req, res, t) {
     var r = tsRec, fs = require("fs");
     var i = 0;
+    r.readers = (r.readers || 0) + 1;
     while (i + 1 < r.segs.length && r.segs[i + 1].t <= t) i++;
-    var sg = r.segs[i], n = sg ? sg.n : 0, pos = 0, fd = null, closed = false, buf = Buffer.alloc(65536);
+    var sg = r.segs[i], n = sg ? sg.n : 0, pos = 0, fd = null, closed = false, gone = false, buf = Buffer.alloc(65536);
     cors(res);
     res.writeHead(200, { "Content-Type": "video/mp2t", "Cache-Control": "no-store", "X-Start": String(sg ? sg.t : Date.now()) });
+    res.on("close", left); res.on("finish", left);
+    function left() { if (r.readers > 0 && !gone) r.readers--; gone = true; r.readAt = Date.now(); }
     req.on("close", function () { closed = true; if (fd !== null) { try { fs.closeSync(fd); } catch (e) {} fd = null; } });
     function segOf(k) { for (var j = 0; j < r.segs.length; j++) if (r.segs[j].n === k) return r.segs[j]; return null; }
     function pump() {
@@ -7136,7 +7193,7 @@ function handler(req, res) {
             var b = null;
             try { b = JSON.parse(body); } catch (e) {}
             if (!b || !/^https?:\/\//i.test(String(b.url || ""))) { send(res, 400, { error: "no url" }); return; }
-            tsStart(String(b.url), +b.max || 0, String(b.ua || "").slice(0, 200), /^https?:\/\//i.test(String(b.alt || "")) ? String(b.alt) : "", String(b.lang || "").slice(0, 120), !!b.raw, function (err, r) { if (err) send(res, 502, { error: err.message }); else send(res, 200, tsInfo(r)); }, !!b.usb, !!b.light);
+            tsStart(String(b.url), +b.max || 0, String(b.ua || "").slice(0, 200), /^https?:\/\//i.test(String(b.alt || "")) ? String(b.alt) : "", String(b.lang || "").slice(0, 120), !!b.raw, function (err, r) { if (err) send(res, 502, { error: err.message }); else send(res, 200, tsInfo(r)); }, !!b.usb, !!b.light, !!b.only);
         });
         return;
     }
@@ -7144,7 +7201,7 @@ function handler(req, res) {
     // (3.8.2, #248) t: the moment paused at, 0 once it goes on; max: the room a pause may take (automatic timeshift takes less)
     if (path === "/ts/hold" && req.method === "POST") {
         if (!tsMine(q.id)) { send(res, 404, { error: "none" }); return; }
-        tsRec.hold = +q.t || 0;
+        tsRec.hold = +q.t || 0; tsRec.readAt = Date.now();
         if (!tsRec.usb && +q.max > tsRec.max) tsRec.max = Math.min(TS_MAX_BYTES, +q.max);
         tsNoted(tsRec);
         send(res, 200, tsInfo(tsRec));
@@ -7251,6 +7308,11 @@ function handler(req, res) {
         return;
     }
     if (path === "/px" || path.indexOf("/px/f/") === 0) { pxServe(req, res, q); return; }
+    if (path === "/px/why") {
+        if (!isLocal(req) || !/^https?:\/\//i.test(q.u || "")) { send(res, 400, { error: "bad request" }); return; }
+        pxWhy(q.u, pxHeaders[q.h] || {}, function (o) { send(res, 200, o); });
+        return;
+    }
     if (path.indexOf("/hls/best/") === 0) { hlsBestServe(req, res, q); return; }
     if (path.indexOf("/mpa/f/") === 0) { mpaServe(req, res, q); return; }          // (2.4.2, #153)
     if (path === "/mpa/info") { send(res, 200, { ok: 1, state: (q.u && mpaSeen[q.u]) || "" }); return; }

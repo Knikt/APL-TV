@@ -384,7 +384,7 @@
             : n ? T("{n} lines", { n: num }) + (names.length ? "  ·  " + names.join(", ") : "") + (busy ? "  ·  " + T("still reading the lines") : "")
             : busy ? T("Looking for the lines of this video…") : "") + "</span>";
         if (!rows.length && !busy) {
-            if (!sets.length) msg = (h.pics ? T("The subtitles of this video are pictures: there is no text in them to search, and OpenSubtitles has none for it.")
+            if (!sets.length) msg = (TV.NO_ADDONS ? T("No subtitles for this video.") : h.pics ? T("The subtitles of this video are pictures: there is no text in them to search, and OpenSubtitles has none for it.")
                                             : T("No text to search: this video has no text subtitles, and OpenSubtitles has none for it.")) + (h.sets.length ? "\n\n" + T("Only the lines already shown can be found.") : "");
             else if (typed) msg = T("No line like this one. Try two or three other words of it.");
         }

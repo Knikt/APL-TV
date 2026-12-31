@@ -459,7 +459,7 @@
     // the Subtitles menu's lines (js/osd.js); keep(language) remembers the choice for this title
     function subItems(v, use, keep) {
         return listOf(v).map(function (sub) {
-            return { id: sub.id, label: labelOf(sub), sub: [sub.note, T("Next to the video")].filter(Boolean).join(" · "), run: function () { give(v, sub, function (o) { use(o); keep(sub.lang || "file"); }); } };
+            return { id: sub.id, label: labelOf(sub), sub: [sub.note, T("Next to the video")].filter(Boolean).join(" · "), run: function () { give(v, sub, function (o) { use(o); keep(sub.lang ? sub.lang + (sub.forced ? "!" : "") : "file"); }); } };          // ("!": js/osd.js memOf)
         });
     }
     /* On by themselves, by your subtitle settings, when the file's own tracks gave none. A file put beside the film without its

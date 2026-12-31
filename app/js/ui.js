@@ -1445,8 +1445,9 @@
     /* (3.7.1) The word on support (js/app.js supportNote, now and then; Settings > About on a TV): a card over the page, a
        few posters of the page you are on, APL TV's icon, one sentence. On a phone or a computer a button opens the site;
        on a TV, its code to scan. It was a black screen with six lines of text. */
-    TV.supportCard = function () {
-        var here = TV.DESKTOP || TV.TOUCH, node = el("div", "give"), mine = !!(TV.supporter && TV.supporter()), art = el("div", "give__art"), fan = el("div", "give__ps"), src = [], buttons = [];
+    // the top of that card: a few posters of the page you are on, and APL TV's icon
+    function giveArt() {
+        var node = el("div", "give"), art = el("div", "give__art"), fan = el("div", "give__ps"), src = [];
         Array.prototype.forEach.call(document.querySelectorAll("#v-home img"), function (i) {
             if (src.length < 5 && i.complete && i.naturalHeight > i.naturalWidth * 1.3 && src.indexOf(i.currentSrc || i.src) < 0) src.push(i.currentSrc || i.src);
         });
@@ -1457,6 +1458,10 @@
         art.appendChild(fan);
         var ic = el("img", "give__ic"); ic.alt = ""; ic.onerror = function () { ic.style.display = "none"; }; ic.src = "icon-square.png"; art.appendChild(ic);
         node.appendChild(art);
+        return node;
+    }
+    TV.supportCard = function () {
+        var here = TV.DESKTOP || TV.TOUCH, node = giveArt(), mine = !!(TV.supporter && TV.supporter()), buttons = [];
         node.appendChild(el("h2", "give__t", esc(T("Support APL TV"))));
         node.appendChild(el("p", "give__m", esc(mine ? T("Scan the code with your phone's camera to open the Supporter page on aplsuite.com. Thank you!")
             : T("Free, no ads, made by one person. Supporters pay for its servers and for what comes next."))));
@@ -1528,6 +1533,23 @@
         } });
         buttons.push({ label: T("Later"), run: back });
         TV.alert({ title: T("Become a Supporter"), cls: "is-sup", message: msg, node: node, buttons: buttons, onCancel: back });
+    };
+    /* (3.9.4) The package without addons (js/core.js NO_ADDONS) says where the one with them is: the site's code to scan, or the
+       Downloader app's number. The support card's look, and only Close */
+    TV.fullVersion = function (after) {
+        if (!TV.FULL_SITE) return null;
+        var site = TV.FULL_SITE.replace(/^https:\/\//, ""), node = giveArt(), here = TV.TOUCH || TV.DESKTOP, buttons = [];
+        function back() { if (after) after(); }
+        node.appendChild(el("h2", "give__t", esc(T("The Version with Addons"))));
+        node.appendChild(el("p", "give__m", esc(T("This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too."))));
+        if (here) buttons.push({ label: T("Open the Site"), run: function () { if (!openSite(TV.FULL_SITE)) TV.toast(site); back(); } });
+        else {
+            var q = el("div", "give__qr"); q.appendChild(TV.qr.canvas(TV.FULL_SITE, 190));
+            q.appendChild(el("div", "give__q", "<b dir='ltr'>" + esc(site) + "</b><span>" + esc(T("Scan it with your phone's camera")) + "</span><span>" + esc(T("Or on this TV, in the Downloader app: {code}", { code: "9141513" })) + "</span>"));
+            node.appendChild(q);
+        }
+        buttons.push({ label: T("Close"), run: back });
+        return TV.alert({ title: "", cls: "is-give" + (here ? " is-here" : ""), soft: true, node: node, buttons: buttons, onCancel: back });
     };
     // a kids profile's ages, each one asking for Supporter when it isn't on (Off always works)
     TV.kidChoices = function (cur, set, back) {

@@ -47,6 +47,9 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 
 ## What's new
 
+- **Find a Category** (Settings › Display › Countries and Categories): type a word and see every matching category of Live TV, Movies and Series, whatever its country, then hide or show them all at once.
+- **Forced Subtitles Only** (Settings › Playback › Languages and Subtitles): when the sound is already in your language, only the signs and what is said in another one. A forced track you choose stays chosen for the next episodes.
+- **Timeshift that knows when you are gone** (Samsung, LG): it stops soon after nobody watches any more, and with Keep the Pause on a USB Drive, Automatic Timeshift uses the drive only.
 - **A lighter page for each movie and series**: Play, then every button on one line, round ones with their sign and their name under the one you are on. The words are one setting away (Settings › Display › Appearance).
 - **Choose the stream of a match**: when a Stremio addon gives several for a live channel or a match, **Versions** in the player lists them.
 - **Zoom to Fill**, in Picture Size: a wide movie or an old 4:3 show fills the screen without being stretched, its edges cut (LG, Android, computers and phones; on a Samsung, only where its player can crop the picture).

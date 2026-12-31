@@ -263,7 +263,7 @@
     function readable(t) { var own = LETTERS[String(TV.lang).slice(0, 2)]; return latin(t) || !!(own && new RegExp(own).test(t)); }
 
     function imdbRating(kind, imdbId) {
-        if (!imdbId) return Promise.resolve(0);
+        if (!imdbId || TV.NO_ADDONS) return Promise.resolve(0);
         return TV.fetchJSON(CINEMETA + (kind === "tv" ? "series" : "movie") + "/" + imdbId + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
             var n = parseFloat(j && j.meta && j.meta.imdbRating);
             return n > 0 ? n : 0;

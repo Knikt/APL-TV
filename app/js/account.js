@@ -988,6 +988,7 @@
         try { src = JSON.parse(pk.keys.sources || "[]") || []; } catch (e) {}
         try { prof = JSON.parse(pk.keys.profiles || "[]") || []; } catch (e) {}
         if (TV.NO_TORRENTS) src = src.filter(function (s) { return s.type !== "debrid"; });
+        if (TV.NO_ADDONS) src = src.filter(function (s) { return s.type !== "stremio"; });
         return { from: pk.from || "", at: pk.at || 0, playlists: src.length, names: src.map(function (s) { return s.name || ""; }).filter(Boolean).slice(0, 4), profiles: Array.isArray(prof) ? prof.length : 0 };
     }
     function unpackAll(pk) {

@@ -419,7 +419,22 @@
     }
     // the language spoken, as the track that plays says it
     function heardLang() { var c = TV.player.currentTrack("AUDIO"), a = TV.player.tracks().filter(function (t) { return t.type === "AUDIO" && t.index === c; })[0]; return a ? norm(a.lang) : ""; }
-    function subWants() { var mem = subMem(); return (mem && mem !== "off" ? [mem] : []).concat([TV.pref("subLang"), TV.pref("subLang2")]); }
+    /* (3.9.4, #273) "Forced" chosen in the player was kept as its language alone: the next episode came with the full ones. Kept
+       as "fr!" now. signsIn(heard): the language whose forced ones only are wanted, "" for none: that choice, or Settings > Only
+       the Forced Ones When You Hear That Language; the sound in another language has the full ones as before */
+    function memOf(t) { var l = norm(t.lang); return l && isForced(t) ? l + "!" : l; }
+    function signsIn(heard) {
+        var mem = subMem(), i, w = [TV.pref("subLang"), TV.pref("subLang2")];
+        if (/!$/.test(mem)) { mem = mem.slice(0, -1); return !heard || heard === mem ? mem : ""; }
+        if (mem || !heard || !TV.pref("subForced")) return "";
+        for (i = 0; i < w.length; i++) if (w[i] === heard) return heard;
+        return "";
+    }
+    // the languages wanted, the best first; heard: the language spoken when it is known already
+    function subWants(heard) {
+        var mem = subMem().replace(/!$/, ""), l = (mem && mem !== "off" ? [mem] : []).concat([TV.pref("subLang"), TV.pref("subLang2")]), s = signsIn(heard === undefined ? heardLang() : heard);
+        return s && l.indexOf(s) >= 0 ? l.slice(0, l.indexOf(s)) : l;
+    }
 
     /* (3.9.2, #267) Settings > Find Subtitles Online: the video, its file and what is beside it have none in your language: the
        ones found online (OpenSubtitles, your addons) come on by themselves. Your first language found online goes before the
@@ -533,7 +548,7 @@
     }
     function pickSubs(subs, chosenAudio) {
         if (subMem() === "off") { TV.player.subtitlesOff(true); subsOn = false; TV.log("subtitles: off, as you left them for this title"); return; }
-        var sw = subWants(), picked = null, heard = chosenAudio ? norm(chosenAudio.lang) : "";
+        var heard = chosenAudio ? norm(chosenAudio.lang) : "", sw = subWants(heard), signs = signsIn(heard), picked = null;
         /* Forced subtitles (#45): only the lines in another language and the signs. A language asked for gets its full
            subtitles first; with none asked for, the forced ones in the language you hear (or yours) come on by themselves. */
         var full = subs.filter(function (t) { return !isForced(t); }), forced = subs.filter(isForced);
@@ -545,7 +560,7 @@
             picked = first(full, s) || first(forced, s);
         }
         if (!picked && forced.length) {
-            picked = first(forced, heard || TV.lang) || (heard ? null : first(forced, TV.lang));
+            picked = first(forced, signs || heard || TV.lang) || (heard ? null : first(forced, TV.lang));
             if (picked) TV.log("subtitles: the forced ones (" + (picked.lang || "?") + ") on by themselves");
         }
         if (picked) { TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", picked.index); }
@@ -684,6 +699,7 @@
     }
     function findOS(then) {
         if (!vod || os.state === "loading") return;
+        if (TV.NO_ADDONS) { os = { state: "none", list: [] }; return; }          // (3.9.4) js/core.js
         os = { state: "loading", list: [] };
         refreshPop();
         var my = vod, X = TV.stremio, hint = X && X.hintsOf ? X.hintsOf(my.url) : {}, bad = null;
@@ -874,7 +890,7 @@
             if (vod !== my || ext || subsOn || subMem() === "off") return;
             var list = fileSubs();
             if (!list.length) return;
-            var sw = subWants(), hit = null;
+            var sw = subWants(heard), signs = signsIn(heard), hit = null;
             var full = list.filter(function (t) { return !isForced(t); }), forced = list.filter(isForced);
             function first(l, lang) { var h = null; l.forEach(function (t) { if (!h && norm(t.lang) === lang) h = t; }); return h; }
             for (var j = 0; j < sw.length && !hit; j++) {
@@ -883,6 +899,7 @@
                 if (s === "auto") { if (heard && heard !== TV.lang) hit = first(full, TV.lang) || first(forced, TV.lang); continue; }
                 hit = first(full, s) || first(forced, s);
             }
+            if (!hit && signs) hit = first(forced, signs);
             if (hit) useFileSub(hit, true);
         }
     }
@@ -915,18 +932,18 @@
             var tl = trackLabel(s, i);
             items.push({ label: tl.label, sub: tl.sub + (dualOn() && ext ? (tl.sub ? " · " : "") + T("Above") : ""), check: subsOn && (!ext || dualOn()) && s.index === curS, run: function () {
                 if (!(dualOn() && ext)) { stopExt(); putSub(""); }        // two at once: OpenSubtitles' stay below
-                TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", s.index); subsOn = true; setSubMem(norm(s.lang)); closePop();
+                TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", s.index); subsOn = true; setSubMem(memOf(s)); closePop();
             } });
         });
         fileSubs().forEach(function (s, i) {
             var tl = trackLabel(s, subs.length + i);
-            items.push({ label: tl.label, sub: tl.sub, check: !!ext && ext.file === s.num, run: function () { useFileSub(s, false); setSubMem(norm(s.lang)); closePop(); } });
+            items.push({ label: tl.label, sub: tl.sub, check: !!ext && ext.file === s.num, run: function () { useFileSub(s, false); setSubMem(memOf(s)); closePop(); } });
         });
         // (2.5) js/downloads.js: the text subtitles downloaded beside the file
         if (mode === "vod" && TV.downloads && TV.downloads.subItems) TV.downloads.subItems(vod, useOS).forEach(function (x) { x.check = !!ext && ext.id === x.id; items.push(x); });
         // (3.1) js/folders.js: the ones beside a file of this device
         if (mode === "vod" && TV.folders) TV.folders.subItems(vod, useOS, setSubMem).forEach(function (x) { x.check = !!ext && ext.id === x.id; items.push(x); });
-        if (mode === "vod") {
+        if (mode === "vod" && !TV.NO_ADDONS) {
             var mixed = os.list.some(function (o) { return o.from; });          // (3.9.2) your addons' too: each says where it comes from
             items.push({ head: mixed ? T("Online") : "OpenSubtitles" });
             if (os.state === "idle") items.push({ label: T("Find Subtitles"), icon: "search", keep: true, run: findOS });
@@ -943,7 +960,7 @@
             }
         }
         items.push({ head: T("Settings") });
-        items.push({ label: T("Two Subtitles at Once"), value: dualOn() ? T("On") : T("Off"), sub: T("The video's own above, OpenSubtitles' below"), keep: true, run: function () {
+        items.push({ label: T("Two Subtitles at Once"), value: dualOn() ? T("On") : T("Off"), sub: TV.NO_ADDONS ? "" : T("The video's own above, OpenSubtitles' below"), keep: true, run: function () {
             TV.setPref("subDual", !dualOn());
             if (!dualOn() && ext && subsOn) { TV.player.subtitlesOff(true); subsOn = false; putSub2(""); }
         } });
@@ -1512,6 +1529,7 @@
         if (lastLive && lastLive.id !== c.id && !sameChannel(lastLive, c)) prevCh = lastLive;
         // (2.4) the first channel full screen since APL TV opened: the one played before it (Live TV's window, last time)
         if (!lastLive && !prevCh) { var rc = D.recentChannels(); for (var i = 0; i < rc.length; i++) if (!sameChannel(rc[i], c) && !(rc[i].key && rc[i].key === c.key && rc[i].cat === c.cat)) { prevCh = rc[i]; break; } }
+        subsOn = false; clearTimeout(subTimer); putSub("");          // (3.9.4) chosen for each channel, as its tracks are
         ch = c; lastLive = c; ctx = context && context.length ? context : [c]; ctxCat = ""; onClose = closeCb; onZap = zapCb;
         lastSeen({ kind: "live", id: c.id });
         vod = null;
@@ -1528,6 +1546,7 @@
         if (!c || (ch && c.id === ch.id)) return;
         if (tsh) tsLive(true);
         if (!sameChannel(ch, c)) prevCh = ch;
+        subsOn = false; clearTimeout(subTimer); putSub("");
         ch = c; lastLive = c;
         errBox.classList.remove("is-on");
         drawLive(); show();
@@ -1816,7 +1835,12 @@
         if (free > 0) return Math.max(20 * 1048576, Math.min(400 * 1048576, Math.round(free * 0.4)));
         return TV.SMALL ? 100 * 1048576 : 0;
     }
+    /* (3.9.4, #276, asked by Upper2810) Keep the Pause on a USB Drive: a channel kept by itself is kept there or not at all,
+       never a few minutes in the memory instead. With no drive the channel plays directly, and a minute later it is asked again */
+    var tsNoDrive = 0;
+    function tsDriveOnly() { return !!TV.pref("tsUsb") && (TV.TIZEN || TV.WEBOS); }
     function tsAutoCan(c) {
+        if (tsDriveOnly() && tsNoDrive > Date.now()) return false;
         if (!c || c.own || !tsAutoOn() || tsNot[c.id] > Date.now() || (TV.multiview && TV.multiview.isOpen()) || (TV.party && TV.party.active())) return false;
         var s = D.sourceOf(c);
         return !!s && !!(s.type === "stalker" ? TV.stalker : tsSource(c, true));
@@ -1841,7 +1865,8 @@
         stateBox.classList.add("is-on");
         function direct(why) {
             if (TS_NEVER.test(why)) tsNever[c.id] = why;
-            tsNot[c.id] = Date.now() + (TS_NEVER.test(why) || why === "older helper" ? 1e12 : TS_BUSY);
+            if (why === "no drive") tsNoDrive = Date.now() + 60000;
+            else tsNot[c.id] = Date.now() + (TS_NEVER.test(why) || why === "older helper" ? 1e12 : TS_BUSY);
             TV.log("timeshift: " + c.name + " not kept by itself (" + why + "): played directly");
             if (tsh === my) tsh = null;
             if (open && ch === c) TV.live.playChannel(c, TV.player.FULL);
@@ -1849,8 +1874,9 @@
         function begin() {
             tsAsked(c).then(function (from) {
                 if (tsh !== my) return;
-                return TV.helper.tsStart(from.url, max, from.alt, lang).then(function (info) {
+                return TV.helper.tsStart(from.url, max, from.alt, lang, tsDriveOnly()).then(function (info) {
                     if (tsh !== my) { if (!tsh) TV.helper.tsStop(); return; }
+                    if (tsDriveOnly() && !info.usb) { TV.helper.tsStop(); direct("no drive"); return; }          // (a helper from before 3.9.4)
                     // (a TV's helper from before 2.4.7 would fill its memory: once it is updated)
                     if ((max && !info.max) || tsHelperOld(from, info)) { TV.helper.tsStop(); direct("older helper"); return; }
                     my.id = info.id; my.from = info.from || t0;
@@ -1860,7 +1886,7 @@
             }).catch(function (e) {
                 if (tsh !== my) return;
                 // the provider may still count the channel before: once more a second later, as a pause does (2.5.7: and once more)
-                if (again < 2 && !e.old && !TS_NEVER.test(e.message) && Date.now() - t0 < 8000) {
+                if (again < 2 && !e.old && e.message !== "no drive" && !TS_NEVER.test(e.message) && Date.now() - t0 < 8000) {
                     TV.log("timeshift: " + e.message + ", once more in " + (again ? 2.5 : 1) + " s");
                     setTimeout(function () { if (tsh === my) begin(); }, again++ ? 2500 : 1000);
                     return;
@@ -1892,8 +1918,31 @@
         if (!tsh || !tsh.auto || !tsh.id) { tsLive(); return; }
         if (tsh.busy) return;
         tsTarget = null; clearTimeout(tsJumpTimer);
-        tsh.edge = true; tsh.back = false;
+        tsh.edge = true; tsh.back = false; tsh.pausedAt = 0;
         tsPlayFrom(Date.now(), false);
+    }
+    /* (3.9.4, #275, reported by Upper2810) "When I try to return to live TV, nothing happens": the TV had been off all night, the
+       helper had given the channel up, and "live" opened the last piece kept, hours old, again and again. A copy that ended
+       (given up: err, or let go: full) has no live edge: the channel is opened again, and kept anew.
+       tsMine: you are behind live because you chose to (went back, or paused), not because the copy stopped there */
+    function tsMine() { return !!tsh && (!tsh.auto || tsh.paused || !!tsh.back || !!tsh.pausedAt || tsTarget !== null); }
+    function tsSeen(my, i) {
+        my.from = i.from || my.from; my.segs = i.segs || my.segs;
+        my.dead = !!i.err && !i.live && !i.full;
+        my.full = i.full || (my.dead && my.segs.length ? my.segs[my.segs.length - 1] + 4000 : 0);
+    }
+    /* Back in front (js/player.js): what you were watching live is live again, from the same copy or anew; back in it, or paused, it
+       is where you left it. After ten minutes away, live, but for a pause */
+    function tsReturn(my, gap) {
+        if (tsh !== my || !my.id || my.asking || my.lost || my.busy) return false;
+        var at = my.left || tsNow(), mine = tsMine();
+        TV.log("timeshift: back after " + Math.round(gap / 1000) + " s, " + (my.paused ? "paused" : mine && gap < 600000 ? "where it was" : "live"));
+        if (my.paused) { tsPlayFrom(my.at, true); return true; }
+        if (gap >= 600000) { tsFresh(); return true; }
+        if (mine) { tsPlayFrom(at, false); return true; }
+        my.edge = true;
+        tsPlayFrom(Date.now(), false);
+        return true;
     }
     /* { url, alt }: the address the helper is to keep, or null. fresh: the channel's own, else the one playing */
     function tsSource(c, fresh) {
@@ -1914,7 +1963,8 @@
         var my = tsh;
         TV.helper.tsInfo(my.id).then(function (info) {
             if (tsh !== my) return;
-            my.from = info.from || my.from; my.segs = info.segs || []; my.full = info.full || 0;
+            tsSeen(my, info);
+            if (my.edge && my.full && t > my.full) { TV.log("timeshift: the copy ended" + (info.err ? " (" + info.err + ")" : "") + ", the channel again"); tsFresh(); return; }
             var start = my.segs.length ? my.segs[0] : t;
             my.segs.forEach(function (s) { if (s <= t) start = s; });
             my.start = start; my.pos0 = null; my.at = start; my.paused = false; my.wantPause = !!thenPause; my.busy = false;
@@ -1925,6 +1975,7 @@
                     if (my.pos0 === null) { my.pos0 = ms; if (my.edge) { my.lag = Math.max(0, Date.now() - my.start); my.edge = false; } else if (!my.wantPause) drawLive(); }
                     if (my.wantPause) { my.wantPause = false; my.at = tsNow(); my.paused = true; my.pausedAt = Date.now(); TV.player.pause(); stateBox.classList.remove("is-on"); drawLive(); show(0); }
                 },
+                back: function (gap) { return tsReturn(my, gap); },
                 over: function () { if (tsh !== my || !tsDone(15000)) return false; setTimeout(function () { if (tsh === my) tsKeptEnd(); }, 0); return true; },
                 onError: function () { if (tsh !== my) return false; tsGone(my); return true; }
             });
@@ -1943,7 +1994,7 @@
             TV.helper.tsInfo(my.id).then(function (i) {
                 if (tsh !== my) return;
                 my.asking = false; my.cut = true;
-                my.from = i.from || my.from; my.segs = i.segs || my.segs; my.full = i.full || 0;
+                tsSeen(my, i);
                 tsNote("the helper is back, and what it kept (" + Math.round((i.bytes || 0) / 1048576) + " MB)");
                 // (what the player still had went on meanwhile: from where it is)
                 if (my.paused) drawLive(); else tsPlayFrom(TV.player.state() === "PLAYING" ? Math.max(at, tsNow()) : at, false);
@@ -2158,7 +2209,7 @@
             return;
         }
         // (3.8.5, #248) paused: it stays so, nobody may be there; what comes next is chosen when it goes on (tsResume)
-        if (tsh.paused && !tsh.busy) { tsh.lost = true; tsNote("what the pause kept is lost, still paused"); drawLive(); return; }
+        if (tsh.paused && !tsh.busy) { tsh.lost = true; tsNote("what the pause kept is lost, still paused"); stateBox.classList.remove("is-on"); drawLive(); return; }
         TV.toast(T("The paused channel was lost: back to live."));
         tsLive();
     }
@@ -2168,7 +2219,14 @@
         if (tsDone(1500)) { tsKeptEnd(); return; }
         if (!tsh || !tsh.id || tsh.lost || tsh.asking || ++tsPoll % (tsBehind() ? 3 : 10)) return;
         var my = tsh;
-        TV.helper.tsInfo(my.id).then(function (i) { if (tsh === my) { my.from = i.from || my.from; my.segs = i.segs || my.segs; if ((i.full || 0) !== (my.full || 0)) { my.full = i.full || 0; if (my.full) tsNote("full, " + Math.round((i.bytes || 0) / 1048576) + " MB kept"); drawLive(); } if (i.err && !i.live) TV.log("timeshift: " + i.err); } },
+        TV.helper.tsInfo(my.id).then(function (i) {
+                                        if (tsh !== my) return;
+                                        var was = my.full || 0;
+                                        tsSeen(my, i);
+                                        if (my.full !== was) { if (my.full) tsNote((my.dead ? "the channel was given up (" + i.err + "), " : "full, ") + Math.round((i.bytes || 0) / 1048576) + " MB kept"); drawLive(); }
+                                        // (3.9.4, #275) nothing more comes, and you were watching live: the channel again
+                                        if (my.full && !my.busy && !tsMine() && !TV.pageHidden() && Date.now() - frontAt > 3000) tsFresh();
+                                     },
                                      function () { tsGone(my); });
     }
     /* (2.5) the kept copy as the system's seek bar sees it (ms since 1970): from when it holds to now, the place shown */
@@ -2412,9 +2470,10 @@
             if (vb) drawVod();
         })();
     }
-    var awayAt = 0;
+    var awayAt = 0, frontAt = 0;          // frontAt: (3.9.4) js/player.js opens the video again a second after the return
     document.addEventListener("visibilitychange", function () {
-        if (document.hidden) { awayAt = TV.STILL ? 0 : Date.now(); return; }
+        if (document.hidden) { awayAt = TV.STILL ? 0 : Date.now(); if (tsh && tsh.id) tsh.left = tsNow(); return; }
+        frontAt = Date.now();
         if (awayAt && Date.now() - awayAt > 30000 && open && mode === "vod" && vod) elsewhere(vod, true);
         awayAt = 0;
     });
@@ -3816,6 +3875,8 @@
         sleep: { at: function () { return sleepAt > Date.now() ? sleepAt : 0; }, follow: sleepUntil },
         barList: barList, ptrHold: ptrHold,
         byTurn: function (on) { if (on !== undefined) turning = on; return open && !pip && byTurn; },
+        // (3.9.4) js/live.js: the words of a channel's own subtitles, once chosen in the menu
+        liveSub: function (s) { if (open && !pip && mode === "live" && subsOn) showSub(s); },
         netHint: netHint, live: live, tsAuto: tsAuto, tsAutoCan: tsAutoCan, vod: vodPlay, isOpen: function () { return open && !pip; }, tap: liveTap, leave: function () { if (open) finish(); }, screenNav: screen, buffering: buffering, error: error, codecHint: codecHint, number: number,
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
         zapTo: function (c) { if (open && mode === "live") zapTo(c); },         // (2.3) js/simpletv.js: a channel of its list

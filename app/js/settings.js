@@ -212,7 +212,8 @@
         var st = stremioSrc(), sts = D.sources().filter(function (x) { return x.type === "stremio"; }), nAll = 0;
         sts.forEach(function (x) { nAll += (x.addons || []).length; });
         // (2.5, #84) a Stremio account and a list without one (your Nuvio account's addons): which one, both counted
-        rows.push({ label: T("Addons"), value: sts.length > 1 ? String(nAll) : st ? String((st.addons || []).length) : T("None"), acc: "chevron", icon: "grid",
+        if (TV.FULL_SITE) rows.push({ label: T("The Version with Addons"), acc: "chevron", icon: "grid", desc: T("This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too."), run: function () { TV.fullVersion(redraw); } });
+        if (!TV.NO_ADDONS) rows.push({ label: T("Addons"), value: sts.length > 1 ? String(nAll) : st ? String((st.addons || []).length) : T("None"), acc: "chevron", icon: "grid",
             desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."),
             run: function () {
                 if (sts.length > 1) TV.menu(T("Addons"), sts.map(function (x) { return { label: x.name, sub: addonsText((x.addons || []).length), run: function () { push(addonsPage(x.id)); } }; }));
@@ -281,8 +282,10 @@
             run: function () { choose(T("Subtitles"), "subLang", [["auto", T("Automatic")], ["off", T("Off")]].concat(langChoices())); } });
         rows.push({ label: T("Second Subtitle Language"), value: langLabel(TV.pref("subLang2"), true), acc: "chevron", desc: ownDesc(T("Used when the first subtitle language is not in the video.")),
             run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
+        // (3.9.4, #273) js/osd.js signsIn
+        if (!/^(auto|off)$/.test(TV.pref("subLang") || "auto") || !/^(auto|off)$/.test(TV.pref("subLang2") || "off")) rows.push(toggleRow(T("Forced Subtitles Only"), "subForced", ownDesc(T("When the sound is already in your subtitles' language: only the signs and what is said in another language. The full ones stay in the player's menu."))));
         // (3.9.2, #267) js/osd.js autoWeb
-        rows.push(toggleRow(T("Find Subtitles Online"), "subFind", ownDesc(T("When a movie or an episode doesn't have them in your language, APL TV looks for them on OpenSubtitles and in your subtitle addons, and turns them on."))));
+        if (!TV.NO_ADDONS) rows.push(toggleRow(T("Find Subtitles Online"), "subFind", ownDesc(T("When a movie or an episode doesn't have them in your language, APL TV looks for them on OpenSubtitles and in your subtitle addons, and turns them on."))));
         if (TV.learn) rows.push(TV.learn.row());
         // (2.6) js/thememusic.js: only with a Jellyfin, Emby or Plex server
         if (TV.themeMusic && TV.themeMusic.can()) rows.push(TV.supporter && TV.supporter() ? toggleRow(T("Theme Music"), "themeMusic", T("The page of a series plays its music, softly, when your Jellyfin, Emby or Plex server has it."))
@@ -291,10 +294,10 @@
         rows.push(toggleRow(T("Subtitles When Going Back"), "subBack", T("Go back a few seconds in a movie or an episode, and those seconds play again with their subtitles. Then they go away.")));
         rows.push(toggleRow(T("Subtitles Without [Sounds]"), "subNeat", T("Only what is said: no [door slams], no (tense music), no name before a line. For the subtitles APL TV draws.")));
         var syncOn = !!(TV.supporter && TV.supporter());
-        rows.push(syncOn ? toggleRow(T("Automatic Subtitle Timing"), "subSync", T("Subtitles found online that come too early or too late are set in time by themselves, from the video's own lines."))
+        if (!TV.NO_ADDONS) rows.push(syncOn ? toggleRow(T("Automatic Subtitle Timing"), "subSync", T("Subtitles found online that come too early or too late are set in time by themselves, from the video's own lines."))
             : { label: T("Automatic Subtitle Timing"), icon: "lock", acc: "chevron", desc: T("Subtitles found online that come too early or too late are set in time by themselves, from the video's own lines."),
                 run: function () { TV.becomeSupporter(T("Automatic subtitle timing"), redraw); } });
-        rows.push(toggleRow(T("Two Subtitles at Once"), "subDual", T("For two people watching together: the video's own subtitles stay on when you choose OpenSubtitles', and show above them. In the player: Subtitles, choose both.")));
+        if (!TV.NO_ADDONS) rows.push(toggleRow(T("Two Subtitles at Once"), "subDual", T("For two people watching together: the video's own subtitles stay on when you choose OpenSubtitles', and show above them. In the player: Subtitles, choose both.")));
         rows.push({ label: T("Subtitle Style"), acc: "chevron", icon: "cc", desc: ownDesc(T("Size, color, background and position of the subtitles.")), run: function () { push(subStylePage()); } });
         // (2.0) a channel when APL TV opens
         var lastCh = D.channel(TV.pref("lastChannel")), sp = TV.pref("startPlay"), spCh = sp && sp !== "last" ? D.channel(sp) : null,
@@ -373,7 +376,7 @@
         // (2.4.7, Reddit) js/osd.js tsAuto
         if (TV.HELPED && !TV.IOS && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Automatic Timeshift"), "autoTimeshift", T("Every channel you open full screen is kept from its first second: ◀ goes back in it without pausing first, a few minutes on a TV. Channels take a little longer to start, and it uses this screen's memory.")));
         // (3.8.9, #248) app/service/service.js tsUsbDir
-        if ((TV.TIZEN || TV.WEBOS) && TV.HELPED && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Keep the Pause on a USB Drive"), "tsUsb", T("For long pauses, in 4K above all: a paused channel is kept on the drive your recordings go to, up to an hour. With no drive plugged in, this screen's memory is used as before.")));
+        if ((TV.TIZEN || TV.WEBOS) && TV.HELPED && TV.pref("timeshift") !== false) rows.push(toggleRow(T("Keep the Pause on a USB Drive"), "tsUsb", T("For long pauses, in 4K above all: a paused channel is kept on the drive your recordings go to, up to an hour. Automatic Timeshift then uses the drive only, never this screen's memory. With no drive plugged in, a pause is kept in the memory.")));
         // (Supporter) js/ownchannels.js: your movies and series as channels
         if (TV.own) rows.push({ label: T("Your Channels"), value: TV.pref("ownHide") ? T("Hidden") : String(TV.own.count()), acc: "chevron", icon: TV.supporter() ? "tv" : "lock",
             desc: ownDesc(T("Your movies and series as TV channels: you open one and something is already playing. Make your own, rename, hide or delete them.")), run: function () { TV.own.manage(function () { redraw(); }); } });
@@ -802,7 +805,7 @@
             buttons.push({ label: T("Close") });
             TV.alert({ title: T("Privacy Policy"), message: T("Read it on aplsuite.com: scan the code with your phone's camera."), node: box, buttons: buttons });
         } });
-        rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
+        rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + (TV.NO_ADDONS ? T("IMDb ratings: Cinemeta. TV guides: your provider, epg.pw and iptv-epg.org.") : T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.")) + "\n" +
             T("Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licenses), video summaries on YouTube from the official channels.") });
         return { title: T("Settings"), icon: "gear", desc: T("Your playlists and how APL TV works."), rows: rows };
     }
@@ -1282,7 +1285,7 @@
         var w = TV.account.waiting();
         if (!w) { TV.toast(said || T("Signed in: your screens are in sync")); return; }
         if (w.miss) {
-            TV.alert({ title: T("Bring Your Playlists to This Screen?"), message: T("Your account holds playlists this screen does not have yet. They come with your Plex, Jellyfin and Stremio accounts and your keys, and this screen's go to your account too. To change it later: Settings > APL TV Account > Sync Playlists and Accounts."),
+            TV.alert({ title: T("Bring Your Playlists to This Screen?"), message: TV.NO_ADDONS ? T("Your account holds playlists this screen does not have yet. This screen's go to your account too. To change it later: Settings > APL TV Account > Sync Playlists and Accounts.") : T("Your account holds playlists this screen does not have yet. They come with your Plex, Jellyfin and Stremio accounts and your keys, and this screen's go to your account too. To change it later: Settings > APL TV Account > Sync Playlists and Accounts."),
                 buttons: [{ label: T("Bring Them"), run: function () {
                     TV.setPref("syncSources", true);
                     busyToast(T("Syncing…"));
@@ -1855,9 +1858,49 @@
             var gs = D.offGroups(), off = gs.reduce(function (n, g) { return n + g.off; }, 0), total = gs.reduce(function (n, g) { return n + g.cats.length; }, 0), top = [];
             if (off < total) top.push(allRow(true));
             if (off) top.push(allRow(false));
+            top.unshift(catFindRow(""));
             rows = top.concat([{ section: "" }], rows);
         }
         return { title: T("Countries and Categories"), icon: "eyeOff", desc: T("What you hide here disappears from Live TV, the guide, Movies, Series, Home and search. Your favorite channels stay."), rows: rows, rebuild: countriesPage };
+    }
+    /* (3.9.4, #271, asked by janvitos) "type anime and see every matching category from Live TV, Movies and Series, whatever its
+       country, with a way to hide or show all the results at once": the phone's page had it, not this one */
+    function catFindRow(q) {
+        return { label: T("Find a Category"), icon: "search", acc: "chevron", value: q ? "“" + q + "”" : "", desc: T("Type a word: every category with it in its name, whatever its country."), run: function () {
+            TV.prompt({ title: T("Find a Category"), value: q, placeholder: T("A few letters of its name"), onDone: function (v) {
+                v = String(v || "").trim().slice(0, 60);
+                if (!v) return;
+                if (q) replaceTop(catFindPage(v)); else push(catFindPage(v));
+            } });
+        } };
+    }
+    function catFindPage(q) {
+        var S = TV.smart, words = S.foldAll(q).split(/\s+/).filter(Boolean), hits = [], off, rows = [catFindRow(q)], last = "", KIND = catKinds();
+        D.offGroups().forEach(function (g) { g.cats.forEach(function (c) {
+            var n = S.foldAll((c.tag || "") + " " + c.name + " " + (c.raw || ""));
+            if (words.length && words.every(function (w) { return n.indexOf(w) >= 0; })) hits.push({ c: c, g: g });
+        }); });
+        off = hits.filter(function (h) { return h.c.off; }).length;
+        function all(on) {
+            return { label: (on ? T("Hide These Categories") : T("Show These Categories")) + " (" + (on ? hits.length - off : off) + ")", action: true, desc: on ? T("Every category found here disappears.") : T("Every category found here comes back."),
+                run: function () { D.setCatsOff(hits.map(function (h) { return h.c; }), on); replaceTop(catFindPage(q)); } };
+        }
+        if (hits.length > 1 && off < hits.length) rows.push(all(true));
+        if (hits.length > 1 && off) rows.push(all(false));
+        ["live", "movie", "series"].forEach(function (k) { hits.forEach(function (h) {
+            if (h.c.kind !== k) return;
+            if (k !== last) { last = k; rows.push({ section: KIND[k] }); }
+            rows.push(catRow(h.c, h.g.name, function () { return catFindPage(q); }));
+        }); });
+        if (!hits.length) rows.push({ label: T("No category has “{q}” in its name.", { q: q }) });
+        return { title: T("Find a Category"), icon: "search", desc: T("Hidden categories disappear from APL TV. Your favorite channels stay."), rows: rows, rebuild: function () { return catFindPage(q); } };
+    }
+    function catKinds() { return { live: T("Live TV"), movie: T("Movies"), series: T("Series") }; }
+    // one category's row, hidden or shown with OK; where: its country's name, beside it among the results of a search
+    function catRow(c, where, again) {
+        return { label: (c.tag ? c.tag + " · " : "") + c.name, value: c.off ? T("Hidden") : T("Visible"),
+            desc: (where ? where + ". " : "") + (c.kind === "live" ? T("{n} channels.", { n: c.count }) : c.kind === "movie" ? T("{n} movies.", { n: c.count }) : T("{n} series.", { n: c.count })) + " " + T("OK: hide or show this category."),
+            run: function () { D.setCatOff(c, !c.off); replaceTop(again()); } };
     }
     function allRow(on) {
         var name = on ? T("Hide Everything") : T("Show Everything");
@@ -1870,7 +1913,7 @@
         var g = D.offGroups().filter(function (x) { return x.id === id; })[0];
         if (!g) return countriesPage();
         var whole = (TV.pref("hiddenGroups") || []).indexOf(id) >= 0, rows = [], last = "";
-        var KIND = { live: T("Live TV"), movie: T("Movies"), series: T("Series") };
+        var KIND = catKinds();
         rows.push({ label: whole ? T("Show Everything from {name}", { name: g.name }) : T("Hide Everything from {name}", { name: g.name }), action: true,
             desc: whole ? T("All its categories come back.") : T("All its categories disappear, and the ones it adds later too."),
             run: function () {
@@ -1880,9 +1923,7 @@
             } });
         g.cats.forEach(function (c) {
             if (c.kind !== last) { last = c.kind; rows.push({ section: KIND[c.kind] || "" }); }
-            rows.push({ label: (c.tag ? c.tag + " · " : "") + c.name, value: c.off ? T("Hidden") : T("Visible"),
-                desc: (c.kind === "live" ? T("{n} channels.", { n: c.count }) : c.kind === "movie" ? T("{n} movies.", { n: c.count }) : T("{n} series.", { n: c.count })) + " " + T("OK: hide or show this category."),
-                run: function () { D.setCatOff(c, !c.off); replaceTop(groupPage(id)); } });
+            rows.push(catRow(c, "", function () { return groupPage(id); }));
         });
         return { title: g.name, icon: "eyeOff", desc: T("Hidden categories disappear from APL TV. Your favorite channels stay."), rows: rows, rebuild: function () { return groupPage(id); } };
     }
@@ -2217,11 +2258,11 @@
         var file = { label: T("From a File"), icon: "upload", acc: "chevron", desc: picks() ? T("An M3U playlist kept as a file (.m3u, .m3u8), on this device or a USB drive.") : T("An M3U playlist kept as a file (.m3u, .m3u8): scan a QR code, then choose the file on your phone."), run: function () { chooseList(); } };
         var head = !here ? [phone, typed, file] : TV.DESKTOP ? [typed, phone, file] : [typed, file];
         return { title: T("Add a Playlist"), icon: "plus", desc: here ? T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex).") : T("Scan the code with your phone to type or paste your playlist there, or use the remote."), rows: head.concat([
-            { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } }
+            { label: T("Your Media Server"), icon: "film", acc: "chevron", desc: TV.NO_ADDONS ? T("Your own movies and series, from the server where you keep them. They play straight from it.") : T("Jellyfin, Emby, Plex or Stremio: the movies and series of your own server or account."), run: function () { push(mediaPage()); } }
         ], TV.folders.can() ? [
             // (3.1) js/folders.js
             { label: TV.folders.row().label, icon: "folder", acc: "chevron", desc: TV.folders.row().desc, run: addFolder }
-        ] : [], [
+        ] : [], TV.NO_ADDONS ? [] : [
             { label: T("Stremio and Nuvio Addons"), icon: "film", acc: "chevron", desc: T("Catalogs, streams and subtitles from the same addons as Stremio and Nuvio. No account needed."), run: addLocalStremio }
         ], TV.NO_TORRENTS ? [] : [
             // (3.0) js/debrid.js
@@ -2291,10 +2332,11 @@
     function mediaPage() {
         return { title: T("Your Media Server"), icon: "film", desc: T("Your own movies and series, from the server where you keep them. They play straight from it."), rows: [
             { label: "Jellyfin / Emby", icon: "film", acc: "chevron", desc: T("The server's address, then Quick Connect (Jellyfin) or your user name and password."), run: function () { push(formPage({ type: "jellyfin" })); } },
-            { label: "Plex", icon: "film", acc: "chevron", desc: T("A code appears on the screen: type it on plex.tv/link with your phone or computer."), run: function () { push(plexPage()); } },
+            { label: "Plex", icon: "film", acc: "chevron", desc: T("A code appears on the screen: type it on plex.tv/link with your phone or computer."), run: function () { push(plexPage()); } }
+        ].concat(TV.NO_ADDONS ? [] : [
             { label: T("Stremio Addons"), icon: "film", acc: "chevron", desc: T("No account and nothing else to install: APL TV keeps your addons. Cinemeta and OpenSubtitles to start with, then the ones you add."), run: addLocalStremio },
             { label: T("Stremio Account"), icon: "film", acc: "chevron", desc: T("A code appears on the screen: type it on link.stremio.com. The catalogs and streams of your Stremio addons."), run: function () { push(stremioPage()); } }
-        ] };
+        ]) };
     }
 
     /* ---------- edit on the phone: a QR code, the phone's page (service.js), its changes applied here ---------- */

@@ -25,16 +25,18 @@
 
     /* ---------- sources ---------- */
     // (3.0) a store's package has no debrid service: one the account brings from another screen is kept, never shown
-    function notDebrid(s) { return !s || s.type !== "debrid"; }
+    // (3.9.4) nor addons in Amazon's (js/core.js TV.NO_ADDONS)
+    var FEWER = TV.NO_TORRENTS || TV.NO_ADDONS;
+    function notDebrid(s) { return !s || !((TV.NO_TORRENTS && s.type === "debrid") || (TV.NO_ADDONS && s.type === "stremio")); }
     /* (3.8.9) the Public Domain Movies' own name is a word of the interface: it follows the language ("Films libres de droit"
        stayed in Settings once APL TV was in English). A name you gave stays */
     var FREE_NAMES = /^(Public Domain Movies|Films libres de droit|Películas de dominio público|Filmy z domeny publicznej|Film di pubblico dominio|Filmes em domínio público|Gemeinfreie Filme|Telifsiz Filmler|أفلام الملكية العامة|Pel·lícules de domini públic|公有领域电影|公有領域電影)$/;
     function freeName(l) { l.forEach(function (s) { if (s.type === "free" && FREE_NAMES.test(s.name)) s.name = T("Public Domain Movies"); }); return l; }
-    function sources() { var l = freeName(TV.load("sources", []) || []); return TV.NO_TORRENTS ? l.filter(notDebrid) : l; }
+    function sources() { var l = freeName(TV.load("sources", []) || []); return FEWER ? l.filter(notDebrid) : l; }
     /* Watched: 94 % of an episode; a movie in its last 10 minutes or past 90 % (#42: leaving a movie in its end credits,
        9 minutes long, kept it in Continue Watching) */
     function finished(pos, dur, movie) { return !!dur && (pos > dur * (movie ? 0.9 : 0.94) || (movie && dur > 40 * 60 && dur - pos <= 10 * 60)); }
-    function saveSources(list) { TV.save("sources", TV.NO_TORRENTS ? list.concat((TV.load("sources", []) || []).filter(function (s) { return !notDebrid(s); })) : list); }
+    function saveSources(list) { TV.save("sources", FEWER ? list.concat((TV.load("sources", []) || []).filter(function (s) { return !notDebrid(s); })) : list); }
     /* (2.4, #119, Reddit 19/12: two subscriptions, two profiles) A profile's own playlists: "srcs" on the profile (Manage
        Profiles > Playlists, or a playlist's Profiles), synced with the profiles. None: every playlist, as before. Only
        those are read, shown and searched on that profile, with its own hidden categories and their order (core.js); a
@@ -1011,7 +1013,10 @@
         c.vodAt = vodKept ? prev.vodAt || 1 : c.at;                // (3.8.8) when its movies and series were read, apart from its channels (fullDue)
         if (!vodKept && TV.load("vodStuck", 0)) TV.drop("vodStuck");
         delete c.newOnly;
-        if (src.type === "stremio") { c.liveAt = failed.live && prev ? prev.liveAt || 1 : Date.now(); if (failed.live && prev && prev.live) c.live = prev.live; }   // (3.8.4) its addons' channels did not come: the ones from before
+        if (src.type === "stremio") {
+            if (failed.live && prev && prev.live) c.live = prev.live;                  // (3.8.4) its addons' channels did not come: the ones from before
+            c.liveAt = liveNext(src.id, (TV.stremio && TV.stremio.liveKeep(c.live, prev && prev.live)) || !!failed.live);
+        }
         ["live", "movies", "series"].forEach(function (k) { if (skipped(now, k)) { c[k] = none(k); if (c.grown) delete c.grown[k]; } });
         ["movies", "series"].forEach(function (k) {
             if (skipped(now, k)) return;
@@ -1332,6 +1337,12 @@
             var m = /free (\d+) MB/.exec(p && p.shown && !p.end && p.mem || "");
             if (TV.TIZEN && m && +m[1] < 45) TV.save("tightAt", p.at || Date.now());
         })(TV.blackbox && TV.blackbox.prev);
+        /* (3.9.4, crash report 571) Android stopped the page, or the app, for the memory while it was on screen (a TV of 1.8 GB, 62 MB
+           free, 120,000 titles held, a channel just opened): it came back as big as before. One such stop is enough, for ten days */
+        if (lean === null) (function (g) {
+            var on = g && ((g.page && (!g.page.crashed || /memory/i.test(g.page.why || ""))) || (g.exit && /memory/i.test(g.exit.reason || "") && g.exit.importance > 0 && g.exit.importance < 300));
+            if (on && !g.crash) TV.save("tightAt", Date.now());
+        })(TV.ANDROID && (TV.SMALL || TV.AUTO_LIGHT || GB3) ? (function () { try { return JSON.parse(global.APLAndroid.crashReport() || "{}"); } catch (e) { return null; } })() : null);
         /* (3.9) the last session's own stop counts too: it was written down only once Home was there, after the lists were read, so a TV
            that closed before that never counted any (crash report #390). And a TV with Light Mode turned off by hand, or a box of 3 GB
            (Shields: 8 crash reports), has the rule as well */
@@ -2092,20 +2103,29 @@
     }
     /* (3.8.4, #227) The channels and the matches of your addons change with the day: asked again every 30 minutes, once the
        remote rests, and the lists made again only when they are not the same */
-    var addonLive = 0;
+    var addonLive = 0, LIVE_SOON = 70000, liveMiss = {};
+    /* (3.9.4) An addon that did not answer (its free host sleeps, and takes about a minute to wake up): asked again after 70 s, then
+       twice at the next round (5 minutes), then every 30 minutes as before. The date to keep as its last answer */
+    function liveNext(id, missed) {
+        var n = liveMiss[id] = missed ? (liveMiss[id] || 0) + 1 : 0;
+        if (n === 1) setTimeout(function () { askLive(id); }, LIVE_SOON);
+        return n > 0 && n < 4 ? 1 : Date.now();
+    }
     function sigLive(l) { return l.chans.map(function (x) { return x.id + "\t" + (x.raw || x.name) + "\t" + x.logo + "\t" + x.cat; }).join("\n"); }
-    setInterval(function () {
+    function askLive(id) {
         if (addonLive || !merged || !TV.stremio || document.hidden) return;
-        function due() { return sources().filter(function (s) { var c = cats[s.id]; return s.type === "stremio" && !s.off && forProfile(s) && !skipped(s, "live") && c && Date.now() - (c.liveAt || 0) > 30 * 60000 && TV.stremio.hasLive(s); }); }
-        if (!due().length) return;
+        function due() { return sources().filter(function (s) { var c = cats[s.id]; return s.type === "stremio" && !s.off && forProfile(s) && !skipped(s, "live") && c && (id ? s.id === id : Date.now() - (c.liveAt || 0) > 30 * 60000) && TV.stremio.hasLive(s); }); }
+        var list = due();
+        if (!list.length) return;
         addonLive = 1;
-        whenQuiet(function () {
+        // (3.9.4) just added and not one channel yet: someone waits for them, so without waiting for the remote to rest
+        (id && !(cats[id].live && cats[id].live.chans.length) && !(TV.player && TV.player.current && TV.player.current()) ? function (f) { f(); } : whenQuiet)(function () {
             var changed = false;
             sequence(due(), function (s) {
                 return TV.stremio.loadLive(s).then(function (l) {
                     var c = cats[s.id];
                     if (!c) return;
-                    c.liveAt = Date.now();
+                    c.liveAt = liveNext(s.id, TV.stremio.liveKeep(l, c.live) || !l);
                     if (!l || sigLive(l) === sigLive(c.live)) return;
                     changed = true; c.live = l;
                     s.counts = s.counts || {};
@@ -2114,7 +2134,8 @@
                 });
             }).then(function () { addonLive = 0; if (changed) rebuild(); }, function (e) { addonLive = 0; TV.log("addons' channels: " + ((e && e.message) || e)); });
         });
-    }, 5 * 60000);
+    }
+    setInterval(function () { askLive(); }, 5 * 60000);
     function sequence(items, fn) {
         return items.reduce(function (p, it) { return p.then(function () { return fn(it); }); }, Promise.resolve());
     }
@@ -2815,6 +2836,15 @@
         for (k in one) copy[k] = one[k];
         var inGroup = (TV.pref("hiddenGroups") || []).indexOf(c.grp) >= 0;
         if (on === inGroup) delete copy[catKey(c)]; else copy[catKey(c)] = on ? 1 : 0;
+        TV.setPref("hiddenCats", copy);
+        offChanged();
+    }
+    // (3.9.4, #271) several at once (js/settings.js catFindPage); kept aside first, as all of them at once
+    function setCatsOff(list, on) {
+        if (TV.safety) TV.safety.keep("hide");
+        var one = TV.pref("hiddenCats") || {}, copy = {}, groups = TV.pref("hiddenGroups") || [], k;
+        for (k in one) copy[k] = one[k];
+        list.forEach(function (c) { if (on === (groups.indexOf(c.grp) >= 0)) delete copy[catKey(c)]; else copy[catKey(c)] = on ? 1 : 0; });
         TV.setPref("hiddenCats", copy);
         offChanged();
     }
@@ -4540,7 +4570,7 @@
         versionInfo: versionInfo, newestFitting: newestFitting, rankVersions: rankVersions, versionWorked: versionWorked,      // (2.4, #143)
         forgetGenre: function (kind, gid) { delete genreLists[kind + ":" + gid]; delete genreLoading[kind + ":" + gid]; },
         BEGUN: BEGUN, finishedSeries: finishedSeries, comeBack: comeBack, forgotten: forgotten, seasonAt: seasonAt, watchedTitles: watchedTitles,
-        isHidden: isHidden, words: wordsOn, setWords: setWords, wordCount: wordCount, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, setAllOff: setAllOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
+        isHidden: isHidden, words: wordsOn, setWords: setWords, wordCount: wordCount, setHidden: setHidden, kidsPick: kidsPick, setKidsPick: setKidsPick, kidsChosen: kidsChosen, preferVersion: preferVersion, setCatOff: setCatOff, setCatsOff: setCatsOff, setGroupOff: setGroupOff, setAllOff: setAllOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, setChannelLogo: setChannelLogo, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         searchMore: searchMore, cappedOf: cappedOf,           // (2.4.2) a playlist bigger than this device holds
         foldedOf: folded,                                     // js/launcherlink.js: a name as Search reads it

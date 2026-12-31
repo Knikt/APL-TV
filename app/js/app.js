@@ -11,7 +11,7 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-    TV.VERSION = "3.9.3";
+    TV.VERSION = "3.9.4";
     // a store's package (TV.STORE): no price nor link to buy elsewhere, the stores' rule
     TV.DONATE = TV.STORE ? "" : "https://aplsuite.com/supporter";     // (2.2.1) the Supporter page (Settings > About, the note now and then), was Ko-fi
     var BASE = [
@@ -957,6 +957,18 @@
        never on a kid's profile, during the first setup, over a picture or over another question (it waits, then gives up). */
     var usedAt = 0;
     ["pointerdown", "pointermove", "touchmove", "wheel", "keydown"].forEach(function (k) { document.addEventListener(k, function () { usedAt = Date.now(); }, true); });
+    /* (3.9.4) Amazon's package, once, at the first quiet moment after a playlist is there: where the version with addons is
+       (js/ui.js fullVersion). Settings keeps it. Never on a kid's profile */
+    function fullNote(tries) {
+        if (!TV.FULL_SITE || !TV.fullVersion || TV.load("fullNote", 0)) return;
+        if (busy() || TV.topNav() !== screen || TV.$("alert").classList.contains("is-open") || Date.now() - usedAt < 4000 || !D.sources().length || (TV.pref("setupDone") !== 1 && listed()) || (TV.profiles && TV.profiles.isKid && TV.profiles.isKid())) {
+            if ((tries || 0) < 400) setTimeout(function () { fullNote((tries || 0) + 1); }, 3000);
+            return;
+        }
+        TV.save("fullNote", 1); TV.log("full version note shown");
+        dropIfBusy(TV.fullVersion());
+    }
+    setTimeout(function () { fullNote(0); }, 8000);
     function supportNote(tries) {
         tries = tries || 0;
         if (!TV.DONATE || !TV.qr || (TV.supporter && TV.supporter()) || (TV.profiles && TV.profiles.isKid && TV.profiles.isKid())) return;

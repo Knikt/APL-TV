@@ -47,6 +47,9 @@ Ensuite, ajoute ta playlist : sur une TV, APL TV affiche un QR code et tu tapes 
 
 ## Nouveautés
 
+- **Trouver une catégorie** (Réglages › Affichage › Pays et catégories) : tape un mot et vois toutes les catégories de Direct, Films et Séries qui le contiennent, quel que soit leur pays, puis masque-les ou affiche-les toutes d'un coup.
+- **Sous-titres forcés seulement** (Réglages › Lecture › Langues et sous-titres) : quand le son est déjà dans ta langue, seulement les panneaux et ce qui est dit dans une autre. Une piste forcée que tu choisis reste choisie pour les épisodes suivants.
+- **Un retour en arrière qui sait quand tu es parti** (Samsung, LG) : il s'arrête peu après que plus personne ne regarde, et avec Garder la pause sur une clé USB, le retour en arrière automatique n'utilise que la clé.
 - **Une page plus légère pour chaque film et chaque série** : Lecture, puis tous les boutons sur une ligne, des ronds avec leur logo et leur nom sous celui où tu es. Les mots reviennent avec un réglage (Réglages › Affichage › Apparence).
 - **Choisis le flux d'un match** : quand un addon Stremio en donne plusieurs pour une chaîne en direct ou un match, **Versions** dans le lecteur les liste.
 - **Zoomer pour remplir**, dans Taille de l'image : un film large ou une vieille série en 4:3 remplit l'écran sans être déformé, ses bords sont coupés (LG, Android, ordinateurs et téléphones ; sur un Samsung, seulement si son lecteur sait recadrer l'image).

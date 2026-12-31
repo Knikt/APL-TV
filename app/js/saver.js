@@ -294,8 +294,15 @@
         document.addEventListener(n, function () { ptrAt = Date.now(); if (offAt && offHow === "black") screenOn(); }, true);
     });
 
-    var bootAt = Date.now();
+    /* (3.9.4, #275, reported by Upper2810) "When I turn the TV back on, the screen saver is still there": the last key was the
+       evening's. Back in front counts as someone there, and one that showed when APL TV was left goes away. (A screen that
+       sleeps without saying so: a gap between two ticks) */
+    var bootAt = Date.now(), tickAt = bootAt;
+    function backNow() { bootAt = Date.now(); if (shown) hide(); }
+    document.addEventListener("visibilitychange", function () { if (!document.hidden && !TV.STILL) backNow(); });
     setInterval(function () {
+        if (Date.now() - tickAt > 60000) backNow();
+        tickAt = Date.now();
         samsungSaver();
         var idle = Date.now() - Math.max(TV.keyAt || 0, bootAt);
         if (TV.preview && TV.preview.full && TV.preview.full()) fullAt = Date.now();

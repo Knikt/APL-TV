@@ -128,7 +128,7 @@
     Extra.prototype.play = function (url, r, onErr, o) {
         this.stop();
         o = o || {};
-        this.held = false;
+        this.held = this.told = false;
         this.born = this.movedAt = Date.now(); this.last = -1; this.ran = false; this.buf = false;          // (3.8.11) still, below
         var store = global.webapis && global.webapis.avplaystore;
         var self = this;
@@ -142,7 +142,7 @@
                 var ua = TV.vidUaFor(url);
                 if (ua) try { this.p.setStreamingProperty("USER_AGENT", ua); } catch (e) { TV.log("multiview user agent: " + e.message); }          // (3.8.13) as the main player
                 // (3.8.14, #223) onstreamcompleted: a channel its server closed. Nobody listened: its picture stood still for 12 s before it was opened again
-                this.p.setListener({ onerror: function (e) { TV.log("multiview extra error " + e); onErr(String(e)); }, onbufferingstart: function () { self.buf = true; }, onbufferingcomplete: function () { self.buf = false; },
+                this.p.setListener({ onerror: function (e) { TV.log("multiview extra error " + e); self.told = true; onErr(String(e)); }, onbufferingstart: function () { self.buf = true; }, onbufferingcomplete: function () { self.buf = false; },
                     onstreamcompleted: function () { if (!o.vod && self.p) onErr(ENDED); } });
                 var at = TV.margins ? TV.margins.rect(r, TV.player.FULL) : r;        // (2.3) inside the margins (js/margins.js)
                 this.p.setDisplayRect(at[0], at[1], at[2], at[3]);
@@ -150,7 +150,13 @@
                    second one takes the TV's SUB video resource, and its sound is off before it is prepared. Both asked for the MAIN one */
                 if (o.sub) try { this.p.setStreamingProperty("IN_APP_MULTIVIEW", "VIDEO_VIEW_RESOURCE_SUB"); this.sub = true; } catch (e) { TV.log("multiview second video: " + (e.name || e.message)); }
                 if (this.sub && this.p.disableAudioStream) try { this.p.disableAudioStream(); } catch (e) { TV.log("multiview second video's sound: " + (e.name || e.message)); }
-                this.p.prepareAsync(function () { try { if (o.start > 0) self.p.seekTo(Math.floor(o.start * 1000), function () {}, function () {}); self.p.play(); } catch (e) { onErr(e.message); } }, function (e) { TV.log("multiview extra prepare " + (e && e.name)); onErr(String(e && e.name || e)); });
+                this.p.prepareAsync(function () { try { if (o.start > 0) self.p.seekTo(Math.floor(o.start * 1000), function () {}, function () {}); self.p.play(); } catch (e) { onErr(e.message); } }, function (e) {
+                    /* (3.9.4, #223, a M75H) a link the server refused: "InvalidAccessError" here, and what it is ("PLAYER_ERROR_CONNECTION_FAILED")
+                       a moment later. The first word alone was taken for a TV with no room for a second video */
+                    var p = self.p, w = String(e && e.name || e);
+                    TV.log("multiview extra prepare " + w);
+                    setTimeout(function () { if (p && self.p === p && !self.told) onErr(w); }, 1500);
+                });
                 this.kind = "store";
                 this.beside = TIZEN7 && !this.sub ? moving(this.i) : null;
                 TV.log("multiview: tile " + this.i + " with AVPlayStore" + (this.sub ? ", the TV's second video" : ""));
@@ -413,14 +419,46 @@
         draw();
         hurt.forEach(function (y) { var j = players.indexOf(y); if (y === MAIN) TV.player.reopen(); else if (j >= 0) failed(j, slots[j], "stopped by one more video"); });
     }
+    /* (3.9.4, #223, a Fire TV Stick with 1.7 GB) four videos, and after two minutes the whole device started again. Its reason is not
+       known (Android was short of memory). With three videos or more, how many there are is kept every 10 s; a device that started again
+       within a minute of it takes one fewer for two weeks. A plug pulled with the TV starts again when the TV does: later */
+    var capN = -1, runAt = 0, memAt = 0, ranMany = false;
+    function cap() {
+        if (capN >= 0) return capN;
+        capN = 0;
+        if (!TV.ANDROID || TV.IOS) return 0;
+        var r = TV.load("mvRun", null), k = TV.load("mvMax", null), boot = 0;
+        if (r) {
+            try { boot = JSON.parse(global.APLAndroid.crashReport() || "{}").boot || 0; } catch (e) {}
+            if (r.n > 2 && boot > r.at - 3000 && boot < r.at + 60000) {
+                k = { n: r.n - 1, at: Date.now() };
+                TV.save("mvMax", k);
+                TV.log("multiview: this device started again by itself with " + r.n + " videos on: " + k.n + " at most for two weeks");
+            }
+            TV.save("mvRun", null);
+        }
+        if (k && Date.now() - k.at < 14 * 86400000) capN = k.n;
+        return capN;
+    }
+    function many(now) {
+        if (!TV.ANDROID || TV.IOS || now - runAt < 10000) return;
+        var n = 0;
+        for (var j = 0; j < 4; j++) if (slots[j] && !slots[j].err && (j === main || (players[j] && players[j].ran))) n++;
+        runAt = now;
+        if (n < 3) { if (ranMany) few(); return; }
+        ranMany = true;
+        TV.save("mvRun", { n: n, at: now });
+        if (now - memAt > 60000) { memAt = now; try { var m = JSON.parse(global.APLAndroid.memory() || "{}"); TV.log("multiview: " + n + " videos on, free " + m.free + " of " + m.total + " MB"); } catch (e) {} }
+    }
+    function few() { if (ranMany) { ranMany = false; TV.save("mvRun", null); } }
     function noRoom(why) { return /ERROR_CODE_DECOD|PLAYER_ERROR_(NOT_SUPPORTED|INVALID|RESOURCE)|InvalidState|InvalidAccess|NotSupportedError|^video 3\b|codec/i.test(why) || why.indexOf(STUCK) === 0; }
     function failed(i, s, why) {
         if (!open || slots[i] !== s || s.err || s.wait) return;
         if (readHls(i, s, why)) return;
         var x = players[i], n = s.tries || 0, room = TV.WEBOS || noRoom(why), none = false;
         // (3.8.14) Samsung: never a picture as its second video: the other way next, and back again
-        var other = !!(x && x.sub && !x.ran);
-        if (TIZEN7 && x && x.kind === "store" && !x.ran) { s.plain = other; if (other) s.noSub = room || /never started/.test(why); }
+        var net = /CONNECTION_FAILED|NETWORK/.test(why), other = !!(x && x.sub && !x.ran) && !net;             // (3.9.4) the connection: the same way again
+        if (TIZEN7 && x && x.kind === "store" && !x.ran && !net) { s.plain = other; if (other) s.noSub = room || /never started/.test(why); }
         /* closed by its server after it had played well: opened again at once (it waited 2 s), and its tries start again */
         var soon = why.indexOf(ENDED) === 0 && !!x && x.ran && Date.now() - x.born > 20000;
         if (soon) n = s.tries = 0;
@@ -457,6 +495,7 @@
             var now = Date.now(), away = TV.pageHidden() || now - seen > 6000, drawn = false;
             seen = now;
             if (TIZEN7 && open && !away) crowded(now);
+            if (open && !away) many(now);
             for (var i = 0; open && i < 4; i++) {
                 var s = slots[i], x = players[i];
                 if (!s || i === main || !x || !x.kind || s.err || s.wait) continue;
@@ -504,6 +543,10 @@
         if (i === main) {
             TV.player.play(D.streamUrl(s.ch), mainOpts(i, s, { live: true, rect: r }));
             D.pushRecent(s.ch.id);
+        } else if (cap() && slots.filter(function (o, j) { return o && j !== i && !o.err && (j < i || j === main || (players[j] && players[j].kind)); }).length >= cap()) {
+            s.busy = false; s.err = "room";
+            TV.log("multiview tile " + i + ": not opened, " + cap() + " videos at most here");
+            draw();
         } else if (early(i, s)) {
             s.busy = true;
             s.timer = setTimeout(function () { var at = slots.indexOf(s); if (open && at >= 0 && s.run === run) { start(at, true); applySound(); } }, 500);
@@ -746,7 +789,7 @@
         open = false;
         closeCtl();
         if (picker) picker.close();                // (3.6) closed with its list open (another page asked for): the list too
-        clearTimeout(followTimer); clearTimeout(namesTimer); clearInterval(guard); namesOf = "";
+        clearTimeout(followTimer); clearTimeout(namesTimer); clearInterval(guard); few(); namesOf = "";
         if (TV.wholePage) TV.wholePage(false);
         if (!toFull && TV.PHONE && TV.videoTurn) TV.videoTurn(false);
         for (var i = 0; i < 4; i++) if (players[i]) players[i].stop();

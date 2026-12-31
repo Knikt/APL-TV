@@ -728,6 +728,17 @@
                 return hosts()[baseIndex] + "/px/f/" + name + "?h=" + encodeURIComponent(id) + "&u=" + encodeURIComponent(url);
             });
         },
+        /* (3.9.4, #261) what a video's server answers when it refuses, in a few words for the log; "" from an older helper */
+        why: function (url, id) {
+            return call("/px/why?h=" + encodeURIComponent(id) + "&u=" + encodeURIComponent(url), { timeout: 15000 }).then(function (r) {
+                var o = null;
+                try { o = r.status === 200 ? JSON.parse(r.text) : null; } catch (e) {}
+                if (!o) return "";
+                if (o.error) return "no answer (" + o.error + ")";
+                return "HTTP " + o.code + (o.hops ? ", after " + o.hops + (o.hops === 1 ? " redirect" : " redirects") : "") + ", " + (o.server || "no name") + ", " + (o.type || "no type") + ", " + (o.length || "?") + " bytes" +
+                    (o.text ? ", \u201c" + o.text + "\u201d" : "") + (o.machines && o.machines.length ? "; its " + o.machines.length + " machines: " + o.machines.join(", ") : "");
+            });
+        },
         /* #54: the address of a master playlist with its best picture only, its sound kept (the helper's /hls/best);
            checked once it answers a playlist, a helper from before 1.4.17 does not (e.old) */
         best: function (url) {
@@ -877,9 +888,10 @@
         // max: (2.4.7) at most that many bytes (automatic timeshift); alt: (2.5.6) the HLS address an Xtream .ts was made from;
         // light: (3.8.9) a line that could not carry the best quality: the copy takes a light one;
         // lang: (2.5.7) the language heard ("fr,fre,fra"); raw: this app plays a copy kept as it came (tsUrl's m3u8)
-        tsStart: function (url, max, alt, lang) {
+        // drive: (3.9.4, #276) on the drive or not at all
+        tsStart: function (url, max, alt, lang, drive) {
             // (2.5.6) the User-Agent the player sends that server, as recordings do
-            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url, max: max || 0, ua: TV.vidUaFor(url), alt: alt || "", lang: lang || "", raw: 1, light: TV.player && TV.player.slowLine && TV.player.slowLine() ? 1 : 0, usb: TV.pref("tsUsb") && (TV.TIZEN || TV.WEBOS) ? 1 : 0 }) }).then(function (r) {
+            return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url, max: max || 0, ua: TV.vidUaFor(url), alt: alt || "", lang: lang || "", raw: 1, light: TV.player && TV.player.slowLine && TV.player.slowLine() ? 1 : 0, usb: TV.pref("tsUsb") && (TV.TIZEN || TV.WEBOS) ? 1 : 0, only: drive ? 1 : 0 }) }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) { var e; try { e = new Error(JSON.parse(r.text).error); } catch (x) { e = new Error("HTTP " + r.status); } throw e; }
                 return json(r);

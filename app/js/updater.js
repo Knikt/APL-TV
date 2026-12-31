@@ -52,12 +52,21 @@
     }
     // a file of the update channel (Beta with nothing there: the stable one's)
     function getRaw(name) {
+        var was = betaRaw();             // (3.9.4) two asked at once: the second one goes to the stable versions too
         return getText(raw() + name).catch(function (e) {
-            if (!betaRaw() || global.TV_UPDATE_RAW || !/HTTP 404/.test(e.message)) throw e;
+            if (!was || global.TV_UPDATE_RAW || !/HTTP 404/.test(e.message)) throw e;
+            if (!betaGone) TV.log("update channel Beta: nothing there yet (" + e.message + "), the stable versions");
             betaGone = true;
-            TV.log("update channel Beta: nothing there yet (" + e.message + "), the stable versions");
             return getText(raw() + name);
         });
+    }
+    /* (3.9.4, report 575) What asks by itself (the TV's helper, LG's package, the computer's app) waits to know whether there is
+       anything on Beta: asked at the same time as the pages, it was sent there, found nothing and stayed old */
+    var betaAsk = null;
+    function channel() {
+        if (!betaRaw() || global.TV_UPDATE_RAW) return Promise.resolve(global.TV_UPDATE_RAW || "");
+        betaAsk = betaAsk || getRaw("version.json").then(function () {}, function () {}).then(function () { betaAsk = null; });
+        return betaAsk.then(betaRaw);
     }
     /* (2.4, #133, mail of 17/12) The downloaded version took 4.3 of the 5.2 million characters a page may keep on
        Chromium (its code with every comment and indentation): the favorites, hidden categories and settings had the
@@ -162,7 +171,7 @@
         var D = global.APLDesktop && global.APLDesktop.update;
         if (!D) return Promise.resolve(false);
         if (!manual && TV.player.state() !== "NONE") return Promise.resolve(false);              // 120 MB: not on top of a video
-        return D.look(global.TV_UPDATE_RAW || betaRaw()).then(function (r) {
+        return channel().then(D.look).then(function (r) {
             if (r && r.error) TV.log("app update: " + r.error);
             if (!r || !r.version) return false;
             var v = r.version, said = 0, cut = deskCut(v), failed = String(r.failed || ""), ask = manual;
@@ -300,7 +309,7 @@
         if (ipkReady) { if (manual) TV.toast(T("APL TV {v} is ready: it installs when you leave APL TV", { v: ipkReady.version })); return Promise.resolve(true); }
         return hbcThere().then(function (yes) {
             if (!yes) { TV.log("ipk update: no Homebrew Channel"); return false; }
-            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || betaRaw(), TV.UHD_PAGE); }).then(function (r) {      // (2.5.8) in 4K: its 4K package
+            return TV.helper.ready().then(channel).then(function (raw0) { return TV.helper.ipkInfo(raw0, TV.UHD_PAGE); }).then(function (r) {      // (2.5.8) in 4K: its 4K package
                 if (r && r.state === "error") TV.log("ipk update: " + r.error);
                 if (!r || r.state !== "ready" || U.cmp(r.version, U.installed) <= 0) return false;
                 ipkReady = r;
@@ -329,7 +338,7 @@
         if (!TV.WEBOS || !TV.helper || !TV.helper.ipkInfo) return Promise.resolve("none");
         return hbcThere().then(function (yes) {
             if (!yes) return "no-hbc";
-            return TV.helper.ready().then(function () { return TV.helper.ipkInfo(global.TV_UPDATE_RAW || betaRaw(), uhd); }).then(function (r) {
+            return TV.helper.ready().then(channel).then(function (raw0) { return TV.helper.ipkInfo(raw0, uhd); }).then(function (r) {
                 if (r && r.state === "error") TV.log("interface resolution: " + r.error);
                 if (!r || r.state !== "ready" || (!!uhd !== /-4k\.ipk$/.test(r.url || "")) || U.cmp(r.version, U.installed) < 0) return "none";
                 ipkReady = r; ipkGoing = false;
@@ -358,11 +367,20 @@
 
     /* (2.0) Samsung: the helper service (torrents, guides, subtitles…) updates itself too, signed with APL TV's key
        (service.js svcUpdate): no APL Launcher Setup again. Its new copy takes over when nothing is playing. */
-    var svcAsked = 0;
+    var svcAsked = 0, PLAIN = "http://web.aplsuite.com:8080/upd/";
     function serviceUpdate(manual) {
         if (!TV.TIZEN || !TV.helper || !TV.helper.svcUpdate || (!manual && Date.now() - svcAsked < 3 * 3600000)) return Promise.resolve();
         svcAsked = Date.now();
-        return TV.helper.ready().then(function () { return TV.helper.svcUpdate(global.TV_UPDATE_RAW || betaRaw()); }).then(function (r) {
+        return TV.helper.ready().then(channel).then(function (base) {
+            return TV.helper.svcUpdate(base).then(function (r) {
+                /* (3.9.4, crash report #591) a helper from before 3.0 on a Samsung of 2018 or 2019 does not know who signs GitHub's
+                   certificate, so it never got the version that does (service.js getBuf). The same files from APL TV's web server, which
+                   answers without one: the helper checks their signature and their SHA-256 itself, wherever they come from */
+                if (base || r.state !== "error" || !/local issuer|ISSUER_CERT|UNABLE_TO_VERIFY/i.test(String(r.error))) return r;
+                TV.log("helper update: " + r.error + "; asked for through APL TV's server");
+                return TV.helper.svcUpdate(PLAIN);
+            });
+        }).then(function (r) {
             if (r.state === "error") TV.log("helper update: " + r.error);
             if (r.state === "bad") TV.log("helper update " + r.version + " set aside: " + r.bad);
             if (r.state !== "ready") return;

@@ -139,10 +139,10 @@
         u = u.replace(/[?#].*$/, "").replace(/\/configure\/?$/i, "").replace(/\/+$/, "");
         return /\/manifest\.json$/i.test(u) ? u : u + "/manifest.json";
     }
-    function isAddonUrl(u) { u = String(u || "").trim(); return /^(stremio|nuvio):\/\//i.test(u) || /\/manifest\.json(\?.*)?$/i.test(u); }
+    function isAddonUrl(u) { u = String(u || "").trim(); return !TV.NO_ADDONS && (/^(stremio|nuvio):\/\//i.test(u) || /\/manifest\.json(\?.*)?$/i.test(u)); }
     /* Adds an addon to your account (or replaces it: the same addon configured again) */
     function install(src, url) {
-        var u = addonUrl(url);
+        var u = TV.NO_ADDONS ? "" : addonUrl(url);
         if (!u) return Promise.reject(new Error(T("This is not the address of a Stremio addon.")));
         return getJSON(u, 20000).then(function (m) {
             // (2.4) a Nuvio provider repository's link (its manifest lists scrapers): one more repository of providers (js/nuvio.js)
@@ -486,7 +486,8 @@
     function hasLive(src) { return !!src && !src.noLive && liveJobs(src).length > 0; }
     /* Its channels: { cats, chans }, or null when none of the catalogs answered (offline: the ones from before stay) */
     function loadLive(src) {
-        var out = { cats: [], chans: [] }, jobs = src.noLive ? [] : liveJobs(src), seen = {}, answered = 0;
+        var out = { cats: [], chans: [] }, jobs = src.noLive ? [] : liveJobs(src), seen = {}, answered = 0, missed = [];
+        function idOf(j) { return src.id + ":l" + (j.a.m.id || "") + "/" + j.c.type + "/" + j.c.id; }
         if (!jobs.length) return Promise.resolve(out);
         return jobs.reduce(function (p, j) {
             return p.then(function () {
@@ -499,7 +500,7 @@
                 }
                 return more(0, 15).then(function () {
                     answered++;
-                    var base = (j.a.m.name ? j.a.m.name + " · " : "") + (j.c.name || T("Live TV")), id = src.id + ":l" + (j.a.m.id || "") + "/" + j.c.type + "/" + j.c.id, by = {}, kinds = {};
+                    var base = (j.a.m.name ? j.a.m.name + " · " : "") + (j.c.name || T("Live TV")), id = idOf(j), by = {}, kinds = {};
                     function genre(m) { var g = m.genres || m.genre; g = Array.isArray(g) ? g[0] : g; return typeof g === "string" ? g.trim().slice(0, 60) : ""; }
                     // a long list is cut by its own genres (News, Sports…), a category each
                     all.forEach(function (m) { if (m) kinds[genre(m)] = 1; });
@@ -518,13 +519,29 @@
                         out.chans.push({ id: src.id + "|l" + key, src: src.id, sid: String(m.id), url: "stremio:" + src.id + ":live:" + encodeURIComponent(type) + ":" + encodeURIComponent(m.id), num: out.chans.length + 1,
                             name: info.name || m.name, raw: m.name !== info.name ? m.name : undefined, q: info.quality, key: info.key, logo: m.logo || m.poster || "", cat: cid, epg: "", arch: 0 });
                     });
-                }, function (e) { TV.log("stremio: live catalog " + j.c.id + " of " + (j.a.m.name || "an addon") + " not read (" + ((e && e.message) || e) + ")"); });
+                }, function (e) { missed.push(idOf(j)); TV.log("stremio: live catalog " + j.c.id + " of " + (j.a.m.name || "an addon") + " not read (" + ((e && e.message) || e) + ")"); });
             });
         }, Promise.resolve()).then(function () {
             if (!answered) return null;
             TV.log("stremio: " + out.chans.length + " live channels in " + out.cats.length + " categories from the addons");
+            if (missed.length) out.missed = missed;
             return out;
         });
+    }
+    /* (3.9.4) An addon on a free host sleeps, and its first answer comes too late: the channels it gave before stay in the new
+       list (they went away until the next one, 30 minutes later, while the other addons' stayed). true: some did not answer */
+    function liveKeep(live, old) {
+        var missed = live && live.missed, has = {}, from = {};
+        if (!missed) return false;
+        delete live.missed;
+        live.chans.forEach(function (c) { has[c.id] = 1; });
+        ((old && old.cats) || []).forEach(function (c) { if (missed.some(function (m) { return c.id === m || c.id.indexOf(m + "/") === 0; })) from[c.id] = c; });
+        ((old && old.chans) || []).forEach(function (c) {
+            if (!from[c.cat] || has[c.id] || live.chans.length >= CHAN_MAX) return;
+            has[c.id] = 1; c.num = live.chans.length + 1; live.chans.push(c);
+            if (from[c.cat] !== 1) { live.cats.push(from[c.cat]); from[c.cat] = 1; }
+        });
+        return true;
     }
     function liveUrl(url) {
         var m = /^stremio:([^:]+):live:([^:]+):(.+)$/.exec(String(url || ""));
@@ -1559,7 +1576,7 @@
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, addonUrl: addonUrl, search: search, page: page,
-                   hasLive: hasLive, loadLive: loadLive, liveJobs: liveJobs, liveAgain: liveAgain, liveList: liveList, livePick: livePick, isLiveUrl: function (u) { return /^stremio:[^:]+:live:/.test(u || ""); },
+                   hasLive: hasLive, loadLive: loadLive, liveKeep: liveKeep, liveJobs: liveJobs, liveAgain: liveAgain, liveList: liveList, livePick: livePick, isLiveUrl: function (u) { return /^stremio:[^:]+:live:/.test(u || ""); },
                    account: account, failed: failed, isLocal: isLocal, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, imdbByName: imdbByName, knownHas: knownHas, origLang: origLang, langScore: langScore,
                    wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, isReason: function (s) { return !!said && s === said; }, mayPlay: mayPlay,
