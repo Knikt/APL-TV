@@ -642,7 +642,7 @@
     /* ---------- import ---------- */
     function importMenu() {
         var K = TV.trakt, S = TV.simkl, items = [], NAMES = { trakt: T("Remove What Came From Trakt"), simkl: T("Remove What Came From Simkl"), file: T("Remove What Came From Files") };
-        if (K) items.push({ label: T("From Trakt"), icon: "link", sub: K.linked() ? T("What your Trakt account says you watched.") : T("Link your account first: Settings > Trakt."), run: function () { if (K.linked()) fromTrakt(); else TV.toast(T("Link your account first: Settings > Trakt.")); } });
+        if (K) items.push({ label: T("From Trakt"), icon: "link", sub: K.linked() ? T("What your Trakt account says you watched.") : T("Link your account first: Settings > Friends and Services > Trakt."), run: function () { if (K.linked()) fromTrakt(); else TV.toast(T("Link your account first: Settings > Friends and Services > Trakt.")); } });
         if (S && S.linked()) items.push({ label: T("From Simkl"), icon: "link", sub: T("What your Simkl account says you watched."), run: fromSimkl });
         if (TV.imports && TV.imports.available()) items.push({ label: T("From a File"), icon: "download", sub: T("Netflix, Letterboxd or IMDb"), run: function () { TV.imports.open(); } });
         ["trakt", "simkl", "file"].forEach(function (k) { if (W.has(k)) items.push({ label: NAMES[k], icon: "trash", danger: true, run: function () { W.imported(k, []); refresh(); } }); });

@@ -3887,7 +3887,7 @@
         var hits = rate < 15000 ? (was.hits || 0) + 1 : 0;
         if (rate < 6000 || hits >= 2) {
             TV.save("slowBox", { slow: true, rate: rate, at: Date.now() });
-            TV.log("a slow TV: " + n + " titles indexed at " + rate + " a second (30,000 or more on most TVs): Light Mode from the next start (Settings > Display > Light Mode, Automatic)");
+            TV.log("a slow TV: " + n + " titles indexed at " + rate + " a second (30,000 or more on most TVs): Light Mode from the next start (Settings > Appearance > Light Mode, Automatic)");
         } else if (hits) { TV.save("slowBox", { hits: hits, rate: rate, at: Date.now() }); TV.log("titles indexed at " + rate + " a second: a slow TV if the next start says the same"); }
         else if (was.hits) TV.drop("slowBox");
     }

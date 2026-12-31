@@ -52,7 +52,7 @@
         return new Promise(function (ok, no) {
             var x = new XMLHttpRequest();
             x.open("GET", url, true); x.timeout = 60000;
-            x.onload = function () { var p = null; try { p = JSON.parse(x.responseText); } catch (e) {} if (p && p.look && p.art) ok(p); else no(new Error("no theme there")); };
+            x.onload = function () { var p = null; try { p = JSON.parse(x.responseText); } catch (e) {} if (p && (p.look && p.art || p.cinema)) ok(p); else no(new Error("no theme there")); };
             x.onerror = x.ontimeout = function () { no(new Error("not loaded")); };
             x.send();
         });
@@ -61,7 +61,7 @@
     function load(w, key) {
         var file = "looks/" + w.id + ".json";
         return TV.idb.get(key || "look").then(function (k) {
-            if (k && k.look === w.id && k.v >= w.v) return k;
+            if (k && (k.look === w.id || w.id === "pics") && k.v >= w.v) return k;
             var old = null;
             return get(file).then(function (p) { if (p.v >= w.v) return p; old = p; throw 0; }).then(null, function () {
                 var up = global.TV_UPDATE;
@@ -70,6 +70,15 @@
                 return get((up.channel === "beta" ? up.BETA : up.RAW) + file).then(null, function (e) { if (old) return old; throw e; });
             }).then(function (p) { TV.idb.set(key || "look", p); return p; });
         });
+    }
+
+    /* (3.9.8) looks/pics.json: Home in each theme, small, for Settings > Appearance (js/look.js) */
+    var shown = null, asking = false;
+    function pics(then) {
+        if (shown || asking) return shown;
+        asking = true;
+        load({ id: "pics", v: 1 }, "lookpics").then(function (p) { shown = p; asking = false; if (then) then(); }, function () { asking = false; shown = {}; });
+        return null;
     }
 
     /* ---------- put on, taken off ---------- */
@@ -187,6 +196,6 @@
     function begin() { if (down()) setTimeout(function () { raise(true); }, 260); }
 
     TV.onPref(function (k) { if (k === "theme" || k === "reduceMotion" || k === "light") apply(); });
-    TV.worlds = { load: load, url: function (b, type) { return URL.createObjectURL(new Blob([bytes(b)], { type: type })); }, list: LIST, can: can, fan: fan, find: find, apply: apply, on: function () { return now ? now.id : ""; }, light: light, raise: raise, drop: drop, down: down, aside: aside, begin: begin, curtain: function () { return !!front && !still(); } };
+    TV.worlds = { load: load, url: function (b, type) { return URL.createObjectURL(new Blob([bytes(b)], { type: type })); }, list: LIST, pics: pics, can: can, fan: fan, find: find, apply: apply, on: function () { return now ? now.id : ""; }, light: light, raise: raise, drop: drop, down: down, aside: aside, begin: begin, curtain: function () { return !!front && !still(); } };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply); else apply();
 })(window);

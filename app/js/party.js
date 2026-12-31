@@ -469,7 +469,7 @@
         box.appendChild(el("div", "party__code", shown(P.code)));
         var others = (P.members || []).filter(function (m) { return !m.me; }).map(function (m) { return m.n; });
         box.appendChild(whoEl = el("div", "party__who", whoLine(others)));
-        TV.alert({ title: T("Watch Together"), message: T("On their APL TV, your friends go to Settings > Watch Together > Join, and type this code. Each one plays {title} from their own playlists, at the same moment as you.", { title: label(P.title) }),
+        TV.alert({ title: T("Watch Together"), message: T("On their APL TV, your friends go to Settings > Friends and Services > Watch Together > Join, and type this code. Each one plays {title} from their own playlists, at the same moment as you.", { title: label(P.title) }),
                    node: box, buttons: [{ label: T("OK") }, { label: T("Leave the Party"), danger: true, run: function () { leave(); } }] });
     }
     function askCode() {

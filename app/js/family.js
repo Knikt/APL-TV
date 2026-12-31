@@ -292,7 +292,7 @@
     // (3.3) the grown-up's code (the Settings' one), for more time and for a kids profile's All Settings
     function grown(why, then) {
         var pin = TV.pref("settingsPin");
-        if (!pin) { TV.alert({ title: T("No Code Yet"), message: T("A grown-up chooses it on their own profile: Settings > Privacy > Lock the Settings.") }); return; }
+        if (!pin) { TV.alert({ title: T("No Code Yet"), message: T("A grown-up chooses it on their own profile: Settings > Profiles > Lock the Settings.") }); return; }
         if (Date.now() < shutUntil) { TV.toast(T("Too many wrong codes: wait a few minutes.")); return; }
         var close = TV.askPin({ title: T("Grown-Up's Code"), message: why,
             check: function (c) {

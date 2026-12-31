@@ -1388,6 +1388,8 @@
 
     TV.nuvio = {
         row: row, page: function (kit) { K = kit; return page(); },
+        // (3.9.8) straight to the code; Back: its page, with the e-mail and your own server
+        signIn: function (kit) { K = kit; K.push(page()); if (!state() && server() === OFFICIAL) codeSignIn(); },
         signedIn: function () { var s = state(); return !!s && !s.lost; },
         fresh: function () { if (state()) sync(false); },
         watch: watch,

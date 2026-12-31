@@ -48,15 +48,17 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 ## What's new
 
 - **A recording waits for its USB drive** (Samsung, LG, computers): if the drive goes away for a moment, for example with the TV off, the recording goes on in the same file when it is back, and tells you how many minutes are missing.
-- **Find a Category** (Settings › Display › Countries and Categories): type a word and see every matching category of Live TV, Movies and Series, whatever its country, then hide or show them all at once.
-- **Forced Subtitles Only** (Settings › Playback › Languages and Subtitles): when the sound is already in your language, only the signs and what is said in another one. A forced track you choose stays chosen for the next episodes.
+- **Settings you can find your way in**: Appearance at the top with the big themes and their pictures, one short page for each subject, the technical choices apart in Expert, and **Find a Setting** to get to any of them with a word.
+- **Your Stremio or Nuvio account in two steps** (Settings › Addons): scan the code, sign in on your phone, and your addons come by themselves.
+- **Find a Category** (Settings › Hidden Content › Countries and Categories): type a word and see every matching category of Live TV, Movies and Series, whatever its country, then hide or show them all at once.
+- **Forced Subtitles Only** (Settings › Languages and Subtitles): when the sound is already in your language, only the signs and what is said in another one. A forced track you choose stays chosen for the next episodes.
 - **Timeshift that knows when you are gone** (Samsung, LG): it stops soon after nobody watches any more, and with Keep the Pause on a USB Drive, Automatic Timeshift uses the drive only.
-- **A lighter page for each movie and series**: Play, then every button on one line, round ones with their sign and their name under the one you are on. The words are one setting away (Settings › Display › Appearance).
+- **A lighter page for each movie and series**: Play, then every button on one line, round ones with their sign and their name under the one you are on. The words are one setting away (Settings › Appearance › Expert Settings).
 - **Choose the stream of a match**: when a Stremio addon gives several for a live channel or a match, **Versions** in the player lists them.
 - **Zoom to Fill**, in Picture Size: a wide movie or an old 4:3 show fills the screen without being stretched, its edges cut (LG, Android, computers and phones; on a Samsung, only where its player can crop the picture).
-- **Find Subtitles Online** (Settings › Playback, off until you turn it on): when a movie or an episode has no subtitles in your language, they are found on OpenSubtitles and in your subtitle addons, and turned on by themselves.
-- **Order of the Versions** (Settings › Addons › Your Addons): keep the order of your Stremio addons, or sort their versions by quality, seeders or size.
-- **Streaming Server off?** If the torrents of your addons play through Stremio on a computer and it doesn't answer, APL TV offers to play them itself (Settings › your addons' playlist: ask, always or never).
+- **Find Subtitles Online** (Settings › Languages and Subtitles, off until you turn it on): when a movie or an episode has no subtitles in your language, they are found on OpenSubtitles and in your subtitle addons, and turned on by themselves.
+- **Order of the Versions** (Settings › Addons): keep the order of your Stremio addons, or sort their versions by quality, seeders or size.
+- **Streaming Server off?** If the torrents of your addons play through Stremio on a computer and it doesn't answer, APL TV offers to play them itself (Settings › Addons › your account: ask, always or never).
 - **Episodes that said "error 404".** On some MAG portals, an episode whose file has a name in Hindi, in Arabic or with an accent was not found. It plays now.
 - **How many people share a torrent** is written next to each version, and the subtitle files of a Plex, Jellyfin or Emby server open on TVs too.
 - **Going back in live TV**: the bar shows the channel's own time of day, how far behind live you are and what was on then. In a replay, **Previous Program** and **Next Program**, and the next one can follow by itself.
@@ -103,7 +105,7 @@ The same app on every screen: same look, same features, same updates.
 ### Watch
 
 - **Live TV.** The channel you are on plays behind the interface, with its program, time left and what comes next, and a picture of what is on now on each card. Categories (Favorites, Recent, your own groups, then your provider's, your language first, and all of them by country), number keys, PRE-CH for the previous channel, CH LIST for the categories, a Remote Buttons page for the color keys, and the 4K / FHD / HD versions of a channel on one card. Hold OK on a channel to add it to a group, choose its guide, rename it, hide it, record it or open it in multiview.
-- **Pause live TV and go back** (timeshift), up to an hour, then ◀ ▶ 10 s and **Back to Live**. On Samsung and LG, a long pause can be kept on a USB drive (Settings › Playback › Live TV). One connection only, so it works with one-screen subscriptions.
+- **Pause live TV and go back** (timeshift), up to an hour, then ◀ ▶ 10 s and **Back to Live**. On Samsung and LG, a long pause can be kept on a USB drive (Settings › Live TV › Expert Settings). One connection only, so it works with one-screen subscriptions.
 - **TV guide** as a grid, from your provider's XMLTV guide (or Xtream's), with public guides for channels without one and **your own guides**; it shows at once at start-up and refreshes in the background. Search the Guide, reminders, and the episode numbers of series.
 - **The provider's replay (catch-up).** Past programs carry a replay mark in the guide: OK plays one from its start; a channel's menu has Start Over, also for a favorite whose other quality has the archive. When your provider refuses one address of a replay, APL TV tries the others, then the channel's other qualities. At the end, the next program is one press away, or starts by itself. The bar shows the time of day, and Previous Program and Next Program (or CH- and CH+) take you through the channel, up to live.
 - **The player.** Subtitles and Audio menus, OpenSubtitles with a delay and Sync to a Line, subtitles made for your very file first, subtitle style, two subtitles at once, precise seeking, previous and next episode, a next episode card that spoils nothing, Skip Intro (and recaps and credits, from IntroDB), a sleep timer, Picture Size, playback speed, What Did They Say?, a pause screen, Stream Info and Quality. Subtitles are remembered for each title, and another copy of a movie is tried by itself when one doesn't play. H.265 (HEVC) and AV1 where your screen decodes them (Settings › Playback › Video Format puts the one you prefer first). When a movie has no sound in your language but another version has, APL TV offers to switch at the same moment. On Android, Dolby Digital and Dolby Digital Plus sound play through APL TV's own decoder on devices without one.
@@ -137,7 +139,7 @@ The same app on every screen: same look, same features, same updates.
 ### For everyone at home
 
 - **Profiles** with Who's Watching, a code for each one if you want, **kids profiles** (all their settings open with a grown-up's code, asked everywhere or on their profiles only), and APL Launcher's profile picked up at the start. Each profile can have a picture (an emoji or a photo), its own playlist (its own subscription, favorites and hidden categories), its own categories and its own Home: Manage Profiles › a profile.
-- **Your favorites kept safe.** Only real deletions travel between screens, and APL TV keeps a copy of your favorites, their order, hidden categories and groups each day: Settings › Playlists › Restore Favorites and Hidden Categories.
+- **Your favorites kept safe.** Only real deletions travel between screens, and APL TV keeps a copy of your favorites, their order, hidden categories and groups each day: Settings › Hidden Content › Restore Favorites and Hidden Categories.
 - **Hide what you don't want to see.** Adult categories are hidden by default. Hide whole themes (violence, horror, gore… 20 of them), single titles, channels, countries and categories, or everything at once to show only what you watch.
 - **Age ratings in your country's own scale** (France -12 / -16, United States PG-13 / R, Germany FSK 16…).
 - **Trakt.** Link your account with a code: your watchlist and My List become one list, and what you watch goes to your Trakt history. APL TV uses Trakt but is not endorsed or certified by Trakt.
@@ -153,7 +155,7 @@ The same app on every screen: same look, same features, same updates.
 - **Text Size** from normal to extra large, **screen protection for OLED screens**, **Light Mode** for devices with 1 GB of memory, **Reduce Motion**.
 - **Reminders**, alerts on your phone through ntfy, Settings locked by a code, and a private session.
 - **Your voice.** With Alexa, the small [APL TV skill](alexa-skill/) brings your searches and channels to APL TV: "Alexa, ask APL TV to put on M6". On a Fire TV, the microphone in Search opens the keyboard that writes what you say.
-- **Automatic updates.** On TVs and computers (Mac and Linux from version 3.8.8), APL TV checks this repository every 6 hours and updates itself when nothing is playing; your playlists and settings stay. Store versions are updated by their store. Settings › Updates, with a Stable or Beta channel.
+- **Automatic updates.** On TVs and computers (Mac and Linux from version 3.8.8), APL TV checks this repository every 6 hours and updates itself when nothing is playing; your playlists and settings stay. Store versions are updated by their store. Settings › Help and Updates, with a Stable or Beta channel.
 - **Send a Report and crash reports**, never without your OK.
 - English, French, German, Spanish, Italian, Polish, Portuguese (Brazil and Portugal), Catalan, Turkish, Arabic and Chinese, Simplified and Traditional (it follows your screen's language).
 
@@ -304,7 +306,7 @@ LG's Developer Mode lasts a set number of hours: press **Extend Session Time** i
 - **On the TV, with the Downloader app:** type the code **9141513**. It always gives the latest version (`https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk`). Android asks once to allow apps from Downloader.
 - **From a PC:** turn on the TV's developer options, then `adb connect <TV address>` and `adb install apl-tv-android.apk`.
 
-APL TV updates its pages by itself. When the app around them is an old one, it offers the new one: choose **Update Now** in that window, or later in **Settings > Updates > Install the New APL TV App**. It downloads and installs it (Android asks once to allow it; before Android 12 it also shows its own Install screen).
+APL TV updates its pages by itself. When the app around them is an old one, it offers the new one: choose **Update Now** in that window, or later in **Settings > Help and Updates > Install the New APL TV App**. It downloads and installs it (Android asks once to allow it; before Android 12 it also shows its own Install screen).
 
 A newer `.apk` installs over the old one and keeps your playlists. Every `.apk` of APL TV is signed with the same key.
 
@@ -352,9 +354,9 @@ cd desktop; npm install; npm start   # Windows, Mac, Linux (Electron)
 
 ## Add your playlist
 
-**On a TV:** APL TV › Settings › Playlists › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi), type or paste your M3U link (or choose a file), your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. **On a phone or a computer:** type or paste it right in APL TV. For Plex, choose **Your Media Server** › Plex and type the code on plex.tv/link. Several playlists can be added.
+**On a TV:** APL TV › Settings › Add a Playlist › **From Your Phone**: scan the QR code with your phone (on the same Wi-Fi), type or paste your M3U link (or choose a file), your Xtream server, username and password, your Stalker portal and MAC address, or your Jellyfin or Emby server, and tap Send to the screen. **On a phone or a computer:** type or paste it right in APL TV. For Plex, choose **Your Media Server** › Plex and type the code on plex.tv/link. Several playlists can be added.
 
-Optional, but recommended on a TV: a free [TMDB API key](https://www.themoviedb.org/settings/api) of your own (APL TV › Settings › TMDB Key). Without one, APL TV still shows posters and plots through its own data server.
+Optional, but recommended on a TV: a free [TMDB API key](https://www.themoviedb.org/settings/api) of your own (APL TV › Settings › Movies and Series › Expert Settings › TMDB Key). Without one, APL TV still shows posters and plots through its own data server.
 
 ## Quick search and remote keys
 
@@ -438,7 +440,7 @@ Ask on [r/APLSuite](https://www.reddit.com/r/APLSuite/), the subreddit of APL TV
 
 **Can I choose the TV guide?** For each playlist, put your own XMLTV address in its settings. For one channel, hold OK on it › TV Guide for This Channel.
 
-**Can I keep my playlist exactly as my provider made it?** Yes: answer "Keep My Playlist As It Is" at the first start, or turn off the three choices in Settings › Playback.
+**Can I keep my playlist exactly as my provider made it?** Yes: answer "Keep My Playlist As It Is" at the first start, or turn off the three choices in Settings › Live TV › Expert Settings.
 
 **Does my progress follow me from the TV to the phone?** With an APL TV account, yes: sign in on both, with the same playlist on both. Without an account, Move to Another Screen copies everything once.
 

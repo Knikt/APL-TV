@@ -33,6 +33,16 @@ for s in scripts:
     if r.returncode != 0:
         errors.append("syntax: %s\n%s" % (os.path.relpath(s, ROOT), r.stderr.strip()))
 
+# ---- (3.9.8) Settings: every row of mainPage() has its place (places(), groupsOf() in js/settings.js), and every place its row ----
+_set = read(os.path.join(APP, "js", "settings.js"))
+_plan = _set[_set.index("    function places() {"):_set.index("    function groupPageOf(id) {")]
+_rows = _set[_set.index("    function mainPage() {"):_set.index("    /* ---------- (2.0) a profile's page ---------- */")]
+_has = set(re.findall(r'"((?:[^"\\]|\\.)*)"', _plan))
+_named = set(re.findall(r'rows\.push\((?:\{ (?:mine: 1, )?label: |toggleRow\(|choiceRow\()(?:TV\.PHONE \? T\("[^"]*"\) : )?T\("((?:[^"\\]|\\.)*)"', _rows[_rows.index('section: T("Playback")'):]))
+_lost = sorted(x for x in _named - _has if x not in ("Support APL TV", "{name} Tab"))
+if _lost:
+    errors.append("Settings: rows without a place in places() (js/settings.js): " + ", ".join(_lost))
+
 # ---- (3.8.13) two functions of the same name in the same place: the second silently replaces the first ----
 _dbl = subprocess.run(["node", "--expose-internals", os.path.join(ROOT, "tools", "doubles.js")] + scripts, capture_output=True, text=True, encoding="utf-8")
 if _dbl.returncode != 0:

@@ -217,7 +217,7 @@
             if (askTries++ < 20) setTimeout(askFollow, 15000);
             return;
         }
-        TV.alert({ title: T("Follow APL Launcher?"), message: T("APL TV can use the same language, the same clock and the same Reduce Motion as the home screen of this TV. You can change it in Settings > Display."),
+        TV.alert({ title: T("Follow APL Launcher?"), message: T("APL TV can use the same language, the same clock and the same Reduce Motion as the home screen of this TV. You can change it in Settings > Appearance."),
             buttons: [{ label: T("Follow"), run: function () { setFollow(true); } }, { label: T("Not Now"), run: function () { st.follow = false; save(); } }] });
     }
 

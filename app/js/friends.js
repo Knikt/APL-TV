@@ -363,7 +363,7 @@
 
     /* ---------- Add a Friend: the code typed, or (a TV) on the phone with the QR code ---------- */
     function typeCode(back) {
-        TV.prompt({ title: T("Add a Friend"), message: T("Type the friend code your friend's APL TV shows in Settings > Friends."), label: T("Friend Code"),
+        TV.prompt({ title: T("Add a Friend"), message: T("Type the friend code your friend's APL TV shows in Settings > Friends and Services > Friends."), label: T("Friend Code"),
             placeholder: "ABC 123", okLabel: T("Send Request"), onDone: function (v) { addCode(v, back); }, onCancel: function () { if (back) back(); } });
     }
     function addDialog(back) {
@@ -397,7 +397,7 @@
         }
         if (!st.me) { rows.push({ label: T("Loading…"), desc: "" }); return rows; }
         rows.push({ label: T("Your Friend Code"), value: shown(st.me.code), icon: "friends",
-            desc: T("Give this code to your friends: on their APL TV, they go to Settings > Friends > Add a Friend and type it.") });
+            desc: T("Give this code to your friends: on their APL TV, they go to Settings > Friends and Services > Friends > Add a Friend and type it.") });
         rows.push({ label: T("Add a Friend"), acc: "chevron", icon: "plus", desc: T("Type your friend's code, or scan a code with your phone and type it there."), run: function () { addDialog(); } });
         if (st.asked.length) {
             rows.push({ section: T("Requests") });

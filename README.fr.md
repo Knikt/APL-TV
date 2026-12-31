@@ -48,15 +48,17 @@ Ensuite, ajoute ta playlist : sur une TV, APL TV affiche un QR code et tu tapes 
 ## Nouveautés
 
 - **Un enregistrement attend sa clé USB** (Samsung, LG, ordinateurs) : si la clé disparaît un moment, par exemple télé éteinte, l'enregistrement continue dans le même fichier quand elle revient, et te dit combien de minutes manquent.
-- **Trouver une catégorie** (Réglages › Affichage › Pays et catégories) : tape un mot et vois toutes les catégories de Direct, Films et Séries qui le contiennent, quel que soit leur pays, puis masque-les ou affiche-les toutes d'un coup.
-- **Sous-titres forcés seulement** (Réglages › Lecture › Langues et sous-titres) : quand le son est déjà dans ta langue, seulement les panneaux et ce qui est dit dans une autre. Une piste forcée que tu choisis reste choisie pour les épisodes suivants.
+- **Des réglages où on s'y retrouve** : Apparence en haut avec les grands thèmes et leur image, une page courte par sujet, les choix techniques à part dans Expert, et **Trouver un réglage** pour aller à n'importe lequel avec un mot.
+- **Ton compte Stremio ou Nuvio en deux étapes** (Réglages › Addons) : scanne le code, connecte-toi sur ton téléphone, et tes addons arrivent tout seuls.
+- **Trouver une catégorie** (Réglages › Contenu masqué › Pays et catégories) : tape un mot et vois toutes les catégories de Direct, Films et Séries qui le contiennent, quel que soit leur pays, puis masque-les ou affiche-les toutes d'un coup.
+- **Sous-titres forcés seulement** (Réglages › Langues et sous-titres) : quand le son est déjà dans ta langue, seulement les panneaux et ce qui est dit dans une autre. Une piste forcée que tu choisis reste choisie pour les épisodes suivants.
 - **Un retour en arrière qui sait quand tu es parti** (Samsung, LG) : il s'arrête peu après que plus personne ne regarde, et avec Garder la pause sur une clé USB, le retour en arrière automatique n'utilise que la clé.
-- **Une page plus légère pour chaque film et chaque série** : Lecture, puis tous les boutons sur une ligne, des ronds avec leur logo et leur nom sous celui où tu es. Les mots reviennent avec un réglage (Réglages › Affichage › Apparence).
+- **Une page plus légère pour chaque film et chaque série** : Lecture, puis tous les boutons sur une ligne, des ronds avec leur logo et leur nom sous celui où tu es. Les mots reviennent avec un réglage (Réglages › Apparence › Réglages experts).
 - **Choisis le flux d'un match** : quand un addon Stremio en donne plusieurs pour une chaîne en direct ou un match, **Versions** dans le lecteur les liste.
 - **Zoomer pour remplir**, dans Taille de l'image : un film large ou une vieille série en 4:3 remplit l'écran sans être déformé, ses bords sont coupés (LG, Android, ordinateurs et téléphones ; sur un Samsung, seulement si son lecteur sait recadrer l'image).
-- **Chercher les sous-titres en ligne** (Réglages › Lecture, éteint tant que tu ne l'actives pas) : quand un film ou un épisode n'a pas de sous-titres dans ta langue, APL TV en trouve sur OpenSubtitles et dans tes addons de sous-titres, et les active tout seul.
-- **Ordre des versions** (Réglages › Addons › Tes addons) : garde l'ordre de tes addons Stremio, ou trie leurs versions par qualité, par seeders ou par taille.
-- **Serveur de streaming éteint ?** Si les torrents de tes addons passent par Stremio sur un ordinateur et qu'il ne répond pas, APL TV propose de les lire lui-même (Réglages › la playlist de tes addons : demander, toujours ou jamais).
+- **Chercher les sous-titres en ligne** (Réglages › Langues et sous-titres, éteint tant que tu ne l'actives pas) : quand un film ou un épisode n'a pas de sous-titres dans ta langue, APL TV en trouve sur OpenSubtitles et dans tes addons de sous-titres, et les active tout seul.
+- **Ordre des versions** (Réglages › Addons) : garde l'ordre de tes addons Stremio, ou trie leurs versions par qualité, par seeders ou par taille.
+- **Serveur de streaming éteint ?** Si les torrents de tes addons passent par Stremio sur un ordinateur et qu'il ne répond pas, APL TV propose de les lire lui-même (Réglages › Addons › ton compte : demander, toujours ou jamais).
 - **Épisodes qui disaient « erreur 404 ».** Sur certains portails MAG, un épisode dont le fichier a un nom en hindi, en arabe ou avec un accent n'était pas trouvé. Il se lit maintenant.
 - **Le nombre de personnes qui partagent un torrent** est écrit à côté de chaque version, et les fichiers de sous-titres d'un serveur Plex, Jellyfin ou Emby s'ouvrent aussi sur les télés.
 - **Revenir en arrière dans le direct** : la barre montre l'heure de la chaîne elle-même, ton retard sur le direct et ce qui passait à ce moment-là. Dans un replay, **Programme précédent** et **Programme suivant**, et le suivant peut s'enchaîner tout seul.
@@ -103,7 +105,7 @@ La même app sur chaque écran : même look, mêmes fonctions, mêmes mises à j
 ### Regarder
 
 - **La TV en direct.** La chaîne en cours passe derrière l'interface, avec son programme, le temps restant et la suite, et une image de ce qui passe sur chaque carte. Les catégories (Favoris, Récentes, tes groupes, puis celles du fournisseur, ta langue d'abord, et toutes par pays), les touches numériques, PRE-CH pour la chaîne précédente, CH LIST pour les catégories, une page Touches de la télécommande pour les touches de couleur, et les versions 4K / FHD / HD d'une chaîne sur une seule carte. Garde OK appuyé sur une chaîne pour l'ajouter à un groupe, choisir son guide, la renommer, la masquer, l'enregistrer ou l'ouvrir en multi-écran.
-- **Mettre le direct en pause et revenir en arrière** (timeshift), jusqu'à une heure, puis ◀ ▶ 10 s et **Retour au direct**. Sur Samsung et LG, une longue pause peut être gardée sur une clé ou un disque USB (Réglages › Lecture › TV en direct). Une seule connexion, donc ça marche avec les abonnements à un écran.
+- **Mettre le direct en pause et revenir en arrière** (timeshift), jusqu'à une heure, puis ◀ ▶ 10 s et **Retour au direct**. Sur Samsung et LG, une longue pause peut être gardée sur une clé ou un disque USB (Réglages › TV en direct › Réglages experts). Une seule connexion, donc ça marche avec les abonnements à un écran.
 - **Le guide TV** en grille, depuis le guide XMLTV de ton fournisseur (ou celui de Xtream), avec des guides publics pour les chaînes qui n'en ont pas et **tes propres guides** ; il s'affiche tout de suite au démarrage et se met à jour en arrière-plan. Chercher dans le guide, les rappels, et les numéros d'épisode des séries.
 - **Le replay du fournisseur (catch-up).** Les programmes passés ont une marque replay dans le guide : OK en lit un depuis son début ; le menu d'une chaîne a Reprendre au début, aussi pour un favori dont l'autre qualité a l'archive. Quand ton fournisseur refuse une adresse d'un replay, APL TV essaie les autres, puis les autres qualités de la chaîne. À la fin, le programme suivant est à un appui, ou démarre tout seul. La barre montre l'heure de diffusion, et Programme précédent et Programme suivant (ou CH- et CH+) font parcourir la chaîne, jusqu'au direct.
 - **Le lecteur.** Menus Sous-titres et Audio, OpenSubtitles avec un décalage et Caler sur une réplique, les sous-titres faits pour ton fichier en premier, le style des sous-titres, deux sous-titres à la fois, l'avance précise, l'épisode précédent et suivant, une carte d'épisode suivant qui ne divulgâche rien, Passer l'intro (et les résumés et le générique, grâce à IntroDB), une mise en veille, la taille de l'image, la vitesse de lecture, Qu'est-ce qu'il a dit ?, un écran de pause, les infos du flux et la qualité. Les sous-titres sont retenus pour chaque titre, et une autre copie d'un film est essayée toute seule quand une ne marche pas. Le H.265 (HEVC) et l'AV1 quand ton écran les décode (Réglages › Lecture › Format vidéo met d'abord celui que tu préfères). Quand un film n'a pas le son dans ta langue mais qu'une autre version l'a, APL TV propose de passer dessus au même moment. Sur Android, le son Dolby Digital et Dolby Digital Plus passe par le décodeur d'APL TV sur les appareils qui n'en ont pas.
@@ -137,7 +139,7 @@ La même app sur chaque écran : même look, mêmes fonctions, mêmes mises à j
 ### Pour toute la maison
 
 - **Les profils** avec Qui regarde ?, un code pour chacun si tu veux, les **profils enfants** (tous leurs réglages s'ouvrent avec le code d'un adulte, demandé partout ou seulement sur leurs profils), et le profil d'APL Launcher repris au démarrage. Chaque profil peut avoir une photo (un emoji ou une image à toi), sa propre playlist (son abonnement, ses favoris et ses catégories masquées), ses propres catégories et son propre accueil : Gérer les profils › un profil.
-- **Tes favoris à l'abri.** Seules les vraies suppressions passent d'un écran à l'autre, et APL TV garde chaque jour une copie de tes favoris, de leur ordre, des catégories masquées et des groupes : Réglages › Playlists › Restaurer les favoris et les catégories masquées.
+- **Tes favoris à l'abri.** Seules les vraies suppressions passent d'un écran à l'autre, et APL TV garde chaque jour une copie de tes favoris, de leur ordre, des catégories masquées et des groupes : Réglages › Contenu masqué › Restaurer les favoris et les catégories masquées.
 - **Masquer ce que tu ne veux pas voir.** Les catégories pour adultes sont masquées d'office. Masque des thèmes entiers (violence, horreur, gore… 20 en tout), des titres, des chaînes, des pays et des catégories, ou tout d'un coup pour n'afficher que ce que tu regardes.
 - **Les âges conseillés à l'échelle de ton pays** (France -12 / -16, États-Unis PG-13 / R, Allemagne FSK 16…).
 - **Trakt.** Relie ton compte avec un code : ta watchlist et Ma liste ne font plus qu'une, et ce que tu regardes va dans ton historique Trakt. APL TV utilise Trakt mais n'est ni approuvé ni certifié par Trakt.
@@ -153,7 +155,7 @@ La même app sur chaque écran : même look, mêmes fonctions, mêmes mises à j
 - **La taille du texte**, de normale à très grande, **la protection des écrans OLED**, le **mode léger** pour les appareils avec 1 Go de mémoire, **Réduire les animations**.
 - **Les rappels**, des alertes sur ton téléphone par ntfy, les réglages verrouillés par un code, et une session privée.
 - **Ta voix.** Avec Alexa, la petite [skill APL TV](alexa-skill/) amène tes recherches et tes chaînes dans APL TV : « Alexa, demande à APL TV de mettre M6 ». Sur un Fire TV, le micro de la Recherche ouvre le clavier qui écrit ce que tu dis.
-- **Les mises à jour automatiques.** Sur les TV et les ordinateurs (Mac et Linux à partir de la version 3.8.8), APL TV regarde ce dépôt toutes les 6 heures et se met à jour quand rien ne passe ; tes playlists et tes réglages restent. Les versions des stores sont mises à jour par leur store. Réglages › Mises à jour, avec un canal Stable ou Bêta.
+- **Les mises à jour automatiques.** Sur les TV et les ordinateurs (Mac et Linux à partir de la version 3.8.8), APL TV regarde ce dépôt toutes les 6 heures et se met à jour quand rien ne passe ; tes playlists et tes réglages restent. Les versions des stores sont mises à jour par leur store. Réglages › Aide et mises à jour, avec un canal Stable ou Bêta.
 - **Envoyer un rapport et les rapports de plantage**, jamais sans ton accord.
 - Anglais, français, allemand, espagnol, italien, polonais, portugais (Brésil et Portugal), catalan, turc, arabe et chinois, simplifié et traditionnel (il suit la langue de ton écran).
 
@@ -304,7 +306,7 @@ Le mode développeur de LG dure un nombre d'heures limité : appuie de temps en 
 - **Sur la TV, avec l'app Downloader :** tape le code **9141513**. Il donne toujours la dernière version (`https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk`). Android demande une fois d'autoriser les apps venant de Downloader.
 - **Depuis un PC :** active les options pour les développeurs de la TV, puis `adb connect <adresse de la TV>` et `adb install apl-tv-android.apk`.
 
-APL TV met à jour ses pages tout seul. Quand l'appli autour est ancienne, il propose la nouvelle : choisis **Mettre à jour** dans cette fenêtre, ou plus tard dans **Réglages > Mises à jour > Installe la nouvelle appli APL TV**. Il la télécharge et l'installe (Android demande une fois l'autorisation ; avant Android 12, il montre aussi son écran « Installer »).
+APL TV met à jour ses pages tout seul. Quand l'appli autour est ancienne, il propose la nouvelle : choisis **Mettre à jour** dans cette fenêtre, ou plus tard dans **Réglages > Aide et mises à jour > Installe la nouvelle appli APL TV**. Il la télécharge et l'installe (Android demande une fois l'autorisation ; avant Android 12, il montre aussi son écran « Installer »).
 
 Un `.apk` plus récent s'installe par-dessus l'ancien et garde tes playlists. Chaque `.apk` d'APL TV est signé avec la même clé.
 
@@ -352,9 +354,9 @@ cd desktop; npm install; npm start   # Windows, Mac, Linux (Electron)
 
 ## Ajouter ta playlist
 
-**Sur une TV :** APL TV › Réglages › Playlists › Ajouter une playlist › **Depuis ton téléphone** : scanne le QR code avec ton téléphone (sur le même Wi-Fi), tape ou colle ton lien M3U (ou choisis un fichier), ton serveur Xtream, ton identifiant et ton mot de passe, ton portail Stalker et ton adresse MAC, ou ton serveur Jellyfin ou Emby, puis touche Envoyer à l'écran. **Sur un téléphone ou un ordinateur :** tape-la ou colle-la directement dans APL TV. Pour Plex, choisis **Ton serveur multimédia** › Plex et tape le code sur plex.tv/link. Tu peux ajouter plusieurs playlists.
+**Sur une TV :** APL TV › Réglages › Ajouter une playlist › **Depuis ton téléphone** : scanne le QR code avec ton téléphone (sur le même Wi-Fi), tape ou colle ton lien M3U (ou choisis un fichier), ton serveur Xtream, ton identifiant et ton mot de passe, ton portail Stalker et ton adresse MAC, ou ton serveur Jellyfin ou Emby, puis touche Envoyer à l'écran. **Sur un téléphone ou un ordinateur :** tape-la ou colle-la directement dans APL TV. Pour Plex, choisis **Ton serveur multimédia** › Plex et tape le code sur plex.tv/link. Tu peux ajouter plusieurs playlists.
 
-Facultatif, mais conseillé sur une TV : ta propre [clé API TMDB](https://www.themoviedb.org/settings/api), gratuite (APL TV › Réglages › Clé TMDB). Sans elle, APL TV affiche quand même les affiches et les résumés grâce à son propre serveur de données.
+Facultatif, mais conseillé sur une TV : ta propre [clé API TMDB](https://www.themoviedb.org/settings/api), gratuite (APL TV › Réglages › Films et séries › Réglages experts › Clé TMDB). Sans elle, APL TV affiche quand même les affiches et les résumés grâce à son propre serveur de données.
 
 ## Compte et Supporter
 
@@ -394,7 +396,7 @@ Pose ta question sur [r/APLSuite](https://www.reddit.com/r/APLSuite/), le subred
 
 **Je peux choisir le guide TV ?** Pour chaque playlist, mets ta propre adresse XMLTV dans ses réglages. Pour une chaîne, garde OK appuyé dessus › Guide TV de cette chaîne.
 
-**Je peux garder ma playlist exactement comme mon fournisseur l'a faite ?** Oui : réponds « Garder ma playlist telle quelle » au premier démarrage, ou désactive les trois choix dans Réglages › Lecture.
+**Je peux garder ma playlist exactement comme mon fournisseur l'a faite ?** Oui : réponds « Garder ma playlist telle quelle » au premier démarrage, ou désactive les trois choix dans Réglages › TV en direct › Réglages experts.
 
 **Ma progression me suit de la TV au téléphone ?** Avec un compte APL TV, oui : connecte-toi sur les deux, avec la même playlist sur les deux. Sans compte, Passer à un autre écran copie tout une fois.
 

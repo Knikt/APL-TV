@@ -124,7 +124,7 @@
         noguide: [T("No TV guide"), T("Your provider may not send one for this channel. Settings, TV Guide: update it, or add a guide of your own. Hold OK on a channel to choose its guide.")],
         noplaylist: [T("A playlist does not load"), T("Open it in Settings: APL TV says there what is wrong. Check its address, and that your subscription has not ended.")],
         toomany: [T("Too many screens"), T("Your subscription plays on a set number of screens at once. Stop APL TV on another one, wait a minute, then try again.")],
-        slow: [T("APL TV is slow"), T("Settings, Display: turn Light Mode or Reduce Motion on. Hiding the countries and categories you never watch helps a lot with a big playlist.")],
+        slow: [T("APL TV is slow"), T("Settings, Appearance: turn Light Mode or Reduce Motion on. Hiding the countries and categories you never watch helps a lot with a big playlist.")],
         nologo: [T("A channel's logo is missing"), T("Hold OK on the channel, then Change Logo: you can search one by name.")],
         norecord: [T("A recording does not work"), TV.NO_HELPER ? T("APL TV does not record on this TV.") : T("Recording needs a USB drive in the screen, and a channel that is not protected. The screen has to stay on.")],
         volume: [T("The volume"), T("APL TV leaves the volume to your TV: use the buttons of its remote.")]

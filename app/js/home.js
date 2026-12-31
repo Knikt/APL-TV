@@ -388,10 +388,12 @@
                 T("Add your M3U playlist or your Xtream account: scan a QR code with your phone, or type it with the remote. Or your own media server: Jellyfin, Emby, Plex.")) + "</div>";
         var acts = here ? [["plus", T("Add a Playlist"), TV.setup.remote]] : [["phone", T("Add from Your Phone"), TV.setup.phone], ["keyboard", T("Use the Remote"), TV.setup.remote]];
         acts.push(["film", T("Your Media Server"), function () { TV.setup.media(); }]);
+        // (3.9.8) your Stremio or Nuvio account, or an addon alone
+        if (!TV.NO_ADDONS) { acts.push(["grid", T("Stremio and Nuvio Addons"), TV.setup.addons]); e.className += " empty--more"; }
         // (2.0, n°128) a new TV: everything of the old one, with a code
         if (TV.account && TV.account.moveIn) acts.push(["download", T("From Another Screen"), TV.setup.move]);
         // a store's package: something to watch in one press, for those who come with no playlist (its reviewers too)
-        if (TV.STORE && TV.setup.free) { acts.push(["play", T("Public Domain Movies"), TV.setup.free]); e.className += " empty--more"; }
+        if (TV.STORE && TV.setup.free) { acts.push(["play", T("Public Domain Movies"), TV.setup.free]); if (TV.NO_ADDONS) e.className += " empty--more"; }
         var tiles = acts.map(function (a, i) { var b = el("div", i ? "btn" : "btn btn--primary", TV.icon(a[0], 30) + esc(a[1])); e.appendChild(b); return b; });
         page.appendChild(e);
         heroNav = new TV.Nav({ onSelect: function (i) { acts[i][2](); } });

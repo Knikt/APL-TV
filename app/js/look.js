@@ -53,17 +53,14 @@
     function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i][0] === id) return list[i]; return list[0]; }
     function theme() { return find(THEMES, TV.pref("theme")); }
     // (2.6) the themes that dress the whole app first, then the plain colors (js/worlds.js)
-    function themes() { return (TV.worlds && TV.worlds.can ? TV.worlds.list.map(function (w) { return [w.id, w.name]; }) : []).concat(THEMES); }
     /* they come with Supporter: a lock on them without it, and its window says what it is; taken there, the theme that
        was asked for is put on. A kids profile (own) sees only what it can have */
-    function pickTheme(redraw, own) {
-        var fan = !!(TV.worlds && TV.worlds.fan()), cur = TV.pref("theme") || "night";
-        if (!fan && TV.worlds && TV.worlds.find(cur)) cur = "night";
-        TV.menu(T("Theme"), themes().filter(function (t) { return fan || !own || !TV.worlds || !TV.worlds.find(t[0]); }).map(function (t) {
-            var w = !fan && TV.worlds && TV.worlds.find(t[0]);
-            function put() { TV.setPref("theme", t[0]); redraw(); }
-            return { label: t[1], icon: w ? "lock" : undefined, sub: w ? "Supporter" : "", check: cur === t[0], focus: cur === t[0],
-                run: w ? function () { TV.becomeSupporter(t[1], function () { if (TV.worlds.fan()) put(); else redraw(); }); } : put };
+    var before = "night";                               // the background before a big theme
+    function pickTheme(redraw) {
+        var cur = TV.pref("theme") || "night";
+        if (TV.worlds && TV.worlds.find(cur) && !TV.worlds.fan()) cur = "night";
+        TV.menu(T("Background"), THEMES.map(function (t) {
+            return { label: t[1], check: cur === t[0], focus: cur === t[0], run: function () { TV.setPref("theme", t[0]); redraw(); } };
         }));
     }
     function accent() { return find(ACCENTS, TV.pref("accent")); }
@@ -134,17 +131,26 @@
             "<div class='lookprev__prog'><i></i></div></div>";
     }
     // own: (2.4.9, #172) a kids profile's page: only what is kept on its profile, nothing the others would see change
-    var OWN = { theme: 1, accent: 1, coverMarks: 1, openCards: 1, cardShape: 1, cwCards: 1, cardEdge: 1, titleBtns: 1 };
+    var OWN = { world: 1, theme: 1, accent: 1, coverMarks: 1, openCards: 1, cardShape: 1, cwCards: 1, cardEdge: 1, titleBtns: 1 };
     function page(push, choose, redraw, own) {
         function row(label, key, list, desc, def) {
             var cur = TV.pref(key) == null ? def : TV.pref(key);
             return { key: key, label: label, value: find(list, cur)[1], acc: "chevron", desc: desc,
                 run: function () { choose(label, key, list.map(function (o) { return [o[0], o[1]]; })); } };
         }
-        var rows = [
-            { key: "theme", label: T("Theme"), value: find(TV.worlds && TV.worlds.fan() ? themes() : THEMES, TV.pref("theme") || "night")[1], acc: "chevron",
-              desc: T("The first ones dress the whole app: their own scenery, covers, buttons and sounds. The others are colors for the background. Each profile can have its own."),
-              run: function () { pickTheme(redraw, own); } },
+        // (3.9.8) each big theme on its own row, with its picture: they were inside a menu, and people asked where they were
+        var fan = !!(TV.worlds && TV.worlds.fan()), big = TV.worlds && TV.worlds.can && (fan || !own) ? TV.worlds.list : [], cur = TV.pref("theme") || "night", inWorld = fan && !!TV.worlds.find(cur);
+        var rows = big.map(function (w) {
+            var on = fan && cur === w.id;
+            function put() { if (!TV.worlds.find(cur)) before = cur; TV.setPref("theme", on ? before : w.id); redraw(); }
+            return { key: "world", label: w.name, value: fan ? on ? T("On") : T("Off") : "Supporter", acc: fan ? undefined : "chevron", words: T("Theme") + " skin",
+                desc: w.desc + (own ? "" : " " + T("Its own scenery, covers, buttons and sounds.")),
+                pic: function () { var p = TV.worlds.pics(redraw); return p && p[w.id] ? "<img class='lookpic' alt='' src='data:image/webp;base64," + p[w.id] + "'>" : ""; },
+                run: fan ? put : function () { TV.becomeSupporter(w.name, function () { fan = TV.worlds.fan(); if (fan) put(); else redraw(); }); } };
+        }).concat([
+            { key: "theme", label: T("Background"), value: inWorld ? "" : find(THEMES, cur)[1], acc: "chevron", words: T("Theme") + " skin",
+              desc: T("The colors behind the pages. Each profile can have its own."),
+              run: function () { pickTheme(redraw); } },
             row(T("Accent Color"), "accent", ACCENTS, T("Ticks, progress bars, the keyboard's cursor and, if you like, the selection."), "blue"),
             { key: "focusAccent", label: T("Selection in the Accent Color"), value: TV.pref("focusAccent") ? T("On") : T("Off"),
               desc: T("The row, button or tab you are on in your accent color instead of white."),
@@ -172,11 +178,14 @@
             row(T("Animated Background"), "animBg", ANIM, TV.pref("reduceMotion") || TV.SMALL
                 ? T("A slow movement behind the pages, never under a video. Off for now: Reduce Motion or Light Mode is on.")
                 : T("A slow movement behind the pages, never under a video. Only on this screen."), "off")
-        ];
+        ]);
         if (TV.PHONE || TV.PORTRAIT) rows = rows.filter(function (r) { return r.key !== "openCards"; });      // (no title is "selected" there)
         if (own) rows = rows.filter(function (r) { return OWN[r.key] || r.key === "focusAccent"; });
-        return { title: T("Appearance"), icon: "star", desc: own ? T("Your colors and your cards.") : T("The colors of APL TV, its glass, its cards and its top bar."), preview: preview, rebuild: function () { return page(push, choose, redraw, own); }, rows: rows };
+        return { title: T("Appearance"), icon: "star", desc: own ? T("Your colors and your cards.") : big.length ? T("Grand Cinema, Space Station, the colors, the cards, the text size.") : T("The colors of APL TV, its glass, its cards and its top bar."), preview: preview, rebuild: function () { return page(push, choose, redraw, own); }, rows: rows };
     }
 
-    TV.look = { apply: apply, page: page, accent: function () { return accent()[2]; } };
+    // the name of what you see now: a big theme, or the color behind the pages (Settings' first page)
+    function nameNow() { var w = TV.worlds && TV.worlds.can && TV.worlds.fan() ? TV.worlds.find(TV.pref("theme")) : null; return w ? w.name : find(THEMES, TV.pref("theme") || "night")[1]; }
+
+    TV.look = { apply: apply, name: nameNow, page: page, accent: function () { return accent()[2]; } };
 })(window);
