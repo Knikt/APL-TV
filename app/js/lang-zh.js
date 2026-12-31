@@ -3392,6 +3392,8 @@ window.TV_LANG_ZH = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "20 世纪 30 年代的电影宫：你的电影在天鹅绒幕布之间放映。",
     "Space Station": "空间站",
     "3D Themes": "3D 主题",
+    "Trailers One After Another": "连续播放预告片",
+    "When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.": "一行中的预告片播完后，下一部会接着播放自己的预告片，直到这一行结束。按任意键即可停止。",
     "{n} min missing": "缺少 {n} 分钟",
     "Already done by Automatic, above. Choose a language there to set it yourself.": "上方的“自动”已经这样做。在那里选择一种语言，即可自行设置。",
     "The Version with Addons": "带插件的版本",

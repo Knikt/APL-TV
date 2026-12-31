@@ -1099,7 +1099,7 @@
         var it = previewNow(), s = strips[zone], still = function () { return previewNow() === it; };
         // (3.0) js/opencard.js: a poster opens into a wide card, its trailer plays in it
         if (TV.openCard && TV.openCard.want("home", it, still, s && s.cards[s.index], s)) { TV.preview.leave("home"); return; }
-        TV.preview.want("home", it, still);
+        TV.preview.want("home", it, still, null, zone >= 0 ? s : null);
     }
 
     /* (3.0) js/instant.js: what OK plays from here (a channel, a movie, Continue Watching) made ready once you stay on it */

@@ -3510,6 +3510,8 @@ window.TV_LANG_PL = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "Pałac kinowy z lat 30.: twój film na ekranie, między aksamitnymi kurtynami.",
     "Space Station": "Stacja kosmiczna",
     "3D Themes": "Motywy 3D",
+    "Trailers One After Another": "Zwiastuny jeden po drugim",
+    "When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.": "Gdy zwiastun w rzędzie się skończy, następny tytuł odtwarza swój, aż do końca rzędu. Dowolny przycisk to zatrzymuje.",
     "{n} min missing": "brakuje {n} min",
     "Already done by Automatic, above. Choose a language there to set it yourself.": "Robi to już opcja Automatycznie powyżej. Wybierz tam język, aby ustawić to samodzielnie.",
     "The Version with Addons": "Wersja z dodatkami",

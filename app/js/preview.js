@@ -40,14 +40,15 @@
 
     /* want(owner, item, still, host): on the page "owner", this title is the one highlighted now; still() says whether it
        still is (the same title, the page in front, nothing over it). host: where it plays (the backdrop #bg, or a page with
-       its own background). Another title stops the one before at once; null: that page's stops. */
-    function want(owner, item, still, host) {
+       its own background). row: the row or the grid it is in (Trailers One After Another, below). Another title stops the
+       one before at once; null: that page's stops. */
+    function want(owner, item, still, host, row) {
         if (!item) { leave(owner); return; }
-        if (cur && cur.item === item && cur.owner === owner) { cur.still = still; return; }
+        if (cur && cur.item === item && cur.owner === owner) { cur.still = still; cur.row = row || null; return; }
         stop();
         if (item === ended || !on({ owner: owner }) || (item.kind !== "movie" && item.kind !== "series")) return;
         ended = null;
-        var w = { owner: owner, item: item, still: still, host: host || null };
+        var w = { owner: owner, item: item, still: still, host: host || null, row: row || null };
         cur = w;
         timer = setTimeout(function () { timer = null; start(w); }, owner === "card" ? TV.openCard.delay() : delay());
     }
@@ -171,7 +172,7 @@
             w.ending = true;
             setFull(false);
             show(w, false);
-            setTimeout(function () { if (cur === w) { ended = w.item; stop(); } }, 400);
+            setTimeout(function () { if (cur === w) { ended = w.item; stop(); along(w); } }, 400);
         }
     });
     /* (2.4.7, #166) Full-Screen Trailers (Settings > Playback, off at first): once its trailer has played 5 s without a key,
@@ -209,6 +210,44 @@
         cmd(w, "mute"); cmd(w, "pause");
         show(w, false);
         setTimeout(function () { try { f.src = "about:blank"; } catch (e) {} if (f.parentNode) f.parentNode.removeChild(f); if (!cur || !cur.f) TV.blackbox.yt(!!TV.ytPlaying); }, 300);
+    }
+    /* (3.9.6, #277, asked by Upper2810: "sit back and discover all the recommendations") Trailers One After Another (Settings >
+       Playback > Trailers, off at first): a trailer that ends in a row, or on a page of covers, takes you to the next title,
+       which plays its own; one without a trailer is passed after a few seconds. It ends with the row, at any key, after 8
+       titles without a trailer, or 30 minutes after the last key (an OLED screen). No screen saver in between (js/saver.js) */
+    var line = null, LINE_MS = 30 * 60000;
+    function lineEnd(why) {
+        if (!line) return;
+        clearInterval(line.t);
+        TV.log("preview: one after another, " + line.n + " played, " + why);
+        line = null;
+    }
+    function along(w) {
+        if (TV.pref("trailerLine") !== true || !w.row || !w.still()) { lineEnd("left"); return; }
+        if (!line) line = { key: TV.keyAt, n: 0, nav: TV.topNav(), t: setInterval(lineTick, 300) };
+        line.n++; line.none = 0;
+        line.row = w.row; line.i = w.row.index;
+        line.at = Date.now(); line.wait = 900;
+    }
+    function lineTick() {
+        var l = line, r;
+        if (TV.keyAt !== l.key) { lineEnd("a key"); return; }
+        // the next one is getting ready, or plays (a row made again meanwhile: the new one)
+        if (cur) {
+            if (cur.row && cur.row !== l.row) { l.row = cur.row; l.i = cur.row.index; }
+            l.at = Date.now(); l.wait = 1500;
+            return;
+        }
+        r = l.row;
+        if (r.index !== l.i || !r.active || TV.topNav() !== l.nav || TV.pref("trailerLine") !== true) { lineEnd("left"); return; }
+        if (Date.now() - l.at < l.wait) return;
+        if (busy()) { if (Date.now() - l.at > l.wait + 20000) lineEnd("no trailers now"); return; }          // (a helper that is starting again: waited for)
+        if (l.none >= 8) { lineEnd("no more trailers"); return; }
+        if (Date.now() - l.key > LINE_MS) { lineEnd("30 minutes without a key"); return; }
+        if (l.i + 1 >= r.items.length) { lineEnd("the end of the row"); return; }
+        l.none++; l.at = Date.now(); l.wait = 6000;           // (time for its card to open: js/opencard.js)
+        r.focus(l.i + 1);
+        l.i = r.index;
     }
     // a key that changed something elsewhere (OK opening a page, Back, a menu): stopped as soon as the page says so
     global.addEventListener("keydown", function () { if (cur) setTimeout(function () { if (cur && !cur.still()) stop(); }, 0); }, true);
@@ -253,6 +292,7 @@
         // (3.8.12, #258) js/saver.js: the trailer really playing now (null: none, not its delay nor its end), and since when; the whole screen its own
         playing: function () { return cur && cur.playing && !cur.ending ? cur : null; },
         full: function () { return full; },
+        going: function () { return !!line; },                          // (3.9.6, #277) js/saver.js: they follow one another
         busy: function () { return !!cur; }                             // Home's banner waits instead of going to its next title
     };
 })(window);

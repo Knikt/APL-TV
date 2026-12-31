@@ -251,6 +251,7 @@
     var waits = {}, fullAt = 0;
     function trailer(which, due) {
         if (!due) { waits[which] = null; return false; }
+        if (TV.preview && TV.preview.going && TV.preview.going()) return true;          // (3.9.6, #277) Trailers One After Another
         var w = TV.preview && TV.preview.playing ? TV.preview.playing() : null;
         if (!w) return false;
         if (!waits[which]) waits[which] = w;
@@ -258,16 +259,18 @@
     }
     /* (3.8.12, #258) Samsung's own screen saver: Samsung asks each app to turn it off while someone watches without the
        remote, and on again after (its guide "Setting Screensaver"). Off while a video or a trailer plays; a pause and the
-       pages keep it. Said to the TV when it changes only */
-    var tvSaver = null;
+       pages keep it. Said to the TV when it changes, and (3.9.6, #277, "activates while a trailer is playing in the preview
+       window") every minute while something plays and when APL TV comes back in front, in case the TV takes it back (Samsung's
+       guide does not say how long it keeps it); its answer is in the log, once */
+    var tvSaver = null, tvAt = 0, tvSaid = {};
     function samsungSaver() {
         if (!TV.TIZEN) return;
-        var off = !document.hidden && !offAt && (playing() || watching() || !!(TV.preview && TV.preview.playing && TV.preview.playing())), A = global.webapis && global.webapis.appcommon;
-        if (off === tvSaver || (tvSaver === null && !off) || !A || typeof A.setScreenSaver !== "function") return;
-        var first = tvSaver === null;
-        tvSaver = off;
-        function no(e) { if (first) TV.log("Samsung's screen saver: " + ((e && (e.message || e.name)) || "refused")); }
-        try { A.setScreenSaver(off ? A.AppCommonScreenSaverState.SCREEN_SAVER_OFF : A.AppCommonScreenSaverState.SCREEN_SAVER_ON, function () {}, no); } catch (e) { no(e); }
+        var off = !document.hidden && !offAt && (playing() || watching() || !!(TV.preview && ((TV.preview.playing && TV.preview.playing()) || (TV.preview.going && TV.preview.going())))), A = global.webapis && global.webapis.appcommon;
+        if ((off === tvSaver && (!off || Date.now() - tvAt < 60000)) || (tvSaver === null && !off) || !A || typeof A.setScreenSaver !== "function") return;
+        tvSaver = off; tvAt = Date.now();
+        function said(x) { if (tvSaid[x]) return; tvSaid[x] = 1; TV.log("Samsung's screen saver: " + x); }
+        function no(e) { said((e && (e.message || e.name)) || "refused"); }
+        try { A.setScreenSaver(off ? A.AppCommonScreenSaverState.SCREEN_SAVER_OFF : A.AppCommonScreenSaverState.SCREEN_SAVER_ON, function () { said(off ? "off while something plays" : "on again"); }, no); } catch (e) { no(e); }
     }
     function idleOffMin() { return +TV.pref("screenOffIdle") || 0; }
 
@@ -298,7 +301,7 @@
        evening's. Back in front counts as someone there, and one that showed when APL TV was left goes away. (A screen that
        sleeps without saying so: a gap between two ticks) */
     var bootAt = Date.now(), tickAt = bootAt;
-    function backNow() { bootAt = Date.now(); if (shown) hide(); }
+    function backNow() { bootAt = Date.now(); tvAt = 0; if (shown) hide(); }
     document.addEventListener("visibilitychange", function () { if (!document.hidden && !TV.STILL) backNow(); });
     setInterval(function () {
         if (Date.now() - tickAt > 60000) backNow();

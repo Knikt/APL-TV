@@ -101,7 +101,7 @@
               has: ["Categories in Live TV", "Channels in Live TV", "Channel Numbers", "Automatic Preview", "Keep Playing in the Channel List", "Up Arrow: Next Channel", "Keep the Channel in the Guide", "Sort the Categories", "Tidy the Names", "Group HD, FHD and 4K", "Channel Order", "Stop Live TV When Idle",
                     "Pause Live TV (Timeshift)", "Automatic Timeshift", "Keep the Pause on a USB Drive", "Live Stream Format", "Live Buffer"] },
             { id: "trailers", label: T("Trailers"), icon: "film", desc: T("The trailer behind a movie or a series: when it starts, its sound, the whole screen."),
-              has: ["Trailers on Home", "Trailers in APL TV", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers"] },
+              has: ["Trailers on Home", "Trailers in APL TV", "Trailer Previews", "Preview Delay", "Preview Sound", "Full-Screen Trailers", "Trailers One After Another"] },
             { id: "sports", label: T("Sports"), icon: "star", desc: T("Your sports channels and competitions, the scores, the reminders."),
               has: ["Hide Scores", "Sports Channels", "Countries First", "Sports Competitions", "Sports Tab", "Scores Over the Video", "Reminder Before a Match", "Stadium Mode", "Radio Commentary", "Couch Cup"] },
             { id: "hidden", label: T("Hidden Content"), icon: "eyeOff", desc: T("What you hid, to bring it back: countries, categories, themes, titles, channels, adult content."),
@@ -248,6 +248,8 @@
                 rows.push(toggleRow(T("Full-Screen Trailers"), "previewFull", T("After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.")));
             // (3.0) the trailers inside the opening cards (js/opencard.js) have the same choice
             } else if (TV.openCard && TV.openCard.wanted()) rows.push(delayRow, choiceRow(T("Preview Sound"), "previewSound", [["off", T("Muted")], ["on", T("On")]]));
+            // (3.9.6, #277) js/preview.js along
+            if (TV.pref("trailerPreviews") || (TV.openCard && TV.openCard.wanted() && (TV.load("prefs", {}) || {}).trailerPreviews !== false)) rows.push(toggleRow(T("Trailers One After Another"), "trailerLine", T("When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.")));
         }
         var bmRow = TV.beforeMovie && TV.beforeMovie.row(choiceRow); if (bmRow) rows.push(bmRow);          // (3.1, #197) Showtime's trailers
         if (TV.rec && TV.HELPED) rows.push({ label: T("Recordings"), acc: "chevron", icon: "rec", desc: T("Channels recorded to a USB drive plugged into the screen: now, or a program of the guide (OK held on it). The screen stays on while it records."),

@@ -558,7 +558,7 @@
             var it = previewNow(), still = function () { return previewNow() === it; };
             // (3.0) js/opencard.js, as on Home
             if (TV.openCard && TV.openCard.want(key, it, still, grid.cards[grid.index], grid)) { TV.preview.leave(key); return; }
-            TV.preview.want(key, it, still);
+            TV.preview.want(key, it, still, null, grid);
         }
         // the provider's category you are on, when the list's chip is the one focused (OK held: hide it)
         function provCat() {

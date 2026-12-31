@@ -71,7 +71,7 @@
         clearTimeout(lates); lates = null;
         if (cur !== w || w.plain) return;
         w.plain = true;
-        if (TV.preview && w.still()) TV.preview.want(w.owner, w.item, w.still);
+        if (TV.preview && w.still()) TV.preview.want(w.owner, w.item, w.still, null, w.box);
     }
 
     /* ---------- before it opens: what TMDB knows, the picture and the name's drawing, downloaded and decoded ---------- */
@@ -234,7 +234,7 @@
     }
     function trailer(w) {
         if (!TV.preview || !w.o) return;
-        TV.preview.want("card", w.item, function () { return cur === w && !!w.o && w.still(); }, w.o.querySelector(".oc__tv"));
+        TV.preview.want("card", w.item, function () { return cur === w && !!w.o && w.still(); }, w.o.querySelector(".oc__tv"), w.box);
     }
 
     // js/preview.js: its picture is there, or gone. The title's logo leaves the video (which often has the name written in it

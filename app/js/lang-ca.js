@@ -3363,6 +3363,8 @@ window.TV_LANG_CA = {
     "“{name}” won't be suggested again": "“{name}” no es tornarà a suggerir",
     "Liked by itself, because you watched it. Choose your own rating to change it.": "Marcat automàticament com a M'agrada perquè l'has vist. Tria la teva valoració per canviar-ho.",
     "Full-Screen Trailers": "Tràilers a pantalla completa",
+    "Trailers One After Another": "Tràilers un darrere l'altre",
+    "When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.": "Quan un tràiler acaba en una fila, el títol següent reprodueix el seu, fins al final de la fila. Qualsevol botó ho atura.",
     "After a few seconds without the remote, the page steps aside and the trailer fills the screen. Any key brings the page back.": "Al cap d'uns segons sense tocar el comandament, la pàgina s'aparta i el tràiler omple la pantalla. Qualsevol botó torna a mostrar la pàgina.",
     "Languages and Subtitles": "Idiomes i subtítols",
     "The language of the sound and of the subtitles, and how they look.": "L'idioma del so i dels subtítols, i el seu aspecte.",

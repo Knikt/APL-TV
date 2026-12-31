@@ -3568,6 +3568,8 @@ window.TV_LANG_PT = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "Um palácio do cinema dos anos 1930: seu filme na tela, entre cortinas de veludo.",
     "Space Station": "Estação espacial",
     "3D Themes": "Temas em 3D",
+    "Trailers One After Another": "Trailers em sequência",
+    "When a trailer ends in a row, the next title plays its own, until the end of the row. Any key stops it.": "Quando um trailer termina em uma fileira, o próximo título reproduz o dele, até o fim da fileira. Qualquer botão interrompe.",
     "{n} min missing": "faltam {n} min",
     "Already done by Automatic, above. Choose a language there to set it yourself.": "O Automático, acima, já faz isso. Escolha lá um idioma para definir você mesmo.",
     "The Version with Addons": "A versão com complementos",
