@@ -1880,7 +1880,7 @@
                     // (a TV's helper from before 2.4.7 would fill its memory: once it is updated)
                     if ((max && !info.max) || tsHelperOld(from, info)) { TV.helper.tsStop(); direct("older helper"); return; }
                     my.id = info.id; my.from = info.from || t0;
-                    TV.log("timeshift: " + c.name + " kept from its start");
+                    TV.log("timeshift: " + c.name + " kept from its start" + (info.usb ? " on the USB drive" : ""));
                     tsPlayFrom(my.from, false);
                 });
             }).catch(function (e) {
@@ -3874,6 +3874,8 @@
         // js/launcherlink.js: when the sleep timer ends (0: off); follow: the one chosen in APL Launcher, without a word
         sleep: { at: function () { return sleepAt > Date.now() ? sleepAt : 0; }, follow: sleepUntil },
         barList: barList, ptrHold: ptrHold,
+        // (3.9.5) js/touch.js: the picture alone full screen, nothing over it to point at
+        bare: function () { return open && !pip && !!root && TV.topNav() === screen && !pop && !scrub && !root.classList.contains("is-shown") && !root.classList.contains("has-list") && !errBox.classList.contains("is-on"); },
         byTurn: function (on) { if (on !== undefined) turning = on; return open && !pip && byTurn; },
         // (3.9.4) js/live.js: the words of a channel's own subtitles, once chosen in the menu
         liveSub: function (s) { if (open && !pip && mode === "live" && subsOn) showSub(s); },

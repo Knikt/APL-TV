@@ -3456,6 +3456,8 @@ window.TV_LANG_DE = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "Ein Filmpalast der 1930er: dein Film auf seiner Leinwand, zwischen Samtvorhängen.",
     "Space Station": "Raumstation",
     "3D Themes": "3D-Designs",
+    "{n} min missing": "{n} Min. fehlen",
+    "Already done by Automatic, above. Choose a language there to set it yourself.": "Das macht „Automatisch“ oben schon. Wähle dort eine Sprache, um es selbst einzustellen.",
     "The Version with Addons": "Die Version mit Addons",
     "This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too.": "Diese hier aus dem Amazon Appstore hat keine Addons. Die auf unserer Website hat sie und ist ebenfalls kostenlos.",
     "Or on this TV, in the Downloader app: {code}": "Oder auf diesem Fernseher in der App Downloader: {code}",

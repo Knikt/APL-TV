@@ -47,6 +47,7 @@ Ensuite, ajoute ta playlist : sur une TV, APL TV affiche un QR code et tu tapes 
 
 ## Nouveautés
 
+- **Un enregistrement attend sa clé USB** (Samsung, LG, ordinateurs) : si la clé disparaît un moment, par exemple télé éteinte, l'enregistrement continue dans le même fichier quand elle revient, et te dit combien de minutes manquent.
 - **Trouver une catégorie** (Réglages › Affichage › Pays et catégories) : tape un mot et vois toutes les catégories de Direct, Films et Séries qui le contiennent, quel que soit leur pays, puis masque-les ou affiche-les toutes d'un coup.
 - **Sous-titres forcés seulement** (Réglages › Lecture › Langues et sous-titres) : quand le son est déjà dans ta langue, seulement les panneaux et ce qui est dit dans une autre. Une piste forcée que tu choisis reste choisie pour les épisodes suivants.
 - **Un retour en arrière qui sait quand tu es parti** (Samsung, LG) : il s'arrête peu après que plus personne ne regarde, et avec Garder la pause sur une clé USB, le retour en arrière automatique n'utilise que la clé.

@@ -47,6 +47,7 @@ Then add your playlist: on a TV, APL TV shows a QR code and you type your link o
 
 ## What's new
 
+- **A recording waits for its USB drive** (Samsung, LG, computers): if the drive goes away for a moment, for example with the TV off, the recording goes on in the same file when it is back, and tells you how many minutes are missing.
 - **Find a Category** (Settings › Display › Countries and Categories): type a word and see every matching category of Live TV, Movies and Series, whatever its country, then hide or show them all at once.
 - **Forced Subtitles Only** (Settings › Playback › Languages and Subtitles): when the sound is already in your language, only the signs and what is said in another one. A forced track you choose stays chosen for the next episodes.
 - **Timeshift that knows when you are gone** (Samsung, LG): it stops soon after nobody watches any more, and with Keep the Pause on a USB Drive, Automatic Timeshift uses the drive only.

@@ -448,6 +448,7 @@ window.TV_LANG_PTPT = {
     "◀ ▶ move (hold to go faster) · 0-9 jump · OK pause · hold OK: audio, subtitles": "◀ ▶ avançar ou voltar (mantenha premido para ir mais rápido) · 0-9 saltar · OK pausa · mantenha OK premido: áudio, legendas",
     "Screen Language": "Idioma do ecrã",
     "Automatic: subtitles in your language only when the sound is in another language.": "Automático: legendas no seu idioma apenas quando o áudio está noutro idioma.",
+    "Already done by Automatic, above. Choose a language there to set it yourself.": "O Automático, acima, já faz isso. Escolha lá um idioma para definir por si.",
     "It will no longer appear in your channel lists, the guide, Home or search. Your favorites and groups keep it. You can bring it back in Settings, Hidden Channels.": "Já não vai aparecer nas suas listas de canais, no guia, no Início nem na pesquisa. Os seus favoritos e grupos mantêm-no. Pode trazê-lo de volta em Definições, Canais ocultos.",
     "Channels you chose to hide. OK to see them and bring one back.": "Os canais que ocultou. OK para os ver e trazer um de volta.",
     "Hold OK on a channel, then choose Hide This Channel.": "Mantenha OK premido num canal e escolha Ocultar este canal.",

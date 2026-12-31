@@ -80,7 +80,7 @@ var svcCopy = (function () {
     var fs0 = require("fs"), mf = SVC_DIR + "/meta.json", meta = null;
     try { meta = JSON.parse(fs0.readFileSync(mf, "utf8")); } catch (e) { return null; }
     try {
-        if (!meta.version || meta.bad || vcmp(meta.version, "3.9.4") <= 0) return null;    // the installed version (VERSION below)
+        if (!meta.version || meta.bad || vcmp(meta.version, "3.9.5") <= 0) return null;    // the installed version (VERSION below)
         if ((meta.tries || 0) >= 2) { meta.bad = "did not start twice"; fs0.writeFileSync(mf, JSON.stringify(meta)); return null; }
         meta.tries = (meta.tries || 0) + 1;
         fs0.writeFileSync(mf, JSON.stringify(meta));
@@ -131,7 +131,7 @@ function reqOpts(target, more) {
     return o;
 }
 
-var PORT = 8765, VERSION = "3.9.4";
+var PORT = 8765, VERSION = "3.9.5";
 var IDLE_MS = 15 * 60 * 1000, SESSION_MS = 20 * 60 * 1000;
 var UA = "APL TV/" + VERSION + " (" + (global.APLTV_PLATFORM || "Tizen") + ")";
 
@@ -3018,7 +3018,9 @@ function usbMake() {
    (seeking with Range), even while it is being written. One channel at a time per recording; the provider sees the
    service's connection (an account for one screen can't record one channel and watch another). */
 var REC_NAME = "APL TV Recordings", REC_MARGIN_END = 3 * 60000;
-var rec = { dir: null, list: [], timers: {}, live: {}, loaded: false };
+var rec = { dir: null, list: [], timers: {}, live: {}, loaded: false, said: [] };
+// (3.9.5) said to the app too (/rec/list): its reports told nothing of a recording that stopped
+function recSay(line) { log(line); rec.said.push(hms() + " " + line); if (rec.said.length > 12) rec.said.shift(); }
 function recCandidates() {
     var fs = require("fs"), out = [];
     if (process.env.APLTV_REC_DIR) out.push(process.env.APLTV_REC_DIR);
@@ -3109,7 +3111,8 @@ function recOld() {
 }
 function recLoad() {
     // (3.6.1) while it records, the place stays the same (a drive's second part may come a moment after the first)
-    if (rec.loaded && rec.dir && Object.keys(rec.live).length && require("fs").existsSync(rec.dir)) return rec.dir;
+    // (3.9.5, #275) even when its drive is away for a moment: the list was emptied, and the recording never ended
+    if (rec.loaded && rec.dir && Object.keys(rec.live).length) return rec.dir;
     var fs = require("fs"), dir = recFindDir(), small = (rec.small || []).join();
     if (dir === rec.dir && rec.loaded && small === rec.smallWas) return dir;
     rec.smallWas = small;
@@ -3120,8 +3123,12 @@ function recLoad() {
     try { rec.list = JSON.parse(fs.readFileSync(dir + "/rec.json", "utf8")).list || []; } catch (e) {}
     var left = recOld(), now = Date.now();
     rec.list.forEach(function (r) {
-        // the service stopped meanwhile: what the file holds is the recording
-        if (r.state === "recording" && !rec.live[r.id]) { try { r.bytes = fs.statSync(recFile(r)).size; } catch (e) {} r.state = r.bytes ? "done" : "failed"; }
+        // the service stopped meanwhile: what the file holds is the recording. (3.9.5, #275) Its time is not over: it goes on
+        if (r.state === "recording" && !rec.live[r.id]) {
+            try { r.bytes = fs.statSync(recFile(r)).size; } catch (e) {}
+            if (r.end > now + 20000 && !r.at && (r.ext || "ts") === "ts") recAgain(r, r.bytes || 0);
+            else { r.state = r.bytes ? "done" : "failed"; try { recGap(r, fs.statSync(recFile(r)).mtime.getTime(), r.end); } catch (e2) {} }
+        }
         if (r.state === "scheduled") recSchedule(r, now);
     });
     recSave();
@@ -3151,19 +3158,106 @@ function recFlush(fd) {
 function recFile(r) { return (r.at || rec.dir) + "/" + r.id + "." + (r.ext || "ts"); }       // (2.4) .mp4: an HLS channel in fMP4
 function recSchedule(r, now) {
     if (r.end <= now) { r.state = "failed"; r.err = "missed"; return; }
+    recAt(r, r.start, function () { recBegin(r); });
+}
+/* (3.9.5, #275) A timer doesn't count while the screen sleeps: a recording planned for 21:00 began as many hours late as the TV
+   had slept, and one under way went on that long after its end. The clock is looked at every 30 s */
+function recAt(r, at, run) {
     clearTimeout(rec.timers[r.id]);
-    rec.timers[r.id] = setTimeout(function () { delete rec.timers[r.id]; recBegin(r); }, Math.max(0, r.start - now));
+    var left = Math.max(0, at - Date.now());
+    rec.timers[r.id] = setTimeout(function () { if (left > 30000) recAt(r, at, run); else { delete rec.timers[r.id]; run(); } }, Math.min(30000, left));
+}
+/* (3.9.5, #275) A recording this service, stopped in the middle, left on the drive: it goes on in the same file. Not while that file
+   grows: an older copy of this service still writes it (svcSwapNow) */
+function recAgain(r, size) {
+    recAt(r, Date.now() + REC_AGAIN, function () {
+        var s = 0;
+        if (rec.live[r.id] || r.state !== "recording") return;
+        try { s = require("fs").statSync(recFile(r)).size; } catch (e) {}
+        if (r.end < Date.now() + 5000) { r.bytes = s; r.state = s ? "done" : "failed"; recSave(); return; }
+        if (s !== size) { recAgain(r, s); return; }
+        recSay("recording " + r.id + ": this service was stopped, it goes on");
+        recBegin(r);
+    });
+}
+var REC_AGAIN = 15000, REC_GAP = global.APLTV_REC_GAP || 15000;
+// what is missing in a recording, in seconds (r.gap): the network cut, the drive away, the screen asleep
+function recGap(r, from, to, least) { if (from && to - from > Math.max(REC_GAP, least || 0)) r.gap = (r.gap || 0) + Math.round((to - from) / 1000); }
+// something was written: false once its time is over (the screen slept: see recAt)
+function recMark(job) {
+    var now = Date.now();
+    recGap(job.r, job.at, now, job.hls ? 3000 * (job.hls.td || 6) : 0);          // (an HLS channel comes a piece at a time)
+    job.at = now;
+    if (now < job.r.end + 2000) return true;
+    recEnd(job.r, "");
+    return false;
 }
 function recBegin(r) {
     if (!rec.dir || r.state === "done" || r.stopped) return;
     var fs = require("fs");
     r.state = "recording"; r.err = ""; r.began = r.began || Date.now();
-    var job = rec.live[r.id] = { r: r, fd: null, rq: null, retries: 0, stopped: false };
-    try { job.fd = fs.openSync(recFile(r), "a"); } catch (e) { r.state = "failed"; r.err = "disk: " + e.message; delete rec.live[r.id]; recSave(); return; }
-    rec.timers[r.id] = setTimeout(function () { recEnd(r, ""); }, Math.max(1000, r.end - Date.now()));
+    var job = rec.live[r.id] = { r: r, fd: null, rq: null, retries: 0, stopped: false, at: 0, lost: "" }, no = null;
+    try { job.at = r.bytes ? fs.statSync(recFile(r)).mtime.getTime() : 0; } catch (e) {}
+    try { if (r.bytes) recBack(job); else job.fd = fs.openSync(recFile(r), "a"); } catch (e) {
+        if (!REC_GONE.test(String(e.code))) { r.state = "failed"; r.err = "disk: " + e.message; delete rec.live[r.id]; recSave(); return; }
+        no = e;
+    }
+    recAt(r, Math.max(Date.now() + 1000, r.end), function () { recEnd(r, job.lost); });
+    recSay("recording " + r.id + " (" + String(r.ch || "").slice(0, 40) + ") until " + hms(r.end, false));
+    if (no) { recLost(job, no); return; }
     recSave();
-    log("recording " + r.id + " (" + String(r.ch || "").slice(0, 40) + ") until " + hms(r.end, false));
     recGo(job);
+}
+/* (3.9.5, #275, reported by Upper2810: "recording while the TV is turned off no longer works") His TV took its USB drive away 20 s
+   after it was turned off, and gave it back when it was turned on again. The first write that failed ended the recording for good.
+   Now the channel is let go and the drive looked for every 2 s, until the recording's own end: it goes on in the same file.
+   Another disk error (a full drive) ends it, as before */
+var REC_GONE = /^(ENOENT|EIO|ENODEV|ENXIO|EROFS|ENOTCONN|ESTALE|EBADF|ENOTDIR)$/;
+function recLost(job, e) {
+    var r = job.r, rq = job.rq;
+    if (job.stopped || job.lost) return;
+    if (!REC_GONE.test(String(e.code))) { recEnd(r, "disk: " + e.message); return; }
+    job.lost = "disk: " + e.message; job.lostAt = Date.now(); job.rq = null;
+    recSay("recording " + r.id + ": the drive is gone (" + e.message + "), waited for");
+    try { if (rq) rq.destroy(); } catch (x) {}
+    try { if (job.fd !== null) require("fs").closeSync(job.fd); } catch (x2) {}
+    job.fd = null;
+    recWait(job);
+}
+function recWait(job) {
+    clearTimeout(job.timer);
+    job.timer = setTimeout(function () {
+        if (job.stopped || rec.live[job.r.id] !== job) return;
+        try { recBack(job); } catch (e) { recWait(job); return; }
+        recSay("recording " + job.r.id + ": the drive is back after " + Math.round((Date.now() - job.lostAt) / 1000) + " s, it goes on");
+        job.lost = ""; job.retries = 0; job.okSince = 0;
+        recSave();
+        if (job.hls) hlsLoad(job); else recGo(job);
+    }, 2000);
+}
+/* The file opened again, where it is now (a drive can come back under another name), cut after its last whole packet or piece: its
+   last seconds may never have reached the drive. Throws while the drive is not there */
+function recBack(job) {
+    var fs = require("fs"), r = job.r, f = recFile(r), name = f.slice(f.lastIndexOf("/")), size = 0, keep, at;
+    if (!fs.existsSync(f)) {
+        at = recCandidates().filter(function (d) { return fs.existsSync(d + name); })[0];
+        if (at) { if (r.at) r.at = at; else rec.dir = at; f = at + name; }
+    }
+    if (fs.existsSync(f)) size = fs.statSync(f).size;
+    keep = job.hls ? hlsKept(job, size) : size - size % 188;
+    if (keep < size) fs.truncateSync(f, keep);
+    job.fd = fs.openSync(f, "a");                       // (throws in a folder that is not there)
+    if (job.hls && !recRw(job)) { var e = new Error("not open"); e.code = "ENOENT"; throw e; }
+    r.bytes = keep;
+}
+// an HLS recording: its last whole piece within that size
+function hlsKept(job, size) {
+    var h = job.hls, f = h.frags;
+    if (h.kind !== "mp4") { size = Math.min(size, h.whole); return size - size % 188; }
+    while (f && f.length && size < h.whole) h.whole = f.pop()[0];
+    if (h.whole && f && size >= h.whole) return h.whole;
+    h.mapId = ""; h.mapBuf = null; h.frags = null; h.whole = 0;          // its beginning is not there: begun again
+    return 0;
 }
 // (2.4) the address to record: an HLS one (m3u8) goes to the HLS recorder below; the HLS one an Xtream .ts was made from
 // when the panel refused its .ts (job.alt)
@@ -3177,7 +3271,7 @@ function recOpen(job, target, hops, insecure) {
         // (2.4) the User-Agent the playlist's server is asked with (Settings, or the one it let in: core.js), as the player
         rq = lib.get(reqOpts(target, { headers: { "User-Agent": r.ua || UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
             if (!insecure) tlsVerified(target);
-            if (job.stopped) { res.destroy(); return; }
+            if (job.stopped || job.rq !== rq) { res.destroy(); return; }
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
                 res.resume();
                 var next = whereTo(res.headers.location, target);
@@ -3190,7 +3284,7 @@ function recOpen(job, target, hops, insecure) {
             if (/mpegurl/i.test(String(res.headers["content-type"] || ""))) { recPlaylist(job, res, target, null); return; }
             var rest = null, synced = false, first = true;
             res.on("data", function (c) {
-                if (job.stopped) return;
+                if (job.stopped || job.rq !== rq) return;
                 if (first) { first = false; if (c.slice(0, 7).toString("ascii") === "#EXTM3U") { ["data", "end", "error"].forEach(function (k) { res.removeAllListeners(k); }); recPlaylist(job, res, target, c); return; } }
                 if (rest) { c = Buffer.concat([rest, c]); rest = null; }
                 if (!synced) {                                     // start on a packet (0x47 every 188 bytes)
@@ -3203,15 +3297,16 @@ function recOpen(job, target, hops, insecure) {
                 if (whole < c.length) rest = c.slice(whole);
                 if (!whole) return;
                 try { require("fs").writeSync(job.fd, c, 0, whole); r.bytes = (r.bytes || 0) + whole; }
-                catch (e) { recEnd(r, "disk: " + e.message); return; }
+                catch (e) { recLost(job, e); return; }
+                if (!recMark(job)) return;
                 if (job.retries && Date.now() - (job.okSince || 0) > 60000) job.retries = 0;
                 job.okSince = job.okSince || Date.now();
             });
-            res.on("end", function () { if (!job.stopped) recRetry(job, "the channel stopped"); });
-            res.on("error", function (e) { if (!job.stopped) recRetry(job, e.message); });
+            res.on("end", function () { if (!job.stopped && job.rq === rq) recRetry(job, "the channel stopped"); });
+            res.on("error", function (e) { if (!job.stopped && job.rq === rq) recRetry(job, e.message); });
         });
         rq.on("error", function (e) {
-            if (job.stopped) return;
+            if (job.stopped || job.rq !== rq) return;
             if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { recOpen(job, target, hops, true); return; }
             recRetry(job, e.message);
         });
@@ -3244,7 +3339,7 @@ function recRetry(job, why) {
     }
     var wait = ++job.retries > 10 ? 30000 : 5000;
     if (job.retries === 1 || job.retries % 10 === 0) log("recording " + job.r.id + ": " + why + ", again in " + wait / 1000 + " s");
-    setTimeout(function () { if (!job.stopped && rec.live[job.r.id] === job) recGo(job); }, wait);
+    setTimeout(function () { if (!job.stopped && !job.lost && rec.live[job.r.id] === job) recGo(job); }, wait);
 }
 function recEnd(r, why) {
     if (r.shift) { tsEnd(r.shift, why); return; }                 // (2.5.6) not a recording: a channel kept by the timeshift
@@ -3261,13 +3356,14 @@ function recEnd(r, why) {
     r.state = r.bytes ? "done" : "failed";
     if (why) r.err = why; else if (r.state === "done") r.err = "";
     r.ended = Date.now();
+    if (job) recGap(r, job.at, Math.min(r.ended, r.end));
     recSave();
     if (job) { recFlush(job.fd); job.fd = null; }
-    log("recording " + r.id + " " + r.state + " (" + Math.round((r.bytes || 0) / 1048576) + " MB)" + (why ? ": " + why : ""));
+    recSay("recording " + r.id + " " + r.state + " (" + Math.round((r.bytes || 0) / 1048576) + " MB)" + (why ? ": " + why : ""));
 }
 function recBusy() { return Object.keys(rec.live).length > 0 || Object.keys(rec.timers).length > 0; }
 // (2.4) ext: an HLS channel in fMP4 is an .mp4; tag: the app's mark of the channel (recordings.js: one that can't be recorded)
-function recPublic(r) { return { id: r.id, ch: r.ch, title: r.title, start: r.start, end: r.end, state: r.state, bytes: r.bytes || 0, err: r.err || "", logo: r.logo || "", ext: r.ext || "ts", tag: r.tag || "" }; }
+function recPublic(r) { return { id: r.id, ch: r.ch, title: r.title, start: r.start, end: r.end, state: r.state, bytes: r.bytes || 0, err: r.err || "", logo: r.logo || "", ext: r.ext || "ts", tag: r.tag || "", gap: r.gap || 0 }; }
 // a recording read back: the file as it is now (it may still grow), with Range for seeking
 function recServe(req, res, r) {
     var fs = require("fs"), f = recFile(r), size = 0;
@@ -3590,7 +3686,7 @@ function hlsStart(job, url, text, final) {
     var r = job.r;
     if (!job.hls) {
         if (!recRw(job)) { recEnd(r, "disk"); return; }
-        job.hls = { list: url, media: null, want: null, next: -1, lastUri: "", kind: "", keys: {}, mapId: "", mapBuf: null,
+        job.hls = { list: url, media: null, want: null, next: -1, lastUri: "", kind: "", keys: {}, mapId: "", mapBuf: null, whole: job.size,
                     fails: 0, mediaFails: 0, ok: 0, missed: 0, restarts: 0, apart: false, probe: null, runFails: 0 };
         log("recording " + r.id + ": HLS");
     } else job.hls.list = url;
@@ -3688,7 +3784,7 @@ function hlsWrite(job, todo, i, tries, done) {
     hlsSeg(job, s, function (err) {
         if (job.stopped) return;
         if (err && err.end) { recEnd(r, err.end); return; }
-        if (err && err.disk) { recEnd(r, "disk: " + err.message); return; }
+        if (err && err.disk) { if (job.shift) recEnd(r, "disk: " + err.message); else recLost(job, err); return; }
         if (err && err.status !== 404 && err.status !== 410 && tries < (job.shift && job.shift.onFirst ? 1 : 3)) {
             clearTimeout(job.timer);
             job.timer = setTimeout(function () { hlsWrite(job, todo, i, tries + 1, done); }, 1000 * (tries + 1));
@@ -3700,7 +3796,7 @@ function hlsWrite(job, todo, i, tries, done) {
             log("recording " + r.id + ": HLS piece " + s.seq + " left out (" + err.message + ")");
             // the network is gone: the playlist again (it waits longer and longer), not each piece of it
             if (++h.runFails >= 2 && err.status === undefined) { h.runFails = 0; done(); return; }
-        } else { h.ok++; h.runFails = 0; r.err = ""; }
+        } else { h.ok++; h.runFails = 0; r.err = ""; h.whole = job.size; if (!job.shift && !recMark(job)) return; }
         hlsWrite(job, todo, i + 1, 0, done);
     });
 }
@@ -3731,6 +3827,7 @@ function hlsDecrypt(key, iv, buf) {
 function recWrite(job, buf) {
     if (job.stopped || !buf.length) return;
     if (job.shift) { job.hold.push(buf); job.size += buf.length; return; }
+    if (job.lost) return;
     try { require("fs").writeSync(job.fd, buf, 0, buf.length, job.size); } catch (e) { e.disk = true; throw e; }
     job.size += buf.length; job.r.bytes = (job.r.bytes || 0) + buf.length;
 }
@@ -4048,7 +4145,7 @@ function tsEnd(r, why) {
    stopped at (POST /ts/hold). Its piece and the ones after it stay: with no room left the channel is let go, and what is
    kept is read to its end. r.full: the moment it ends at */
 function tsHeld(r) { return !!r.hold && r.segs.length > 1 && r.segs[1].t > r.hold; }
-function tsFull(r) {
+function tsFull(r, why) {
     if (r.full || r.stopped) return;
     var v = r.raw && r.raw.tracks[0].all, e = v && v[v.length - 1];
     r.full = e ? Math.round(e.t + e.dur * 1000) : Date.now();
@@ -4059,7 +4156,7 @@ function tsFull(r) {
     if (r.segs.length) r.segs[r.segs.length - 1].done = true;
     try { if (r.rq) r.rq.destroy(); } catch (x) {}
     tsNoted(r);
-    log("timeshift: " + Math.round(r.total / 1048576) + " MB, no more room: what was kept since the pause stays, the channel is let go");
+    log("timeshift: " + Math.round(r.total / 1048576) + " MB, " + (why || "no more room: what was kept since the pause stays") + ", the channel is let go");
     tsWake(r);
 }
 function tsWake(r) { var w = r.waiters; r.waiters = []; w.forEach(function (f) { try { f(); } catch (e) {} }); }
@@ -4069,7 +4166,7 @@ function tsOpen(r, target, hops, insecure) {
     try {
         rq = lib.get(reqOpts(target, { headers: { "User-Agent": r.ua || UA, "Accept": "*/*", "Connection": "keep-alive" }, rejectUnauthorized: !insecure }), function (res) {
             if (!insecure) tlsVerified(target);
-            if (r.stopped) { res.destroy(); return; }
+            if (r.stopped || r.rq !== rq) { res.destroy(); return; }
             if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 6) {
                 res.resume();
                 var next = whereTo(res.headers.location, target);
@@ -4083,7 +4180,7 @@ function tsOpen(r, target, hops, insecure) {
             r.err = ""; r.live = true;
             var rest = null, synced = false, first = true;
             res.on("data", function (c) {
-                if (r.stopped) return;
+                if (r.stopped || r.rq !== rq) return;
                 if (first) {
                     first = false;
                     if (c.slice(0, 7).toString("ascii") === "#EXTM3U") {
@@ -4107,11 +4204,11 @@ function tsOpen(r, target, hops, insecure) {
                 if (whole < c.length) rest = c.slice(whole);
                 if (whole) tsWrite(r, c.slice(0, whole));
             });
-            res.on("end", function () { if (!r.stopped) tsFail(r, "the channel stopped"); });
-            res.on("error", function (e) { if (!r.stopped) tsFail(r, e.message); });
+            res.on("end", function () { if (!r.stopped && r.rq === rq) tsFail(r, "the channel stopped"); });
+            res.on("error", function (e) { if (!r.stopped && r.rq === rq) tsFail(r, e.message); });
         });
         rq.on("error", function (e) {
-            if (r.stopped) return;
+            if (r.stopped || r.rq !== rq) return;
             if (!insecure && /^https:/i.test(target) && TLS_RETRY.test(String(e.code || e.message)) && tlsMayRelax(target)) { tsOpen(r, target, hops, true); return; }
             tsFail(r, e.message);
         });
@@ -4139,7 +4236,10 @@ function tsFail(r, why) {
         return;
     }
     if (r.onFirst) { var f = r.onFirst; r.onFirst = null; f(new Error(why)); return; }
-    // cut while it played: opened again (5 times at most, 2 s apart); what was kept stays
+    // cut while it played: opened again (5 times at most, 2 s apart); what was kept stays. (3.9.5) The connection that failed is closed
+    // first: after a disk error it stayed, each of its pieces failed in turn, and a second one was opened beside it
+    var q = r.rq; r.rq = null;
+    try { if (q) q.destroy(); } catch (e) {}
     if (++r.retries > 5) { r.err = why; log("timeshift: gave up (" + why + ")"); tsWake(r); return; }
     log("timeshift: " + why + ", reconnecting");
     clearTimeout(r.again);
@@ -4161,6 +4261,8 @@ function tsWrite(r, buf) {
         tsNoted(r);
     }
     try { fs.appendFileSync(cur.file, buf); } catch (e) {
+        // (3.9.5, #275) its drive went away (a TV turned off): the channel is let go, what was kept is read once it is back
+        if (r.usb && !r.onFirst && REC_GONE.test(String(e.code))) { if (!cur.bytes) r.segs.pop(); tsFull(r, "its drive is gone (" + e.message + ")"); return; }
         // the screen's memory is full: the buffer gets smaller (the oldest half goes), and goes on
         if (r.segs.length < 6) { tsFail(r, "disk: " + e.message); return; }
         r.max = Math.max(20 * 1024 * 1024, Math.floor(r.total / 2));
@@ -4191,8 +4293,7 @@ function tsAlone(r) {
     if (tsRec !== r || r.stopped || r.full || r.err) { clearInterval(r.alone); return; }
     if (r.hold || r.readers > 0 || r.onFirst || Date.now() - r.readAt < TS_ALONE) return;
     clearInterval(r.alone);
-    log("timeshift: nobody watches it any more");
-    tsFull(r);
+    tsFull(r, "nobody watches it any more");
 }
 function tsStart(url, most, ua, alt, lang, rawOk, cb, usb, light, only) {
     tsStop();
@@ -4847,11 +4948,16 @@ function catFold(s) {
     return s.replace(/[^a-z0-9+\u0370-\u03FF\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0750-\u077F\u0900-\u0963\u0966-\u11FF\u1780-\u17FF\u3041-\u3096\u30A1-\u30FA\u30FC\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]+/g, " ").trim();
 }
 function catName(target, kind) { return "c-" + crypto.createHash("sha1").update(String(target)).digest("hex").slice(0, 16) + "-" + kind; }
+/* (3.9.5, crash reports 430 and 594) After an update the new copy of this helper takes over while the old one still reads
+   the guide or a list (svcSwapNow): both wrote the same "-n" file, one put it in its place and the other failed (ENOENT),
+   its guide lost, or was mixed with the first one's. Each writing has a file of its own now. */
+var partRun = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), partNo = 0;
+function partName() { return "-n" + partRun + (++partNo) + "."; }
 function catStoreOpen(target, kind, keys) {
     var fs = require("fs"), dir = guideDir();
     if (!dir) return null;
-    var st = { name: catName(target, kind), dir: dir, kind: kind, keys: keys, n: 0, pos: 0, off: new Float64Array(65536), cat: new Int32Array(65536), cats: {}, catList: [], fold: [], ids: [], ci: keys.indexOf("category_id") };
-    try { st.fd = fs.openSync(dir + "/" + st.name + "-n.rows", "w"); st.ff = fs.openSync(dir + "/" + st.name + "-n.fold", "w"); st.fi = fs.openSync(dir + "/" + st.name + "-n.ids", "w"); }
+    var st = { part: partName(), name: catName(target, kind), dir: dir, kind: kind, keys: keys, n: 0, pos: 0, off: new Float64Array(65536), cat: new Int32Array(65536), cats: {}, catList: [], fold: [], ids: [], ci: keys.indexOf("category_id") };
+    try { st.fd = fs.openSync(dir + "/" + st.name + st.part + "rows", "w"); st.ff = fs.openSync(dir + "/" + st.name + st.part + "fold", "w"); st.fi = fs.openSync(dir + "/" + st.name + st.part + "ids", "w"); }
     catch (e) { log("catalog store: " + e.message); catStoreAbort(st); return null; }
     return st;
 }
@@ -4887,7 +4993,7 @@ function catStoreAbort(st) {
     try { if (st.fd !== undefined) fs.closeSync(st.fd); } catch (e) {}
     try { if (st.ff !== undefined) fs.closeSync(st.ff); } catch (e) {}
     try { if (st.fi !== undefined) fs.closeSync(st.fi); } catch (e) {}
-    ["rows", "fold", "ids"].forEach(function (x) { try { fs.unlinkSync(st.dir + "/" + st.name + "-n." + x); } catch (e) {} });
+    ["rows", "fold", "ids"].forEach(function (x) { try { fs.unlinkSync(st.dir + "/" + st.name + st.part + x); } catch (e) {} });
     st.off = st.cat = null; st.fold = []; st.ids = [];
 }
 function catStoreEnd(st) {
@@ -4898,7 +5004,7 @@ function catStoreEnd(st) {
         catClose(st.name);                          // the copy of before let go (a file still open can't be replaced on Windows)
         var off = Buffer.from(st.off.buffer, 0, st.n * 8), cat = Buffer.from(st.cat.buffer, 0, st.n * 4);
         fs.writeFileSync(base + ".off", off); fs.writeFileSync(base + ".cat", cat);
-        fs.renameSync(base + "-n.rows", base + ".rows"); fs.renameSync(base + "-n.fold", base + ".fold"); fs.renameSync(base + "-n.ids", base + ".ids");
+        ["rows", "fold", "ids"].forEach(function (x) { fs.renameSync(base + st.part + x, base + "." + x); });
         fs.writeFileSync(base + ".json", JSON.stringify({ v: 1, kind: st.kind, fields: st.keys, n: st.n, cats: st.catList, size: st.pos, at: Date.now() }));
     } catch (e) { log("catalog store: " + e.message); catStoreAbort(st); return false; }
     st.off = st.cat = null;
@@ -4940,6 +5046,8 @@ function catSweep() {
     try {
         fs.readdirSync(dir).forEach(function (f) {
             var m = /^(c-[0-9a-f]{16}-(movies|series))\.json$/.exec(f);
+            // one cut before its end (the TV switched off): nothing takes a day to read
+            if (/^c-[0-9a-f]{16}-(movies|series)-n\w*\.(rows|fold|ids)$/.test(f)) { try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 86400000) fs.unlinkSync(dir + "/" + f); } catch (e) {} return; }
             if (!m) return;
             try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 30 * 86400000) catDrop(m[1]); } catch (e) {}
         });
@@ -5119,7 +5227,7 @@ function guideSweep(dir) {
     var fs = require("fs");
     try {
         fs.readdirSync(dir).forEach(function (f) {
-            if (!/^g-[0-9a-f]+(-n)?\.(dat|idx)$/.test(f)) return;
+            if (!/^g-[0-9a-f]+(-n\w*)?\.(dat|idx)$/.test(f)) return;
             // (2.4, #138) a day (it was 6 hours): the copy of before is given at the start while the new file is read
             try { if (Date.now() - fs.statSync(dir + "/" + f).mtime.getTime() > 24 * 3600 * 1000) fs.unlinkSync(dir + "/" + f); } catch (e) {}
         });
@@ -5129,7 +5237,12 @@ function guideSweep(dir) {
    held 260 MB of the guide's text. A copy of its own is kept instead. */
 function ownStr(x) { return x ? Buffer.from(String(x), "utf8").toString("utf8") : ""; }
 function guideFile(target) { return "g-" + crypto.createHash("sha1").update(String(target)).digest("hex").slice(0, 16); }
-function guideClose(entry) { if (entry && entry.fd !== null && entry.fd !== undefined) { try { require("fs").closeSync(entry.fd); } catch (e) {} entry.fd = null; } }
+function guideClose(entry) {
+    if (!entry || entry.fd === null || entry.fd === undefined) return;
+    try { require("fs").closeSync(entry.fd); } catch (e) {}
+    entry.fd = null;
+    if (entry.alone) { try { require("fs").unlinkSync(entry.alone); } catch (e) {} entry.alone = ""; }      // a file that could not take its place
+}
 // a programme's plot and picture: from the file, or from memory without a folder
 function guideDesc(entry, c, i) {
     if (c.d) return c.d[i] || null;
@@ -5191,9 +5304,12 @@ function guidePack(tmp, ram) {
 // the compact copy written next to its file, so that a helper started again reads it back (3 hours)
 function guideSave(entry, name) {
     var dir = guideDir();
-    if (!dir || entry.ram) return;
+    if (!dir || entry.ram || entry.alone) return;
     setTimeout(function () {
         try {
+            // (3.9.5) another copy's file came in its place meanwhile: that one writes its own index
+            var fs = require("fs"), kept = fs.statSync(dir + "/" + name + ".dat");
+            if (entry.fd === null || kept.ino !== fs.fstatSync(entry.fd).ino) return;
             var chans = {};
             Object.keys(entry.idx).forEach(function (id) {
                 var c = entry.idx[id];
@@ -5261,9 +5377,9 @@ function loadXmltv(target, cb, fresh, stale, win) {
 }
 // the provider's file read; old: the copy given meanwhile, which stays until this one is whole
 function guideFetch(target, name, old, cb, win) {
-    var fs = require("fs"), dir = guideDir(), fd = null, pos = 0;
+    var fs = require("fs"), dir = guideDir(), fd = null, pos = 0, part = dir + "/" + name + partName() + "dat";
     // (2.4) written beside the copy in use, put in its place once whole (a failed download keeps the copy of before)
-    if (dir) { try { fd = fs.openSync(dir + "/" + name + "-n.dat", "w"); } catch (e) { fd = null; } }
+    if (dir) { try { fd = fs.openSync(part, "w"); } catch (e) { fd = null; } }
     var entry = { at: 0, idx: {}, names: {}, icons: {}, waiting: cb ? [cb] : [], count: 0, fd: null, ram: fd === null };
     var tmp = {};
     guideBusy[target] = entry;
@@ -5281,16 +5397,17 @@ function guideFetch(target, name, old, cb, win) {
                     // the copy of before let go first (a file still open can't be replaced on Windows)
                     if (old) guideClose(old);
                     if (epgCache[target] && epgCache[target] !== entry) guideClose(epgCache[target]);
-                    try {
+                    // opened under its own name, before it takes its place: what is read is then this file, whoever comes next
+                    try { entry.fd = fs.openSync(part, "r"); } catch (x) { e = x; }
+                    if (!e) try {
                         try { fs.unlinkSync(dir + "/" + name + ".idx"); } catch (x) {}
-                        fs.renameSync(dir + "/" + name + "-n.dat", dir + "/" + name + ".dat");
-                        entry.fd = fs.openSync(dir + "/" + name + ".dat", "r");
-                    } catch (x) { e = x; }
+                        fs.renameSync(part, dir + "/" + name + ".dat");
+                    } catch (x) { entry.alone = part; log("epg: not kept for the next start: " + x.message); }
                 }
             }
             if (e) {
                 if (!old || epgCache[target] === entry) delete epgCache[target];
-                if (dir) { try { fs.unlinkSync(dir + "/" + name + "-n.dat"); } catch (x) {} }
+                if (dir) { try { fs.unlinkSync(part); } catch (x) {} }
                 log("epg failed: " + e.message + (old ? " (the copy of before still given)" : ""));
             }
             else { entry.at = Date.now(); epgCache[target] = entry; log("epg: " + entry.count + " programmes, " + Object.keys(entry.idx).length + " channels" + (entry.ram ? "" : ", plots on the screen's storage")); guideSave(entry, name); }
@@ -7223,7 +7340,7 @@ function handler(req, res) {
     if (path === "/rec/list") {
         var rdir = recLoad();
         // (2.4) hls: this helper records HLS channels (an older one on a TV said nothing)
-        send(res, 200, { dir: rdir ? rdir.replace(/^.*[\/\\](?=[^\/\\]+[\/\\]APL TV Recordings$)/, "") : null, usb: !!rdir && !/^Desktop/.test(String(global.APLTV_PLATFORM || "")), hls: 1,
+        send(res, 200, { dir: rdir ? rdir.replace(/^.*[\/\\](?=[^\/\\]+[\/\\]APL TV Recordings$)/, "") : null, usb: !!rdir && !/^Desktop/.test(String(global.APLTV_PLATFORM || "")), hls: 1, said: rec.said,
                          list: rec.list.map(recPublic).sort(function (a, b) { return b.start - a.start; }) });
         return;
     }
@@ -8449,6 +8566,7 @@ function svcSwapNow() {
     var m = svcMeta(), file = SVC_DIR + "/service.js";
     if (global.APLTV_PLATFORM || !m.version || m.bad || vcmp(m.version, VERSION) <= 0) return "nothing newer";
     if (BT && BT.busy()) return "a torrent is playing";
+    if (Object.keys(rec.live).length) return "a recording is on";          // (3.9.5) two copies wrote it, and the new one took it for over
     var copy;
     try {
         svcMeta(function (x) { x.tries = (x.tries || 0) + 1; });

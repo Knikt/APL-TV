@@ -3425,6 +3425,8 @@ window.TV_LANG_AR = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "قصر سينما من ثلاثينيات القرن الماضي: فيلمك على شاشته بين ستائر مخملية.",
     "Space Station": "محطة الفضاء",
     "3D Themes": "سمات ثلاثية الأبعاد",
+    "{n} min missing": "ينقص {n} دقيقة",
+    "Already done by Automatic, above. Choose a language there to set it yourself.": "يقوم به الخيار «تلقائي» أعلاه. اختر لغة هناك لتضبطه بنفسك.",
     "The Version with Addons": "الإصدار مع الإضافات",
     "This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too.": "هذا الإصدار من Amazon Appstore بلا إضافات. الإصدار الموجود على موقعنا يحتوي عليها، وهو مجاني أيضًا.",
     "Or on this TV, in the Downloader app: {code}": "أو على هذا التلفاز، في تطبيق Downloader: {code}",

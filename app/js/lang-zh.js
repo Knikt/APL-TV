@@ -3392,6 +3392,8 @@ window.TV_LANG_ZH = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "20 世纪 30 年代的电影宫：你的电影在天鹅绒幕布之间放映。",
     "Space Station": "空间站",
     "3D Themes": "3D 主题",
+    "{n} min missing": "缺少 {n} 分钟",
+    "Already done by Automatic, above. Choose a language there to set it yourself.": "上方的“自动”已经这样做。在那里选择一种语言，即可自行设置。",
     "The Version with Addons": "带插件的版本",
     "This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too.": "这个来自 Amazon Appstore 的版本不带插件。我们网站上的版本带插件，同样免费。",
     "Or on this TV, in the Downloader app: {code}": "或在此电视的 Downloader 应用中输入：{code}",

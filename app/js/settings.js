@@ -94,7 +94,7 @@
     function groupsOf() {
         return [
             { id: "lang", label: T("Languages and Subtitles"), icon: "cc", desc: T("The language of the sound and of the subtitles, and how they look."),
-              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Two Subtitles at Once", "Subtitles When Going Back", "Subtitles Without [Sounds]", "Automatic Subtitle Timing", "Subtitle Style", "My Words"] },
+              has: ["Audio Language", "Second Audio Language", "Subtitles", "Second Subtitle Language", "Forced Subtitles Only", "Find Subtitles Online", "Two Subtitles at Once", "Subtitles When Going Back", "Subtitles Without [Sounds]", "Automatic Subtitle Timing", "Subtitle Style", "My Words"] },
             { id: "cinema", label: T("My Cinema"), icon: "film", tip: "passport", desc: T("Your passport, with the countries, the decades and the people of what you watched, and the tickets of your shows."),
               has: ["Cinema Passport", "Your Year", "My Tickets"] },
             { id: "live", label: T("Live TV"), icon: "tv", desc: TV.NO_HELPER ? T("The order and the names of the channels, the preview, the stream's format.") : T("The order and the names of the channels, the preview, pausing live TV, the stream's format."),
@@ -284,6 +284,10 @@
             run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
         // (3.9.4, #273) js/osd.js signsIn
         if (!/^(auto|off)$/.test(TV.pref("subLang") || "auto") || !/^(auto|off)$/.test(TV.pref("subLang2") || "off")) rows.push(toggleRow(T("Forced Subtitles Only"), "subForced", ownDesc(T("When the sound is already in your subtitles' language: only the signs and what is said in another language. The full ones stay in the player's menu."))));
+        /* (3.9.5, #273) "I couldn't find it": it was outside its page (groupsOf), and only there once a language was chosen, with nothing
+           to say so. Automatic does it by itself */
+        else if ((TV.pref("subLang") || "auto") === "auto") rows.push({ label: T("Forced Subtitles Only"), value: T("Automatic"), desc: ownDesc(T("Already done by Automatic, above. Choose a language there to set it yourself.")),
+            run: function () { TV.toast(T("Already done by Automatic, above. Choose a language there to set it yourself.")); } });
         // (3.9.2, #267) js/osd.js autoWeb
         if (!TV.NO_ADDONS) rows.push(toggleRow(T("Find Subtitles Online"), "subFind", ownDesc(T("When a movie or an episode doesn't have them in your language, APL TV looks for them on OpenSubtitles and in your subtitle addons, and turns them on."))));
         if (TV.learn) rows.push(TV.learn.row());

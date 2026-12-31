@@ -13,7 +13,7 @@
     "use strict";
     var TV = global.TV, T = TV.t;
     var BEFORE = 60000, AFTER = 3 * 60000;
-    var state = { list: [], dir: null, usb: false, known: false, hls: false }, timer = null;
+    var state = { list: [], dir: null, usb: false, known: false, hls: false }, timer = null, said = [];
     function D() { return TV.data; }
 
     /* (2.4, a user's mail: "did you remove recording?") An M3U made by an Xtream panel and asked in HLS
@@ -87,6 +87,9 @@
             var before = JSON.stringify(state.list.map(function (x) { return x.id + x.state; }));
             state = { list: r.list || [], dir: r.dir || null, usb: !!r.usb, known: true, hls: !!r.hls };
             learn(state.list);
+            // (3.9.5, #275) what the helper says of its recordings, for a report: each line once
+            (r.said || []).forEach(function (l) { if (said.indexOf(l) < 0) { said.push(l); TV.log("helper: " + l); } });
+            said = said.slice(-24);
             if (JSON.stringify(state.list.map(function (x) { return x.id + x.state; })) !== before) changed();
             // while one records or one is to come, looked at again every minute (its size, its end)
             clearTimeout(timer);
@@ -199,7 +202,9 @@
     }
     function label(r) {
         var d = new Date(r.start);
-        return r.ch + " · " + TV.dayName(d) + " " + TV.hhmm(r.start) + (r.state === "recording" ? " · " + T("Recording…") : r.bytes ? " · " + Math.round(r.bytes / 1048576) + " MB" : "");
+        return r.ch + " · " + TV.dayName(d) + " " + TV.hhmm(r.start) + (r.state === "recording" ? " · " + T("Recording…") : r.bytes ? " · " + Math.round(r.bytes / 1048576) + " MB" : "")
+            // (3.9.5, #275) a hole in it: the USB drive away, the screen asleep, the connection cut
+            + (r.gap >= 60 && r.bytes ? " · " + T("{n} min missing", { n: Math.round(r.gap / 60) }) : "");
     }
     function play(r) {
         // (2.0) still recording: its length is the time written so far (the file's own grows with no end)

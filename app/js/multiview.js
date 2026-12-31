@@ -1148,7 +1148,7 @@
     if (TV.turned) TV.turned(refit);
 
     TV.multiview = {
-        open: openMv, isOpen: function () { return open; }, close: function () { if (open) closeMv(false); },
+        open: openMv, isOpen: function () { return open; }, bare: function () { return open && TV.topNav() === screen; },          // (3.9.5) js/touch.js close: function () { if (open) closeMv(false); },
         items: items, openSaved: openSaved, saved: list, tileError: tileError, titleItem: titleItem
     };
 })(window);

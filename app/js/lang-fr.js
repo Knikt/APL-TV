@@ -3488,6 +3488,8 @@ window.TV_LANG_FR = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "Un palace de cinéma des années 1930 : ton film sur son écran, entre des rideaux de velours.",
     "Space Station": "Station spatiale",
     "3D Themes": "Thèmes en 3D",
+    "{n} min missing": "il manque {n} min",
+    "Already done by Automatic, above. Choose a language there to set it yourself.": "Automatique, au-dessus, le fait déjà. Choisis-y une langue pour le régler toi-même.",
     "The Version with Addons": "La version avec addons",
     "This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too.": "Celle-ci, de l'Amazon Appstore, n'a pas d'addons. Celle de notre site les a, et elle est gratuite aussi.",
     "Or on this TV, in the Downloader app: {code}": "Ou sur cette TV, dans l'app Downloader : {code}",

@@ -908,7 +908,22 @@
     if (TV.POINTER) document.addEventListener("cursorStateChange", function (e) { var d = e && e.detail; if (d && d.visibility === false) { cursor(false); bar(false); tbUntil = 0; tbOver = false; tbCheck(); } }, false);
     function ptrKey(e) { return TV.POINTER && (e.keyCode === 1536 || e.keyCode === 1537); }      // (LG's two keys that only say so)
     cursor(false);
-    global.addEventListener("pointermove", function (e) { if (e.pointerType === "mouse" || (TV.DESKTOP && e.pointerType === "pen")) cursor(true); }, true);
+    /* (3.9.5, #122, reported by Zuti8664: "the OSD is hidden, but the mouse remains visible on the screen") A video full screen: the
+       mouse at rest goes with the bar, and comes back once it moves (a page that changes under it sends a move of its own: 3 px) */
+    var restT = null, restAt = 0, restX = -1, restY = -1;
+    function resting() {
+        restT = null;
+        if (!shown) return;
+        if (Date.now() - restAt >= 3000 && ((TV.osd && TV.osd.bare && TV.osd.bare()) || (TV.multiview && TV.multiview.bare && TV.multiview.bare()))) { restX = mouseX; restY = mouseY; cursor(false); return; }
+        restT = setTimeout(resting, 1000);
+    }
+    global.addEventListener("pointermove", function (e) {
+        if (!mouseLike(e)) return;
+        if (!shown && restX >= 0 && Math.abs(e.clientX - restX) + Math.abs(e.clientY - restY) < 4) return;
+        if (e.clientX !== restX || e.clientY !== restY) { restAt = Date.now(); restX = e.clientX; restY = e.clientY; }
+        cursor(true);
+        if (!restT && !TV.POINTER) restT = setTimeout(resting, 1000);
+    }, true);
     global.addEventListener("keydown", function (e) { if (!e._aplTouch && !ptrKey(e)) { cursor(false); bar(false); } }, true);
     global.addEventListener("pointerdown", function (e) { if (e.pointerType !== "mouse") cursor(false); }, true);
 

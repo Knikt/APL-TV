@@ -3434,6 +3434,8 @@ window.TV_LANG_TR = {
     "A 1930s movie palace: your film on its screen, between velvet curtains.": "1930'lardan bir sinema sarayı: filminiz perdede, kadife perdelerin arasında.",
     "Space Station": "Uzay istasyonu",
     "3D Themes": "3B Temalar",
+    "{n} min missing": "{n} dk eksik",
+    "Already done by Automatic, above. Choose a language there to set it yourself.": "Yukarıdaki Otomatik bunu zaten yapıyor. Kendin ayarlamak için orada bir dil seç.",
     "The Version with Addons": "Eklentili Sürüm",
     "This one, from the Amazon Appstore, has no addons. The one on our site has them, and it is free too.": "Amazon Appstore'daki bu sürümde eklenti yok. Sitemizdeki sürümde var ve o da ücretsiz.",
     "Or on this TV, in the Downloader app: {code}": "Ya da bu TV'de, Downloader uygulamasında: {code}",
